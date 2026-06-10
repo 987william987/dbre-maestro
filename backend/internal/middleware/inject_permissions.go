@@ -7,9 +7,9 @@ import (
 	"github.com/dbre-maestro/maestro/internal/repository"
 )
 
-// InjectAuthGroups loads user's auth groups from DB and puts them in context.
+// InjectPermissions loads user's effective permissions from DB and puts them in context.
 // Must run after RequireAuth.
-func InjectAuthGroups(userRepo *repository.UserRepo) func(http.Handler) http.Handler {
+func InjectPermissions(userRepo *repository.UserRepo) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			userID := UserIDFromCtx(r.Context())
@@ -17,12 +17,17 @@ func InjectAuthGroups(userRepo *repository.UserRepo) func(http.Handler) http.Han
 				next.ServeHTTP(w, r)
 				return
 			}
-			groups, err := userRepo.GetAuthGroups(r.Context(), userID)
+
+			permissions, err := userRepo.GetEffectivePermissionKeys(r.Context(), userID)
 			if err != nil {
 				http.Error(w, `{"error":"internal"}`, http.StatusInternalServerError)
 				return
 			}
-			ctx := context.WithValue(r.Context(), CtxAuthGroups, groups)
+			if permissions == nil {
+				permissions = []string{}
+			}
+
+			ctx := context.WithValue(r.Context(), CtxPermissions, permissions)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
