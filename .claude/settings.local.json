@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(browse)",
+      "Bash(/Users/me/.claude/skills/gstack/browse/dist/browse goto *)",
+      "Bash(/Users/me/.claude/skills/gstack/browse/dist/browse screenshot *)"
+    ]
+  }
+}
