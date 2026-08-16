@@ -229,7 +229,7 @@ describe('TicketsPage', () => {
           sql_content: 'SELECT 1;',
           ticket_type: 'ddl',
           db_connection_name: 'example-mysql',
-          database_name: 'testnet_acme_user_server',
+          database_name: 'testnet_user_server',
           status: 'pending_review',
           submitter_id: 99,
           submitter_name: 'alice',
@@ -250,7 +250,7 @@ describe('TicketsPage', () => {
 
     expect(await screen.findByText('alice')).toBeInTheDocument()
     expect(screen.getByText('example-mysql')).toBeInTheDocument()
-    expect(screen.getByText('testnet_acme_user_server')).toBeInTheDocument()
+    expect(screen.getByText('testnet_user_server')).toBeInTheDocument()
     expect(screen.queryByText(/^99$/)).not.toBeInTheDocument()
   })
 

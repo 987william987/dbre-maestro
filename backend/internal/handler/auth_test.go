@@ -199,7 +199,7 @@ func TestFindOrCreateSSOUserRejectsNonCompanyEmailBeforeAutoBinding(t *testing.T
 
 	_, err = handler.findOrCreateSSOUser(context.Background(), oidcsso.Identity{
 		Subject:                   "authentik-user-1",
-		Email:                     "alice@example.com",
+		Email:                     "alice@example.net",
 		EmailVerified:             true,
 		EmailVerifiedClaimPresent: true,
 	})
