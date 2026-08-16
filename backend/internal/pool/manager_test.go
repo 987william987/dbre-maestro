@@ -125,7 +125,7 @@ func TestBuildRedisClientVariantsRequireUsesOnlyTLS(t *testing.T) {
 }
 
 func TestIsRedisClusterEndpoint(t *testing.T) {
-	if !isRedisClusterEndpoint("clustercfg.example-redis.abc123.apne1.cache.amazonaws.com") {
+	if !isRedisClusterEndpoint("clustercfg.example-redis.cache.amazonaws.com") {
 		t.Fatalf("expected cluster endpoint to be detected")
 	}
 	if isRedisClusterEndpoint("master.redis.internal") {
