@@ -306,7 +306,7 @@ DB Connection host policy 用來限制平台可連線的 DB / Redis endpoint，�
 
 ```dotenv
 DB_CONNECTION_HOST_POLICY_ENFORCEMENT=warn
-DB_CONNECTION_HOST_ALLOWLIST=*.rds.amazonaws.com,*.cache.amazonaws.com,*.acme.internal
+DB_CONNECTION_HOST_ALLOWLIST=*.rds.amazonaws.com,*.cache.amazonaws.com,*.db.example.com
 DB_CONNECTION_CIDR_ALLOWLIST=10.183.0.0/16,10.222.38.0/24
 DB_CONNECTION_CIDR_DENYLIST=127.0.0.0/8,169.254.0.0/16,::1/128
 
@@ -347,7 +347,7 @@ DB_POOL_SCOPED_PG_QUERY_MAX_OPEN=2
 DB_POOL_SHADOW_VALIDATION_MAX_OPEN=1
 
 DB_CONNECTION_HOST_POLICY_ENFORCEMENT=warn
-DB_CONNECTION_HOST_ALLOWLIST=*.rds.amazonaws.com,*.cache.amazonaws.com,*.acme.internal
+DB_CONNECTION_HOST_ALLOWLIST=*.rds.amazonaws.com,*.cache.amazonaws.com,*.db.example.com
 DB_CONNECTION_CIDR_ALLOWLIST=10.183.0.0/16,10.222.38.0/24
 DB_CONNECTION_CIDR_DENYLIST=127.0.0.0/8,169.254.0.0/16,::1/128
 ```
