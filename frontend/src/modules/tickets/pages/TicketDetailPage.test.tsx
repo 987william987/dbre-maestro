@@ -778,15 +778,16 @@ describe('TicketDetailPage role visibility', () => {
       clearAuth: vi.fn(),
     })
     mockedGetTicket.mockResolvedValue(buildDetail(baseTicket, {
+      executions: [{ id: 21, ticket_id: 12, seq: 1, sql_stmt: "UPDATE users SET flagged = 'william' WHERE id < 10", status: 'completed', rows_affected: 1 }],
       review_results: [
         {
           id: 1,
           ticket_id: 12,
           seq: 1,
-          sql_stmt: 'UPDATE users SET flagged = 1 WHERE id < 10',
+          sql_stmt: "UPDATE `users` SET `flagged` = _UTF8MB4'william' WHERE `id` < 10",
           phase: 'validation',
           scan_rows: 10,
-          status: 'pass',
+          status: 'passed',
           message: null,
         },
       ],
@@ -795,7 +796,8 @@ describe('TicketDetailPage role visibility', () => {
     renderPage()
 
     expect(await screen.findByText('Statement Results')).toBeInTheDocument()
-    expect(screen.getByText('UPDATE users SET flagged = 1 WHERE id < 10')).toBeInTheDocument()
+    expect(screen.getByText("UPDATE users SET flagged = 'william' WHERE id < 10")).toBeInTheDocument()
+    expect(screen.queryByText(/_UTF8MB4/)).not.toBeInTheDocument()
     expect(screen.getByText('10')).toBeInTheDocument()
     expect(screen.getByText('pass')).toBeInTheDocument()
   })

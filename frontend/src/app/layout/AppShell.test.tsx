@@ -45,6 +45,7 @@ function createShell(initialEntry = '/tickets') {
           <Route element={<AppShell />}>
             <Route path="/tickets" element={<div>tickets page</div>} />
             <Route path="/tickets/new" element={<div>new ticket page</div>} />
+            <Route path="/tickets/change-plans/new" element={<div>new change plan page</div>} />
             <Route path="/tickets/:id" element={<div>ticket detail page</div>} />
             <Route path="/sql-editor" element={<div>sql editor page</div>} />
             <Route path="/scheduled-sql-reports" element={<div>scheduled reports page</div>} />
@@ -328,7 +329,9 @@ describe('AppShell notifications', () => {
     expect(screen.getAllByText('Workbench').length).toBeGreaterThan(0)
     const ticketsToggle = screen.getByRole('button', { name: 'Tickets' })
     expect(ticketsToggle).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('New Ticket')).toBeInTheDocument()
+    expect(screen.getByText('New Single Ticket')).toBeInTheDocument()
+    expect(screen.getByText('All Change Plans')).toBeInTheDocument()
+    expect(screen.getByText('New Change Plan')).toBeInTheDocument()
 
     fireEvent.click(ticketsToggle)
     expect(ticketsToggle).toHaveAttribute('aria-expanded', 'false')
@@ -441,6 +444,27 @@ describe('AppShell notifications', () => {
 
     expect(screen.getByText('SQL Editor Guide')).toBeInTheDocument()
     expect(screen.getByText(/Select a DB connection/)).toBeInTheDocument()
+  })
+
+  it('new change plan breadcrumb 會在頁面說明中顯示執行順序限制', async () => {
+    renderShell('/tickets/change-plans/new')
+
+    await waitFor(() => expect(mockedListNotifications).toHaveBeenCalled())
+    expect(screen.getByText('Beta')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show New Change Plan Guide' }))
+
+    expect(screen.getByText(/Change Plans may still encounter unknown Review or execution errors/)).toBeInTheDocument()
+    expect(screen.getByText('SQL blocks execute from top to bottom. Confirm the order before preview; the generated Stage Plan is read-only.')).toBeInTheDocument()
+  })
+
+  it('all change plans breadcrumb 會在問號旁顯示 Beta 並在說明中顯示風險', async () => {
+    renderShell('/tickets/change-plans')
+
+    await waitFor(() => expect(mockedListNotifications).toHaveBeenCalled())
+    expect(screen.getByText('Beta')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show All Change Plans Guide' }))
+
+    expect(screen.getByText(/Change Plans may still encounter unknown Review or execution errors/)).toBeInTheDocument()
   })
 
   it('binlog export breadcrumb 會顯示頁面說明 popover', async () => {

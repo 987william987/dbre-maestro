@@ -28,7 +28,10 @@ const SQLEditorPage = lazy(() => import('@/modules/sql-editor/pages/SQLEditorPag
 const SQLReviewRulesPage = lazy(() => import('@/modules/sql-review-rules/pages/SQLReviewRulesPage').then((module) => ({ default: module.SQLReviewRulesPage })))
 const TicketDetailPage = lazy(() => import('@/modules/tickets/pages/TicketDetailPage').then((module) => ({ default: module.TicketDetailPage })))
 const NewTicketPage = lazy(() => import('@/modules/tickets/pages/NewTicketPage').then((module) => ({ default: module.NewTicketPage })))
+const ChangePlanCreatePage = lazy(() => import('@/modules/tickets/pages/ChangePlanCreatePage').then((module) => ({ default: module.ChangePlanCreatePage })))
+const ChangePlanDetailPage = lazy(() => import('@/modules/tickets/pages/ChangePlanDetailPage').then((module) => ({ default: module.ChangePlanDetailPage })))
 const TicketsPage = lazy(() => import('@/modules/tickets/pages/TicketsPage').then((module) => ({ default: module.TicketsPage })))
+const ChangePlansPage = lazy(() => import('@/modules/tickets/pages/TicketsPage').then((module) => ({ default: module.ChangePlansPage })))
 const UsersPage = lazy(() => import('@/modules/users/pages/UsersPage').then((module) => ({ default: module.UsersPage })))
 
 function HomeRedirect() {
@@ -66,6 +69,9 @@ export default function App() {
               </Route>
               <Route element={<RoleRoute allowedPermissions={['tickets.apply']} />}>
                 <Route path="/tickets/new" element={<NewTicketPage />} />
+                <Route path="/tickets/change-plans" element={<ChangePlansPage />} />
+                <Route path="/tickets/change-plans/new" element={<ChangePlanCreatePage />} />
+                <Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} />
               </Route>
               <Route element={<RoleRoute allowedPermissions={['users.read', 'users.write']} />}>
                 <Route path="/users" element={<UsersPage />} />

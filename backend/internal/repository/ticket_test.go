@@ -36,8 +36,11 @@ func TestTicketListIncludesWorkflowSnapshotReviewer(t *testing.T) {
 		WithArgs(reviewerID, "7", "7", model.TicketStatusPendingExecution, "7").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT t.* FROM tickets t
-		LEFT JOIN users u ON u.id = t.submitter_id WHERE 1=1 AND (t.submitter_id = ? OR EXISTS (
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT t.*,cp.id AS source_change_plan_id,cp.plan_no AS source_change_plan_no FROM tickets t
+		LEFT JOIN users u ON u.id = t.submitter_id
+		LEFT JOIN change_plan_items cpi ON cpi.id=t.source_change_plan_item_id
+		LEFT JOIN change_plan_stages cps ON cps.id=cpi.change_plan_stage_id
+		LEFT JOIN change_plans cp ON cp.id=cps.change_plan_id WHERE 1=1 AND (t.submitter_id = ? OR EXISTS (
 			SELECT 1
 			FROM ticket_workflow_snapshots tws
 			WHERE tws.ticket_id = t.id
@@ -156,8 +159,11 @@ func TestTicketListFiltersByTicketNoTitleAndSubmitter(t *testing.T) {
 		WithArgs("%TK-2026%", "%Export%", "%alice%").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT t.* FROM tickets t
-		LEFT JOIN users u ON u.id = t.submitter_id WHERE 1=1 AND t.ticket_no LIKE ? AND t.title LIKE ? AND u.username LIKE ? ORDER BY CASE WHEN t.status IN (?, ?, ?) THEN 0 ELSE 1 END, t.created_at DESC LIMIT ? OFFSET ?`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT t.*,cp.id AS source_change_plan_id,cp.plan_no AS source_change_plan_no FROM tickets t
+		LEFT JOIN users u ON u.id = t.submitter_id
+		LEFT JOIN change_plan_items cpi ON cpi.id=t.source_change_plan_item_id
+		LEFT JOIN change_plan_stages cps ON cps.id=cpi.change_plan_stage_id
+		LEFT JOIN change_plans cp ON cp.id=cps.change_plan_id WHERE 1=1 AND t.ticket_no LIKE ? AND t.title LIKE ? AND u.username LIKE ? ORDER BY CASE WHEN t.status IN (?, ?, ?) THEN 0 ELSE 1 END, t.created_at DESC LIMIT ? OFFSET ?`)).
 		WithArgs(
 			"%TK-2026%",
 			"%Export%",

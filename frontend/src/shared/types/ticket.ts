@@ -53,6 +53,8 @@ export type Ticket = {
   status: TicketStatus
   submitter_id: number
   submitter_name?: string | null
+  source_change_plan_id?: number | null
+  source_change_plan_no?: string | null
   reviewer_id?: number | null
   reviewer_name?: string | null
   executor_id?: number | null

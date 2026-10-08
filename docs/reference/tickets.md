@@ -20,6 +20,8 @@ Tickets 模組負責 DDL / DML / Redis 變更工單、Query Access 查詢授權�
 | Ticket List | `/tickets` |
 | New Ticket | `/tickets/new` |
 | Ticket Detail | `/tickets/:ticket_no` |
+| All Change Plans | `/tickets/change-plans` |
+| New Change Plan | `/tickets/change-plans/new` |
 
 ## 權限模型
 
@@ -86,6 +88,14 @@ DDL / DML / Redis 工單在提交前，應先經過 `POST /api/tickets/review`�
 - 每一句 statement 的 review result
 
 前端應要求檢測通過後才能提交。
+
+## Change Plan
+
+Change Plan 是 DDL／DML child tickets 上層的 Stage 編排資源，不是新的 ticket type。提交前會依原始 SQL 順序執行 Hybrid Review：未受上游 Schema 變更影響的 DML 使用真實資料庫 Review；依賴新 Schema 的 DML 使用 prospective shadow 驗證並標記 `scan_rows untrusted`。
+
+提交成功後，所有 child tickets 會在單一 Meta DB transaction 中建立，並各自沿用普通工單的 workflow、reviewer、executor、audit 與通知。前置 Stage 未完成時，後續 child ticket 可以審批但不能執行；需要 execution precheck 的 DML 會在 Stage 可執行時以真實 Schema 再 Review。precheck 失敗會 block Plan，且不建立 execution record。
+
+`CHANGE_PLAN_CREATION_ENABLED=false` 只禁止新 Plan 的建立、draft 修改與提交；Preview、既有 Plan 查詢／取消、Coordinator 收斂與 child ticket execution gate 繼續運作。Single Ticket、Redis、Query Access、SQL Export 與 Sensitive Query Access 流程不經過 Change Plan。
 
 ## New Ticket API / Interface
 
