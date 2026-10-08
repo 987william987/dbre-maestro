@@ -26,9 +26,12 @@
 | `/dashboard` | `DashboardPage` | R | `DashboardPage.test.tsx` | 達標 |
 | `/account/access-scopes` | `AccessScopesPage` | R | `AccessScopesPage.test.tsx` | 達標 |
 | `/account/sessions` | `SessionsPage` | W | `SessionsPage.test.tsx` | 達標 |
-| `/tickets` | `TicketsPage` | R | `TicketsPage.test.tsx` | 達標 |
+| `/tickets` | `TicketsPage` | R | `TicketsPage.test.tsx` | 達標；只呈現單一工單，並涵蓋來源 Change Plan 標記 |
 | `/tickets/:id` | `TicketDetailPage` | X | `TicketDetailPage.test.tsx` | 達標 |
 | `/tickets/new` | `NewTicketPage` | X | `NewTicketPage.test.tsx` | 達標 |
+| `/tickets/change-plans` | `ChangePlansPage` | R | `TicketsPage.test.tsx` | 達標；涵蓋 Beta 標記、多欄搜尋、lazy child ticket 展開與舊 query-string 入口導向 |
+| `/tickets/change-plans/new` | `ChangePlanCreatePage` | X | `ChangePlanCreatePage.test.tsx` | 達標；涵蓋 Beta 警示、多 target SQL blocks、trusted/untrusted Hybrid Review、唯讀 Stage Preview、錯誤定位與 stale request cleanup |
+| `/tickets/change-plans/:id` | `ChangePlanDetailPage` | R | `ChangePlanDetailPage.test.tsx` | 達標；涵蓋 Beta、全部 child tickets、Stage waiting、approval/precheck/executable/running/terminal、precheck failure 與 poll cleanup |
 | `/users` | `UsersPage` | W | `UsersPage.test.tsx` | 達標 |
 | `/users/groups` | `UsersPage` | W | `UsersPage.test.tsx` | 達標 |
 | `/users/resources` | `UsersPage` | R | `UsersPage.test.tsx` | 達標 |

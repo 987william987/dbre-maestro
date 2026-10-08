@@ -138,6 +138,14 @@ describe('NewTicketPage', () => {
     })
   })
 
+  it('renders only the single-ticket form without an in-page mode switch', async () => {
+    render(<MemoryRouter initialEntries={['/tickets/new?ticket_type=dml']}><NewTicketPage /></MemoryRouter>)
+
+    expect(await screen.findByText('Ticket Info')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Single Ticket' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change Plan' })).not.toBeInTheDocument()
+  })
+
   it('uses a line-numbered CodeMirror editor without changing SQL form state', async () => {
     render(
       <MemoryRouter>
