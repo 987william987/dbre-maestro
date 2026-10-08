@@ -99,7 +99,7 @@ Secrets Manager payload 至少需要：
 
 ```json
 {
-  "DB_DSN": "maestro_app:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
+  "DB_DSN": "<app_user>:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "MIGRATION_DSN": "maestro_migration:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "DBRE_ENCRYPTION_KEY": "BASE64_32_BYTE_KEY",
   "JWT_SECRET": "long-random-string"
@@ -131,18 +131,18 @@ DB pool 參數不是 secret，應繼續由 env / ConfigMap / values 管理，不
 部署前由 DBA/SRE 建立兩個 Meta DB 帳號：
 
 ```sql
-CREATE USER 'maestro_app'@'%' IDENTIFIED BY '<app_password>';
+CREATE USER '<app_user>'@'%' IDENTIFIED BY '<app_password>';
 
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON maestro.*
-TO 'maestro_app'@'%';
+TO '<app_user>'@'%';
 
-GRANT CREATE, ALTER, DROP, INSERT
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, ALTER
 ON `shadow\_%`.*
-TO 'maestro_app'@'%';
+TO '<app_user>'@'%';
 ```
 
-`maestro_app` 用於 `DB_DSN`。`shadow_%` 權限供 MySQL DDL shadow validation 使用；這個授權由 DBA/SRE 預先配置，不由 migration 管理。`INSERT` 是 MySQL 對 `RENAME TABLE` / `ALTER TABLE ... RENAME TO ...` 的硬性要求（官方文件：RENAME TABLE requires ALTER and DROP privileges on the original table, and CREATE and INSERT privileges on the new table），漏掉這個權限時其他 DDL（ADD COLUMN、DROP INDEX 等）審核都正常，只有 RENAME 類語句會在 shadow validation 執行階段報 `INSERT command denied`，初次部署很容易忽略。
+`<app_user>` 必須與該環境 `DB_DSN` 使用的帳號一致：Testnet 是 `maestro_app_nonprod`，Production 是 `maestro_app_prod`。`shadow_%` 權限供 MySQL DDL shadow validation 與 Change Plan Hybrid Review 使用；這個授權由 DBA/SRE 預先配置，不由 migration 管理。授權範圍不得擴大到來源或其他業務 schema。Hybrid Review 只對 shadow table 執行 `EXPLAIN`，但 MySQL 仍會檢查該 DML 對應的 `SELECT`／`INSERT`／`UPDATE`／`DELETE` 權限。
 
 ```sql
 CREATE USER 'maestro_migration'@'%' IDENTIFIED BY '<migration_password>';

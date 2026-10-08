@@ -353,6 +353,27 @@ func TestLoadRejectsInvalidShadowReadonlyPoolFeatureFlag(t *testing.T) {
 	}
 }
 
+func TestLoadChangePlanCreationFeatureFlag(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("CHANGE_PLAN_CREATION_ENABLED", "true")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !cfg.ChangePlanCreationEnabled {
+		t.Fatal("ChangePlanCreationEnabled = false, want true")
+	}
+}
+
+func TestLoadRejectsInvalidChangePlanCreationFeatureFlag(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("CHANGE_PLAN_CREATION_ENABLED", "sometimes")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() accepted invalid CHANGE_PLAN_CREATION_ENABLED")
+	}
+}
+
 func TestLoadOIDCBearerKeepsIssuerVerbatim(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("SSO_OIDC_BEARER_ISSUER_URL", " https://idp.example.com/application/o/acme-cli/ ")

@@ -44,7 +44,9 @@ const NAV_ITEMS: NavItem[] = [
     to: '/tickets',
     children: [
       { to: '/tickets', label: 'All Tickets', icon: Ticket },
-      { to: '/tickets/new', label: 'New Ticket', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets/new', label: 'New Single Ticket', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets/change-plans', label: 'All Change Plans', icon: Ticket, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets/change-plans/new', label: 'New Change Plan', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
     ],
   },
   {
@@ -227,13 +229,44 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/tickets/new',
-    title: 'New Ticket Guide',
+    title: 'New Single Ticket Guide',
     items: [
       'Select the ticket type first; the form adapts required fields and workflow behavior by type.',
       'DML, DDL, Redis, query access, sensitive query access, and SQL export requests all enter workflow resolution after submission.',
       'SQL review and validation run before submission where applicable, including sensitive field and Redis sensitive prefix checks.',
       'Workflow rules determine reviewers, executors, approval requirement, and whether non-production tickets can auto-execute after approval.',
       'Use the ticket list for broad multi-database or multi-table permission requests instead of SQL Editor quick requests.',
+    ],
+  },
+  {
+    match: (pathname: string) => pathname === '/tickets/change-plans',
+    title: 'All Change Plans Guide',
+    badge: 'Beta',
+    items: [
+      'Change Plans may still encounter unknown Review or execution errors. Verify targets, SQL order, and Review results before submitting.',
+      'Each Change Plan groups ordered DDL and DML stages for one coordinated release.',
+      'Expand a row to inspect its stages and materialized child tickets without leaving the list.',
+      'Regular users see their own Plans, while Admin and DBA users can see all Plans.',
+    ],
+  },
+  {
+    match: (pathname: string) => pathname === '/tickets/change-plans/new',
+    title: 'New Change Plan Guide',
+    badge: 'Beta',
+    items: [
+      'Change Plans may still encounter unknown Review or execution errors. Verify targets, SQL order, and Review results before submitting.',
+      'SQL blocks execute from top to bottom. Confirm the order before preview; the generated Stage Plan is read-only.',
+      'Assign every SQL block to its target instance and database.',
+      'Database-dependent SQL review runs when each stage is ready to materialize its child ticket.',
+    ],
+  },
+  {
+    match: (pathname: string) => pathname.startsWith('/tickets/change-plans/'),
+    title: 'Change Plan Detail Guide',
+    items: [
+      'Stages show the ordered release progress and the current review or execution boundary.',
+      'Open a materialized child ticket to review or execute it through the existing ticket workflow.',
+      'Blocked Plans preserve their audit history; continuation creates a new linked Plan for remaining work.',
     ],
   },
   {
@@ -1187,7 +1220,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 ))}
               </div>
               {pageHelp ? (
-                <div className="relative shrink-0">
+                <div className="relative flex shrink-0 items-center gap-1.5">
+                  {'badge' in pageHelp && pageHelp.badge ? <span className="rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">{pageHelp.badge}</span> : null}
                   <button
                     type="button"
                     aria-label={`Show ${pageHelp.title}`}
