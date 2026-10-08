@@ -35,6 +35,7 @@ type Config struct {
 	OIDCBearer                OIDCBearerConfig
 	PoolProfiles              map[pool.Profile]pool.ProfileConfig
 	ShadowReadonlyPoolEnabled bool
+	ChangePlanCreationEnabled bool
 	DBConnectionHostPolicy    netguard.Config
 }
 
@@ -130,6 +131,13 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("DB_SHADOW_READONLY_POOL_ENABLED must be a boolean: %w", err)
 		}
 		c.ShadowReadonlyPoolEnabled = enabled
+	}
+	if raw := os.Getenv("CHANGE_PLAN_CREATION_ENABLED"); raw != "" {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("CHANGE_PLAN_CREATION_ENABLED must be a boolean: %w", err)
+		}
+		c.ChangePlanCreationEnabled = enabled
 	}
 
 	jwtSecret := os.Getenv("JWT_SECRET")

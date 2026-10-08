@@ -67,6 +67,137 @@ type ReviewTicketResponse = {
   results: TicketReviewResult[]
 }
 
+export type ChangePlanStatement = {
+  seq: number
+  kind: string
+  raw_sql: string
+  normalized_sql: string
+  status: 'pass' | 'passed' | 'warn' | 'warning' | 'error'
+  message?: string
+  review_mode?: 'real' | 'prospective' | 'blocked'
+  scan_rows_confidence?: 'trusted' | 'untrusted' | 'not_applicable'
+  reason_code?: string
+  scan_rows?: number | null
+  tables?: Array<{ database_name?: string; schema_name?: string; table_name: string; row_count?: number | null; data_size_bytes?: number | null }>
+}
+
+export type ChangePlanItemDraft = {
+  position: number
+  ticket_type: 'ddl' | 'dml'
+  db_connection_id: number
+  database_name: string
+  title: string
+  description?: string | null
+  sql_content: string
+  statements?: ChangePlanStatement[]
+  full_review_status?: 'passed' | 'deferred' | 'failed'
+}
+
+export type ChangePlanStageDraft = {
+  position: number
+  name: string
+  items: ChangePlanItemDraft[]
+}
+
+export type ChangePlanPreview = {
+  title: string
+  description?: string | null
+  stages: ChangePlanStageDraft[]
+  preview_hash: string
+  full_review_status: 'passed' | 'deferred' | 'failed'
+}
+
+export type ChangePlan = {
+  id: number
+  plan_no: string
+  title: string
+  description?: string | null
+  submitter_id: number
+  submitter_name?: string
+  source_change_plan_id?: number | null
+  source_plan_no?: string | null
+  continued_by_plan_id?: number | null
+  continued_by_plan_no?: string | null
+  status: 'draft' | 'active' | 'blocked' | 'completed' | 'cancelled'
+  current_stage_position?: number | null
+  preview_hash?: string | null
+  stable_error_code?: string | null
+  error_summary?: string | null
+  submitted_at?: string | null
+  completed_at?: string | null
+  created_at: string
+  updated_at: string
+  related_plans?: Array<{
+    id: number
+    plan_no: string
+    title: string
+    status: 'draft' | 'active' | 'blocked' | 'completed' | 'cancelled'
+    source_change_plan_id?: number | null
+    depth: number
+  }>
+  stages: Array<{
+    id: number
+    change_plan_id: number
+    position: number
+    name: string
+    status: 'waiting' | 'active' | 'blocked' | 'completed' | 'cancelled'
+    items: Array<ChangePlanItemDraft & {
+      id: number
+      change_plan_stage_id: number
+      status: 'draft' | 'waiting_dependency' | 'reviewing' | 'review_failed' | 'materializing' | 'ticket_created' | 'blocked' | 'cancelled'
+      db_connection_name: string
+      review_snapshot_state?: 'legacy_deferred' | 'deferred' | 'snapshotted'
+      execution_precheck_status?: 'not_required' | 'pending' | 'passed' | 'failed'
+      execution_prechecked_at?: string | null
+      child_ticket_error?: string | null
+      child_ticket_no?: string | null
+      child_ticket_status?: TicketStatus | null
+      ticket_id?: number | null
+      stable_error_code?: string | null
+      error_summary?: string | null
+      review_snapshots?: Array<{
+        id: number
+        change_plan_item_id: number
+        statement_seq: number
+        reviewed_sql_sha256: string
+        review_mode: 'real' | 'prospective'
+        review_status: 'passed' | 'warning' | 'error'
+        scan_rows_confidence: 'trusted' | 'untrusted' | 'not_applicable'
+        scan_rows?: number | null
+        reason_code?: string | null
+        result_message?: string | null
+        requires_execution_precheck: boolean
+        reviewed_at: string
+      }>
+    }>
+  }>
+}
+
+export type ChangePlanPayload = {
+  title: string
+  description?: string | null
+  preview_hash?: string
+  source_change_plan_id?: number
+  default_db_connection_id?: number
+  default_database_name?: string
+  sql_content?: string
+  sql_blocks?: Array<{
+    position: number
+    db_connection_id: number
+    database_name: string
+    sql_content: string
+  }>
+  stages?: ChangePlanStageDraft[]
+}
+
+export type ChangePlanContinuation = {
+  source_change_plan_id: number
+  source_plan_no: string
+  title: string
+  description?: string | null
+  sql_blocks: NonNullable<ChangePlanPayload['sql_blocks']>
+}
+
 export type RollbackPreviewItem = {
   rollback: TicketExecutionRollback
   original_sql: string
@@ -162,6 +293,47 @@ export async function reviewTicketSQL(payload: ReviewTicketPayload) {
 
 export async function createTicket(payload: CreateTicketPayload) {
   return apiClient.post<Ticket>('/tickets', payload)
+}
+
+export function previewChangePlan(payload: ChangePlanPayload, signal?: AbortSignal) {
+  return apiClient.post<ChangePlanPreview>('/change-plans/preview', payload, { signal })
+}
+
+export function createChangePlan(payload: ChangePlanPayload) {
+  return apiClient.post<ChangePlan>('/change-plans', payload)
+}
+
+export function submitChangePlan(id: number, previewHash: string) {
+  return apiClient.post<ChangePlan>(`/change-plans/${id}/submit`, { preview_hash: previewHash })
+}
+
+export function getChangePlan(id: string, signal?: AbortSignal) {
+  return apiClient.get<ChangePlan>(`/change-plans/${id}`, { signal })
+}
+
+export function getChangePlanContinuation(id: string, signal?: AbortSignal) {
+  return apiClient.get<ChangePlanContinuation>(`/change-plans/${id}/continuation`, { signal })
+}
+
+export type ChangePlanListParams = {
+  planNo?: string; title?: string; submitter?: string; status?: ChangePlan['status']; from?: string; to?: string; limit?: number; offset?: number
+}
+
+export async function listChangePlans(params: ChangePlanListParams = {}) {
+  const query = new URLSearchParams()
+  if (params.planNo?.trim()) query.set('plan_no', params.planNo.trim())
+  if (params.title?.trim()) query.set('title', params.title.trim())
+  if (params.submitter?.trim()) query.set('submitter', params.submitter.trim())
+  if (params.status) query.set('status', params.status)
+  if (params.from) query.set('from', params.from)
+  if (params.to) query.set('to', params.to)
+  query.set('limit', String(params.limit ?? 20))
+  query.set('offset', String(params.offset ?? 0))
+  const response = await apiClient.get<{ items: ChangePlan[]; total: number; limit: number; offset: number }>(`/change-plans?${query.toString()}`)
+  return {
+    ...response,
+    items: Array.isArray(response.items) ? response.items : [],
+  }
 }
 
 export async function approveTicket(ticketRef: string | number, comment?: string) {

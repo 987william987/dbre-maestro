@@ -1,6 +1,6 @@
 # 專案目前狀態
 
-> 最後更新：2026-10-05
+> 最後更新：2026-10-08
 > 本文件提供新 session 的快速上下文，不取代程式碼、reference 文件或 Git history。
 
 ## 專案目的
@@ -11,13 +11,13 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 前端 ESLint 已導入 type-aware 設定，涵蓋 `tsconfig.app.json` 與 `tsconfig.node.json`。
 - `npm run lint`：0 errors、0 warnings。
-- `npm test`：36 test files、334 tests 全部通過。
+- `npm test`：39 test files、364 tests 全部通過。
 - `npm run build`：通過；Vite 仍有既有的單一 chunk 超過 500 kB warning。
 - 所有 30 個 render routes 已達到目前功能階段對應的 routed page 最低整合測試標準。
 - `/`、`/settings`、`/sql-review-rules` 與 catch-all redirect 已有 route coverage。
 - `AppErrorBoundary` 測試會刻意將 `NotFoundError` stack trace 寫到 stderr；suite 通過時不是測試失敗。
 
-上述數字是 2026-10-03 在 Table Schema Management S8 完成時驗證的基線。新增或刪除測試後必須更新，不應永久假設數字不變。
+上述數字是 2026-10-08 在 Change Plan Hybrid Review H8 本機 gate 完成時驗證的基線。新增或刪除測試後必須更新，不應永久假設數字不變。
 
 ## 最近完成
 
@@ -76,11 +76,20 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 MySQL Binlog Export、Session Management S1-S8 與 Table Schema Management S1-S8 均已完成；Table Schema Management 尚待 Aurora Testnet smoke checklist 的環境驗收，現行基線見 [active spec](specs/active/20261002-table-schema-management-spec.md)。
 
-1. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
-2. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
-3. 評估將前端 lint gate 接入 Makefile 與 application image build。
-4. 需要更高 UI 信心時，再分階段導入 Playwright E2E 與視覺回歸。
-5. 長期技術債與部署準備事項見 [工程待辦](TODOS.md)。
+Change Plan 第一代 C1-C7 已完成既有行為保護、DDL／DML Application Service、Plan Foundation、Preview／Stage 編排、Deferred Review／冪等 Materialization、兩步驟 UI，以及隔離 MySQL 8 Meta DB fixture。該相容路徑仍保留給 legacy Plan；舊方案 C8 已停止，最終收尾併入 Hybrid H8。
+
+Change Plan 清單已對齊普通工單的完整佇列可見性：一般使用者只看自己，Admin／DBA／all-permissions 可看全部；清單支援多欄搜尋、描述與提交者欄位，並可按需展開 Stage 與 child ticket。普通工單清單會標示並連回來源 Change Plan。
+
+2026-10-08 Change Plan 簡化 Hybrid Review 已完成 H1-H8 本機實作與自動 gate：包含分類、prospective workspace、提交前 Preview、immutable Review snapshot、submit-time 原子建立全部 child tickets、persisted Stage execution gate、建立／詳情 UI、雙 MySQL integration fixture 與 rollout flag。`untrusted` DML 在 eligible 時重跑真實 schema Review，失敗以 `execution_precheck_failed` block Plan 且不建立 execution；Review snapshot 會保存原始 block／statement／line locator，prospective 與 execution precheck 錯誤可指回原始 SQL 且不顯示 `shadow_*` temporary schema。UI 會區分 approval、waiting upstream、precheck、executable、running 與 terminal，並持續標示 Beta。PostgreSQL 仍維持 deferred，Single Ticket SQL Review 未改變。Aurora Testnet 驗收尚未執行，Production rollout 尚未完成；決策理由與方案比較見 [Change Plan 規格](specs/active/20261006-change-plan-spec.md#2026-10-08-提交前-hybrid-review-修訂尚未實作)。
+
+Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`、`New Change Plan` 四個獨立入口；清單與建立頁不再使用頁內模式切換。舊 `/tickets?view=change-plans` 會相容導向 `/tickets/change-plans`。
+
+1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 完成 Testnet shadow comparison 與啟用證據，再評估 Production rollout。
+2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
+3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
+4. 評估將前端 lint gate 接入 Makefile 與 application image build。
+5. 需要更高 UI 信心時，再分階段導入 Playwright E2E 與視覺回歸。
+6. 長期技術債與部署準備事項見 [工程待辦](TODOS.md)。
 
 ## Canonical 文件
 

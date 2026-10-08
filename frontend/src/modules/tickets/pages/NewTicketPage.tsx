@@ -8,7 +8,6 @@ import { format as formatSQL } from 'sql-formatter'
 import { ApiError } from '@/shared/api/client'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
-import type { DropdownOptionGroup } from '@/shared/ui/DropdownSelect'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
 import { useTheme } from '@/shared/theme/ThemeContext'
@@ -17,6 +16,7 @@ import type { MetadataResponse } from '@/shared/types/sqlEditor'
 import type { TicketReviewResult, TicketType } from '@/shared/types/ticket'
 import { listMetadata } from '@/modules/sql-editor/api'
 import { createTicket, listConnections, listTicketDatabases, reviewTicketSQL } from '@/modules/tickets/api'
+import { groupConnectionOptions } from '@/modules/tickets/connectionOptions'
 
 const MYSQL_TICKET_EDITOR_EXTENSIONS = [sql({ dialect: MySQL })]
 const POSTGRES_TICKET_EDITOR_EXTENSIONS = [sql({ dialect: PostgreSQL })]
@@ -39,54 +39,6 @@ function ticketEditorExtensions(ticketType: TicketType, connection?: DBConnectio
     return POSTGRES_TICKET_EDITOR_EXTENSIONS
   }
   return GENERIC_SQL_TICKET_EDITOR_EXTENSIONS
-}
-
-function formatConnectionGroupLabel(dbType: string) {
-  switch (dbType) {
-    case 'mysql':
-      return 'MySQL'
-    case 'postgres':
-      return 'PgSQL'
-    case 'redis':
-      return 'Redis'
-    default:
-      return dbType.toUpperCase()
-  }
-}
-
-function getConnectionGroupOrder(dbType: string) {
-  switch (dbType) {
-    case 'mysql':
-      return 1
-    case 'postgres':
-      return 2
-    case 'redis':
-      return 3
-    default:
-      return 99
-  }
-}
-
-function groupConnectionOptions(connections: DBConnection[]): DropdownOptionGroup[] {
-  const groups = new Map<string, DBConnection[]>()
-  connections.forEach((connection) => {
-    groups.set(connection.db_type, [...(groups.get(connection.db_type) ?? []), connection])
-  })
-
-  return Array.from(groups.entries())
-    .sort(([leftType], [rightType]) => {
-      const orderDiff = getConnectionGroupOrder(leftType) - getConnectionGroupOrder(rightType)
-      return orderDiff || formatConnectionGroupLabel(leftType).localeCompare(formatConnectionGroupLabel(rightType))
-    })
-    .map(([dbType, groupConnections]) => ({
-      label: formatConnectionGroupLabel(dbType),
-      options: [...groupConnections]
-        .sort((left, right) => left.name.localeCompare(right.name))
-        .map((connection) => ({
-          value: String(connection.id),
-          label: connection.name,
-        })),
-    }))
 }
 
 type QueryAccessTableOption = {

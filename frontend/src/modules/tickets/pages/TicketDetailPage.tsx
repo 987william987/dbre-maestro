@@ -632,13 +632,22 @@ function isWholeTicketDMLExecutionMode(mode?: string | null) {
 }
 
 function mergeReviewStatus(current?: string | null, next?: string | null) {
-  if (current === 'error' || next === 'error') {
+  const normalizedCurrent = normalizeReviewStatus(current)
+  const normalizedNext = normalizeReviewStatus(next)
+  if (normalizedCurrent === 'error' || normalizedNext === 'error') {
     return 'error'
   }
-  if (current === 'warn' || next === 'warn') {
+  if (normalizedCurrent === 'warn' || normalizedNext === 'warn') {
     return 'warn'
   }
-  return next ?? current ?? 'pass'
+  return normalizedNext ?? normalizedCurrent ?? 'pass'
+}
+
+function normalizeReviewStatus(status?: string | null) {
+  if (status === 'passed') return 'pass'
+  if (status === 'warning') return 'warn'
+  if (status === 'failed') return 'error'
+  return status
 }
 
 function reviewStatusClass(status: string) {
@@ -690,7 +699,7 @@ function buildStatementResults(detail: TicketDetail) {
     rows.set(execution.seq, {
       executionID: execution.id,
       seq: execution.seq,
-      sql: existing?.sql || execution.sql_stmt,
+      sql: execution.sql_stmt || existing?.sql || '',
       tables: existing?.tables ?? [],
       scanRows: existing?.scanRows ?? null,
       reviewStatus: existing?.reviewStatus ?? null,
