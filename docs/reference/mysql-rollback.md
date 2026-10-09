@@ -28,6 +28,12 @@ Settings 的 `mysql_rollback_engine` 決定產生策略。
 
 `hybrid` 只會在 prior backup 還沒有碰目標 DB 之前 fallback。若 prior backup 已開始建立備份表但 DB 操作失敗，平台會把該 statement 的 rollback generation 標成 failed，並繼續執行原 statement。
 
+### my2sql 篩選與限制
+
+平台會從每條原始 DML 的 MySQL AST 解析實際寫入的 table，並同時以 ticket database 與 target table 限制 my2sql。無法可靠取得 target table 或 target 不屬於 ticket database 時，不會退回 database-wide 解析，而是將該 statement 標為不支援。
+
+table filter 可以排除同一 database 內其他 table 的並行異動，但 my2sql 的起訖點仍是 MySQL server-wide binlog position，因此同一段時間內其他連線對相同 target table 的寫入仍可能被包含。現行 statement count 與原執行 `rows affected` 不一致時只會維持 `medium` confidence，不會阻止使用者建立 rollback ticket。DBA 在執行 rollback 前仍須核對原 SQL、影響筆數與產生內容。
+
 ## Settings
 
 | 欄位 | Key | 預設值 | 說明 |
