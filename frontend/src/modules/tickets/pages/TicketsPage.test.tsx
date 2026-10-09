@@ -77,8 +77,11 @@ describe('TicketsPage', () => {
     render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
     fireEvent.click(await screen.findByRole('button', { name: 'Expand CP-1' }))
 
-    expect(await screen.findByText('Withdrawn')).toBeInTheDocument()
-    expect(screen.getByText('mysql / app')).toBeInTheDocument()
+    const summary = await screen.findByLabelText('Stage 1 child ticket summary')
+    expect(summary.children[0]).toHaveTextContent('TK-001')
+    expect(summary.children[1]).toHaveTextContent('Stage 1Withdrawn')
+    expect(summary.children[2]).toHaveTextContent('mysql')
+    expect(summary.children[3]).toHaveTextContent('app')
     expect(screen.queryByText('Generated child title')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'TK-001' })).toHaveAttribute('href', '/tickets/TK-001')
   })
