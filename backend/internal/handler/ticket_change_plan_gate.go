@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/repository"
 )
 
 type changePlanExecutionGateError struct{ Code, Message string }
@@ -75,15 +76,27 @@ func (h *TicketHandler) enforceChangePlanExecutionGate(ctx context.Context, tick
 		if len(summary) > 512 {
 			summary = summary[:512]
 		}
-		if err := h.tickets.BlockChangePlanExecutionPrecheck(ctx, gate, summary); err != nil {
+		terminalized, err := h.tickets.BlockChangePlanExecutionPrecheck(ctx, gate, summary)
+		if err != nil {
 			return err
 		}
+		h.syncChangePlanTerminalizedTickets(ctx, terminalized)
 		return &changePlanExecutionGateError{Code: "execution_precheck_failed", Message: summary}
 	}
 	if err := h.tickets.PassChangePlanExecutionPrecheck(ctx, gate.ItemID); err != nil {
 		return err
 	}
 	return nil
+}
+
+func (h *TicketHandler) syncChangePlanTerminalizedTickets(ctx context.Context, result *repository.ChangePlanTerminalizeResult) {
+	if result == nil {
+		return
+	}
+	for _, changed := range result.ChangedTickets {
+		h.queueLarkTicketCardSync(changed.ID)
+		h.publishTicketUpdateByID(ctx, changed.ID, nil, nil)
+	}
 }
 
 func formatChangePlanPrecheckIssue(snapshots []model.ChangePlanReviewSnapshot, statementSeq int, message string) string {

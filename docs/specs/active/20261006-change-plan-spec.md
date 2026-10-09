@@ -1,13 +1,13 @@
 # Change Plan 規格
 
-> 狀態：Planned
+> 狀態：Hybrid H1-H8 與 Lifecycle L1-L7 已完成本機驗證；Testnet rollout 尚未執行
 > UI routes：`/tickets`、`/tickets/new`、`/tickets/change-plans`、`/tickets/change-plans/new`、`/tickets/change-plans/:id`
 
-> 目前程式基線仍是 C1-C7 的 deferred review：Stage eligible 時才以真實 schema Review 並建立 child ticket。2026-10-08 已確認下一版改採本文「提交前 Hybrid Review 修訂」，該修訂尚未實作，不得視為現行 reference 行為。
+> 目前程式基線是 H1-H8 簡化 Hybrid Review：提交前完成 Review、一次建立所有 child tickets，並由 persisted Stage gate 強制執行順序。C1-C7 只保留歷史脈絡與 legacy 相容說明。
 
 ## 目標
 
-讓 RD／DBA 能一次輸入同一項服務上線所需的多組 DDL、DML，確認平台建議的拆分與執行階段後，一次提交整份變更計畫。平台依階段逐步建立普通 DDL／DML ticket；後續 DML 若依賴尚未完成的 DDL，必須等前置階段完成後，以目標資料庫的真實 schema 執行完整 SQL Review，通過後才建立 ticket 並進入既有 workflow。
+讓 RD／DBA 能一次輸入同一項服務上線所需的多組 DDL、DML，在提交前完成 Hybrid Review 並確認 Stage 拆分。提交時一次建立全部普通 DDL／DML child tickets，審批可預先進行，但後端必須依 Stage 強制執行順序；只有提交時無法可靠估算的 `untrusted` DML，在 Stage eligible 時以真實 schema 重跑 precheck。
 
 Change Plan 是 ticket 上層的編排資源，不是新的 `ticket_type`，不直接審批或執行 SQL，也不提供跨 ticket transaction 或全域 rollback。
 
@@ -28,11 +28,10 @@ Change Plan 是 ticket 上層的編排資源，不是新的 `ticket_type`，不�
 - Change Plan 第一版只接受 DDL、DML；Redis、Query Access、SQL Export、Sensitive Query Access 一律拒絕。
 - UI 使用兩步驟獨立頁面：SQL Input、Stage Preview。
 - 平台可解析、分類並建議 Stage，但使用者提交前必須確認結果；平台不得自行猜測無法由 SQL 證明的業務依賴。
-- 同一 Stage 的 item 彼此獨立，可分別審批與執行；下一 Stage 必須等待目前 Stage 所有 ticket `completed`。需要固定順序的 SQL 必須放入不同 Stage。
-- 尚不具備完整 Review 條件的內容保存為 `change_plan_item`，不是 ticket，也不產生 `TK-*`。
-- 前置 Stage 完成後，平台以真實 schema 自動重跑完整 Review；通過後自動建立普通 ticket，不要求提單人再次按 Submit。
-- child ticket 建立時重新驗證 submitter active 狀態、`tickets.apply`、DB Scope、connection type 與 SQL hash；任一失效即阻擋 Plan。
-- workflow 在 child ticket 真正建立時依當下 Settings 解析並保存 snapshot。
+- 正式 invariant 為 `1 Plan Stage = 1 Plan Item = 1 Child Ticket`；Preview 與 Create 都必須拒絕多 item Stage。
+- Change Plan 提交時一次建立所有 child tickets，每張 ticket 依既有 workflow 獨立審批；下一 Stage 只能在前一 Stage child ticket `completed` 後執行。
+- child ticket 建立與執行 gate 重驗 submitter active 狀態、`tickets.apply`、DB Scope、connection type 與 SQL hash。
+- workflow 在 Plan submit 建立 child ticket 時依當下 Settings 解析並保存 snapshot。
 - 採共用 DDL/DML application service；不以 localhost HTTP 呼叫 `POST /api/tickets`，也不複製建單邏輯。
 - 第一版不支援任意依賴圖、跨 Plan dependency、加入既有 ticket、skip failed Stage 或自動 rollback。
 
@@ -76,17 +75,19 @@ Redis / Query Access / SQL Editor special flows remain outside this service extr
 ## Stage 語意
 
 ```text
-Stage 1: Item A, Item B  (互相獨立，可分別審批／執行)
+Stage 1: Item A -> Child Ticket A
              |
-             | A、B 對應 ticket 均 completed
+             | Ticket A completed
              v
-Stage 2: Item C          (此時才以真實 schema Review 並建立 ticket)
+Stage 2: Item C -> Child Ticket C (可提前審批，此時才允許執行)
              |
              v
 Stage 3: Item D
 ```
 
-Stage 只有前一個 Stage，第一版不提供任意 dependency。任何一張 ticket 為 `rejected`、`withdrawn`、`failed`、`interrupted` 或 `needs_admin_attention`，目前 Stage 與 Plan 都進入 `blocked`，不得 materialize 下游。平台不自動 retry 或 Resume；DBA 人工確認目標 DB 狀態後，從目前未完成項目與後續 Stage 建立新的續接 Plan draft。第一版不提供 skip。
+Stage 只有前一個 Stage，不提供任意 dependency。每個 Stage 只能有一個 item 與一張 child ticket；多句同 type、connection、database 的連續 SQL 可保留在該 item 內。
+
+Plan 狀態語意為：`active` 是正常進行；`needs_admin_attention` 是可由 Admin／DBA 處理後 Retry 的暫時性平台或環境問題；`failed` 是 Review/precheck 或 child ticket 已產生不可恢復的終態，原 Plan 不可 resume；`withdrawn` 是提單人主動撤回；`completed` 是全部完成。
 
 ## SQL 分析與 Review
 
@@ -101,7 +102,7 @@ Plan 保存 normalized SQL 與 SHA-256。preview 後任何 title、SQL、target�
 
 第一版不以 shadow schema 模擬整份 Plan。未來可增加 plan-time prospective review，但不得取代 eligible 時針對真實 schema 的完整 Review。
 
-## 2026-10-08 提交前 Hybrid Review 修訂（尚未實作）
+## 2026-10-08 提交前 Hybrid Review 修訂（H1-H8 已完成）
 
 ### 修訂原因
 
@@ -327,7 +328,7 @@ Schema fingerprint 是對正規化物件定義（例如 `SHOW CREATE TABLE`）�
 
 - `id`、可讀 plan number、title、description
 - `submitter_id`
-- `status`: `draft | active | blocked | completed | cancelled`
+- `status`: `draft | active | needs_admin_attention | failed | withdrawn | completed`
 - `current_stage_position`
 - `stable_error_code`、不含 credential／完整 SQL 的 error summary
 - `created_at`、`submitted_at`、`completed_at`、`updated_at`
@@ -337,7 +338,7 @@ Schema fingerprint 是對正規化物件定義（例如 `SHOW CREATE TABLE`）�
 - `id`、`change_plan_id`
 - `position`，同 Plan 唯一且從 1 連續遞增
 - `name`
-- `status`: `waiting | active | blocked | completed | cancelled`
+- `status`: `waiting | active | needs_admin_attention | failed | withdrawn | completed`
 - timestamps
 
 ### `change_plan_items`
@@ -346,12 +347,12 @@ Schema fingerprint 是對正規化物件定義（例如 `SHOW CREATE TABLE`）�
 - `ticket_type`: 僅 `ddl | dml`，由 DB constraint／後端雙重限制
 - `db_connection_id`、`database_name`
 - `title`、`description`、`sql_content`、`sql_sha256`
-- `status`: `draft | waiting_dependency | reviewing | review_failed | materializing | ticket_created | blocked | cancelled`
+- item 終態與 precheck 狀態維持現行 H8 contract；L2 實作前必須盤點實際 enum 與 DB constraint，不在文件預造未實作的 item 狀態。
 - nullable unique `ticket_id`
 - unique immutable `materialization_key`
 - `stable_error_code`、安全 error summary、timestamps
 
-一個 item 對應一張未來 ticket，可包含多句 SQL，但所有 statement 必須是相同 ticket type、connection 與 database。SQL Input 由有順序的 SQL blocks 組成，每個 block 明確綁定 connection 與 database。後端保持原始 statement 順序，只有連續且 ticket type、connection、database 三者都相同的 statement 才合併；任一屬性改變就建立下一個 Stage。後面再次出現相同 target/type 時不得合併回較早的 Stage。
+一個 Stage 必須對應一個 item 與一張 ticket。item 可包含多句 SQL，但所有 statement 必須是相同 ticket type、connection 與 database。SQL Input 由有順序的 SQL blocks 組成，每個 block 明確綁定 connection 與 database。後端保持原始 statement 順序，只有連續且 ticket type、connection、database 三者都相同的 statement 才合併；任一屬性改變就建立下一個 Stage。後面再次出現相同 target/type 時不得合併回較早的 Stage。
 
 `tickets` 新增 nullable unique `source_change_plan_item_id`，一般建單永遠為 `NULL`。Plan materialization 在同一 transaction 內建立 ticket、寫入此來源欄位並綁定 item；unique constraint 是最終防重邊界。外鍵禁止刪除已 materialized ticket。Plan 提交後不可修改 SQL、target、type、Stage 或順序；需要修改時取消未 materialize Plan 並建立新版本，避免 approval 與 hash 語意模糊。
 
@@ -365,12 +366,12 @@ Schema fingerprint 是對正規化物件定義（例如 `SHOW CREATE TABLE`）�
 
 ## 權限與可見性
 
-- 建立、preview、提交、取消自己的 Change Plan 使用既有 `tickets.apply`。
+- 建立、preview、提交、撤回自己的 Change Plan 使用既有 `tickets.apply`；Retry `needs_admin_attention` 只允許 Admin／DBA。
 - connections/databases 必須沿用 Tickets 的 DB Scope 過濾。
 - Plan submit 與每次 materialize 都重驗 active user、`tickets.apply` 與每個 target 的 DB Scope。
 - submitter 可查看自己的 Plan；其他使用者只透過既有 ticket access 查看其有權限的 child ticket。第一版不提供跨角色的完整 Plan 管理頁。
 - ticket reviewer／executor 身份、收件人與 Lark 卡片完全由 child ticket 當下 workflow 決定，Plan 不增加或替換收件人。
-- audit 分別記錄 plan create／submit／cancel／blocked／complete，以及每張 ticket 原有 audit；不得記錄 credential 或未遮罩完整 SQL。
+- audit 分別記錄 plan create／submit／withdraw／retry／fail／complete，以及每張 ticket 原有 audit；自動收尾 child ticket 的 actor 必須是 system，不得偽裝 submitter／reviewer。
 
 ## API
 
@@ -382,12 +383,13 @@ PATCH /api/change-plans/{id}
 GET  /api/change-plans/{id}
 GET  /api/change-plans/{id}/continuation
 POST /api/change-plans/{id}/submit
-POST /api/change-plans/{id}/cancel
+POST /api/change-plans/{id}/withdraw
+POST /api/change-plans/{id}/retry
 ```
 
 `preview` 接受 plan info 與有順序的 `sql_blocks`，也保留 default target + raw SQL 的相容輸入；回傳依原始順序產生的 statement classification、normalized target、唯讀 Stages、靜態檢查結果與 preview hash。`POST /api/change-plans` 建立 draft，`PATCH` 只更新使用者自己的 draft。`submit` 要求最新 preview hash，原子凍結 Plan；重複 submit 必須冪等。
 
-blocked Plan 的 detail 顯示每個 item 的原始 SQL；Review 失敗項目預設展開並顯示 target 與 stable error。`continuation` 只產生可編輯輸入，不建立資料；目前 Stage 已完成的 child ticket 必須排除，失敗／未建單 item 與後續 Stage 保留。使用者修改並重新 Preview 後才建立帶 `source_change_plan_id` 的新 Plan，原 Plan 不可修改且不得自動 retry／Resume。
+failed Plan 的 detail 顯示每個 item 的原始 SQL；失敗項目預設展開並顯示 target 與 stable error。`continuation` 只接受 `failed` Plan 並產生可編輯輸入：排除 completed item，保留失敗、自動 withdrawn／rejected item 與所有後續 Stage。使用者重新 Preview 後才建立帶 `source_change_plan_id` 的新 Plan，原 Plan 不可修改。
 
 Detail header 只顯示 Plan title、Plan No.、狀態與操作。Description 與完整 continuation family 顯示於 Overview；family 從根 Plan 展開所有 descendants 並標示目前節點。blocked 摘要只顯示失敗 Stage 與 `SQL Review`／`Execution` 階段，點擊後定位到該 Stage；完整 Review 或 child ticket execution error 僅在 Stage 內顯示。
 
@@ -467,7 +469,7 @@ Preview error 若能確定來自單一 `sql_blocks` 項目，response 必須以�
 
 Tickets 側欄提供四個獨立入口：`All Tickets`、`New Single Ticket`、`All Change Plans`、`New Change Plan`。`/tickets` 與 `/tickets/new` 不顯示模式切換；Change Plan 清單與建立流程分別使用 `/tickets/change-plans` 與 `/tickets/change-plans/new`。舊 `/tickets?view=change-plans` 相容導向獨立清單 route。
 
-Change Plan 是 Beta 功能。建立頁在 SQL Input 與 Stage Preview 兩步都必須持續顯示明確但不遮擋操作的 warning banner：`Beta 功能：可能存在未知的 Review 或執行錯誤，請確認 SQL、Stage 與目標資料庫後謹慎使用。` All Change Plans 與 Change Plan Detail 的頁面標題旁保留 `Beta` 標記，避免使用者只從既有連結進入時看不到風險提示。此提示不得宣稱平台完全保證 Review 或執行結果，也不得以 tooltip 取代。
+Change Plan 是 Beta 功能。All Change Plans 與 New Change Plan 標題旁顯示黃色 `Beta` 標記與 Help 圖示；完整風險、SQL 順序與唯讀 Stage Preview 說明放在 Help popover，不重複顯示 banner 或小標題。
 
 現行 C1-C7 使用兩步驟 full-page flow：
 
@@ -476,7 +478,7 @@ Change Plan 是 Beta 功能。建立頁在 SQL Input 與 Stage Preview 兩步都
 
 Hybrid 完成後仍維持相同兩步驟與唯讀 Stage Preview，但第二步改為呈現提交前 Hybrid Review 結果、scan rows confidence 與 blocked 原因；不得繼續顯示「完整 Review 將延後」的現行文案。
 
-Detail 頁以垂直 timeline 顯示 Stage barrier。未 materialize item 顯示 Plan Item，不顯示假的 `TK-*`；建立後連到既有 Ticket Detail。頁面需處理 empty、loading、permission revoked、review failed、blocked、cancelled 與 stale response。
+Detail 頁以垂直 timeline 顯示 Stage barrier 與已建立的 child ticket。頁面需處理 empty、loading、permission revoked、review failed、needs admin attention、failed、withdrawn 與 stale response。
 
 ## 架構演進與實作 Gates
 
@@ -619,7 +621,7 @@ Detail 頁以垂直 timeline 顯示 Stage barrier。未 materialize item 顯示 
 
 狀態：2026-10-08 已完成。建立頁會在提交前呈現逐 statement Hybrid Review 與 scan rows confidence；清單、建立頁與詳情頁均保留 Beta 識別，詳情頁可直接追蹤全部 child tickets、Stage barrier 與 execution precheck 結果。
 
-- SQL Input 與 Stage Preview 都持續顯示 Beta warning banner；All Change Plans 與 Detail 標題顯示 `Beta` 標記，文案與位置遵循本規格 UI 章節。
+- All Change Plans 與 New Change Plan 標題顯示 `Beta` 標記與 Help popover，文案與位置遵循本規格 UI 章節。
 - 建立頁呈現逐 statement Review；`untrusted` 明示 scan rows 不可信且執行前會重驗，blocked error 定位到原 SQL block。
 - Detail 在提交後立即列出全部 child tickets，區分 approval、waiting upstream、precheck、executable、running 與 terminal。
 - precheck failure 與 DB execution failure 使用不同文案；普通 Tickets 清單維持精簡 CP 標記，Single Ticket 流程不變。
@@ -637,9 +639,74 @@ Detail 頁以垂直 timeline 顯示 Stage barrier。未 materialize item 顯示 
 
 實作邊界：
 
-- `CHANGE_PLAN_CREATION_ENABLED=false` 是 shadow mode：Preview 保持可用，Create／draft Update／draft Submit 回傳 `change_plan_creation_disabled`；List、Detail、Cancel、既有 active Plan 收斂與 execution gate 不受影響。
+- `CHANGE_PLAN_CREATION_ENABLED=false` 是 shadow mode：Preview 保持可用，Create／draft Update／draft Submit 回傳 `change_plan_creation_disabled`；List、Detail、Withdraw／Retry、既有 active Plan 收斂與 execution gate 不受影響。
 - 本機 Compose 預設開啟以支援開發；非 Compose 部署預設關閉，必須在 Testnet 保存 [Hybrid Review 驗收紀錄](../../how-to/verify-change-plan-hybrid-review.md) 後才可逐環境開啟。
 - integration fixture 使用彼此隔離的 MySQL 8 Meta DB 與 target DB；submit rollback／concurrency、restart、權限撤銷、notification failure、upstream failure 與 precheck failure 由 integration 或直接 domain/coordinator tests 共同覆蓋。
+
+### 第三代：Lifecycle 狀態收斂（L1-L7，已完成本機驗證）
+
+L1-L7 只可修改 Change Plan 資源、coordinator、專屬 API／UI，以及帶有 `source_change_plan_item_id` 的 child tickets。不修改普通工單 transition table、HTTP endpoints、capability 或 UI；Redis、Query Access、SQL Editor Export／Sensitive Access 不進入此路徑。
+
+#### L1：行為保護與 Stage invariant
+
+狀態：2026-10-09 已完成。Preview/Create handler 與 repository 均強制一個 Stage 只能包含一個 item；普通工單 production state machine 未修改，並新增獨立 lifecycle contract test。
+
+- 先為普通 DDL／DML 的 Withdraw、Reject、Execute、Retry 與列表／詳情建立回歸基線，並重跑其他 ticket type 專項測試。
+- Preview/Create 後端強制 `1 Stage = 1 Item = 1 Child Ticket`；多 item、空 Stage、不連續 position 回傳 stable 4xx，不建立 Plan。
+- Gate：production migration 與 lifecycle code 仍為零；普通工單 contract tests 全過，直接 API 無法建立多 item Stage。
+
+#### L2：Migration 098 與 domain status
+
+狀態：2026-10-09 已完成。Migration 098 採 legacy/new 雙值過渡，完成可判定資料 backfill；domain 已加入新 Plan／Stage statuses，repository 已提供尚未接線的 conditional `RetryNeedsAdminAttention`。現行 coordinator 與 Cancel API 繼續使用 legacy 值，待 L4／L5 切換。
+
+- Plan 引入 `needs_admin_attention | failed | withdrawn`，Stage 引入對應終態；新程式不再寫入 `blocked | cancelled`。
+- 過渡 migration 先允許 legacy 與新值；`cancelled -> withdrawn`，可確定的 terminal failure -> `failed`，暫時性／無法安全分類的 legacy `blocked` -> `needs_admin_attention`。L7 確認無 legacy row 後才收緊 constraint。
+- Domain transition 用 conditional update 拒絕 terminal -> active，並將 Retry 限制在 `needs_admin_attention`。
+- Gate：migration up/down、backfill 分類、constraint 與 concurrent transition repository tests 通過；本輪尚不改 coordinator。
+
+#### L3：原子 terminalization 與 child ticket 收尾
+
+狀態：2026-10-09 已完成 repository/domain foundation，尚未接入 coordinator 或 HTTP API。Plan row lock、child ownership join、conditional ticket updates、Plan／Stage terminal transition 與 system audit 均在同一 transaction；回傳的 post-commit transition result 由 L4／L5 caller 用於 best-effort Lark／SSE 同步。
+
+- 新增 Change Plan repository service，在同一 Meta DB transaction 內鎖定 Plan，重驗 child 所屬關係，再以 conditional update 處理尚未執行的 child tickets。
+- Plan `failed`／`withdrawn` 時：`pending_review -> withdrawn`，`approved | pending_execution -> rejected`；既有 terminal 狀態保留。`executing` 不自動 Stop 也不偽裝撤銷；主動 Withdraw 遇到 executing 必須整筆 409。
+- 只處理 `source_change_plan_item_id IS NOT NULL` 且確實屬於目標 Plan 的 tickets。原因寫入 Plan 編號與失敗 Stage，audit actor 為 system；commit 後才 best-effort 更新既有 Lark card 與 SSE，不改收件人邏輯。
+- Gate：全部 child 狀態矩陣、所屬關係防護、race／rollback／重試冪等、system audit 與 side-effect failure tests 通過。
+
+#### L4：Coordinator 失敗分類
+
+狀態：2026-10-09 已完成。Coordinator 與 execution precheck 均依 stable error code 分流；不可恢復錯誤使用 L3 原子 terminalization，可恢復或未知錯誤進入 `needs_admin_attention`。交易提交後才 best-effort 同步受影響 child ticket 的 Lark 卡片與 SSE。
+
+- SQL Review／execution precheck 失敗，或 child ticket 進入 `failed | rejected | withdrawn | stopped | interrupted`，將 Plan 終結為 `failed` 並呼叫 L3 收尾。
+- 只有可安全重試的平台或環境問題，例如權限撤銷、connection 不可用、workflow 需管理員處理，才進入 `needs_admin_attention`。
+- 分類必須來自 stable error code，不解析 error message；未知錯誤 fail closed 為 `needs_admin_attention`，避免把可恢復問題誤宣告成不可恢復。
+- Gate：coordinator table-driven tests 覆蓋所有 stable codes、restart 與重複 event，且不改普通 ticket 終態映射。
+
+#### L5：Withdraw、Retry 與 Continuation API
+
+狀態：2026-10-09 已完成。新增 owner-scoped Withdraw、Admin／DBA Retry 與 failed-only Continuation；舊 `/cancel` 保留為 Withdraw 相容 alias。Retry 會先重驗 blocker，Continuation 不修改來源 Plan。
+
+- `POST /{id}/withdraw`：僅 owner 可撤回 `draft | active | needs_admin_attention`；有 executing child 回 409。保留舊 cancel route 的相容策略必須先以 route tests 確認，不直接移除已公開 API。
+- `POST /{id}/retry`：僅 Admin／DBA 可對 `needs_admin_attention` 操作；先重驗原 blocker，成功才 conditional transition 回 `active`。
+- `GET /{id}/continuation`：只接受 `failed`，排除 completed item，包含失敗 item、自動 withdrawn／rejected items 及後續 Stages，新 Plan 保存 `source_change_plan_id`；原 Plan immutable。
+- Gate：owner/admin 邊界、ID disclosure、illegal status、executing conflict、continuation family 與 audit tests 通過。
+
+#### L6：列表與詳情 UI
+
+狀態：2026-10-09 已完成。列表 filter／badge 已改用新 lifecycle statuses；Detail 依 owner 與 Admin／DBA 邊界提供 Withdraw、Retry、Continuation，mutation 409 會保留錯誤並重新載入真實狀態。普通 Tickets 頁未新增 Plan actions。
+
+- badge/filter 只顯示新狀態語意；`needs_admin_attention` 只對 Admin／DBA 顯示 Retry，`failed` 顯示 Create continuation，`withdrawn` 無 continuation。
+- active Plan 提供 Withdraw，確認對話明示尚未執行 child tickets 會收尾；409 保留頁面真實狀態並重新 fetch。
+- 失敗 Stage 可定位，詳細 error 只在 Stage 內顯示；普通 Tickets 列表與 Detail 仍只保留現有 CP 標記，不加入 Plan actions。
+- Gate：routed-page tests 覆蓋狀態、權限、actions、409/stale response 與 continuation；全部 Single Ticket 與其他 routed-page tests 通過。
+
+#### L7：整合、constraint 收緊與文件
+
+狀態：2026-10-09 已完成。本機隔離 MySQL 8 Meta DB fixture 已驗證新 lifecycle 收斂與 099 最終 constraint；Testnet rollout 仍須依操作手冊執行。
+
+- 真實 Meta DB fixture 驗證 execution failure -> Plan failed -> remaining children 收尾、admin retry、withdraw 409、continuation 斷點與 concurrent coordinator。
+- 確認無 legacy `blocked | cancelled` rows 後，收緊 DB constraints；同步 API／permission reference、routed-page coverage、PROJECT_STATUS 與操作文件。
+- Gate：`go test ./...`、frontend lint/test/build、Change Plan integration fixture 與 `git diff --check` 全過；特別證明普通 DDL／DML／Redis／Query Access 與 SQL Editor special flows 的 response、transition、audit、notification 無變化。
 
 ## 測試矩陣
 
@@ -652,7 +719,7 @@ Detail 頁以垂直 timeline 顯示 Stage barrier。未 materialize item 顯示 
 | Frontend | 兩步驟狀態、navigation、多 target input、唯讀 preview、直接 submit、errors、poll cleanup、既有頁面相容 |
 | Smoke | 真實 MySQL DDL -> dependent DML、audit 與通知收件人 |
 
-所有測試名稱應表達業務意圖，例如「前置 DDL 未完成時不得建立依賴 DML ticket」，而不是只驗證函式回傳值。
+所有測試名稱應表達業務意圖，例如「前置 DDL 未完成時不得執行依賴 DML child ticket」，而不是只驗證函式回傳值。
 
 ## Hybrid 最終驗收標準
 
@@ -671,7 +738,7 @@ Detail 頁以垂直 timeline 顯示 Stage barrier。未 materialize item 顯示 
 ## Rollback
 
 - UI 與 routes 可透過單一 feature flag 關閉新 Plan 建立；已 materialize 的普通 ticket 不受影響，仍依既有流程完成。
-- 一般關閉只禁止建立／提交新 Plan；既有 active Plan 的 Coordinator 繼續收斂。緊急停用 Coordinator 時，Plan 狀態保持 `active/blocked` 並在 UI 顯示平台維護訊息，不新增未定義的 `paused` 狀態；恢復後由 idempotent recovery 繼續。
+- 一般關閉只禁止建立／提交新 Plan；既有 active Plan 的 Coordinator 繼續收斂。緊急停用 Coordinator 時，Plan 保持原狀態並在 UI 顯示平台維護訊息，不新增未定義的 `paused` 狀態；恢復後由 idempotent recovery 繼續。
 - migration down 只允許在確認不存在 Plan 資料與 ticket link 後執行；正式環境預設採 forward fix。
 - C2 application service 抽取若出現回歸，可讓 `POST /api/tickets` 回到原 handler orchestration；不得回退已建立 ticket 資料。
 

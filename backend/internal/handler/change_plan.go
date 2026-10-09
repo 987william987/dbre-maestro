@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -30,7 +31,8 @@ type changePlanStore interface {
 	UpdateDraft(context.Context, uint64, uint64, repository.ChangePlanCreateInput) (bool, error)
 	Submit(context.Context, uint64, uint64, string) (bool, error)
 	SubmitWithTickets(context.Context, uint64, uint64, string, []repository.ChangePlanTicketInput) (bool, []model.Ticket, error)
-	Cancel(context.Context, uint64, uint64) (bool, error)
+	RetryNeedsAdminAttention(context.Context, uint64, uint64) (bool, error)
+	Terminalize(context.Context, repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error)
 }
 
 type ChangePlanHandler struct {
@@ -41,6 +43,8 @@ type ChangePlanHandler struct {
 	audit            func(context.Context, repository.AuditEntry) error
 	users            *repository.UserRepo
 	canViewFull      func(context.Context, uint64) (bool, error)
+	getUser          func(context.Context, uint64) (*model.User, error)
+	getPermissions   func(context.Context, uint64) ([]string, error)
 	reviewSQL        func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem
 	prospective      mysqlProspectiveWorkspaceFactory
 	tickets          *TicketHandler
@@ -76,7 +80,8 @@ func NewChangePlanHandler(plans *repository.ChangePlanRepo, users *repository.Us
 	h := &ChangePlanHandler{plans: plans, canAccess: func(ctx context.Context, userID, connectionID uint64) (bool, error) {
 		return userCanAccessConnection(ctx, users, userID, connectionID)
 	}, getConnection: connections.GetByID, listRules: rules.List, audit: audit.Log, users: users,
-		reviewSQL: tickets.runTicketSQLReviewWithType, prospective: ticketMySQLProspectiveWorkspaceFactory{handler: tickets}, tickets: tickets}
+		reviewSQL: tickets.runTicketSQLReviewWithType, prospective: ticketMySQLProspectiveWorkspaceFactory{handler: tickets}, tickets: tickets,
+		getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys}
 	for _, opt := range opts {
 		opt(h)
 	}
@@ -128,8 +133,8 @@ func (h *ChangePlanHandler) Create(w http.ResponseWriter, r *http.Request) {
 	input := repository.ChangePlanCreateInput{Title: strings.TrimSpace(req.Title), Description: nullableStringValue(req.Description), PreviewHash: strings.TrimSpace(req.PreviewHash), SubmitterID: ownerID, SourceChangePlanID: req.SourceChangePlanID, Stages: req.Stages}
 	if req.SourceChangePlanID != nil {
 		source, err := h.plans.GetOwnedByID(r.Context(), *req.SourceChangePlanID, ownerID)
-		if err != nil || source == nil || source.Status != model.ChangePlanStatusBlocked {
-			changePlanError(w, http.StatusConflict, "invalid_continuation_source", "continuation source must be an owned blocked change plan")
+		if err != nil || source == nil || source.Status != model.ChangePlanStatusFailed {
+			changePlanError(w, http.StatusConflict, "invalid_continuation_source", "continuation source must be an owned failed change plan")
 			return
 		}
 	}
@@ -164,8 +169,11 @@ func validateChangePlanInput(input repository.ChangePlanCreateInput) (string, st
 	}
 	items, totalBytes := 0, 0
 	for stageIndex, stage := range input.Stages {
-		if stage.Position != uint(stageIndex+1) || len(stage.Items) == 0 {
+		if stage.Position != uint(stageIndex+1) {
 			return "invalid_stage_order", "stage positions must be contiguous"
+		}
+		if len(stage.Items) != 1 {
+			return "invalid_stage_order", "each stage must contain exactly one item"
 		}
 		for itemIndex, item := range stage.Items {
 			items++
@@ -282,17 +290,14 @@ func (h *ChangePlanHandler) Continuation(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if plan.Status != model.ChangePlanStatusBlocked || plan.CurrentStagePosition == nil {
-		changePlanError(w, http.StatusConflict, "invalid_continuation_source", "only a blocked change plan can be continued")
+	if plan.Status != model.ChangePlanStatusFailed || plan.CurrentStagePosition == nil {
+		changePlanError(w, http.StatusConflict, "invalid_continuation_source", "only a failed change plan can be continued")
 		return
 	}
 	blocks := []changePlanSQLBlock{}
 	for _, stage := range plan.Stages {
-		if stage.Position < *plan.CurrentStagePosition {
-			continue
-		}
 		for _, item := range stage.Items {
-			if stage.Position == *plan.CurrentStagePosition && item.ChildTicketStatus != nil && *item.ChildTicketStatus == model.TicketStatusCompleted {
+			if item.ChildTicketStatus != nil && *item.ChildTicketStatus == model.TicketStatusCompleted {
 				continue
 			}
 			blocks = append(blocks, changePlanSQLBlock{Position: uint(len(blocks) + 1), DBConnectionID: item.DBConnectionID, DatabaseName: item.DatabaseName, SQLContent: item.SQLContent})
@@ -497,33 +502,91 @@ func (h *ChangePlanHandler) afterChangePlanTicketsCommitted(ctx context.Context,
 }
 
 func (h *ChangePlanHandler) Cancel(w http.ResponseWriter, r *http.Request) {
+	h.Withdraw(w, r)
+}
+
+func (h *ChangePlanHandler) Withdraw(w http.ResponseWriter, r *http.Request) {
+	plan, ok := h.ownedPlan(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.plans.Terminalize(r.Context(), repository.ChangePlanTerminalizeInput{PlanID: plan.ID, TargetStatus: model.ChangePlanStatusWithdrawn})
+	if errors.Is(err, repository.ErrChangePlanExecutingChild) || errors.Is(err, repository.ErrChangePlanTerminalConflict) {
+		changePlanError(w, http.StatusConflict, "invalid_change_plan_transition", "change plan cannot be withdrawn")
+		return
+	}
+	if err != nil {
+		changePlanError(w, http.StatusInternalServerError, "change_plan_withdraw_failed", "withdraw change plan failed")
+		return
+	}
+	if h.tickets != nil {
+		h.tickets.syncChangePlanTerminalizedTickets(r.Context(), result)
+	}
+	updated, _ := h.plans.GetOwnedByID(r.Context(), plan.ID, plan.SubmitterID)
+	h.log(r, updated, "change_plan_withdraw")
+	jsonOK(w, updated)
+}
+
+func (h *ChangePlanHandler) Retry(w http.ResponseWriter, r *http.Request) {
 	id, ok := changePlanID(w, r)
 	if !ok {
 		return
 	}
-	ownerID := middleware.UserIDFromCtx(r.Context())
-	changed, err := h.plans.Cancel(r.Context(), id, ownerID)
+	allowed, err := h.canViewFullQueue(r.Context(), middleware.UserIDFromCtx(r.Context()))
 	if err != nil {
-		changePlanError(w, http.StatusInternalServerError, "change_plan_cancel_failed", "cancel change plan failed")
+		changePlanError(w, http.StatusInternalServerError, "change_plan_access_check_failed", "check change plan access failed")
 		return
 	}
-	plan, err := h.plans.GetOwnedByID(r.Context(), id, ownerID)
-	if err != nil {
-		changePlanError(w, http.StatusInternalServerError, "change_plan_load_failed", "load change plan failed")
+	if !allowed {
+		changePlanError(w, http.StatusForbidden, "change_plan_retry_forbidden", "admin or DBA access is required")
 		return
 	}
-	if plan == nil {
+	plan, err := h.plans.GetByID(r.Context(), id)
+	if err != nil || plan == nil {
 		changePlanError(w, http.StatusNotFound, "change_plan_not_found", "change plan not found")
 		return
 	}
-	if !changed && plan.Status != model.ChangePlanStatusCancelled {
-		changePlanError(w, http.StatusConflict, "invalid_change_plan_transition", "change plan cannot be cancelled")
+	stage := currentChangePlanStage(plan)
+	if plan.Status != model.ChangePlanStatusNeedsAdminAttention || stage == nil {
+		changePlanError(w, http.StatusConflict, "invalid_change_plan_transition", "only a change plan needing admin attention can be retried")
 		return
 	}
-	if changed {
-		h.log(r, plan, "change_plan_cancel")
+	if !h.changePlanRetryBlockerResolved(r.Context(), plan, stage) {
+		changePlanError(w, http.StatusConflict, "change_plan_blocker_unresolved", "change plan blocker is not resolved")
+		return
 	}
-	jsonOK(w, plan)
+	changed, err := h.plans.RetryNeedsAdminAttention(r.Context(), plan.ID, stage.ID)
+	if err != nil || !changed {
+		changePlanError(w, http.StatusConflict, "invalid_change_plan_transition", "change plan cannot be retried")
+		return
+	}
+	updated, _ := h.plans.GetByID(r.Context(), plan.ID)
+	h.log(r, updated, "change_plan_retry")
+	jsonOK(w, updated)
+}
+
+func (h *ChangePlanHandler) changePlanRetryBlockerResolved(ctx context.Context, plan *model.ChangePlan, stage *model.ChangePlanStage) bool {
+	if h.getUser == nil || h.getPermissions == nil {
+		return false
+	}
+	user, err := h.getUser(ctx, plan.SubmitterID)
+	if err != nil || user == nil || !user.IsActive {
+		return false
+	}
+	permissions, err := h.getPermissions(ctx, plan.SubmitterID)
+	if err != nil || !changePlanHasPermission(permissions, "tickets.apply") {
+		return false
+	}
+	for _, item := range stage.Items {
+		if item.ChildTicketStatus != nil && *item.ChildTicketStatus == model.TicketStatusNeedsAdminAttention {
+			return false
+		}
+		allowed, err := h.canAccess(ctx, plan.SubmitterID, item.DBConnectionID)
+		if err != nil || !allowed {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *ChangePlanHandler) ownedPlan(w http.ResponseWriter, r *http.Request) (*model.ChangePlan, bool) {

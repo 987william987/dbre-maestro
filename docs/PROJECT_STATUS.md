@@ -11,7 +11,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 前端 ESLint 已導入 type-aware 設定，涵蓋 `tsconfig.app.json` 與 `tsconfig.node.json`。
 - `npm run lint`：0 errors、0 warnings。
-- `npm test`：39 test files、364 tests 全部通過。
+- `npm test`：39 test files、369 tests 全部通過。
 - `npm run build`：通過；Vite 仍有既有的單一 chunk 超過 500 kB warning。
 - 所有 30 個 render routes 已達到目前功能階段對應的 routed page 最低整合測試標準。
 - `/`、`/settings`、`/sql-review-rules` 與 catch-all redirect 已有 route coverage。
@@ -80,11 +80,13 @@ Change Plan 第一代 C1-C7 已完成既有行為保護、DDL／DML Application 
 
 Change Plan 清單已對齊普通工單的完整佇列可見性：一般使用者只看自己，Admin／DBA／all-permissions 可看全部；清單支援多欄搜尋、描述與提交者欄位，並可按需展開 Stage 與 child ticket。普通工單清單會標示並連回來源 Change Plan。
 
-2026-10-08 Change Plan 簡化 Hybrid Review 已完成 H1-H8 本機實作與自動 gate：包含分類、prospective workspace、提交前 Preview、immutable Review snapshot、submit-time 原子建立全部 child tickets、persisted Stage execution gate、建立／詳情 UI、雙 MySQL integration fixture 與 rollout flag。`untrusted` DML 在 eligible 時重跑真實 schema Review，失敗以 `execution_precheck_failed` block Plan 且不建立 execution；Review snapshot 會保存原始 block／statement／line locator，prospective 與 execution precheck 錯誤可指回原始 SQL 且不顯示 `shadow_*` temporary schema。UI 會區分 approval、waiting upstream、precheck、executable、running 與 terminal，並持續標示 Beta。PostgreSQL 仍維持 deferred，Single Ticket SQL Review 未改變。Aurora Testnet 驗收尚未執行，Production rollout 尚未完成；決策理由與方案比較見 [Change Plan 規格](specs/active/20261006-change-plan-spec.md#2026-10-08-提交前-hybrid-review-修訂尚未實作)。
+2026-10-08 Change Plan 簡化 Hybrid Review 已完成 H1-H8 本機實作與自動 gate：包含分類、prospective workspace、提交前 Preview、immutable Review snapshot、submit-time 原子建立全部 child tickets、persisted Stage execution gate、建立／詳情 UI、雙 MySQL integration fixture 與 rollout flag。`untrusted` DML 在 eligible 時重跑真實 schema Review，失敗以 `execution_precheck_failed` 將 Plan 收斂為 `failed` 且不建立 execution；Review snapshot 會保存原始 block／statement／line locator，prospective 與 execution precheck 錯誤可指回原始 SQL 且不顯示 `shadow_*` temporary schema。UI 會區分 approval、waiting upstream、precheck、executable、running 與 terminal，並持續標示 Beta。PostgreSQL 仍維持 deferred，Single Ticket SQL Review 未改變。Aurora Testnet 驗收尚未執行，Production rollout 尚未完成；決策理由與方案比較見 [Change Plan 規格](specs/active/20261006-change-plan-spec.md#2026-10-08-提交前-hybrid-review-修訂h1-h8-已完成)。
+
+Change Plan Lifecycle L1-L7 已完成本機實作與 gate：repository 具備原子 Plan terminalization、child ownership 防護、child ticket 狀態收尾與 system audit。Coordinator 與 execution precheck 依 stable error code 將不可恢復錯誤收斂為 `failed`，將可恢復／未知錯誤收斂為 `needs_admin_attention`；commit 後才 best-effort 同步受影響 child ticket 的 Lark 卡片與 SSE。API 已提供 owner Withdraw、Admin／DBA Retry 與 failed-only Continuation，舊 `/cancel` 保留為 Withdraw alias。migration 099 已在確認無 legacy rows 後移除 `blocked/cancelled` constraint 值；真實 MySQL fixture 已覆蓋 failure 收斂、剩餘 child 收尾、Retry、executing conflict、continuation 與 concurrent coordinator。普通工單 production state machine、API 與 UI 未修改；Testnet rollout 尚未執行。
 
 Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`、`New Change Plan` 四個獨立入口；清單與建立頁不再使用頁內模式切換。舊 `/tickets?view=change-plans` 會相容導向 `/tickets/change-plans`。
 
-1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 完成 Testnet shadow comparison 與啟用證據，再評估 Production rollout。
+1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
 4. 評估將前端 lint gate 接入 Makefile 與 application image build。

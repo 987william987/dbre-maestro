@@ -457,11 +457,16 @@ function TicketList() {
   )
 }
 
-function planStatusClass(status: ChangePlan['status']) {
+function planStatusClass(status: string) {
   if (status === 'completed') return 'border-success/30 bg-success/10 text-success'
-  if (status === 'blocked') return 'border-danger/30 bg-danger/10 text-danger'
+  if (status === 'failed' || status === 'rejected' || status === 'stopped' || status === 'interrupted') return 'border-danger/30 bg-danger/10 text-danger'
+  if (status === 'needs_admin_attention') return 'border-warning/30 bg-warning/10 text-warning'
   if (status === 'active') return 'border-accent/30 bg-accent/10 text-accent'
   return 'border-border bg-panel-soft text-muted'
+}
+
+function changePlanStatusLabel(status: string) {
+  return status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
 function ChangePlanList() {
@@ -507,7 +512,7 @@ function ChangePlanList() {
       <FilterHint hint="Search by plan number." className="w-[170px] shrink-0"><SearchInput value={filters.planNo} onChange={(event) => updateFilters({ planNo: event.target.value })} placeholder="Plan no." /></FilterHint>
       <FilterHint hint="Search by plan title." className="w-[170px] shrink-0"><SearchInput value={filters.title} onChange={(event) => updateFilters({ title: event.target.value })} placeholder="Title" /></FilterHint>
       <FilterHint hint="Search by submitter username." className="w-[160px] shrink-0"><SearchInput value={filters.submitter} onChange={(event) => updateFilters({ submitter: event.target.value })} placeholder="Submitter" /></FilterHint>
-      <FilterHint hint="Filter by plan status." className="w-[160px] shrink-0"><SelectField ariaLabel="Plan status" value={filters.status} onChange={(status) => updateFilters({ status })} options={[{ value: '', label: 'All Status' }, { value: 'draft', label: 'Draft' }, { value: 'active', label: 'Active' }, { value: 'blocked', label: 'Blocked' }, { value: 'completed', label: 'Completed' }, { value: 'cancelled', label: 'Cancelled' }]} /></FilterHint>
+      <FilterHint hint="Filter by plan status." className="w-[190px] shrink-0"><SelectField ariaLabel="Plan status" value={filters.status} onChange={(status) => updateFilters({ status })} options={[{ value: '', label: 'All Status' }, { value: 'draft', label: 'Draft' }, { value: 'active', label: 'Active' }, { value: 'needs_admin_attention', label: 'Needs Admin Attention' }, { value: 'failed', label: 'Failed' }, { value: 'withdrawn', label: 'Withdrawn' }, { value: 'completed', label: 'Completed' }]} /></FilterHint>
       <FilterHint hint="Show plans created after this time." className="w-[180px] shrink-0"><DateTimeField value={filters.from} onChange={(from) => updateFilters({ from })} placeholder="Start date and time" presets={FROM_DATE_PRESETS} /></FilterHint>
       <FilterHint hint="Show plans created before this time." className="w-[180px] shrink-0"><DateTimeField value={filters.to} onChange={(to) => updateFilters({ to })} placeholder="End date and time" presets={TO_DATE_PRESETS} /></FilterHint>
     </section>
@@ -528,7 +533,16 @@ function ChangePlanList() {
             <DataTableCell><span className={cn('inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize', planStatusClass(plan.status))}>{plan.status}</span></DataTableCell>
             <DataTableCell>{plan.current_stage_position ? `Stage ${plan.current_stage_position}` : '-'}</DataTableCell>
             <DataTableCell className="whitespace-nowrap">{formatDateTime(plan.created_at)}</DataTableCell>
-          </DataTableRow>{expanded === plan.id ? <tr><td colSpan={8} className="border-b border-border bg-panel-soft/50 px-6 py-4">{details[plan.id] ? <div className="grid gap-3">{details[plan.id].stages.map((stage) => <div key={stage.id}><p className="mb-1 text-[11px] font-semibold text-muted">Stage {stage.position} · {stage.status}</p>{stage.items.map((item) => <div key={item.id} className="flex items-center justify-between gap-4 border-t border-border/70 py-2 text-[12px]"><span className="truncate">{item.title}</span><span className="shrink-0">{item.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : 'Not created'} · {item.child_ticket_status || item.status}</span></div>)}</div>)}</div> : <span className="text-[12px] text-muted">Loading child tickets...</span>}</td></tr> : null}</Fragment>)}</DataTableBody>
+          </DataTableRow>{expanded === plan.id ? <tr><td colSpan={8} className="border-b border-border bg-panel-soft/50 px-3 py-1">{details[plan.id] ? <div>{details[plan.id].stages.map((stage) => {
+            const item = stage.items[0]
+            const status = item?.child_ticket_status ?? stage.status
+            return <div key={stage.id} aria-label={`Stage ${stage.position} child ticket summary`} className="grid min-h-10 grid-cols-[minmax(260px,320px)_160px_minmax(220px,300px)_minmax(140px,220px)] items-center gap-4 border-b border-border/70 py-1.5 text-[12px] last:border-b-0">
+              <span className="truncate">{item?.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : <span className="text-muted">Not created</span>}</span>
+              <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 font-medium text-ink">Stage {stage.position}</span><span className={cn('inline-flex min-w-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold', planStatusClass(status))}>{changePlanStatusLabel(status)}</span></div>
+              <span className="truncate text-muted" title={item?.db_connection_name}>{item?.db_connection_name || '-'}</span>
+              <span className="truncate text-muted" title={item?.database_name}>{item?.database_name || '-'}</span>
+            </div>
+          })}</div> : <span className="text-[12px] text-muted">Loading child tickets...</span>}</td></tr> : null}</Fragment>)}</DataTableBody>
         </DataTable>
       </DataTableScroll>}
     </DataTableSurface>

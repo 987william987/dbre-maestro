@@ -77,23 +77,39 @@ func (r *TicketRepo) PassChangePlanExecutionPrecheck(ctx context.Context, itemID
 	return err
 }
 
-func (r *TicketRepo) BlockChangePlanExecutionPrecheck(ctx context.Context, gate ChangePlanExecutionGate, summary string) error {
+func (r *TicketRepo) BlockChangePlanExecutionPrecheck(ctx context.Context, gate ChangePlanExecutionGate, summary string) (*ChangePlanTerminalizeResult, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	now := timeutil.NowUTC()
-	if _, err := tx.ExecContext(ctx, `UPDATE change_plan_items SET status='blocked',execution_precheck_status='failed',execution_prechecked_at=?,stable_error_code='execution_precheck_failed',error_summary=?,updated_at=? WHERE id=? AND status='ticket_created'`, now, summary, now, gate.ItemID); err != nil {
-		return err
+	changed, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plan_items SET execution_precheck_status='failed',execution_prechecked_at=?,updated_at=? WHERE id=? AND status='ticket_created' AND execution_precheck_status IN ('pending','failed')`, now, now, gate.ItemID))
+	if err != nil {
+		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE change_plan_stages SET status='blocked',updated_at=? WHERE id=? AND status='active'`, now, gate.StageID); err != nil {
-		return err
+	if !changed {
+		return nil, ErrChangePlanTerminalConflict
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE change_plans SET status='blocked',stable_error_code='execution_precheck_failed',error_summary=?,updated_at=? WHERE id=? AND status='active'`, summary, now, gate.PlanID); err != nil {
-		return err
+	var stagePosition uint
+	if err := tx.GetContext(ctx, &stagePosition, `SELECT position FROM change_plan_stages WHERE id=? AND change_plan_id=?`, gate.StageID, gate.PlanID); err != nil {
+		return nil, err
 	}
-	return tx.Commit()
+	result, err := terminalizeChangePlanTx(ctx, tx, ChangePlanTerminalizeInput{
+		PlanID:              gate.PlanID,
+		TargetStatus:        model.ChangePlanStatusFailed,
+		FailedStagePosition: &stagePosition,
+		FailureItemID:       gate.ItemID,
+		StableErrorCode:     "execution_precheck_failed",
+		ErrorSummary:        summary,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 type TicketListFilter struct {

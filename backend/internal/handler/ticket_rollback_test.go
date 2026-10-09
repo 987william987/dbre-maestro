@@ -23,10 +23,13 @@ fi
 IFS= read -r password
 output_dir=""
 previous=""
+tables=""
 for argument in "$@"; do
   if [ "$previous" = "-output-dir" ]; then output_dir="$argument"; fi
+  if [ "$previous" = "-tables" ]; then tables="$argument"; fi
   previous="$argument"
 done
+if [ "$tables" != "items" ]; then echo "unexpected tables: $tables" >&2; exit 2; fi
 printf 'DELETE FROM ` + "`app`.`items`" + ` WHERE ` + "`id`" + `=1;\n' > "$output_dir/result.sql"
 `
 	if err := os.WriteFile(script, []byte(scriptBody), 0o700); err != nil {
@@ -46,6 +49,7 @@ printf 'DELETE FROM ` + "`app`.`items`" + ` WHERE ` + "`id`" + `=1;\n' > "$outpu
 		"secret-value",
 		repository.RollbackRange{StartFile: "mysql-bin.000001", StartPos: 4, EndFile: "mysql-bin.000001", EndPos: 900},
 		&database,
+		[]string{"items"},
 		&rowsAffected,
 		"prior backup parser fallback: unsupported statement",
 	)
@@ -63,6 +67,40 @@ printf 'DELETE FROM ` + "`app`.`items`" + ` WHERE ` + "`id`" + `=1;\n' > "$outpu
 	}
 	if !strings.HasPrefix(generated.Warning, "prior backup parser fallback: unsupported statement.") {
 		t.Fatalf("warning did not preserve fallback context: %q", generated.Warning)
+	}
+}
+
+func TestMySQLRollbackTargetTablesUsesOnlyMutationTargets(t *testing.T) {
+	database := "app"
+	tests := []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{name: "insert", sql: "INSERT INTO items (id) VALUES (1)", want: []string{"items"}},
+		{name: "single update", sql: "UPDATE items SET status = 'done' WHERE id = 1", want: []string{"items"}},
+		{name: "joined update", sql: "UPDATE items i JOIN users u ON u.id = i.user_id SET i.status = 'done' WHERE u.active = 1", want: []string{"items"}},
+		{name: "multi target update", sql: "UPDATE items i JOIN users u ON u.id = i.user_id SET i.status = 'done', u.active = 0 WHERE i.id = 1", want: []string{"items", "users"}},
+		{name: "single delete", sql: "DELETE FROM items WHERE id = 1", want: []string{"items"}},
+		{name: "multi target delete", sql: "DELETE i, u FROM items i JOIN users u ON u.id = i.user_id WHERE i.id = 1", want: []string{"items", "users"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := mysqlRollbackTargetTables(tt.sql, &database)
+			if err != nil {
+				t.Fatalf("mysqlRollbackTargetTables() error = %v", err)
+			}
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("mysqlRollbackTargetTables() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMySQLRollbackTargetTablesRejectsCrossDatabaseTarget(t *testing.T) {
+	database := "app"
+	if _, err := mysqlRollbackTargetTables("UPDATE other.items SET status = 'done' WHERE id = 1", &database); err == nil {
+		t.Fatal("expected cross-database target to be rejected")
 	}
 }
 

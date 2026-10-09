@@ -47,3 +47,42 @@
 **Context：** 2026-10-05 確認不納入 O7 與首版發佈；既有 Lark 收件人、重疊角色兩張卡、stage 與狀態同步邏輯均不得因後續實作改變。
 
 **Depends on / blocked by：** Online DDL O8 真實工具與 Testnet 驗收完成後再評估。
+
+---
+
+## 4. 將 Change Plan Coordinator 改為事件喚醒加低頻補償掃描
+
+**What：** Change Plan child ticket 在 transaction commit 後，若具有 `source_change_plan_item_id`，以內部 wakeup 通知 Coordinator 立即 reconcile 對應 Plan。保留低頻 DB recovery sweep，處理服務重啟、漏事件與背景工作狀態變更；sweep 改用 keyset pagination 或有時間預算的批次掃描，不再固定只處理最早 20 筆 active Plan。
+
+**Why：** 現行 Coordinator 每 2 秒查詢依提交時間排序的前 20 筆 active Plan。這會重複掃描長時間等待審批或執行的 Plan，並可能讓第 21 筆以後的 Plan 長期無法推進。普通工單 SSE 是後端對瀏覽器的 best-effort UI 通知，沒有持久化或重播能力，不能作為後端工作流的可靠事件來源。
+
+**方案邊界：**
+
+- DB 仍是 Plan、Stage 與 child ticket 狀態的唯一事實來源。
+- 內部 wakeup 只負責降低狀態推進延遲；事件遺失時必須由 recovery sweep 最終補回。
+- 不直接復用 user-scoped SSE broker 作為 Coordinator queue；ticket commit 可分別觸發 SSE 與內部 wakeup。
+- 同一 Plan 的短時間重複 wakeup 應合併，並維持既有 conditional update／idempotency 邊界。
+- 單副本第一階段可使用 bounded process-local queue；多副本前必須改用跨 pod event distribution、DB claim/lease 或其他具等價語意的機制。
+
+**驗收：** child ticket 狀態改變後可立即推進對應 Plan；遺失 wakeup 或重啟後 recovery sweep 仍會收斂；超過 20 筆長時間 active Plan 時，新 Plan 不會 starvation；事件重複、亂序或 queue 滿載不會重複建立 ticket 或跳過 Stage gate。
+
+**Depends on / blocked by：** 單副本可獨立實作；多副本版本依賴「補齊多副本部署 readiness」中的跨 pod event distribution 與 background worker ownership 決策。
+
+---
+
+## 5. 強化 my2sql rollback 的同表交易歸屬判定
+
+**What：** 在既有 database + AST target table filter 之外，強化 my2sql rollback 對原工單交易的歸屬驗證。第一階段評估對可精準對應的單表 DML 將 generated statement count 與原執行 `rows affected` 不一致改為 generation failed；第二階段評估 GTID、transaction metadata 或其他可由執行連線取得的識別資訊，避免納入相同 table 的並行寫入。
+
+**Why：** 目前已避免同一 database 的其他 table 混入，但 binlog 起訖點仍是 server-wide position。其他連線若在該時間窗修改相同 table，table filter 無法區分交易；現行筆數不一致只維持 `medium` confidence，仍允許建立 rollback ticket。
+
+**方案邊界：**
+
+- 不把 table filter 誤稱為 transaction-level isolation。
+- row-count fail-closed 只能先套用語意可精準對應的 SQL；`INSERT IGNORE`、`ON DUPLICATE KEY UPDATE`、multi-table DML 與 trigger side effects 必須分別定義計數語意。
+- 不因 rollback generation 驗證失敗回滾或改變已成功的原工單；只將 rollback record 標為 failed。
+- `UPDATE`／`DELETE` 仍優先使用 `prior_backup`；my2sql 保留給 `INSERT` 與受控 fallback。
+
+**驗收：** 同 database 不同 table 不會出現在輸出；可精準對應的筆數不一致時不可建立 rollback ticket；相同 table 並行寫入 fixture 能證明不會被錯誤歸屬，或在無法證明時明確 fail closed；既有原工單執行結果不受 rollback generation 成敗影響。
+
+**Depends on / blocked by：** transaction-level 方案需先確認 Aurora/MySQL binlog、GTID 設定及 my2sql 可提供的 metadata；在此之前維持 beta 與 DBA 人工核對要求。

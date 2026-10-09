@@ -5,6 +5,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -117,8 +118,9 @@ func TestChangePlanIntegration(t *testing.T) {
 	verifyChangePlanSubmitRollsBackAllTickets(t, ctx, db, plans, input, ids.submitter, creator)
 
 	coordinator := &ChangePlanCoordinator{
-		recover: plans.RecoverMaterializing, listActive: plans.ListActive, claim: plans.ClaimItem, blockPlan: plans.Block,
-		completeStage: plans.CompleteStage, resumeBlocked: plans.ResumeBlocked, getTicket: tickets.GetBySourceChangePlanItemID,
+		recover: plans.RecoverMaterializing, listActive: plans.ListActive, claim: plans.ClaimItem,
+		needsAttention: plans.MarkNeedsAdminAttention, terminalize: plans.Terminalize,
+		completeStage: plans.CompleteStage, getTicket: tickets.GetBySourceChangePlanItemID,
 		getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys, createTicket: creator.createDDLOrDMLTicket,
 		buildPreview: func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
 			return &changePlanPreviewResult{PreviewHash: "c7-hash"}, nil
@@ -179,10 +181,55 @@ func TestChangePlanIntegration(t *testing.T) {
 		t.Fatalf("plan status=%s, want completed", got)
 	}
 
-	verifyRestartAndCancelRecovery(t, db, plans, connection.ID, ids.submitter, coordinator)
+	verifyChangePlanLifecycle(t, ctx, db, plans, input, ids, creator, coordinator)
 	verifyExecutionPrecheckFailureBlocksWithoutExecution(t, ctx, db, plans, input, ids, creator, coordinator)
+	verifyLifecycleConstraintMigration(t, db, migrations)
 	verifyExecutionPrecheckMigrationRoundTrip(t, db, migrations)
 	verifyReviewSnapshotMigrationRoundTrip(t, db, migrations)
+}
+
+func verifyLifecycleConstraintMigration(t *testing.T, db *sqlx.DB, migrations string) {
+	t.Helper()
+	var legacy int
+	if err := db.Get(&legacy, `SELECT (SELECT COUNT(*) FROM change_plans WHERE status IN ('blocked','cancelled')) + (SELECT COUNT(*) FROM change_plan_stages WHERE status IN ('blocked','cancelled'))`); err != nil || legacy != 0 {
+		t.Fatalf("legacy lifecycle rows=%d err=%v", legacy, err)
+	}
+	down, err := os.ReadFile(filepath.Join(migrations, "099_change_plan_lifecycle_constraints.down.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := os.ReadFile(filepath.Join(migrations, "099_change_plan_lifecycle_constraints.up.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(down)); err != nil {
+		t.Fatalf("lifecycle constraints down: %v", err)
+	}
+	var planID uint64
+	if err := db.Get(&planID, `SELECT id FROM change_plans ORDER BY id LIMIT 1`); err != nil {
+		t.Fatalf("load lifecycle fixture plan: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE change_plans SET status='blocked',stable_error_code='sql_review_failed' WHERE id=?`, planID); err != nil {
+		t.Fatalf("prepare legacy plan: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE change_plan_stages SET status='blocked' WHERE change_plan_id=?`, planID); err != nil {
+		t.Fatalf("prepare legacy stages: %v", err)
+	}
+	if _, err := db.Exec(string(up)); err != nil {
+		t.Fatalf("lifecycle constraints up: %v", err)
+	}
+	var planStatus string
+	if err := db.Get(&planStatus, `SELECT status FROM change_plans WHERE id=?`, planID); err != nil || planStatus != "failed" {
+		t.Fatalf("migrated plan status=%q err=%v", planStatus, err)
+	}
+	var mismatchedStages int
+	if err := db.Get(&mismatchedStages, `SELECT COUNT(*) FROM change_plan_stages WHERE change_plan_id=? AND status<>'failed'`, planID); err != nil || mismatchedStages != 0 {
+		t.Fatalf("migrated non-failed stages=%d err=%v", mismatchedStages, err)
+	}
+	var clause string
+	if err := db.Get(&clause, `SELECT CHECK_CLAUSE FROM information_schema.check_constraints WHERE constraint_schema=DATABASE() AND constraint_name='chk_change_plans_status'`); err != nil || strings.Contains(clause, "blocked") || strings.Contains(clause, "cancelled") {
+		t.Fatalf("final lifecycle constraint=%q err=%v", clause, err)
+	}
 }
 
 func verifyExecutionPrecheckMigrationRoundTrip(t *testing.T, db *sqlx.DB, migrations string) {
@@ -235,7 +282,7 @@ func verifyExecutionPrecheckFailureBlocksWithoutExecution(t *testing.T, ctx cont
 		t.Fatalf("precheck failure=%v", err)
 	}
 	blocked := mustOwnedPlan(t, plans, plan.ID, ids.submitter)
-	if blocked.Status != model.ChangePlanStatusBlocked || blocked.StableErrorCode == nil || *blocked.StableErrorCode != "execution_precheck_failed" {
+	if blocked.Status != model.ChangePlanStatusFailed || blocked.StableErrorCode == nil || *blocked.StableErrorCode != "execution_precheck_failed" {
 		t.Fatalf("blocked plan=%#v", blocked)
 	}
 	var executions int
@@ -516,43 +563,86 @@ func assertWorkflowAndRecipientsEqual(t *testing.T, db *sqlx.DB, directID, planI
 	}
 }
 
-func verifyRestartAndCancelRecovery(t *testing.T, db *sqlx.DB, plans *repository.ChangePlanRepo, connectionID, ownerID uint64, coordinator *ChangePlanCoordinator) {
+func verifyChangePlanLifecycle(t *testing.T, ctx context.Context, db *sqlx.DB, plans *repository.ChangePlanRepo, input repository.ChangePlanCreateInput, ids changePlanActorIDs, creator *TicketHandler, coordinator *ChangePlanCoordinator) {
 	t.Helper()
-	input := repository.ChangePlanCreateInput{Title: "restart", PreviewHash: "c7-hash", SubmitterID: ownerID, Stages: []repository.ChangePlanStageInput{{Position: 1, Name: "stage", Items: []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDDL, DBConnectionID: connectionID, DatabaseName: "app", Title: "restart ddl", SQLContent: "CREATE TABLE public.restart_c7 (id bigint PRIMARY KEY)"}}}}}
-	plan, err := plans.Create(context.Background(), input)
+	input.Title = "lifecycle failure"
+	input.Stages = append(input.Stages, repository.ChangePlanStageInput{Position: 3, Name: "cleanup", Items: []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDML, DBConnectionID: input.Stages[0].Items[0].DBConnectionID, DatabaseName: "app", Title: "cleanup", SQLContent: "DELETE FROM public.plan_c7 WHERE id=1", ReviewSnapshots: input.Stages[1].Items[0].ReviewSnapshots}}})
+	input.Stages = append(input.Stages, repository.ChangePlanStageInput{Position: 4, Name: "finalize", Items: []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDML, DBConnectionID: input.Stages[0].Items[0].DBConnectionID, DatabaseName: "app", Title: "finalize", SQLContent: "UPDATE public.plan_c7 SET id=id", ReviewSnapshots: input.Stages[1].Items[0].ReviewSnapshots}}})
+	plan, err := plans.Create(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := plans.Submit(context.Background(), plan.ID, ownerID, "c7-hash"); err != nil || !ok {
-		t.Fatalf("submit restart plan: %v %v", ok, err)
+	ok, created, err := plans.SubmitWithTickets(ctx, plan.ID, ids.submitter, input.PreviewHash, changePlanIntegrationTicketInputs(t, ctx, creator, plan))
+	if err != nil || !ok || len(created) != 4 {
+		t.Fatalf("submit lifecycle plan: %v %v", ok, err)
 	}
-	plan = mustOwnedPlan(t, plans, plan.ID, ownerID)
-	item := plan.Stages[0].Items[0]
-	if ok, err := plans.ClaimItem(context.Background(), plan.ID, plan.Stages[0].ID, item.ID, 1); err != nil || !ok {
-		t.Fatalf("claim before restart: %v %v", ok, err)
-	}
-	if err := plans.RecoverMaterializing(context.Background()); err != nil {
+	plan = mustOwnedPlan(t, plans, plan.ID, ids.submitter)
+	ticketRepo := repository.NewTicketRepo(db)
+	first, second, third, fourth := created[0], created[1], created[2], created[3]
+	setTicketCompleted(t, db, first.ID)
+	coordinator.runOnce(ctx)
+	if _, err := db.Exec(`UPDATE tickets SET status='failed' WHERE id=?`, second.ID); err != nil {
 		t.Fatal(err)
 	}
-	coordinator.runOnce(context.Background())
-	if mustItemTicketOrNil(t, repository.NewTicketRepo(db), item.ID) == nil {
-		t.Fatal("restart recovery did not materialize ticket")
-	}
-	plan = mustOwnedPlan(t, plans, plan.ID, ownerID)
-	if err := plans.Block(context.Background(), plan.ID, plan.Stages[0].ID, 0, "materialization_failed", "transient coordinator failure"); err != nil {
+	if _, err := db.Exec(`UPDATE tickets SET status='approved' WHERE id=?`, fourth.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustOwnedPlan(t, plans, plan.ID, ownerID).Status; got != model.ChangePlanStatusBlocked {
-		t.Fatalf("blocked status=%s", got)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() { defer wg.Done(); coordinator.runOnce(ctx) }()
 	}
-	coordinator.runOnce(context.Background())
-	if got := mustOwnedPlan(t, plans, plan.ID, ownerID).Status; got != model.ChangePlanStatusActive {
-		t.Fatalf("recovered status=%s, want active", got)
+	wg.Wait()
+	failed := mustOwnedPlan(t, plans, plan.ID, ids.submitter)
+	thirdStatus := mustItemTicket(t, ticketRepo, *third.SourceChangePlanItemID).Status
+	fourthStatus := mustItemTicket(t, ticketRepo, *fourth.SourceChangePlanItemID).Status
+	if failed.Status != model.ChangePlanStatusFailed || thirdStatus != model.TicketStatusWithdrawn || fourthStatus != model.TicketStatusRejected {
+		t.Fatalf("failure convergence plan=%s third=%s fourth=%s", failed.Status, thirdStatus, fourthStatus)
 	}
-	if ok, err := plans.Cancel(context.Background(), plan.ID, ownerID); err != nil || !ok {
-		t.Fatalf("cancel recovered plan: %v %v", ok, err)
+	var terminalAudits int
+	if err := db.Get(&terminalAudits, `SELECT COUNT(*) FROM audit_logs WHERE action_type='change_plan_failed' AND resource_id=?`, plan.ID); err != nil || terminalAudits != 1 {
+		t.Fatalf("terminal audit count=%d err=%v", terminalAudits, err)
 	}
-	if got := mustOwnedPlan(t, plans, plan.ID, ownerID).Status; got != model.ChangePlanStatusCancelled {
-		t.Fatalf("cancel status=%s", got)
+	remaining := append([]repository.ChangePlanStageInput(nil), input.Stages[1:]...)
+	for i := range remaining {
+		remaining[i].Position = uint(i + 1)
+	}
+	continuation, err := plans.Create(ctx, repository.ChangePlanCreateInput{Title: "continuation", PreviewHash: "continuation-hash", SubmitterID: ids.submitter, SourceChangePlanID: &plan.ID, Stages: remaining})
+	if err != nil || len(continuation.Stages) != 3 || continuation.SourceChangePlanID == nil || *continuation.SourceChangePlanID != plan.ID || mustOwnedPlan(t, plans, plan.ID, ids.submitter).Status != model.ChangePlanStatusFailed {
+		t.Fatalf("continuation relation=%#v err=%v", continuation, err)
+	}
+
+	retryPlan, err := plans.Create(ctx, repository.ChangePlanCreateInput{Title: "admin retry", PreviewHash: input.PreviewHash, SubmitterID: ids.submitter, Stages: input.Stages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := plans.SubmitWithTickets(ctx, retryPlan.ID, ids.submitter, input.PreviewHash, changePlanIntegrationTicketInputs(t, ctx, creator, retryPlan)); err != nil || !ok {
+		t.Fatalf("submit retry plan: %v %v", ok, err)
+	}
+	retryPlan = mustOwnedPlan(t, plans, retryPlan.ID, ids.submitter)
+	if err := plans.MarkNeedsAdminAttention(ctx, retryPlan.ID, retryPlan.Stages[0].ID, retryPlan.Stages[0].Items[0].ID, "materialization_failed", "temporary"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := plans.RetryNeedsAdminAttention(ctx, retryPlan.ID, retryPlan.Stages[0].ID); err != nil || !ok || mustOwnedPlan(t, plans, retryPlan.ID, ids.submitter).Status != model.ChangePlanStatusActive {
+		t.Fatalf("admin retry=%v err=%v", ok, err)
+	}
+
+	withdrawPlan, err := plans.Create(ctx, repository.ChangePlanCreateInput{Title: "executing conflict", PreviewHash: input.PreviewHash, SubmitterID: ids.submitter, Stages: input.Stages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := plans.SubmitWithTickets(ctx, withdrawPlan.ID, ids.submitter, input.PreviewHash, changePlanIntegrationTicketInputs(t, ctx, creator, withdrawPlan)); err != nil || !ok {
+		t.Fatalf("submit withdraw plan: %v %v", ok, err)
+	}
+	withdrawPlan = mustOwnedPlan(t, plans, withdrawPlan.ID, ids.submitter)
+	executing := mustItemTicket(t, ticketRepo, withdrawPlan.Stages[0].Items[0].ID)
+	if _, err := db.Exec(`UPDATE tickets SET status='executing' WHERE id=?`, executing.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plans.Terminalize(ctx, repository.ChangePlanTerminalizeInput{PlanID: withdrawPlan.ID, TargetStatus: model.ChangePlanStatusWithdrawn}); !errors.Is(err, repository.ErrChangePlanExecutingChild) {
+		t.Fatalf("withdraw executing error=%v", err)
+	}
+	if got := mustOwnedPlan(t, plans, withdrawPlan.ID, ids.submitter).Status; got != model.ChangePlanStatusActive {
+		t.Fatalf("withdraw conflict changed plan=%s", got)
 	}
 }
