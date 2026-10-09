@@ -23,7 +23,7 @@ func coordinatorPlan(itemStatuses ...model.ChangePlanItemStatus) *model.ChangePl
 }
 
 func baseCoordinator() *ChangePlanCoordinator {
-	return &ChangePlanCoordinator{
+	c := &ChangePlanCoordinator{
 		getUser: func(context.Context, uint64) (*model.User, error) {
 			return &model.User{ID: 7, Username: "owner", IsActive: true}, nil
 		},
@@ -37,6 +37,16 @@ func baseCoordinator() *ChangePlanCoordinator {
 		completeStage: func(context.Context, uint64, uint64, uint, bool) error { return nil },
 		resumeBlocked: func(context.Context, uint64, uint64) (bool, error) { return true, nil },
 	}
+	c.needsAttention = func(ctx context.Context, planID, stageID, itemID uint64, code, summary string) error {
+		return c.blockPlan(ctx, planID, stageID, itemID, code, summary)
+	}
+	c.terminalize = func(ctx context.Context, input repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error) {
+		if err := c.blockPlan(ctx, input.PlanID, 0, input.FailureItemID, input.StableErrorCode, input.ErrorSummary); err != nil {
+			return nil, err
+		}
+		return &repository.ChangePlanTerminalizeResult{PlanID: input.PlanID, TargetStatus: input.TargetStatus}, nil
+	}
+	return c
 }
 
 func TestChangePlanCoordinatorMaterializesEveryIndependentItemInCurrentStage(t *testing.T) {
@@ -105,6 +115,45 @@ func TestChangePlanCoordinatorBlocksDownstreamAfterTerminalTicketFailure(t *test
 	c.reconcile(context.Background(), coordinatorPlan(model.ChangePlanItemStatusTicketCreated))
 	if blockedCode != "upstream_ticket_blocked" {
 		t.Fatalf("blocked code=%q", blockedCode)
+	}
+}
+
+func TestChangePlanCoordinatorRoutesRecoverableFailuresToAdminAttention(t *testing.T) {
+	c := baseCoordinator()
+	c.getPermissions = func(context.Context, uint64) ([]string, error) { return nil, nil }
+	gotCode := ""
+	c.needsAttention = func(_ context.Context, _, _, _ uint64, code, _ string) error { gotCode = code; return nil }
+	c.terminalize = func(context.Context, repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error) {
+		t.Fatal("recoverable failure must not terminalize the plan")
+		return nil, nil
+	}
+	c.reconcile(context.Background(), coordinatorPlan(model.ChangePlanItemStatusWaitingDependency))
+	if gotCode != "submitter_permission_revoked" {
+		t.Fatalf("admin-attention code=%q", gotCode)
+	}
+}
+
+func TestChangePlanCoordinatorTreatsUnknownStableCodeAsAdminAttention(t *testing.T) {
+	tests := []struct {
+		code     string
+		terminal bool
+	}{
+		{code: "sql_review_failed", terminal: true},
+		{code: "execution_precheck_failed", terminal: true},
+		{code: "upstream_ticket_blocked", terminal: true},
+		{code: "sql_changed", terminal: true},
+		{code: "mixed_or_unknown_statement", terminal: true},
+		{code: "submitter_inactive"},
+		{code: "submitter_permission_revoked"},
+		{code: "connection_scope_revoked"},
+		{code: "materialization_failed"},
+		{code: "upstream_ticket_needs_admin_attention"},
+		{code: "future_unknown_failure"},
+	}
+	for _, tt := range tests {
+		if got := changePlanFailureIsTerminal(tt.code); got != tt.terminal {
+			t.Errorf("changePlanFailureIsTerminal(%q) = %v, want %v", tt.code, got, tt.terminal)
+		}
 	}
 }
 

@@ -32,6 +32,26 @@ func TestAllowedTransitions(t *testing.T) {
 	}
 }
 
+func TestOrdinaryTicketLifecycleRemainsIndependentFromChangePlanOrchestration(t *testing.T) {
+	// Change Plan cleanup relies on these existing transitions but must never widen
+	// or replace the lifecycle used by ordinary tickets.
+	allowed := []struct {
+		from model.TicketStatus
+		to   model.TicketStatus
+	}{
+		{model.TicketStatusPendingReview, model.TicketStatusWithdrawn},
+		{model.TicketStatusPendingReview, model.TicketStatusRejected},
+		{model.TicketStatusApproved, model.TicketStatusPendingExecution},
+		{model.TicketStatusPendingExecution, model.TicketStatusRejected},
+		{model.TicketStatusPendingExecution, model.TicketStatusExecuting},
+	}
+	for _, transition := range allowed {
+		if err := ticket.ValidateTransition(transition.from, transition.to); err != nil {
+			t.Fatalf("ordinary ticket transition %s -> %s changed: %v", transition.from, transition.to, err)
+		}
+	}
+}
+
 func TestBlockedTransitions(t *testing.T) {
 	blocked := []struct {
 		from model.TicketStatus

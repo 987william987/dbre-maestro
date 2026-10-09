@@ -13,6 +13,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
+	"github.com/go-chi/chi/v5"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -224,5 +225,32 @@ func TestTicketHandlerCreateDDLAndDMLRejectsUnsafeInputsBeforePersistence(t *tes
 				t.Fatalf("sql expectations: %v", err)
 			}
 		})
+	}
+}
+
+func TestOrdinaryTicketWorkflowRetryRemainsRestrictedToAdminAttentionStatus(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer rawDB.Close()
+	mock.ExpectQuery(`SELECT \* FROM tickets WHERE id = \?`).WithArgs(uint64(101)).
+		WillReturnRows(ticketContractRows(model.TicketTypeDDL, "CREATE TABLE public.users (id bigint)", model.TicketStatusPendingReview))
+
+	req := httptest.NewRequest(http.MethodPost, "/tickets/101/retry-workflow-resolution", nil)
+	routeCtx := chi.NewRouteContext()
+	routeCtx.URLParams.Add("id", "101")
+	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx)
+	ctx = context.WithValue(ctx, middleware.CtxUserID, uint64(1))
+	ctx = context.WithValue(ctx, middleware.CtxPermissions, []string{"settings.write"})
+	req = req.WithContext(ctx)
+
+	rec := httptest.NewRecorder()
+	newTicketContractHandler(sqlx.NewDb(rawDB, "sqlmock")).RetryWorkflowResolution(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not waiting for admin attention") {
+		t.Fatalf("status/body = %d %s; ordinary ticket retry eligibility changed", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
 	}
 }

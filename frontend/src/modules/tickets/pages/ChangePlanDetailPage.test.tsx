@@ -1,16 +1,22 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChangePlanDetailPage } from '@/modules/tickets/pages/ChangePlanDetailPage'
 import { ApiError } from '@/shared/api/client'
 
-vi.mock('@/modules/tickets/api', () => ({ getChangePlan: vi.fn() }))
-import { getChangePlan } from '@/modules/tickets/api'
+vi.mock('@/shared/auth/AuthContext', () => ({ useAuth: vi.fn() }))
+vi.mock('@/modules/tickets/api', () => ({ getChangePlan: vi.fn(), withdrawChangePlan: vi.fn(), retryChangePlan: vi.fn() }))
+import { useAuth } from '@/shared/auth/AuthContext'
+import { getChangePlan, retryChangePlan, withdrawChangePlan } from '@/modules/tickets/api'
 
 const activePlan = { id: 4, plan_no: 'CP-004', title: 'Release', submitter_id: 1, status: 'active' as const, created_at: '', updated_at: '', stages: [{ id: 1, change_plan_id: 4, position: 1, name: 'Schema', status: 'active' as const, items: [{ id: 2, change_plan_stage_id: 1, position: 1, ticket_type: 'ddl' as const, db_connection_id: 1, db_connection_name: 'Primary MySQL', database_name: 'app', title: 'Create users', sql_content: 'CREATE TABLE users(id int)', status: 'ticket_created' as const, ticket_id: 99 }] }] }
 
 describe('ChangePlanDetailPage', () => {
-  beforeEach(() => { vi.mocked(getChangePlan).mockReset(); vi.mocked(getChangePlan).mockResolvedValue(activePlan) })
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getChangePlan).mockResolvedValue(activePlan)
+    vi.mocked(useAuth).mockReturnValue({ user: { id: 1, username: 'owner', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true }, status: 'authenticated', accessToken: 'token', isAuthenticated: true, login: vi.fn(), logout: vi.fn(), clearAuth: vi.fn() })
+  })
 
   it('polls active plans, links materialized tickets, and cleans the timer on unmount', async () => {
     const clearSpy = vi.spyOn(window, 'clearInterval')
@@ -42,30 +48,24 @@ describe('ChangePlanDetailPage', () => {
     intervalSpy.mockRestore()
   })
 
-  it('shows every child ticket with approval, upstream, precheck, executable, running, and terminal states', async () => {
+  it('shows each Stage child ticket status in the Stage header', async () => {
     vi.mocked(getChangePlan).mockResolvedValue({
       ...activePlan,
       current_stage_position: 1,
       stages: [
-        { ...activePlan.stages[0], items: [
-          { ...activePlan.stages[0].items[0], id: 11, ticket_id: 101, child_ticket_no: 'TK-101', child_ticket_status: 'pending_review' },
-          { ...activePlan.stages[0].items[0], id: 12, ticket_id: 102, child_ticket_no: 'TK-102', child_ticket_status: 'pending_execution', execution_precheck_status: 'pending', review_snapshots: [{ id: 1, change_plan_item_id: 12, statement_seq: 1, reviewed_sql_sha256: 'hash', review_mode: 'prospective', review_status: 'warning', scan_rows_confidence: 'untrusted', scan_rows: null, reason_code: 'schema_changed_upstream', result_message: 'Prospective review only.', requires_execution_precheck: true, reviewed_at: '' }] },
-          { ...activePlan.stages[0].items[0], id: 13, ticket_id: 103, child_ticket_no: 'TK-103', child_ticket_status: 'pending_execution', execution_precheck_status: 'not_required' },
-          { ...activePlan.stages[0].items[0], id: 14, ticket_id: 104, child_ticket_no: 'TK-104', child_ticket_status: 'executing' },
-          { ...activePlan.stages[0].items[0], id: 15, ticket_id: 105, child_ticket_no: 'TK-105', child_ticket_status: 'completed' },
-        ] },
-        { id: 2, change_plan_id: 4, position: 2, name: 'Data', status: 'waiting', items: [{ ...activePlan.stages[0].items[0], id: 21, change_plan_stage_id: 2, ticket_id: 106, child_ticket_no: 'TK-106', child_ticket_status: 'pending_execution' }] },
+        { ...activePlan.stages[0], name: 'Review', items: [{ ...activePlan.stages[0].items[0], id: 11, ticket_id: 101, child_ticket_no: 'TK-101', child_ticket_status: 'pending_review' }] },
+        { ...activePlan.stages[0], id: 2, position: 2, name: 'Execute', items: [{ ...activePlan.stages[0].items[0], id: 12, change_plan_stage_id: 2, ticket_id: 102, child_ticket_no: 'TK-102', child_ticket_status: 'pending_execution' }] },
+        { ...activePlan.stages[0], id: 3, position: 3, name: 'Running', items: [{ ...activePlan.stages[0].items[0], id: 13, change_plan_stage_id: 3, ticket_id: 103, child_ticket_no: 'TK-103', child_ticket_status: 'executing' }] },
+        { ...activePlan.stages[0], id: 4, position: 4, name: 'Done', items: [{ ...activePlan.stages[0].items[0], id: 14, change_plan_stage_id: 4, ticket_id: 104, child_ticket_no: 'TK-104', child_ticket_status: 'completed' }] },
       ],
     })
     render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
 
-    expect(await screen.findByText('Waiting approval')).toBeInTheDocument()
-    expect(screen.getByText('Awaiting precheck')).toBeInTheDocument()
-    expect(screen.getByText('Ready to execute')).toBeInTheDocument()
-    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(await screen.findByText('Pending Review')).toBeInTheDocument()
+    expect(screen.getByText('Pending Execution')).toBeInTheDocument()
+    expect(screen.getByText('Executing')).toBeInTheDocument()
     expect(screen.getByText('Completed')).toBeInTheDocument()
-    expect(screen.getByText('Waiting upstream')).toBeInTheDocument()
-    expect(screen.getAllByRole('link', { name: /TK-/ })).toHaveLength(6)
+    expect(screen.getAllByRole('link', { name: /TK-/ })).toHaveLength(4)
     expect(screen.queryByText('SQL Review')).not.toBeInTheDocument()
     expect(screen.queryByText('Prospective schema')).not.toBeInTheDocument()
     expect(screen.queryByText('Scan rows untrusted')).not.toBeInTheDocument()
@@ -74,29 +74,57 @@ describe('ChangePlanDetailPage', () => {
   it('labels execution precheck failure separately from database execution failure', async () => {
     vi.mocked(getChangePlan).mockResolvedValue({
       ...activePlan,
-      status: 'blocked',
+      status: 'failed',
       current_stage_position: 1,
       stable_error_code: 'execution_precheck_failed',
       error_summary: 'statement 1: target column does not exist',
-      stages: [{ ...activePlan.stages[0], status: 'blocked', items: [{ ...activePlan.stages[0].items[0], status: 'blocked', execution_precheck_status: 'failed', stable_error_code: 'execution_precheck_failed', error_summary: 'statement 1: target column does not exist' }] }],
+      stages: [{ ...activePlan.stages[0], status: 'failed', items: [{ ...activePlan.stages[0].items[0], status: 'blocked', execution_precheck_status: 'failed', stable_error_code: 'execution_precheck_failed', error_summary: 'statement 1: target column does not exist' }] }],
     })
     render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
 
-    expect(await screen.findByText('Precheck failed')).toBeInTheDocument()
+    const stage = (await screen.findByRole('heading', { name: 'Schema' })).closest('section')
+    expect(stage).not.toBeNull()
+    expect(within(stage!).getByText('Failed')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Stage 1 · Execution precheck failed/ })).toHaveAttribute('href', '#stage-1')
     expect(screen.getByText('Execution precheck failed')).toBeInTheDocument()
     expect(screen.getByText('statement 1: target column does not exist')).toBeInTheDocument()
     expect(screen.queryByText('Execution failed')).not.toBeInTheDocument()
   })
 
+  it('shows each child outcome once instead of repeating the terminal Plan stage status', async () => {
+    vi.mocked(getChangePlan).mockResolvedValue({
+      ...activePlan,
+      status: 'failed',
+      current_stage_position: 1,
+      stable_error_code: 'upstream_ticket_blocked',
+      stages: [
+        { ...activePlan.stages[0], name: 'Stage 1 - DML', status: 'failed', items: [{ ...activePlan.stages[0].items[0], child_ticket_status: 'failed' }] },
+        { ...activePlan.stages[0], id: 2, position: 2, name: 'Stage 2 - DDL', status: 'failed', items: [{ ...activePlan.stages[0].items[0], id: 3, change_plan_stage_id: 2, child_ticket_status: 'withdrawn' }] },
+        { ...activePlan.stages[0], id: 3, position: 3, name: 'Stage 3 - DML', status: 'failed', items: [{ ...activePlan.stages[0].items[0], id: 4, change_plan_stage_id: 3, child_ticket_status: 'rejected' }] },
+      ],
+    })
+    render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
+
+    const failedStage = (await screen.findByRole('heading', { name: 'Stage 1 - DML' })).closest('section')
+    const withdrawnStage = screen.getByRole('heading', { name: 'Stage 2 - DDL' }).closest('section')
+    const rejectedStage = screen.getByRole('heading', { name: 'Stage 3 - DML' }).closest('section')
+    expect(failedStage).not.toBeNull()
+    expect(withdrawnStage).not.toBeNull()
+    expect(rejectedStage).not.toBeNull()
+    expect(within(failedStage!).getByText('Failed')).toBeInTheDocument()
+    expect(within(withdrawnStage!).getByText('Withdrawn')).toBeInTheDocument()
+    expect(within(rejectedStage!).getByText('Rejected')).toBeInTheDocument()
+    expect(within(failedStage!).queryByText('Create users')).not.toBeInTheDocument()
+  })
+
   it('shows the original SQL and expands review failures with target and stable error details', async () => {
     vi.mocked(getChangePlan).mockResolvedValue({
       ...activePlan,
-      status: 'blocked',
+      status: 'failed',
       current_stage_position: 1,
       stable_error_code: 'sql_review_failed',
       error_summary: 'SQL review failed: statement 1 (validation): table smoke_test does not exist; statement 2 (validation): syntax error near UPDATE',
-      stages: [{ ...activePlan.stages[0], status: 'blocked', items: [{ ...activePlan.stages[0].items[0], ticket_id: null, status: 'review_failed', sql_content: 'ALTER TABLE smoke_test\nADD COLUMN name VARCHAR(30)', stable_error_code: 'sql_review_failed', error_summary: 'table smoke_test does not exist' }] }],
+      stages: [{ ...activePlan.stages[0], status: 'failed', items: [{ ...activePlan.stages[0].items[0], ticket_id: null, status: 'review_failed', sql_content: 'ALTER TABLE smoke_test\nADD COLUMN name VARCHAR(30)', stable_error_code: 'sql_review_failed', error_summary: 'table smoke_test does not exist' }] }],
     })
     render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
 
@@ -111,9 +139,9 @@ describe('ChangePlanDetailPage', () => {
   })
 
   it('matches ticket detail hierarchy and shows real linked plan numbers without item status badges', async () => {
-    vi.mocked(getChangePlan).mockResolvedValue({ ...activePlan, status: 'blocked', current_stage_position: 1, stable_error_code: 'sql_review_failed', error_summary: 'table users does not exist', description: 'Deploy schema changes', source_change_plan_id: 3, source_plan_no: 'CP-003', related_plans: [
-      { id: 3, plan_no: 'CP-003', title: 'Original release', status: 'blocked', depth: 0 },
-      { id: 4, plan_no: 'CP-004', title: 'Release', status: 'blocked', source_change_plan_id: 3, depth: 1 },
+    vi.mocked(getChangePlan).mockResolvedValue({ ...activePlan, status: 'failed', current_stage_position: 1, stable_error_code: 'sql_review_failed', error_summary: 'table users does not exist', description: 'Deploy schema changes', source_change_plan_id: 3, source_plan_no: 'CP-003', related_plans: [
+      { id: 3, plan_no: 'CP-003', title: 'Original release', status: 'failed', depth: 0 },
+      { id: 4, plan_no: 'CP-004', title: 'Release', status: 'failed', source_change_plan_id: 3, depth: 1 },
     ] })
     render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
 
@@ -134,10 +162,30 @@ describe('ChangePlanDetailPage', () => {
     render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
 
     expect(await screen.findByRole('button', { name: 'Show Create users SQL' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByText('Create users')).toBeInTheDocument()
     expect(screen.queryByText('DDL · Create users')).not.toBeInTheDocument()
     expect(screen.queryByText(/CREATE TABLE users/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show Create users SQL' }))
     expect(screen.getByText(/CREATE TABLE users/)).toBeInTheDocument()
+  })
+
+  it('lets the owner withdraw an active plan after confirmation', async () => {
+    vi.mocked(withdrawChangePlan).mockResolvedValue({ ...activePlan, status: 'withdrawn' })
+    render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw' }))
+    expect(screen.getByText('Pending child tickets will be withdrawn or rejected. This Change Plan cannot be resumed.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw plan' }))
+    await waitFor(() => expect(withdrawChangePlan).toHaveBeenCalledWith('4'))
+    expect((await screen.findAllByText('Withdrawn')).length).toBeGreaterThan(0)
+  })
+
+  it('shows retry only to admin or DBA and refreshes after a stale 409', async () => {
+    const attentionPlan = { ...activePlan, status: 'needs_admin_attention' as const }
+    vi.mocked(getChangePlan).mockResolvedValue(attentionPlan)
+    vi.mocked(useAuth).mockReturnValue({ user: { id: 8, username: 'dba', authGroups: ['dba'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true }, status: 'authenticated', accessToken: 'token', isAuthenticated: true, login: vi.fn(), logout: vi.fn(), clearAuth: vi.fn() })
+    vi.mocked(retryChangePlan).mockRejectedValue(new ApiError(409, 'Change Plan blocker is not resolved.', null))
+    render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Change Plan blocker is not resolved.')
+    await waitFor(() => expect(getChangePlan).toHaveBeenCalledTimes(2))
   })
 })
