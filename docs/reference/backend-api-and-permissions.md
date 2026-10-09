@@ -141,6 +141,8 @@
 
 Create、PATCH 與 submit 都會重新計算或驗證 hash。新 Hybrid Plan 在 submit 時一次建立全部 child tickets；Coordinator 依目前 Stage 的 child ticket 終態推進 Plan。C1-C7 legacy deferred Plan 的舊 materialization 路徑暫時保留供遷移相容。
 
+Change Plan API 的 `plan.status`／`stage.status` 表示編排生命週期；`item.child_ticket_status` 表示該 Stage 唯一 child ticket 的實際工單結果。Plan 失敗收尾時，尚未完成的 Stage 會跟隨 Plan 進入 `failed`，但 child ticket 仍依普通工單狀態機保存為 `withdrawn` 或 `rejected`。面向使用者呈現單一 Stage 結果時應優先使用 `child_ticket_status`；只有尚未建立 child ticket 時才回退至 `stage.status`。
+
 Change Plan 來源的 DDL／DML child ticket 在所有 execution 入口共用 Stage dependency gate；只有 current active Stage 可執行。`execution_precheck_status=pending` 的 DML 會先以真實 schema 重跑 SQL Review，通過後保存 `passed`；失敗回傳 `execution_precheck_failed` 並將 Plan 收斂為 `failed`，SQL 不會送往目標 DB。Standalone tickets 不受此 gate 影響。
 
 ### SQL Editor / Query

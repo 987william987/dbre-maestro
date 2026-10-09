@@ -12,7 +12,7 @@ const terminalStatuses = new Set(['completed', 'failed', 'withdrawn', 'cancelled
 
 function statusClass(status: string) {
   if (status === 'completed') return 'border-success/30 bg-success/10 text-success'
-  if (status === 'failed' || status === 'blocked') return 'border-danger/30 bg-danger/10 text-danger'
+  if (status === 'failed') return 'border-danger/30 bg-danger/10 text-danger'
   if (status === 'needs_admin_attention') return 'border-warning/30 bg-warning/10 text-warning'
   if (status === 'active') return 'border-accent/30 bg-accent/10 text-accent'
   return 'border-border bg-panel-soft text-muted'

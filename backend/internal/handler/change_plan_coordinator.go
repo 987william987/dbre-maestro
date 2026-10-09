@@ -17,12 +17,10 @@ type ChangePlanCoordinator struct {
 	recover        func(context.Context) error
 	listActive     func(context.Context, uint) ([]model.ChangePlan, error)
 	claim          func(context.Context, uint64, uint64, uint64, uint) (bool, error)
-	blockPlan      func(context.Context, uint64, uint64, uint64, string, string) error
 	needsAttention func(context.Context, uint64, uint64, uint64, string, string) error
 	terminalize    func(context.Context, repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error)
 	syncTerminal   func(context.Context, *repository.ChangePlanTerminalizeResult)
 	completeStage  func(context.Context, uint64, uint64, uint, bool) error
-	resumeBlocked  func(context.Context, uint64, uint64) (bool, error)
 	getTicket      func(context.Context, uint64) (*model.Ticket, error)
 	getUser        func(context.Context, uint64) (*model.User, error)
 	getPermissions func(context.Context, uint64) ([]string, error)
@@ -35,7 +33,7 @@ type ChangePlanCoordinator struct {
 func NewChangePlanCoordinator(plans *repository.ChangePlanRepo, tickets *repository.TicketRepo, users *repository.UserRepo, creator *TicketHandler, preview *ChangePlanHandler, audit *repository.AuditRepo) *ChangePlanCoordinator {
 	return &ChangePlanCoordinator{
 		recover: plans.RecoverMaterializing, listActive: plans.ListActive, claim: plans.ClaimItem,
-		blockPlan: plans.Block, needsAttention: plans.MarkNeedsAdminAttention, terminalize: plans.Terminalize, completeStage: plans.CompleteStage, resumeBlocked: plans.ResumeBlocked,
+		needsAttention: plans.MarkNeedsAdminAttention, terminalize: plans.Terminalize, completeStage: plans.CompleteStage,
 		getTicket: tickets.GetBySourceChangePlanItemID, getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys,
 		createTicket: creator.createDDLOrDMLTicket, buildPreview: preview.buildPreview, logAudit: audit.Log,
 		autoExecute: creator.startEligibleChangePlanAutoExecution,
@@ -76,9 +74,6 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 		c.block(ctx, plan, nil, nil, "materialization_failed", "current stage is missing")
 		return
 	}
-	if plan.Status == model.ChangePlanStatusBlocked && !changePlanStageHasOnlyCreatedTickets(stage) {
-		return
-	}
 	user, err := c.getUser(ctx, plan.SubmitterID)
 	if err != nil || user == nil || !user.IsActive {
 		c.block(ctx, plan, stage, nil, "submitter_inactive", "change plan submitter is inactive")
@@ -106,7 +101,6 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 	}
 
 	allCompleted := true
-	allMaterialized := true
 	for itemIndex := range stage.Items {
 		item := &stage.Items[itemIndex]
 		if fmt.Sprintf("%x", sha256.Sum256([]byte(item.SQLContent))) != item.SQLSHA256 {
@@ -138,7 +132,6 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 			continue
 		}
 		allCompleted = false
-		allMaterialized = false
 		if item.Status != model.ChangePlanItemStatusWaitingDependency {
 			continue
 		}
@@ -165,28 +158,12 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 			return
 		}
 	}
-	if plan.Status == model.ChangePlanStatusBlocked && allMaterialized {
-		_, _ = c.resumeBlocked(ctx, plan.ID, stage.ID)
-		return
-	}
 	if allCompleted {
 		hasNext := stage.Position < uint(len(plan.Stages))
 		if c.completeStage(ctx, plan.ID, stage.ID, stage.Position, hasNext) == nil && !hasNext {
 			c.log(ctx, plan, "change_plan_complete")
 		}
 	}
-}
-
-func changePlanStageHasOnlyCreatedTickets(stage *model.ChangePlanStage) bool {
-	if stage == nil || len(stage.Items) == 0 {
-		return false
-	}
-	for itemIndex := range stage.Items {
-		if stage.Items[itemIndex].Status != model.ChangePlanItemStatusTicketCreated {
-			return false
-		}
-	}
-	return true
 }
 
 func changePlanRequiresDeferredPreview(plan *model.ChangePlan) bool {
@@ -259,9 +236,7 @@ func (c *ChangePlanCoordinator) block(ctx context.Context, plan *model.ChangePla
 	}
 	if c.needsAttention != nil {
 		_ = c.needsAttention(ctx, plan.ID, stageID, itemID, code, summary)
-		return
 	}
-	_ = c.blockPlan(ctx, plan.ID, stageID, itemID, code, summary)
 }
 
 func changePlanFailureIsTerminal(code string) bool {

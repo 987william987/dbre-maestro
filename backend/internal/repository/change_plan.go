@@ -449,7 +449,7 @@ func insertChangePlanWorkflowSnapshot(ctx context.Context, tx *sqlx.Tx, ticketID
 
 func (r *ChangePlanRepo) ListActive(ctx context.Context, limit uint) ([]model.ChangePlan, error) {
 	plans := []model.ChangePlan{}
-	if err := r.db.SelectContext(ctx, &plans, `SELECT * FROM change_plans WHERE status IN ('active','blocked') ORDER BY submitted_at,id LIMIT ?`, limit); err != nil {
+	if err := r.db.SelectContext(ctx, &plans, `SELECT * FROM change_plans WHERE status='active' ORDER BY submitted_at,id LIMIT ?`, limit); err != nil {
 		return nil, err
 	}
 	for i := range plans {
@@ -464,24 +464,6 @@ func (r *ChangePlanRepo) ListActive(ctx context.Context, limit uint) ([]model.Ch
 	return plans, nil
 }
 
-func (r *ChangePlanRepo) ResumeBlocked(ctx context.Context, planID, stageID uint64) (bool, error) {
-	tx, err := r.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	resumed, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plans SET status='active',stable_error_code=NULL,error_summary=NULL,updated_at=? WHERE id=? AND status='blocked'`, timeutil.NowUTC(), planID))
-	if err != nil || !resumed {
-		return resumed, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE change_plan_stages SET status='active',updated_at=? WHERE id=? AND change_plan_id=? AND status='blocked'`, timeutil.NowUTC(), stageID, planID); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
-}
-
-// RetryNeedsAdminAttention is the lifecycle transition used by the future
-// administrator retry endpoint. It intentionally does not accept legacy blocked plans.
 func (r *ChangePlanRepo) RetryNeedsAdminAttention(ctx context.Context, planID, stageID uint64) (bool, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -607,9 +589,9 @@ func terminalizeChangePlanTx(ctx context.Context, tx *sqlx.Tx, input ChangePlanT
 		}
 		result.ChangedTickets = append(result.ChangedTickets, ChangePlanTerminalizedTicket{ID: child.ID, TicketNo: child.TicketNo, FromStatus: child.Status, ToStatus: to})
 	}
-	allowed := "('active','blocked','needs_admin_attention')"
+	allowed := "('active','needs_admin_attention')"
 	if input.TargetStatus == model.ChangePlanStatusWithdrawn {
-		allowed = "('draft','active','blocked','needs_admin_attention')"
+		allowed = "('draft','active','needs_admin_attention')"
 	}
 	changed, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plans SET status=?,stable_error_code=?,error_summary=?,updated_at=? WHERE id=? AND status IN `+allowed, input.TargetStatus, nullableText(input.StableErrorCode), nullableText(input.ErrorSummary), now, input.PlanID))
 	if err != nil || !changed {
@@ -618,7 +600,7 @@ func terminalizeChangePlanTx(ctx context.Context, tx *sqlx.Tx, input ChangePlanT
 		}
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE change_plan_stages SET status=?,updated_at=? WHERE change_plan_id=? AND status IN ('waiting','active','blocked','needs_admin_attention')`, input.TargetStatus, now, input.PlanID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE change_plan_stages SET status=?,updated_at=? WHERE change_plan_id=? AND status IN ('waiting','active','needs_admin_attention')`, input.TargetStatus, now, input.PlanID); err != nil {
 		return nil, err
 	}
 	planDetails, _ := json.Marshal(map[string]any{"change_plan_no": plan.PlanNo, "target_status": input.TargetStatus, "failed_stage_position": input.FailedStagePosition})
@@ -641,7 +623,7 @@ func (r *ChangePlanRepo) MarkNeedsAdminAttention(ctx context.Context, planID, st
 		}
 	}
 	if stageID != 0 {
-		stageChanged, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plan_stages SET status='needs_admin_attention',updated_at=? WHERE id=? AND change_plan_id=? AND status IN ('active','blocked')`, now, stageID, planID))
+		stageChanged, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plan_stages SET status='needs_admin_attention',updated_at=? WHERE id=? AND change_plan_id=? AND status='active'`, now, stageID, planID))
 		if err != nil || !stageChanged {
 			if err == nil {
 				err = ErrChangePlanTerminalConflict
@@ -649,7 +631,7 @@ func (r *ChangePlanRepo) MarkNeedsAdminAttention(ctx context.Context, planID, st
 			return err
 		}
 	}
-	planChanged, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plans SET status='needs_admin_attention',stable_error_code=?,error_summary=?,updated_at=? WHERE id=? AND status IN ('active','blocked')`, code, summary, now, planID))
+	planChanged, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plans SET status='needs_admin_attention',stable_error_code=?,error_summary=?,updated_at=? WHERE id=? AND status='active'`, code, summary, now, planID))
 	if err != nil || !planChanged {
 		if err == nil {
 			err = ErrChangePlanTerminalConflict
@@ -692,27 +674,6 @@ func (r *ChangePlanRepo) ClaimItem(ctx context.Context, planID, stageID, itemID 
 func (r *ChangePlanRepo) RecoverMaterializing(ctx context.Context) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE change_plan_items i LEFT JOIN tickets t ON t.source_change_plan_item_id=i.id SET i.status=CASE WHEN t.id IS NULL THEN 'waiting_dependency' ELSE 'ticket_created' END,i.ticket_id=COALESCE(i.ticket_id,t.id),i.updated_at=? WHERE i.status IN ('reviewing','materializing')`, timeutil.NowUTC())
 	return err
-}
-
-func (r *ChangePlanRepo) Block(ctx context.Context, planID, stageID, itemID uint64, code, summary string) error {
-	tx, err := r.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := timeutil.NowUTC()
-	if itemID != 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE change_plan_items SET status='review_failed',stable_error_code=?,error_summary=?,updated_at=? WHERE id=? AND status IN ('waiting_dependency','reviewing','materializing')`, code, summary, now, itemID); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE change_plan_stages SET status='blocked',updated_at=? WHERE id=? AND change_plan_id=? AND status='active'`, now, stageID, planID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE change_plans SET status='blocked',stable_error_code=?,error_summary=?,updated_at=? WHERE id=? AND status='active'`, code, summary, now, planID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (r *ChangePlanRepo) CompleteStage(ctx context.Context, planID, stageID uint64, position uint, hasNext bool) error {
