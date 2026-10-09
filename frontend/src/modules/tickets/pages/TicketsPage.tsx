@@ -459,7 +459,8 @@ function TicketList() {
 
 function planStatusClass(status: ChangePlan['status']) {
   if (status === 'completed') return 'border-success/30 bg-success/10 text-success'
-  if (status === 'blocked') return 'border-danger/30 bg-danger/10 text-danger'
+  if (status === 'failed' || status === 'blocked') return 'border-danger/30 bg-danger/10 text-danger'
+  if (status === 'needs_admin_attention') return 'border-warning/30 bg-warning/10 text-warning'
   if (status === 'active') return 'border-accent/30 bg-accent/10 text-accent'
   return 'border-border bg-panel-soft text-muted'
 }
@@ -507,7 +508,7 @@ function ChangePlanList() {
       <FilterHint hint="Search by plan number." className="w-[170px] shrink-0"><SearchInput value={filters.planNo} onChange={(event) => updateFilters({ planNo: event.target.value })} placeholder="Plan no." /></FilterHint>
       <FilterHint hint="Search by plan title." className="w-[170px] shrink-0"><SearchInput value={filters.title} onChange={(event) => updateFilters({ title: event.target.value })} placeholder="Title" /></FilterHint>
       <FilterHint hint="Search by submitter username." className="w-[160px] shrink-0"><SearchInput value={filters.submitter} onChange={(event) => updateFilters({ submitter: event.target.value })} placeholder="Submitter" /></FilterHint>
-      <FilterHint hint="Filter by plan status." className="w-[160px] shrink-0"><SelectField ariaLabel="Plan status" value={filters.status} onChange={(status) => updateFilters({ status })} options={[{ value: '', label: 'All Status' }, { value: 'draft', label: 'Draft' }, { value: 'active', label: 'Active' }, { value: 'blocked', label: 'Blocked' }, { value: 'completed', label: 'Completed' }, { value: 'cancelled', label: 'Cancelled' }]} /></FilterHint>
+      <FilterHint hint="Filter by plan status." className="w-[190px] shrink-0"><SelectField ariaLabel="Plan status" value={filters.status} onChange={(status) => updateFilters({ status })} options={[{ value: '', label: 'All Status' }, { value: 'draft', label: 'Draft' }, { value: 'active', label: 'Active' }, { value: 'needs_admin_attention', label: 'Needs Admin Attention' }, { value: 'failed', label: 'Failed' }, { value: 'withdrawn', label: 'Withdrawn' }, { value: 'completed', label: 'Completed' }]} /></FilterHint>
       <FilterHint hint="Show plans created after this time." className="w-[180px] shrink-0"><DateTimeField value={filters.from} onChange={(from) => updateFilters({ from })} placeholder="Start date and time" presets={FROM_DATE_PRESETS} /></FilterHint>
       <FilterHint hint="Show plans created before this time." className="w-[180px] shrink-0"><DateTimeField value={filters.to} onChange={(to) => updateFilters({ to })} placeholder="End date and time" presets={TO_DATE_PRESETS} /></FilterHint>
     </section>

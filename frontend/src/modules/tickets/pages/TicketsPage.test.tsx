@@ -75,8 +75,8 @@ describe('TicketsPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Plan no.'), { target: { value: 'CP-2026' } })
     fireEvent.change(screen.getByPlaceholderText('Title'), { target: { value: 'Release' } })
     fireEvent.change(screen.getByPlaceholderText('Submitter'), { target: { value: 'alice' } })
-    selectOption('Plan status', 'Blocked')
-    await waitFor(() => expect(mockedListChangePlans).toHaveBeenLastCalledWith(expect.objectContaining({ planNo: 'CP-2026', title: 'Release', submitter: 'alice', status: 'blocked', limit: 20, offset: 0 })))
+    selectOption('Plan status', 'Failed')
+    await waitFor(() => expect(mockedListChangePlans).toHaveBeenLastCalledWith(expect.objectContaining({ planNo: 'CP-2026', title: 'Release', submitter: 'alice', status: 'failed', limit: 20, offset: 0 })))
   })
 
   it('redirects the legacy change plan query view to the dedicated route', async () => {

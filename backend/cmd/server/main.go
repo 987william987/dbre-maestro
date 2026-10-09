@@ -744,6 +744,8 @@ func main() {
 			r.Get("/{id}/continuation", changePlanH.Continuation)
 			r.Patch("/{id}", changePlanH.Update)
 			r.Post("/{id}/submit", changePlanH.Submit)
+			r.Post("/{id}/withdraw", changePlanH.Withdraw)
+			r.Post("/{id}/retry", changePlanH.Retry)
 			r.Post("/{id}/cancel", changePlanH.Cancel)
 		})
 

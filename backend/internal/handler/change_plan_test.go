@@ -22,6 +22,9 @@ type fakeChangePlanStore struct {
 	submit       bool
 	ticketInputs []repository.ChangePlanTicketInput
 	filter       repository.ChangePlanListFilter
+	retried      bool
+	terminalized bool
+	terminalErr  error
 }
 
 func (f *fakeChangePlanStore) Create(_ context.Context, input repository.ChangePlanCreateInput) (*model.ChangePlan, error) {
@@ -50,8 +53,22 @@ func (f *fakeChangePlanStore) SubmitWithTickets(_ context.Context, _, _ uint64, 
 	f.ticketInputs = inputs
 	return f.submit, nil, nil
 }
-func (f *fakeChangePlanStore) Cancel(context.Context, uint64, uint64) (bool, error) {
-	return false, nil
+func (f *fakeChangePlanStore) RetryNeedsAdminAttention(context.Context, uint64, uint64) (bool, error) {
+	f.retried = true
+	if f.plan != nil {
+		f.plan.Status = model.ChangePlanStatusActive
+	}
+	return true, nil
+}
+func (f *fakeChangePlanStore) Terminalize(_ context.Context, input repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error) {
+	f.terminalized = true
+	if f.terminalErr != nil {
+		return nil, f.terminalErr
+	}
+	if f.plan != nil {
+		f.plan.Status = input.TargetStatus
+	}
+	return &repository.ChangePlanTerminalizeResult{PlanID: input.PlanID, TargetStatus: input.TargetStatus}, nil
 }
 
 func changePlanTestRequest(method, body string) *http.Request {
@@ -73,6 +90,39 @@ func TestChangePlanCreateRejectsUnsupportedTypeBeforeScopeOrPersistence(t *testi
 	h.Create(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","stages":[{"position":1,"items":[{"position":1,"ticket_type":"redis_command","db_connection_id":2,"database_name":"app","title":"change","sql_content":"SET a b"}]}]}`))
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "unsupported_change_plan_ticket_type") || store.created || scopeCalls != 0 {
 		t.Fatalf("response=%d %s created=%v scope_calls=%d", rec.Code, rec.Body.String(), store.created, scopeCalls)
+	}
+}
+
+func TestChangePlanPreviewAndCreateRejectStagesThatDoNotMapToOneChildTicket(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		body   string
+	}{
+		{name: "preview rejects empty stage", method: "preview", body: `{"title":"release","stages":[{"position":1,"items":[]}]}`},
+		{name: "preview rejects multiple items", method: "preview", body: `{"title":"release","stages":[{"position":1,"items":[{"position":1,"ticket_type":"ddl","db_connection_id":2,"database_name":"app","title":"first","sql_content":"CREATE TABLE a(id int)"},{"position":2,"ticket_type":"dml","db_connection_id":2,"database_name":"app","title":"second","sql_content":"INSERT INTO a VALUES (1)"}]}]}`},
+		{name: "create rejects empty stage", method: "create", body: `{"title":"release","stages":[{"position":1,"items":[]}]}`},
+		{name: "create rejects multiple items", method: "create", body: `{"title":"release","stages":[{"position":1,"items":[{"position":1,"ticket_type":"ddl","db_connection_id":2,"database_name":"app","title":"first","sql_content":"CREATE TABLE a(id int)"},{"position":2,"ticket_type":"dml","db_connection_id":2,"database_name":"app","title":"second","sql_content":"INSERT INTO a VALUES (1)"}]}]}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakeChangePlanStore{}
+			scopeCalls := 0
+			h := &ChangePlanHandler{plans: store, canAccess: func(context.Context, uint64, uint64) (bool, error) {
+				scopeCalls++
+				return true, nil
+			}}
+			rec := httptest.NewRecorder()
+			if tt.method == "preview" {
+				h.Preview(rec, changePlanTestRequest(http.MethodPost, tt.body))
+			} else {
+				h.Create(rec, changePlanTestRequest(http.MethodPost, tt.body))
+			}
+			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "invalid_stage_order") || store.created || scopeCalls != 0 {
+				t.Fatalf("response=%d %s created=%v scope_calls=%d", rec.Code, rec.Body.String(), store.created, scopeCalls)
+			}
+		})
 	}
 }
 
@@ -116,7 +166,7 @@ func TestChangePlanContinuationExcludesCompletedCurrentItemsAndKeepsRemainingSta
 	position := uint(2)
 	completed := model.TicketStatusCompleted
 	failed := model.TicketStatusFailed
-	store := &fakeChangePlanStore{plan: &model.ChangePlan{ID: 9, PlanNo: "CP-009", Title: "release", Status: model.ChangePlanStatusBlocked, CurrentStagePosition: &position, Stages: []model.ChangePlanStage{
+	store := &fakeChangePlanStore{plan: &model.ChangePlan{ID: 9, PlanNo: "CP-009", Title: "release", Status: model.ChangePlanStatusFailed, CurrentStagePosition: &position, Stages: []model.ChangePlanStage{
 		{Position: 1, Items: []model.ChangePlanItem{{SQLContent: "CREATE TABLE done(id int)"}}},
 		{Position: 2, Items: []model.ChangePlanItem{{DBConnectionID: 2, DatabaseName: "app", SQLContent: "ALTER TABLE done ADD COLUMN name varchar(30)", ChildTicketStatus: &completed}, {DBConnectionID: 2, DatabaseName: "app", SQLContent: "INSERT INTO missing VALUES (1)", ChildTicketStatus: &failed}}},
 		{Position: 3, Items: []model.ChangePlanItem{{DBConnectionID: 3, DatabaseName: "reporting", SQLContent: "INSERT INTO audit VALUES (1)"}}},
@@ -126,6 +176,47 @@ func TestChangePlanContinuationExcludesCompletedCurrentItemsAndKeepsRemainingSta
 	h.Continuation(rec, withChangePlanID(changePlanTestRequest(http.MethodGet, ""), "9"))
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "ALTER TABLE done") || !strings.Contains(rec.Body.String(), "INSERT INTO missing") || !strings.Contains(rec.Body.String(), "INSERT INTO audit") {
 		t.Fatalf("response=%d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestChangePlanWithdrawTerminalizesOnlyTheOwnedPlan(t *testing.T) {
+	store := &fakeChangePlanStore{plan: &model.ChangePlan{ID: 9, SubmitterID: 7, Status: model.ChangePlanStatusActive}}
+	h := &ChangePlanHandler{plans: store}
+	rec := httptest.NewRecorder()
+	h.Withdraw(rec, withChangePlanID(changePlanTestRequest(http.MethodPost, ""), "9"))
+	if rec.Code != http.StatusOK || !store.terminalized || store.plan.Status != model.ChangePlanStatusWithdrawn {
+		t.Fatalf("response=%d %s terminalized=%v", rec.Code, rec.Body.String(), store.terminalized)
+	}
+}
+
+func TestChangePlanWithdrawReturnsConflictWhenAChildIsExecuting(t *testing.T) {
+	store := &fakeChangePlanStore{plan: &model.ChangePlan{ID: 9, SubmitterID: 7, Status: model.ChangePlanStatusActive}, terminalErr: repository.ErrChangePlanExecutingChild}
+	h := &ChangePlanHandler{plans: store}
+	rec := httptest.NewRecorder()
+	h.Withdraw(rec, withChangePlanID(changePlanTestRequest(http.MethodPost, ""), "9"))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "invalid_change_plan_transition") {
+		t.Fatalf("response=%d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestChangePlanRetryRequiresAdminOrDBAAndResolvedBlocker(t *testing.T) {
+	position := uint(1)
+	store := &fakeChangePlanStore{plan: &model.ChangePlan{ID: 9, SubmitterID: 7, Status: model.ChangePlanStatusNeedsAdminAttention, CurrentStagePosition: &position, Stages: []model.ChangePlanStage{{ID: 4, Position: 1, Items: []model.ChangePlanItem{{DBConnectionID: 3}}}}}}
+	h := &ChangePlanHandler{plans: store, canViewFull: func(context.Context, uint64) (bool, error) { return false, nil }}
+	rec := httptest.NewRecorder()
+	h.Retry(rec, withChangePlanID(changePlanTestRequest(http.MethodPost, ""), "9"))
+	if rec.Code != http.StatusForbidden || store.retried {
+		t.Fatalf("response=%d retried=%v", rec.Code, store.retried)
+	}
+
+	h.canViewFull = func(context.Context, uint64) (bool, error) { return true, nil }
+	h.getUser = func(context.Context, uint64) (*model.User, error) { return &model.User{ID: 7, IsActive: true}, nil }
+	h.getPermissions = func(context.Context, uint64) ([]string, error) { return []string{"tickets.apply"}, nil }
+	h.canAccess = func(context.Context, uint64, uint64) (bool, error) { return true, nil }
+	rec = httptest.NewRecorder()
+	h.Retry(rec, withChangePlanID(changePlanTestRequest(http.MethodPost, ""), "9"))
+	if rec.Code != http.StatusOK || !store.retried {
+		t.Fatalf("response=%d %s retried=%v", rec.Code, rec.Body.String(), store.retried)
 	}
 }
 

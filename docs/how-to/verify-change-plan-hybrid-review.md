@@ -8,7 +8,7 @@
 make test-change-plan-integration
 ```
 
-測試會啟動彼此隔離的 MySQL 8 Meta DB 與 target DB，並在結束時移除 containers、network 與 volumes。涵蓋 DML-only trusted Review、CREATE／ALTER 後 DML、INSERT SELECT、JOIN、DROP／RENAME 阻擋、多 target workspace 隔離與 cleanup，以及 submit transaction rollback／concurrency、restart recovery、permission／scope revoke、Stage barrier 與 execution precheck failure 零 execution。
+測試會啟動彼此隔離的 MySQL 8 Meta DB 與 target DB，並在結束時移除 containers、network 與 volumes。涵蓋 DML-only trusted Review、CREATE／ALTER 後 DML、INSERT SELECT、JOIN、DROP／RENAME 阻擋、多 target workspace 隔離與 cleanup，以及 submit transaction rollback／concurrency、permission／scope revoke、Stage barrier 與 execution precheck failure 零 execution。Lifecycle fixture 另驗證 child execution failure 收斂、剩餘 child 收尾、Admin Retry、executing child Withdraw conflict、failure continuation、concurrent coordinator 與最終 DB constraint 不再接受 `blocked/cancelled`。
 
 ## Testnet 驗收紀錄
 
@@ -38,7 +38,7 @@ Audit／notification／application log reference：
 ## 第二階段：啟用建立
 
 1. 設定 `CHANGE_PLAN_CREATION_ENABLED=true` 並重新部署。
-2. 提交 trusted、untrusted precheck 通過、提交前 blocked、execution precheck blocked 四組 Plan，保存 Plan、child tickets、Review snapshots、audit 與通知對照。
+2. 提交 trusted、untrusted precheck 通過、提交前 Review 失敗、execution precheck 失敗四組 Plan，保存 Plan、child tickets、Review snapshots、audit 與通知對照；不可恢復錯誤應為 `failed`，未知或可恢復平台問題應為 `needs_admin_attention`。
 3. 確認 Submit 一次建立全部 child tickets；重送相同 hash 不重複建單。通知失敗不得回滾已提交交易。
 4. 先審批後續 Stage，確認所有 execution 入口仍拒絕越過 current Stage。上游 failed／rejected／stopped／interrupted 後，下游不得執行。
 5. 撤銷 submitter／executor permission 或 DB Scope，確認 materialization／execution gate fail closed；precheck failure 時 target SQL 未執行且沒有 execution record。
@@ -46,6 +46,6 @@ Audit／notification／application log reference：
 
 ## 關閉與回退
 
-將 `CHANGE_PLAN_CREATION_ENABLED=false` 後，新的 Create／draft Update／draft Submit 必須立即被拒絕；Preview、List、Detail、Cancel、既有 active Plan Coordinator 與 child ticket execution gate 必須繼續運作。不得透過 down migration 回退已有 Plan 資料；異常時採 forward fix。
+將 `CHANGE_PLAN_CREATION_ENABLED=false` 後，新的 Create／draft Update／draft Submit 必須立即被拒絕；Preview、List、Detail、Withdraw、Retry、既有 active Plan Coordinator 與 child ticket execution gate 必須繼續運作。`/cancel` 只保留為 Withdraw 相容 alias。不得透過 down migration 回退已有 Plan 資料；異常時採 forward fix。
 
 任一 workspace cleanup failure、duplicate child ticket、Stage barrier 繞過、credential 洩漏或 precheck 後仍執行 SQL 都必須停止 rollout。

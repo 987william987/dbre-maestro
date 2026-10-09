@@ -18,6 +18,9 @@ type ChangePlanCoordinator struct {
 	listActive     func(context.Context, uint) ([]model.ChangePlan, error)
 	claim          func(context.Context, uint64, uint64, uint64, uint) (bool, error)
 	blockPlan      func(context.Context, uint64, uint64, uint64, string, string) error
+	needsAttention func(context.Context, uint64, uint64, uint64, string, string) error
+	terminalize    func(context.Context, repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error)
+	syncTerminal   func(context.Context, *repository.ChangePlanTerminalizeResult)
 	completeStage  func(context.Context, uint64, uint64, uint, bool) error
 	resumeBlocked  func(context.Context, uint64, uint64) (bool, error)
 	getTicket      func(context.Context, uint64) (*model.Ticket, error)
@@ -32,10 +35,13 @@ type ChangePlanCoordinator struct {
 func NewChangePlanCoordinator(plans *repository.ChangePlanRepo, tickets *repository.TicketRepo, users *repository.UserRepo, creator *TicketHandler, preview *ChangePlanHandler, audit *repository.AuditRepo) *ChangePlanCoordinator {
 	return &ChangePlanCoordinator{
 		recover: plans.RecoverMaterializing, listActive: plans.ListActive, claim: plans.ClaimItem,
-		blockPlan: plans.Block, completeStage: plans.CompleteStage, resumeBlocked: plans.ResumeBlocked,
+		blockPlan: plans.Block, needsAttention: plans.MarkNeedsAdminAttention, terminalize: plans.Terminalize, completeStage: plans.CompleteStage, resumeBlocked: plans.ResumeBlocked,
 		getTicket: tickets.GetBySourceChangePlanItemID, getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys,
 		createTicket: creator.createDDLOrDMLTicket, buildPreview: preview.buildPreview, logAudit: audit.Log,
 		autoExecute: creator.startEligibleChangePlanAutoExecution,
+		syncTerminal: func(ctx context.Context, result *repository.ChangePlanTerminalizeResult) {
+			creator.syncChangePlanTerminalizedTickets(ctx, result)
+		},
 	}
 }
 
@@ -114,7 +120,11 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 				return
 			}
 			if changePlanBlockingTicketStatus(ticket.Status) {
-				c.block(ctx, plan, stage, item, "upstream_ticket_blocked", "upstream ticket did not complete successfully")
+				code := "upstream_ticket_blocked"
+				if ticket.Status == model.TicketStatusNeedsAdminAttention {
+					code = "upstream_ticket_needs_admin_attention"
+				}
+				c.block(ctx, plan, stage, item, code, "upstream ticket did not complete successfully")
 				return
 			}
 			if ticket.Status == model.TicketStatusPendingExecution && c.autoExecute != nil {
@@ -232,8 +242,34 @@ func (c *ChangePlanCoordinator) block(ctx context.Context, plan *model.ChangePla
 	if len(summary) > 512 {
 		summary = summary[:512]
 	}
-	if c.blockPlan(ctx, plan.ID, stageID, itemID, code, summary) == nil {
-		c.log(ctx, plan, "change_plan_blocked")
+	if changePlanFailureIsTerminal(code) {
+		if c.terminalize == nil {
+			return
+		}
+		var position *uint
+		if stage != nil {
+			value := stage.Position
+			position = &value
+		}
+		result, err := c.terminalize(ctx, repository.ChangePlanTerminalizeInput{PlanID: plan.ID, TargetStatus: model.ChangePlanStatusFailed, FailedStagePosition: position, FailureItemID: itemID, StableErrorCode: code, ErrorSummary: summary})
+		if err == nil && c.syncTerminal != nil {
+			c.syncTerminal(ctx, result)
+		}
+		return
+	}
+	if c.needsAttention != nil {
+		_ = c.needsAttention(ctx, plan.ID, stageID, itemID, code, summary)
+		return
+	}
+	_ = c.blockPlan(ctx, plan.ID, stageID, itemID, code, summary)
+}
+
+func changePlanFailureIsTerminal(code string) bool {
+	switch code {
+	case "sql_review_failed", "execution_precheck_failed", "upstream_ticket_blocked", "sql_changed", "mixed_or_unknown_statement":
+		return true
+	default:
+		return false
 	}
 }
 
