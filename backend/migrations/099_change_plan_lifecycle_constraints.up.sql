@@ -1,3 +1,12 @@
+UPDATE change_plans
+SET status = CASE
+    WHEN status = 'cancelled' THEN 'withdrawn'
+    WHEN status = 'blocked' AND stable_error_code IN ('execution_precheck_failed', 'upstream_ticket_blocked', 'sql_review_failed') THEN 'failed'
+    WHEN status = 'blocked' THEN 'needs_admin_attention'
+    ELSE status
+END
+WHERE status IN ('blocked', 'cancelled');
+
 UPDATE change_plan_stages s
 JOIN change_plans p ON p.id = s.change_plan_id
 SET s.status = CASE
@@ -7,15 +16,6 @@ SET s.status = CASE
     ELSE s.status
 END
 WHERE s.status IN ('blocked', 'cancelled');
-
-UPDATE change_plans
-SET status = CASE
-    WHEN status = 'cancelled' THEN 'withdrawn'
-    WHEN status = 'blocked' AND stable_error_code IN ('execution_precheck_failed', 'upstream_ticket_blocked', 'sql_review_failed') THEN 'failed'
-    WHEN status = 'blocked' THEN 'needs_admin_attention'
-    ELSE status
-END
-WHERE status IN ('blocked', 'cancelled');
 
 ALTER TABLE change_plan_stages DROP CHECK chk_change_plan_stages_status;
 ALTER TABLE change_plans DROP CHECK chk_change_plans_status;

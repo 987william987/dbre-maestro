@@ -457,12 +457,16 @@ function TicketList() {
   )
 }
 
-function planStatusClass(status: ChangePlan['status']) {
+function planStatusClass(status: string) {
   if (status === 'completed') return 'border-success/30 bg-success/10 text-success'
-  if (status === 'failed' || status === 'blocked') return 'border-danger/30 bg-danger/10 text-danger'
+  if (status === 'failed' || status === 'rejected' || status === 'stopped' || status === 'interrupted') return 'border-danger/30 bg-danger/10 text-danger'
   if (status === 'needs_admin_attention') return 'border-warning/30 bg-warning/10 text-warning'
   if (status === 'active') return 'border-accent/30 bg-accent/10 text-accent'
   return 'border-border bg-panel-soft text-muted'
+}
+
+function changePlanStatusLabel(status: string) {
+  return status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
 function ChangePlanList() {
@@ -529,7 +533,15 @@ function ChangePlanList() {
             <DataTableCell><span className={cn('inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize', planStatusClass(plan.status))}>{plan.status}</span></DataTableCell>
             <DataTableCell>{plan.current_stage_position ? `Stage ${plan.current_stage_position}` : '-'}</DataTableCell>
             <DataTableCell className="whitespace-nowrap">{formatDateTime(plan.created_at)}</DataTableCell>
-          </DataTableRow>{expanded === plan.id ? <tr><td colSpan={8} className="border-b border-border bg-panel-soft/50 px-6 py-4">{details[plan.id] ? <div className="grid gap-3">{details[plan.id].stages.map((stage) => <div key={stage.id}><p className="mb-1 text-[11px] font-semibold text-muted">Stage {stage.position} · {stage.status}</p>{stage.items.map((item) => <div key={item.id} className="flex items-center justify-between gap-4 border-t border-border/70 py-2 text-[12px]"><span className="truncate">{item.title}</span><span className="shrink-0">{item.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : 'Not created'} · {item.child_ticket_status || item.status}</span></div>)}</div>)}</div> : <span className="text-[12px] text-muted">Loading child tickets...</span>}</td></tr> : null}</Fragment>)}</DataTableBody>
+          </DataTableRow>{expanded === plan.id ? <tr><td colSpan={8} className="border-b border-border bg-panel-soft/50 px-6 py-2">{details[plan.id] ? <div>{details[plan.id].stages.map((stage) => {
+            const item = stage.items[0]
+            const status = item?.child_ticket_status ?? stage.status
+            return <div key={stage.id} className="grid min-h-10 grid-cols-[minmax(190px,0.8fr)_minmax(180px,1fr)_minmax(220px,1fr)] items-center gap-4 border-b border-border/70 py-1.5 text-[12px] last:border-b-0">
+              <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 font-medium text-ink">Stage {stage.position}</span><span className={cn('inline-flex min-w-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold', planStatusClass(status))}>{changePlanStatusLabel(status)}</span></div>
+              <span className="truncate text-muted" title={item ? `${item.db_connection_name} / ${item.database_name}` : undefined}>{item ? `${item.db_connection_name} / ${item.database_name}` : '-'}</span>
+              <span className="justify-self-end">{item?.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : <span className="text-muted">Not created</span>}</span>
+            </div>
+          })}</div> : <span className="text-[12px] text-muted">Loading child tickets...</span>}</td></tr> : null}</Fragment>)}</DataTableBody>
         </DataTable>
       </DataTableScroll>}
     </DataTableSurface>

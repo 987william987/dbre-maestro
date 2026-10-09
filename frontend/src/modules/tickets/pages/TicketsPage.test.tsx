@@ -69,6 +69,20 @@ describe('TicketsPage', () => {
     expect(mockedGetChangePlan).toHaveBeenCalledWith('4')
   })
 
+  it('shows one compact stage row with the actual child ticket outcome', async () => {
+    const plan = { id: 4, plan_no: 'CP-1', title: 'Release', submitter_id: 1, submitter_name: 'alice', status: 'failed' as const, current_stage_position: 1, created_at: '2026-10-07T08:00:00Z', updated_at: '2026-10-07T08:00:00Z', stages: [] }
+    mockedListChangePlans.mockResolvedValue({ items: [plan], total: 1, limit: 20, offset: 0 })
+    mockedGetChangePlan.mockResolvedValue({ ...plan, stages: [{ id: 8, change_plan_id: 4, position: 1, name: 'Stage 1', status: 'failed', items: [{ id: 9, change_plan_stage_id: 8, position: 1, ticket_type: 'ddl', db_connection_id: 2, db_connection_name: 'mysql', database_name: 'app', title: 'Generated child title', sql_content: 'CREATE TABLE t(id int)', status: 'ticket_created', ticket_id: 11, child_ticket_no: 'TK-001', child_ticket_status: 'withdrawn' }] }] })
+
+    render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand CP-1' }))
+
+    expect(await screen.findByText('Withdrawn')).toBeInTheDocument()
+    expect(screen.getByText('mysql / app')).toBeInTheDocument()
+    expect(screen.queryByText('Generated child title')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'TK-001' })).toHaveAttribute('href', '/tickets/TK-001')
+  })
+
   it('submits change plan number, title, submitter, and status filters', async () => {
     mockedListChangePlans.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 })
     render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)

@@ -118,9 +118,9 @@ func TestChangePlanIntegration(t *testing.T) {
 	verifyChangePlanSubmitRollsBackAllTickets(t, ctx, db, plans, input, ids.submitter, creator)
 
 	coordinator := &ChangePlanCoordinator{
-		recover: plans.RecoverMaterializing, listActive: plans.ListActive, claim: plans.ClaimItem, blockPlan: plans.Block,
+		recover: plans.RecoverMaterializing, listActive: plans.ListActive, claim: plans.ClaimItem,
 		needsAttention: plans.MarkNeedsAdminAttention, terminalize: plans.Terminalize,
-		completeStage: plans.CompleteStage, resumeBlocked: plans.ResumeBlocked, getTicket: tickets.GetBySourceChangePlanItemID,
+		completeStage: plans.CompleteStage, getTicket: tickets.GetBySourceChangePlanItemID,
 		getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys, createTicket: creator.createDDLOrDMLTicket,
 		buildPreview: func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
 			return &changePlanPreviewResult{PreviewHash: "c7-hash"}, nil
@@ -205,8 +205,26 @@ func verifyLifecycleConstraintMigration(t *testing.T, db *sqlx.DB, migrations st
 	if _, err := db.Exec(string(down)); err != nil {
 		t.Fatalf("lifecycle constraints down: %v", err)
 	}
+	var planID uint64
+	if err := db.Get(&planID, `SELECT id FROM change_plans ORDER BY id LIMIT 1`); err != nil {
+		t.Fatalf("load lifecycle fixture plan: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE change_plans SET status='blocked',stable_error_code='sql_review_failed' WHERE id=?`, planID); err != nil {
+		t.Fatalf("prepare legacy plan: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE change_plan_stages SET status='blocked' WHERE change_plan_id=?`, planID); err != nil {
+		t.Fatalf("prepare legacy stages: %v", err)
+	}
 	if _, err := db.Exec(string(up)); err != nil {
 		t.Fatalf("lifecycle constraints up: %v", err)
+	}
+	var planStatus string
+	if err := db.Get(&planStatus, `SELECT status FROM change_plans WHERE id=?`, planID); err != nil || planStatus != "failed" {
+		t.Fatalf("migrated plan status=%q err=%v", planStatus, err)
+	}
+	var mismatchedStages int
+	if err := db.Get(&mismatchedStages, `SELECT COUNT(*) FROM change_plan_stages WHERE change_plan_id=? AND status<>'failed'`, planID); err != nil || mismatchedStages != 0 {
+		t.Fatalf("migrated non-failed stages=%d err=%v", mismatchedStages, err)
 	}
 	var clause string
 	if err := db.Get(&clause, `SELECT CHECK_CLAUSE FROM information_schema.check_constraints WHERE constraint_schema=DATABASE() AND constraint_name='chk_change_plans_status'`); err != nil || strings.Contains(clause, "blocked") || strings.Contains(clause, "cancelled") {

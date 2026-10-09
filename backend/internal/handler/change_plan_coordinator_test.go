@@ -31,19 +31,14 @@ func baseCoordinator() *ChangePlanCoordinator {
 		buildPreview: func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
 			return &changePlanPreviewResult{PreviewHash: "plan-hash"}, nil
 		},
-		getTicket:     func(context.Context, uint64) (*model.Ticket, error) { return nil, nil },
-		claim:         func(context.Context, uint64, uint64, uint64, uint) (bool, error) { return true, nil },
-		blockPlan:     func(context.Context, uint64, uint64, uint64, string, string) error { return nil },
+		getTicket: func(context.Context, uint64) (*model.Ticket, error) { return nil, nil },
+		claim:     func(context.Context, uint64, uint64, uint64, uint) (bool, error) { return true, nil },
+		needsAttention: func(context.Context, uint64, uint64, uint64, string, string) error {
+			return nil
+		},
 		completeStage: func(context.Context, uint64, uint64, uint, bool) error { return nil },
-		resumeBlocked: func(context.Context, uint64, uint64) (bool, error) { return true, nil },
 	}
-	c.needsAttention = func(ctx context.Context, planID, stageID, itemID uint64, code, summary string) error {
-		return c.blockPlan(ctx, planID, stageID, itemID, code, summary)
-	}
-	c.terminalize = func(ctx context.Context, input repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error) {
-		if err := c.blockPlan(ctx, input.PlanID, 0, input.FailureItemID, input.StableErrorCode, input.ErrorSummary); err != nil {
-			return nil, err
-		}
+	c.terminalize = func(_ context.Context, input repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error) {
 		return &repository.ChangePlanTerminalizeResult{PlanID: input.PlanID, TargetStatus: input.TargetStatus}, nil
 	}
 	return c
@@ -78,43 +73,52 @@ func TestChangePlanCoordinatorDoesNotCreateWhenConditionalClaimLoses(t *testing.
 
 func TestChangePlanCoordinatorBlocksOnDeferredReviewFailure(t *testing.T) {
 	c := baseCoordinator()
-	blockedCode := ""
+	failedCode := ""
 	c.createTicket = func(context.Context, createDDLOrDMLTicketCommand) (*createDDLOrDMLTicketResult, error) {
 		return nil, &createDDLOrDMLTicketError{Kind: createDDLOrDMLTicketInvalid, Message: "review failed"}
 	}
-	c.blockPlan = func(_ context.Context, _, _, _ uint64, code, _ string) error { blockedCode = code; return nil }
+	c.terminalize = func(_ context.Context, input repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error) {
+		failedCode = input.StableErrorCode
+		return &repository.ChangePlanTerminalizeResult{}, nil
+	}
 	c.reconcile(context.Background(), coordinatorPlan(model.ChangePlanItemStatusWaitingDependency))
-	if blockedCode != "sql_review_failed" {
-		t.Fatalf("blocked code=%q, want sql_review_failed", blockedCode)
+	if failedCode != "sql_review_failed" {
+		t.Fatalf("failed code=%q, want sql_review_failed", failedCode)
 	}
 }
 
 func TestChangePlanCoordinatorDoesNotDuplicateTicketAfterPostCreateFailure(t *testing.T) {
 	c := baseCoordinator()
-	blocked := false
+	terminalized := false
 	c.createTicket = func(context.Context, createDDLOrDMLTicketCommand) (*createDDLOrDMLTicketResult, error) {
 		return nil, errors.New("notification failed")
 	}
 	c.getTicket = func(context.Context, uint64) (*model.Ticket, error) {
 		return &model.Ticket{ID: 99, SourceChangePlanItemID: uint64Pointer(10)}, nil
 	}
-	c.blockPlan = func(context.Context, uint64, uint64, uint64, string, string) error { blocked = true; return nil }
+	c.terminalize = func(context.Context, repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error) {
+		terminalized = true
+		return &repository.ChangePlanTerminalizeResult{}, nil
+	}
 	c.reconcile(context.Background(), coordinatorPlan(model.ChangePlanItemStatusWaitingDependency))
-	if blocked {
+	if terminalized {
 		t.Fatal("existing source ticket must be reconciled instead of blocking or recreating")
 	}
 }
 
 func TestChangePlanCoordinatorBlocksDownstreamAfterTerminalTicketFailure(t *testing.T) {
 	c := baseCoordinator()
-	blockedCode := ""
+	failedCode := ""
 	c.getTicket = func(context.Context, uint64) (*model.Ticket, error) {
 		return &model.Ticket{Status: model.TicketStatusFailed}, nil
 	}
-	c.blockPlan = func(_ context.Context, _, _, _ uint64, code, _ string) error { blockedCode = code; return nil }
+	c.terminalize = func(_ context.Context, input repository.ChangePlanTerminalizeInput) (*repository.ChangePlanTerminalizeResult, error) {
+		failedCode = input.StableErrorCode
+		return &repository.ChangePlanTerminalizeResult{}, nil
+	}
 	c.reconcile(context.Background(), coordinatorPlan(model.ChangePlanItemStatusTicketCreated))
-	if blockedCode != "upstream_ticket_blocked" {
-		t.Fatalf("blocked code=%q", blockedCode)
+	if failedCode != "upstream_ticket_blocked" {
+		t.Fatalf("failed code=%q", failedCode)
 	}
 }
 
@@ -223,35 +227,16 @@ func TestChangePlanCoordinatorWaitsForDDLStageBeforeMaterializingDependentDML(t 
 	}
 }
 
-func TestChangePlanCoordinatorResumesBlockedPlanOnlyAfterExistingTicketRecovers(t *testing.T) {
-	c := baseCoordinator()
-	plan := coordinatorPlan(model.ChangePlanItemStatusTicketCreated)
-	plan.Status = model.ChangePlanStatusBlocked
-	plan.Stages[0].Status = model.ChangePlanStageStatusBlocked
-	c.getTicket = func(context.Context, uint64) (*model.Ticket, error) {
-		return &model.Ticket{Status: model.TicketStatusPendingExecution}, nil
-	}
-	resumed := false
-	c.resumeBlocked = func(_ context.Context, planID, stageID uint64) (bool, error) {
-		resumed = planID == 1 && stageID == 2
-		return true, nil
-	}
-	c.reconcile(context.Background(), plan)
-	if !resumed {
-		t.Fatal("blocked plan with recovered existing ticket was not resumed")
-	}
-}
-
 func TestChangePlanCoordinatorBlocksBeforeClaimWhenPermissionIsRevoked(t *testing.T) {
 	c := baseCoordinator()
 	c.getPermissions = func(context.Context, uint64) ([]string, error) { return nil, nil }
 	claimed := false
 	c.claim = func(context.Context, uint64, uint64, uint64, uint) (bool, error) { claimed = true; return true, nil }
-	blockedCode := ""
-	c.blockPlan = func(_ context.Context, _, _, _ uint64, code, _ string) error { blockedCode = code; return nil }
+	attentionCode := ""
+	c.needsAttention = func(_ context.Context, _, _, _ uint64, code, _ string) error { attentionCode = code; return nil }
 	c.reconcile(context.Background(), coordinatorPlan(model.ChangePlanItemStatusWaitingDependency))
-	if claimed || blockedCode != "submitter_permission_revoked" {
-		t.Fatalf("claimed=%v blocked=%q", claimed, blockedCode)
+	if claimed || attentionCode != "submitter_permission_revoked" {
+		t.Fatalf("claimed=%v needs_admin_attention=%q", claimed, attentionCode)
 	}
 }
 
@@ -262,11 +247,11 @@ func TestChangePlanCoordinatorBlocksBeforeClaimWhenScopeIsRevoked(t *testing.T) 
 	}
 	claimed := false
 	c.claim = func(context.Context, uint64, uint64, uint64, uint) (bool, error) { claimed = true; return true, nil }
-	blockedCode := ""
-	c.blockPlan = func(_ context.Context, _, _, _ uint64, code, _ string) error { blockedCode = code; return nil }
+	attentionCode := ""
+	c.needsAttention = func(_ context.Context, _, _, _ uint64, code, _ string) error { attentionCode = code; return nil }
 	c.reconcile(context.Background(), coordinatorPlan(model.ChangePlanItemStatusWaitingDependency))
-	if claimed || blockedCode != "connection_scope_revoked" {
-		t.Fatalf("claimed=%v blocked=%q", claimed, blockedCode)
+	if claimed || attentionCode != "connection_scope_revoked" {
+		t.Fatalf("claimed=%v needs_admin_attention=%q", claimed, attentionCode)
 	}
 }
 
@@ -312,26 +297,6 @@ func TestChangePlanCoordinatorRetainsPreviewForLegacyDeferredPlan(t *testing.T) 
 
 	if previewCalls != 1 {
 		t.Fatalf("legacy deferred plan preview calls=%d, want 1", previewCalls)
-	}
-}
-
-func TestChangePlanCoordinatorDoesNotReviewBlockedLegacyFailure(t *testing.T) {
-	c := baseCoordinator()
-	previewCalls := 0
-	c.buildPreview = func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
-		previewCalls++
-		return &changePlanPreviewResult{PreviewHash: "plan-hash"}, nil
-	}
-	plan := coordinatorPlan(model.ChangePlanItemStatusReviewFailed)
-	plan.Status = model.ChangePlanStatusBlocked
-	plan.Stages[0].Status = model.ChangePlanStageStatusBlocked
-	plan.Stages[0].Items[0].ReviewSnapshotState = model.ChangePlanReviewSnapshotLegacyDeferred
-
-	c.reconcile(context.Background(), plan)
-	c.reconcile(context.Background(), plan)
-
-	if previewCalls != 0 {
-		t.Fatalf("blocked legacy failure rebuilt preview %d times", previewCalls)
 	}
 }
 

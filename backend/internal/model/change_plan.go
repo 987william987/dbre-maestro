@@ -10,7 +10,6 @@ type ChangePlanReviewSnapshotState string
 const (
 	ChangePlanStatusDraft               ChangePlanStatus = "draft"
 	ChangePlanStatusActive              ChangePlanStatus = "active"
-	ChangePlanStatusBlocked             ChangePlanStatus = "blocked"
 	ChangePlanStatusNeedsAdminAttention ChangePlanStatus = "needs_admin_attention"
 	ChangePlanStatusFailed              ChangePlanStatus = "failed"
 	ChangePlanStatusWithdrawn           ChangePlanStatus = "withdrawn"
@@ -27,7 +26,6 @@ const (
 const (
 	ChangePlanStageStatusWaiting             ChangePlanStageStatus = "waiting"
 	ChangePlanStageStatusActive              ChangePlanStageStatus = "active"
-	ChangePlanStageStatusBlocked             ChangePlanStageStatus = "blocked"
 	ChangePlanStageStatusNeedsAdminAttention ChangePlanStageStatus = "needs_admin_attention"
 	ChangePlanStageStatusFailed              ChangePlanStageStatus = "failed"
 	ChangePlanStageStatusWithdrawn           ChangePlanStageStatus = "withdrawn"
