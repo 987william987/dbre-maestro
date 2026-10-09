@@ -130,16 +130,20 @@
 |---|---|---|
 | `GET /api/change-plans` | `requireTicketsApply` | 一般使用者僅列出自己的 Plans；Admin、DBA 與 all-permissions 使用者沿用普通工單的完整佇列可見性。支援 plan number、title、submitter、status、建立時間與 server-side pagination |
 | `POST /api/change-plans/preview` | `requireTicketsApply` | 接受有順序且各自綁定 connection/database 的 `sql_blocks`；只合併連續且 target/type 相同的 statements，產生唯讀 Stages。MySQL 逐 statement 執行 Hybrid Review：未受前序變更影響的 DML 復用真實 DB Review，受影響 DML 使用 prospective shadow 並回傳 `scan_rows: null`／`scan_rows_confidence: untrusted`；DROP／RENAME 後無效引用與 shadow failure 會阻擋並以 `block_position` 指回原始 SQL block。Preview hash 包含啟用中的 Review rule config。PostgreSQL 目前維持 `deferred`。rollout flag 關閉時仍可 Preview，供 Testnet shadow comparison |
-| `POST /api/change-plans` | `requireTicketsApply` | 建立 DDL/DML draft；後端驗證 limits、position 與每個 connection 的 DB Scope。MySQL Review snapshots 由伺服器重算並保存，client 不可注入；帶 `source_change_plan_id` 時來源必須是自己的 blocked Plan。`CHANGE_PLAN_CREATION_ENABLED=false` 時回傳 `503 / change_plan_creation_disabled` |
+| `POST /api/change-plans` | `requireTicketsApply` | 建立 DDL/DML draft；後端驗證 limits、position 與每個 connection 的 DB Scope。MySQL Review snapshots 由伺服器重算並保存，client 不可注入；帶 `source_change_plan_id` 時來源必須是自己的 failed Plan。`CHANGE_PLAN_CREATION_ENABLED=false` 時回傳 `503 / change_plan_creation_disabled` |
 | `GET /api/change-plans/{id}` | `requireTicketsApply` | 一般使用者只能讀取自己的 Plan；完整佇列可見者可讀取任意 Plan。Detail item 包含 `review_snapshot_state` 與依 statement 排序的 `review_snapshots`，另含 connection name、child ticket number/status/執行錯誤，以及從根 Plan 展開的完整 continuation family；修改、提交、取消與續接仍限 owner |
-| `GET /api/change-plans/{id}/continuation` | `requireTicketsApply` | 只允許自己的 blocked Plan；排除目前 Stage 已完成的 child ticket，回傳失敗／未建立項目與後續 Stages 的可編輯續接輸入，不建立或提交 Plan |
+| `GET /api/change-plans/{id}/continuation` | `requireTicketsApply` | 只允許自己的 failed Plan；排除所有 completed child items，回傳失敗與其後尚未完成項目的可編輯續接輸入，不修改、建立或提交 Plan |
 | `PATCH /api/change-plans/{id}` | `requireTicketsApply` | 只能完整替換自己的 draft metadata、Stages 與 Items；rollout flag 關閉時拒絕 |
 | `POST /api/change-plans/{id}/submit` | `requireTicketsApply` | 以 `preview_hash` conditional transition；相同 hash 重複 submit 冪等。單一 Meta DB transaction 會建立全部普通 DDL／DML child tickets、Review results、workflow snapshots 與 item links；audit、通知與 realtime publish 在 commit 後執行。rollout flag 關閉時拒絕 draft Submit，但已 active 且 hash 相同的冪等重送仍回傳現況 |
-| `POST /api/change-plans/{id}/cancel` | `requireTicketsApply` | 只能取消自己的 draft、active 或 blocked Plan；重複 cancel 冪等 |
+| `POST /api/change-plans/{id}/withdraw` | `requireTicketsApply` | owner 可撤回自己的 draft、active 或 needs-admin-attention Plan；原子收尾尚未執行的 child tickets，有 executing child 時回 409 |
+| `POST /api/change-plans/{id}/retry` | `requireTicketsApply` + Admin／DBA | 只接受 needs-admin-attention Plan；重驗 submitter、`tickets.apply`、current Stage target scope 與 child workflow blocker後才恢復 active |
+| `POST /api/change-plans/{id}/cancel` | `requireTicketsApply` | `/withdraw` 的相容 alias；新請求寫入 `withdrawn`，不再產生 legacy `cancelled` |
 
 Create、PATCH 與 submit 都會重新計算或驗證 hash。新 Hybrid Plan 在 submit 時一次建立全部 child tickets；Coordinator 依目前 Stage 的 child ticket 終態推進 Plan。C1-C7 legacy deferred Plan 的舊 materialization 路徑暫時保留供遷移相容。
 
-Change Plan 來源的 DDL／DML child ticket 在所有 execution 入口共用 Stage dependency gate；只有 current active Stage 可執行。`execution_precheck_status=pending` 的 DML 會先以真實 schema 重跑 SQL Review，通過後保存 `passed`；失敗回傳 `execution_precheck_failed` 並 block Plan，SQL 不會送往目標 DB。Standalone tickets 不受此 gate 影響。
+Change Plan API 的 `plan.status`／`stage.status` 表示編排生命週期；`item.child_ticket_status` 表示該 Stage 唯一 child ticket 的實際工單結果。Plan 失敗收尾時，尚未完成的 Stage 會跟隨 Plan 進入 `failed`，但 child ticket 仍依普通工單狀態機保存為 `withdrawn` 或 `rejected`。面向使用者呈現單一 Stage 結果時應優先使用 `child_ticket_status`；只有尚未建立 child ticket 時才回退至 `stage.status`。
+
+Change Plan 來源的 DDL／DML child ticket 在所有 execution 入口共用 Stage dependency gate；只有 current active Stage 可執行。`execution_precheck_status=pending` 的 DML 會先以真實 schema 重跑 SQL Review，通過後保存 `passed`；失敗回傳 `execution_precheck_failed` 並將 Plan 收斂為 `failed`，SQL 不會送往目標 DB。Standalone tickets 不受此 gate 影響。
 
 ### SQL Editor / Query
 

@@ -8,11 +8,13 @@ type ChangePlanItemStatus string
 type ChangePlanReviewSnapshotState string
 
 const (
-	ChangePlanStatusDraft     ChangePlanStatus = "draft"
-	ChangePlanStatusActive    ChangePlanStatus = "active"
-	ChangePlanStatusBlocked   ChangePlanStatus = "blocked"
-	ChangePlanStatusCompleted ChangePlanStatus = "completed"
-	ChangePlanStatusCancelled ChangePlanStatus = "cancelled"
+	ChangePlanStatusDraft               ChangePlanStatus = "draft"
+	ChangePlanStatusActive              ChangePlanStatus = "active"
+	ChangePlanStatusNeedsAdminAttention ChangePlanStatus = "needs_admin_attention"
+	ChangePlanStatusFailed              ChangePlanStatus = "failed"
+	ChangePlanStatusWithdrawn           ChangePlanStatus = "withdrawn"
+	ChangePlanStatusCompleted           ChangePlanStatus = "completed"
+	ChangePlanStatusCancelled           ChangePlanStatus = "cancelled"
 )
 
 const (
@@ -22,11 +24,13 @@ const (
 )
 
 const (
-	ChangePlanStageStatusWaiting   ChangePlanStageStatus = "waiting"
-	ChangePlanStageStatusActive    ChangePlanStageStatus = "active"
-	ChangePlanStageStatusBlocked   ChangePlanStageStatus = "blocked"
-	ChangePlanStageStatusCompleted ChangePlanStageStatus = "completed"
-	ChangePlanStageStatusCancelled ChangePlanStageStatus = "cancelled"
+	ChangePlanStageStatusWaiting             ChangePlanStageStatus = "waiting"
+	ChangePlanStageStatusActive              ChangePlanStageStatus = "active"
+	ChangePlanStageStatusNeedsAdminAttention ChangePlanStageStatus = "needs_admin_attention"
+	ChangePlanStageStatusFailed              ChangePlanStageStatus = "failed"
+	ChangePlanStageStatusWithdrawn           ChangePlanStageStatus = "withdrawn"
+	ChangePlanStageStatusCompleted           ChangePlanStageStatus = "completed"
+	ChangePlanStageStatusCancelled           ChangePlanStageStatus = "cancelled"
 )
 
 const (

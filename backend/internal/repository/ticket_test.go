@@ -104,6 +104,33 @@ func TestTicketListIncludesWorkflowSnapshotReviewer(t *testing.T) {
 	}
 }
 
+func TestExecutionPrecheckFailureAtomicallyFailsItsChangePlan(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+	gate := ChangePlanExecutionGate{PlanID: 9, StageID: 4, ItemID: 10}
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE change_plan_items SET execution_precheck_status='failed'`).WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), uint64(10)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT position FROM change_plan_stages`).WithArgs(uint64(4), uint64(9)).WillReturnRows(sqlmock.NewRows([]string{"position"}).AddRow(2))
+	mock.ExpectQuery(`SELECT id,plan_no,status FROM change_plans.*FOR UPDATE`).WithArgs(uint64(9)).WillReturnRows(sqlmock.NewRows([]string{"id", "plan_no", "status"}).AddRow(9, "CP-009", model.ChangePlanStatusActive))
+	mock.ExpectQuery(`SELECT t.id,t.ticket_no,t.status.*FOR UPDATE`).WithArgs(uint64(9)).WillReturnRows(sqlmock.NewRows([]string{"id", "ticket_no", "status"}))
+	mock.ExpectExec(`UPDATE change_plan_items i JOIN change_plan_stages`).WithArgs("execution_precheck_failed", "line 8: table missing", sqlmock.AnyArg(), uint64(10), uint64(9)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE change_plans SET status=\?`).WithArgs(model.ChangePlanStatusFailed, "execution_precheck_failed", "line 8: table missing", sqlmock.AnyArg(), uint64(9)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE change_plan_stages SET status=\?`).WithArgs(model.ChangePlanStatusFailed, sqlmock.AnyArg(), uint64(9)).WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectExec(`INSERT INTO audit_logs.*'change_plan'`).WithArgs("change_plan_failed", uint64(9), sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	result, err := repo.BlockChangePlanExecutionPrecheck(context.Background(), gate, "line 8: table missing")
+	if err != nil || result == nil || result.TargetStatus != model.ChangePlanStatusFailed {
+		t.Fatalf("BlockChangePlanExecutionPrecheck() = %#v, %v", result, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPlatformOperationDailyCountsCombinesTicketsAndQueryHistory(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

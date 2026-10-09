@@ -118,7 +118,7 @@ export type ChangePlan = {
   source_plan_no?: string | null
   continued_by_plan_id?: number | null
   continued_by_plan_no?: string | null
-  status: 'draft' | 'active' | 'blocked' | 'completed' | 'cancelled'
+  status: 'draft' | 'active' | 'needs_admin_attention' | 'failed' | 'withdrawn' | 'completed' | 'cancelled'
   current_stage_position?: number | null
   preview_hash?: string | null
   stable_error_code?: string | null
@@ -131,7 +131,7 @@ export type ChangePlan = {
     id: number
     plan_no: string
     title: string
-    status: 'draft' | 'active' | 'blocked' | 'completed' | 'cancelled'
+    status: 'draft' | 'active' | 'needs_admin_attention' | 'failed' | 'withdrawn' | 'completed' | 'cancelled'
     source_change_plan_id?: number | null
     depth: number
   }>
@@ -140,7 +140,7 @@ export type ChangePlan = {
     change_plan_id: number
     position: number
     name: string
-    status: 'waiting' | 'active' | 'blocked' | 'completed' | 'cancelled'
+    status: 'waiting' | 'active' | 'needs_admin_attention' | 'failed' | 'withdrawn' | 'completed' | 'cancelled'
     items: Array<ChangePlanItemDraft & {
       id: number
       change_plan_stage_id: number
@@ -313,6 +313,14 @@ export function getChangePlan(id: string, signal?: AbortSignal) {
 
 export function getChangePlanContinuation(id: string, signal?: AbortSignal) {
   return apiClient.get<ChangePlanContinuation>(`/change-plans/${id}/continuation`, { signal })
+}
+
+export function withdrawChangePlan(id: string) {
+  return apiClient.post<ChangePlan>(`/change-plans/${id}/withdraw`)
+}
+
+export function retryChangePlan(id: string) {
+  return apiClient.post<ChangePlan>(`/change-plans/${id}/retry`)
 }
 
 export type ChangePlanListParams = {
