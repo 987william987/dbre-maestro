@@ -127,6 +127,10 @@ Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 
 - I5-A3 已完成；Settings 的 Workflow、Scans、Query & Execution 與 Integrations 均已納入三語介面。
 - I5-A4（已完成）：Audit Logs 的篩選器、日期選擇器、表格、分頁、詳情、action／resource 顯示與匯出 feedback 已三語化；action/resource stable code、actor／resource keyword、日期 ISO、原始 audit details、backend error 與 list/export payload 保持原值。繁中案例確認 `db_connection` resource filter、actor keyword 與 export payload 未被翻譯或改寫；語言切換不會重新載入 Audit API。42 files／401 tests、lint 與 build 已通過。
 - I5-A5（已完成）：DB Metadata 的 Inventory／Objects tabs、搜尋、filter、可見欄位、table、sorting、empty state 與 fallback error 已三語化；engine／role／mapping stable code、AWS identifiers、connection／database／schema／table、tags、endpoint、數值、時間與 client-side filter／sort key 保持原值。繁中案例分別確認 Inventory 與 Objects 的 snapshot 原始值及單次 API 載入契約。42 files／403 tests、lint 與 build 已通過。
+- I5-A6 拆分為 A6a Masking Rules 管理頁與 A6b Mask DSL Guide，避免 CRUD／toggle 行為與大量技術說明在同一輪搬移。
+- I5-A6a（已完成）：Global Masking Rules、Unmask Whitelist 與 Redis Sensitive Key Prefixes 的清單、drawer、metadata selection、狀態、確認視窗、mutation feedback 與 frontend fallback 已三語化；`exact`／`regex`、mask mode code、`mask_config` JSON、connection／database／schema／table／column、Redis DB index、key prefix、reason 與 API payload 保持原值。繁中建立規則案例確認 stable mutation contract 未被翻譯或改寫。Mask DSL Guide 留待 I5-A6b；42 files／404 tests、lint 與 build 已通過。
+- I5-A6b（已完成）：Mask DSL Guide 的基本結構、mode 說明、常用範例、Whitelist 配合方式與建議流程已三語化；JSON payload、regex、mode／config key、DB identifier 與其他 DSL 技術範例保持原值。繁中案例確認原始 regex 與 payload 仍完整顯示；42 files／405 tests、lint 與 build 已通過。
+- I5-A6 已完成；Masking Rules 管理與 DSL Guide 均已納入三語介面。
 
 Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
 
