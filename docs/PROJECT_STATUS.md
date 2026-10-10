@@ -136,6 +136,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-A4 已完成：Audit Logs 的篩選、日期、表格、分頁、詳情、action／resource 顯示與匯出 feedback 已三語化；stable code、actor／resource、ISO 日期、原始 audit details、backend error 與 API payload 保持原值。繁中案例確認 list/export filter contract 不受翻譯影響，語言切換不會重新讀取 Audit API；`npm test` 42 files／401 tests、lint 與 build 均已通過。
 
+前端多語系 I5-A5 已完成：DB Metadata Inventory／Objects 的 tabs、搜尋、filter、可見欄位、table、sorting、empty state 與 fallback error 已三語化；engine／role／mapping code、AWS identifiers、connection／database／schema／table、endpoint、tags、數值、時間與 filter／sort key 保持原值。繁中案例覆蓋兩頁原始 snapshot 顯示及單次 API 載入契約；`npm test` 42 files／403 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。

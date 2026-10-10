@@ -51,6 +51,11 @@ export const zhTW = {
     detailLabels: { Export: '匯出', Ticket: '工單', Title: '標題', Type: '類型', Connection: '連線', 'DB Type': '資料庫類型', Database: '資料庫', Schema: 'Schema', Table: '資料表', Column: '欄位', 'Redis DB': 'Redis DB', 'Actor ID': '操作者 ID', Submitter: '提交者', Requester: '申請者', Approver: '核准者', Reviewer: '審批者', Executor: '執行者', 'Target User': '目標使用者', 'Auth Group': '權限群組', Permission: '權限', Subject: '主體', Recipients: '收件者', 'Workflow Rule': '工作流程規則', 'Execution Mode': '執行模式', Status: '狀態', Reason: '原因', Error: '錯誤', Sensitive: '敏感資料', Rows: '列數', Duration: '耗時', Attempts: '嘗試次數', Channel: '管道', SQL: 'SQL' },
     date: { previousMonth: '上個月', nextMonth: '下個月', today: '今天', yesterday: '昨天', last7Days: '最近 7 天', thisMonth: '本月', now: '現在', endToday: '今天結束', endYesterday: '昨天結束', endMonth: '本月結束', clear: '清除' },
   },
+  dbMetadataPage: {
+    allEngines: '所有引擎', visibleColumns: '顯示欄位', visibleColumnsMenu: '顯示欄位選單', tableFields: '表格欄位', columnFilter: '欄位篩選',
+    inventory: { loading: '正在載入資源清單...', empty: '沒有符合目前篩選條件的資源快照。', allRoles: '所有角色', allMappings: '所有映射狀態', errors: { load: '無法載入資源清單快照。' }, search: { endpointLabel: '資源 endpoint 搜尋', endpointPlaceholder: '搜尋 cluster／instance／writer／reader／endpoint', versionLabel: '版本搜尋', sizeLabel: '規格搜尋', tagsLabel: '標籤搜尋' }, columns: { identifier: 'Cluster', instance: 'Instance', engine: '引擎', version: '版本', regionAz: 'Region／AZ', role: '角色', size: '規格', clusterEndpoint: 'Cluster Writer', clusterReaderEndpoint: 'Cluster Reader', instanceEndpoint: 'Instance Endpoint', tags: '標籤', mapping: '映射狀態', lastSynced: '最後同步' }, roles: { writer: '主節點', reader: '唯讀節點' }, mappings: { mapped: '已映射', unmapped: '未映射', ambiguous: '映射不明確' } },
+    objects: { loading: '正在載入資料庫物件...', empty: '尚無資料庫物件快照。', noMatches: '沒有符合目前篩選條件的物件快照。', errors: { load: '無法載入資料庫物件快照。' }, search: { connectionLabel: '連線搜尋', connectionPlaceholder: '搜尋連線', databaseSchemaLabel: '資料庫 Schema 搜尋', databaseSchemaPlaceholder: '搜尋資料庫／Schema', tableLabel: '資料表搜尋', tablePlaceholder: '搜尋資料表' }, columns: { connection: '連線', engine: '引擎', databaseSchema: '資料庫／Schema', table: '資料表', rows: '列數', dataSize: '資料大小', indexSize: '索引大小', totalSize: '總大小', snapshotTime: '快照時間' } },
+  },
   settingsPage: {
     tabs: { workflow: '工作流程', scans: '掃描', queryExecution: '查詢與執行', integrations: '整合' },
     loading: '正在載入平台設定...', saving: '儲存中...', save: '儲存設定',

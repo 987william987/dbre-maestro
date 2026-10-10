@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, SlidersHorizontal } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { DBMetadataSectionTabs } from '@/modules/db-metadata/components/DBMetadataSectionTabs'
 import { listInventorySnapshots } from '@/modules/db-metadata/api'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/shared/api/client'
+import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import type { InventorySnapshot } from '@/shared/types/dbMetadata'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
@@ -46,6 +48,7 @@ type InventoryColumnKey = (typeof INVENTORY_COLUMNS)[number]['key']
 const DEFAULT_VISIBLE_COLUMNS: InventoryColumnKey[] = INVENTORY_COLUMNS.map((column) => column.key)
 
 export function DBMetadataInventoryPage() {
+  const { t } = useTranslation()
   const [items, setItems] = useState<InventorySnapshot[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -74,7 +77,7 @@ export function DBMetadataInventoryPage() {
         }
       } catch (loadError) {
         if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : 'Failed to load inventory snapshots.')
+          setError(loadError instanceof ApiError ? loadError.message : i18n.t('dbMetadataPage.inventory.errors.load'))
         }
       } finally {
         if (active) {
@@ -176,55 +179,55 @@ export function DBMetadataInventoryPage() {
         <div className="grid gap-3 xl:grid-cols-[minmax(320px,1.2fr)_minmax(160px,0.55fr)_minmax(160px,0.55fr)_minmax(160px,0.55fr)_170px_170px_170px_auto]">
           <label className="block">
             <SearchInput
-              aria-label="Inventory endpoint search"
+              aria-label={t('dbMetadataPage.inventory.search.endpointLabel')}
               value={endpointKeyword}
               onChange={(event) => {
                 setEndpointKeyword(event.target.value)
                 setOffset(0)
               }}
-              placeholder="Search cluster / instance / writer / reader / endpoint"
+              placeholder={t('dbMetadataPage.inventory.search.endpointPlaceholder')}
             />
           </label>
 
           <label className="block">
             <SearchInput
-              aria-label="Version Search"
+              aria-label={t('dbMetadataPage.inventory.search.versionLabel')}
               value={versionKeyword}
               onChange={(event) => {
                 setVersionKeyword(event.target.value)
                 setOffset(0)
               }}
-              placeholder="Version"
+              placeholder={t('dbMetadataPage.inventory.columns.version')}
             />
           </label>
 
           <label className="block">
             <SearchInput
-              aria-label="Size Search"
+              aria-label={t('dbMetadataPage.inventory.search.sizeLabel')}
               value={sizeKeyword}
               onChange={(event) => {
                 setSizeKeyword(event.target.value)
                 setOffset(0)
               }}
-              placeholder="Size"
+              placeholder={t('dbMetadataPage.inventory.columns.size')}
             />
           </label>
 
           <label className="block">
             <SearchInput
-              aria-label="Tags Search"
+              aria-label={t('dbMetadataPage.inventory.search.tagsLabel')}
               value={tagsKeyword}
               onChange={(event) => {
                 setTagsKeyword(event.target.value)
                 setOffset(0)
               }}
-              placeholder="Tags"
+              placeholder={t('dbMetadataPage.inventory.columns.tags')}
             />
           </label>
 
           <div>
             <DropdownSelect
-              ariaLabel="Engine"
+              ariaLabel={t('dbMetadataPage.inventory.columns.engine')}
               value={engineFilter}
               onChange={(value) => {
                 setEngineFilter(value)
@@ -232,14 +235,14 @@ export function DBMetadataInventoryPage() {
               }}
               options={engineOptions.map((option) => ({
                 value: option,
-                label: option === 'all' ? 'All Engines' : option,
+                label: option === 'all' ? t('dbMetadataPage.allEngines') : option,
               }))}
             />
           </div>
 
           <div>
             <DropdownSelect
-              ariaLabel="Role"
+              ariaLabel={t('dbMetadataPage.inventory.columns.role')}
               value={roleFilter}
               onChange={(value) => {
                 setRoleFilter(value)
@@ -247,14 +250,14 @@ export function DBMetadataInventoryPage() {
               }}
               options={roleOptions.map((option) => ({
                 value: option,
-                label: option === 'all' ? 'All Roles' : option,
+                label: option === 'all' ? t('dbMetadataPage.inventory.allRoles') : t(`dbMetadataPage.inventory.roles.${option}`, { defaultValue: option }),
               }))}
             />
           </div>
 
           <div>
             <DropdownSelect
-              ariaLabel="Mapping"
+              ariaLabel={t('dbMetadataPage.inventory.columns.mapping')}
               value={mappingFilter}
               onChange={(value) => {
                 setMappingFilter(value)
@@ -262,7 +265,7 @@ export function DBMetadataInventoryPage() {
               }}
               options={mappingOptions.map((option) => ({
                 value: option,
-                label: option === 'all' ? 'All Mapping' : option,
+                label: option === 'all' ? t('dbMetadataPage.inventory.allMappings') : t(`dbMetadataPage.inventory.mappings.${option}`, { defaultValue: option }),
               }))}
             />
           </div>
@@ -273,7 +276,7 @@ export function DBMetadataInventoryPage() {
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={columnMenuOpen}
-                aria-label="Visible Columns"
+                aria-label={t('dbMetadataPage.visibleColumns')}
                 onClick={() => setColumnMenuOpen((current) => !current)}
                 className={cn(
                   'inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-panel text-ink shadow-soft transition',
@@ -288,10 +291,10 @@ export function DBMetadataInventoryPage() {
               <div className="relative">
                 <div className="absolute right-0 top-2 z-20 w-[280px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
                   <div className="px-3 py-2">
-                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">Table fields</p>
-                    <p className="mt-1 text-[14px] font-semibold text-ink">Column Filter</p>
+                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">{t('dbMetadataPage.tableFields')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-ink">{t('dbMetadataPage.columnFilter')}</p>
                   </div>
-                  <div role="menu" aria-label="Visible columns menu" className="grid gap-1">
+                  <div role="menu" aria-label={t('dbMetadataPage.visibleColumnsMenu')} className="grid gap-1">
                     {INVENTORY_COLUMNS.map((column) => {
                       const selected = visibleColumns.includes(column.key)
                       return (
@@ -309,7 +312,7 @@ export function DBMetadataInventoryPage() {
                           <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                             {selected ? <Check className="h-4 w-4" /> : null}
                           </span>
-                          <span>{column.label}</span>
+                          <span>{t(`dbMetadataPage.inventory.columns.${column.key}`, { defaultValue: column.label })}</span>
                         </button>
                       )
                     })}
@@ -325,10 +328,10 @@ export function DBMetadataInventoryPage() {
 
       <DataTableSurface>
         {loading ? (
-          <LoadingBlock message="Loading inventory..." className="min-h-[320px] rounded-none border-0 bg-transparent" />
+          <LoadingBlock message={t('dbMetadataPage.inventory.loading')} className="min-h-[320px] rounded-none border-0 bg-transparent" />
         ) : filteredItems.length === 0 ? (
           <div className="m-4 flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
-            No inventory snapshots match the current filters.
+            {t('dbMetadataPage.inventory.empty')}
           </div>
         ) : (
           <DataTableContent>
@@ -336,19 +339,19 @@ export function DBMetadataInventoryPage() {
               <DataTable className="min-w-[1920px]">
                 <DataTableHead>
                   <tr>
-                    {visibleColumns.includes('identifier') ? <DataTableHeaderCell className="w-[240px]">Cluster</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('instance') ? <DataTableHeaderCell className="w-[240px]">Instance</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('engine') ? <DataTableHeaderCell className="w-[150px]">Engine</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('version') ? <DataTableHeaderCell className="w-[130px]">Version</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('regionAz') ? <DataTableHeaderCell className="w-[150px]">Region / AZ</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('role') ? <DataTableHeaderCell className="w-[90px]">Role</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('size') ? <DataTableHeaderCell className="w-[130px]">Size</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('clusterEndpoint') ? <DataTableHeaderCell className="w-[260px]">Cluster Writer</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('clusterReaderEndpoint') ? <DataTableHeaderCell className="w-[260px]">Cluster Reader</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('instanceEndpoint') ? <DataTableHeaderCell className="w-[300px]">Instance Endpoint</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('tags') ? <DataTableHeaderCell className="w-[240px]">Tags</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('mapping') ? <DataTableHeaderCell className="w-[120px]">Mapping</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('lastSynced') ? <DataTableHeaderCell className="w-[120px]">Last Synced</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('identifier') ? <DataTableHeaderCell className="w-[240px]">{t('dbMetadataPage.inventory.columns.identifier')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('instance') ? <DataTableHeaderCell className="w-[240px]">{t('dbMetadataPage.inventory.columns.instance')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('engine') ? <DataTableHeaderCell className="w-[150px]">{t('dbMetadataPage.inventory.columns.engine')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('version') ? <DataTableHeaderCell className="w-[130px]">{t('dbMetadataPage.inventory.columns.version')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('regionAz') ? <DataTableHeaderCell className="w-[150px]">{t('dbMetadataPage.inventory.columns.regionAz')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('role') ? <DataTableHeaderCell className="w-[90px]">{t('dbMetadataPage.inventory.columns.role')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('size') ? <DataTableHeaderCell className="w-[130px]">{t('dbMetadataPage.inventory.columns.size')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('clusterEndpoint') ? <DataTableHeaderCell className="w-[260px]">{t('dbMetadataPage.inventory.columns.clusterEndpoint')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('clusterReaderEndpoint') ? <DataTableHeaderCell className="w-[260px]">{t('dbMetadataPage.inventory.columns.clusterReaderEndpoint')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('instanceEndpoint') ? <DataTableHeaderCell className="w-[300px]">{t('dbMetadataPage.inventory.columns.instanceEndpoint')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('tags') ? <DataTableHeaderCell className="w-[240px]">{t('dbMetadataPage.inventory.columns.tags')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('mapping') ? <DataTableHeaderCell className="w-[120px]">{t('dbMetadataPage.inventory.columns.mapping')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('lastSynced') ? <DataTableHeaderCell className="w-[120px]">{t('dbMetadataPage.inventory.columns.lastSynced')}</DataTableHeaderCell> : null}
                   </tr>
                 </DataTableHead>
                 <DataTableBody>
@@ -371,7 +374,7 @@ export function DBMetadataInventoryPage() {
                           <ExpandableValue value={formatRegionAz(item.region, item.az)} />
                         </DataTableCell>
                       ) : null}
-                      {visibleColumns.includes('role') ? <DataTableCell className="w-[90px]">{item.role ?? '-'}</DataTableCell> : null}
+                      {visibleColumns.includes('role') ? <DataTableCell className="w-[90px]">{item.role ? t(`dbMetadataPage.inventory.roles.${item.role}`, { defaultValue: item.role }) : '-'}</DataTableCell> : null}
                       {visibleColumns.includes('size') ? <DataTableCell className="w-[130px]">{item.instance_class ?? '-'}</DataTableCell> : null}
                       {visibleColumns.includes('clusterEndpoint') ? (
                         <DataTableCell className="w-[260px] max-w-[260px]">
@@ -395,7 +398,7 @@ export function DBMetadataInventoryPage() {
                       ) : null}
                       {visibleColumns.includes('mapping') ? (
                         <DataTableCell className="w-[120px]">
-                          <p>{item.mapping_status}</p>
+                          <p>{t(`dbMetadataPage.inventory.mappings.${item.mapping_status}`, { defaultValue: item.mapping_status })}</p>
                           {item.mapping_status === 'ambiguous' ? <p className="mt-1">{item.mapping_connections?.join(', ') || '-'}</p> : null}
                         </DataTableCell>
                       ) : null}

@@ -51,6 +51,11 @@ export const zhCN = {
     detailLabels: { Export: '导出', Ticket: '工单', Title: '标题', Type: '类型', Connection: '连接', 'DB Type': '数据库类型', Database: '数据库', Schema: 'Schema', Table: '数据表', Column: '字段', 'Redis DB': 'Redis DB', 'Actor ID': '操作者 ID', Submitter: '提交者', Requester: '申请者', Approver: '批准者', Reviewer: '审批者', Executor: '执行者', 'Target User': '目标用户', 'Auth Group': '权限组', Permission: '权限', Subject: '主体', Recipients: '收件人', 'Workflow Rule': '工作流规则', 'Execution Mode': '执行模式', Status: '状态', Reason: '原因', Error: '错误', Sensitive: '敏感数据', Rows: '行数', Duration: '耗时', Attempts: '尝试次数', Channel: '渠道', SQL: 'SQL' },
     date: { previousMonth: '上个月', nextMonth: '下个月', today: '今天', yesterday: '昨天', last7Days: '最近 7 天', thisMonth: '本月', now: '现在', endToday: '今天结束', endYesterday: '昨天结束', endMonth: '本月结束', clear: '清除' },
   },
+  dbMetadataPage: {
+    allEngines: '所有引擎', visibleColumns: '显示字段', visibleColumnsMenu: '显示字段菜单', tableFields: '表格字段', columnFilter: '字段筛选',
+    inventory: { loading: '正在加载资源清单...', empty: '没有匹配当前筛选条件的资源快照。', allRoles: '所有角色', allMappings: '所有映射状态', errors: { load: '无法加载资源清单快照。' }, search: { endpointLabel: '资源 endpoint 搜索', endpointPlaceholder: '搜索 cluster／instance／writer／reader／endpoint', versionLabel: '版本搜索', sizeLabel: '规格搜索', tagsLabel: '标签搜索' }, columns: { identifier: 'Cluster', instance: 'Instance', engine: '引擎', version: '版本', regionAz: 'Region／AZ', role: '角色', size: '规格', clusterEndpoint: 'Cluster Writer', clusterReaderEndpoint: 'Cluster Reader', instanceEndpoint: 'Instance Endpoint', tags: '标签', mapping: '映射状态', lastSynced: '最后同步' }, roles: { writer: '主节点', reader: '只读节点' }, mappings: { mapped: '已映射', unmapped: '未映射', ambiguous: '映射不明确' } },
+    objects: { loading: '正在加载数据库对象...', empty: '暂无数据库对象快照。', noMatches: '没有匹配当前筛选条件的对象快照。', errors: { load: '无法加载数据库对象快照。' }, search: { connectionLabel: '连接搜索', connectionPlaceholder: '搜索连接', databaseSchemaLabel: '数据库 Schema 搜索', databaseSchemaPlaceholder: '搜索数据库／Schema', tableLabel: '数据表搜索', tablePlaceholder: '搜索数据表' }, columns: { connection: '连接', engine: '引擎', databaseSchema: '数据库／Schema', table: '数据表', rows: '行数', dataSize: '数据大小', indexSize: '索引大小', totalSize: '总大小', snapshotTime: '快照时间' } },
+  },
   settingsPage: {
     tabs: { workflow: '工作流', scans: '扫描', queryExecution: '查询与执行', integrations: '集成' },
     loading: '正在加载平台设置...', saving: '保存中...', save: '保存设置',
