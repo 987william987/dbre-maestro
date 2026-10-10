@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { listAccountSessions, revokeAccountSession, revokeAllAccountSessions, type AccountSession } from '@/modules/account/api'
 import { ApiError } from '@/shared/api/client'
@@ -7,6 +8,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { Pagination } from '@/shared/ui/Pagination'
 import { useToast } from '@/shared/ui/ToastContext'
+import { i18n } from '@/shared/i18n/i18n'
 import {
   DataTable,
   DataTableBody,
@@ -20,6 +22,7 @@ import {
 const SESSION_PAGE_SIZE = 20
 
 export function SessionsPage() {
+  const { t } = useTranslation()
   const { pushToast } = useToast()
   const [sessions, setSessions] = useState<AccountSession[]>([])
   const [loading, setLoading] = useState(true)
@@ -39,7 +42,7 @@ export function SessionsPage() {
       setSessions(response.sessions)
       setSessionOffset((current) => Math.min(current, Math.max(0, Math.floor(Math.max(response.sessions.length - 1, 0) / SESSION_PAGE_SIZE) * SESSION_PAGE_SIZE)))
     } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load sessions.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('accountSessionsPage.errors.load'))
     } finally {
       if (!options?.background) {
         setLoading(false)
@@ -57,9 +60,9 @@ export function SessionsPage() {
     try {
       await revokeAccountSession(sessionID)
       await loadSessions({ background: true })
-      pushToast('Session revoked.', 'success')
+      pushToast(t('accountSessionsPage.messages.revoked'), 'success')
     } catch (revokeError) {
-      setError(revokeError instanceof ApiError ? revokeError.message : 'Failed to revoke session.')
+      setError(revokeError instanceof ApiError ? revokeError.message : t('accountSessionsPage.errors.revoke'))
     } finally {
       setActing(null)
     }
@@ -70,10 +73,10 @@ export function SessionsPage() {
     setError('')
     try {
       await revokeAllAccountSessions()
-      pushToast('All sessions revoked. Please sign in again.', 'success')
+      pushToast(t('accountSessionsPage.messages.revokedAll'), 'success')
       window.location.assign('/login')
     } catch (revokeError) {
-      setError(revokeError instanceof ApiError ? revokeError.message : 'Failed to revoke sessions.')
+      setError(revokeError instanceof ApiError ? revokeError.message : t('accountSessionsPage.errors.revokeAll'))
       setActing(null)
     }
   }
@@ -83,13 +86,13 @@ export function SessionsPage() {
       {error ? <InlineAlert>{error}</InlineAlert> : null}
 
       {loading ? (
-        <LoadingBlock message="Loading sessions..." className="min-h-[320px] rounded-xl border-border bg-panel" />
+        <LoadingBlock message={t('accountSessionsPage.loading')} className="min-h-[320px] rounded-xl border-border bg-panel" />
       ) : (
         <section className="rounded-xl border border-border bg-panel shadow-soft">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/80 px-4 py-3">
             <div>
-              <p className="text-[14px] font-semibold text-ink">Session Management</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">A session represents a browser that can refresh your short-lived access token.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('accountSessionsPage.title')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('accountSessionsPage.description')}</p>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -98,7 +101,7 @@ export function SessionsPage() {
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
               >
                 <RefreshCw className="h-4 w-4" />
-                Refresh
+                {t('accountSessionsPage.refresh')}
               </button>
               <button
                 type="button"
@@ -107,25 +110,25 @@ export function SessionsPage() {
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
               >
                 <Trash2 className="h-4 w-4" />
-                Revoke All
+                {t('accountSessionsPage.revokeAll')}
               </button>
             </div>
           </div>
 
           {sessions.length === 0 ? (
-            <div className="px-4 py-6 text-[13px] text-muted">No sessions found.</div>
+            <div className="px-4 py-6 text-[13px] text-muted">{t('accountSessionsPage.empty')}</div>
           ) : (
             <>
               <DataTableScroll>
                 <DataTable>
                   <DataTableHead>
                     <tr>
-                      <DataTableHeaderCell>Session</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('accountSessionsPage.columns.session')}</DataTableHeaderCell>
                       <DataTableHeaderCell>IP</DataTableHeaderCell>
-                      <DataTableHeaderCell>Created</DataTableHeaderCell>
-                      <DataTableHeaderCell>Expires</DataTableHeaderCell>
-                      <DataTableHeaderCell>Status</DataTableHeaderCell>
-                      <DataTableHeaderCell className="text-right">Actions</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('accountSessionsPage.columns.created')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('accountSessionsPage.columns.expires')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('accountSessionsPage.columns.status')}</DataTableHeaderCell>
+                      <DataTableHeaderCell className="text-right">{t('accountSessionsPage.columns.actions')}</DataTableHeaderCell>
                     </tr>
                   </DataTableHead>
                   <DataTableBody>
@@ -138,15 +141,15 @@ export function SessionsPage() {
                               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <p>Session #{session.id}</p>
+                                  <p>{t('accountSessionsPage.sessionNumber', { id: session.id })}</p>
                                   {session.is_current ? (
                                     <span className="inline-flex rounded-full border border-accent/20 bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent">
-                                      Current
+                                      {t('accountSessionsPage.current')}
                                     </span>
                                   ) : null}
                                 </div>
                                 <p className="mt-1 truncate text-[12px] text-muted" title={session.user_agent ?? ''}>
-                                  {session.user_agent || 'Unknown user agent'}
+                                  {session.user_agent || t('accountSessionsPage.unknownAgent')}
                                 </p>
                               </div>
                             </div>
@@ -156,7 +159,7 @@ export function SessionsPage() {
                           <DataTableCell className="whitespace-nowrap">{formatDateTime(session.expires_at)}</DataTableCell>
                           <DataTableCell className="whitespace-nowrap">
                             <span className={`inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-[0.04em] ${revoked ? 'border-border bg-panel-soft text-muted' : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'}`}>
-                              {revoked ? 'Revoked' : 'Active'}
+                              {t(revoked ? 'accountSessionsPage.status.revoked' : 'accountSessionsPage.status.active')}
                             </span>
                           </DataTableCell>
                           <DataTableCell className="whitespace-nowrap text-right">
@@ -167,7 +170,7 @@ export function SessionsPage() {
                               className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
-                              Revoke
+                              {t('accountSessionsPage.revoke')}
                             </button>
                           </DataTableCell>
                         </DataTableRow>

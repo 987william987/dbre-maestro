@@ -150,6 +150,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-B4 已完成：Ticket Detail 的 Online DDL execution panel 已將 execution mode、gh-ost／pt-osc 設定、dry-run、執行控制、progress metrics 與 runtime tuning 固定文案三語化；SQL、tool output、mode／status／phase／error code、artifact JSON、parameter key/value、OCC version 與 API payload 保持原值。語言切換不會重建 polling；繁中 gh-ost 案例確認 dry-run 與 execute parameters 不受翻譯影響。`npm test` 42 files／410 tests、lint 與 build 均已通過。
 
+前端多語系 I6-A 已完成：沿用既有 locale key parity／missing-key gate，完成 routed UI 殘留文案盤點，並補齊 Access Scopes、Account Sessions、SQL Review Rules、Setup Wizard 與 App Error Boundary 三語介面。Rule／scope／session code、setup／rule mutation payload、backend error、runtime error／stack 與 reload telemetry 均保持原值；品牌名、ID／SQL／IP／SSL、DB／tool／parameter identifiers 與技術 placeholder 刻意不翻譯。繁中案例覆蓋 Setup payload、SQL Review mutation 與 Error Boundary 原始錯誤；`npm test` 42 files／413 tests、lint 與 build 均已通過。I6-B 將同步 UI／維護／routed-page reference 文件，I6-C 再做桌面與行動版三語 QA。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
