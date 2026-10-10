@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as binlogApi from '@/modules/binlog-export/api'
 import { BinlogExportPage } from './BinlogExportPage'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/modules/binlog-export/api', () => ({
   listBinlogExportConnections: vi.fn(),
@@ -66,7 +67,8 @@ async function selectConnection() {
 }
 
 describe('BinlogExportPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.clearAllMocks()
     setPermissions(['binlog_exports.read', 'binlog_exports.execute'])
     mockedListConnections.mockResolvedValue([{ id: 3, name: 'Primary MySQL' }])
@@ -248,7 +250,7 @@ describe('BinlogExportPage', () => {
   it('position mode 送出選定的 binlog positions', async () => {
     render(<BinlogExportPage />)
     await selectConnection()
-    fireEvent.click(screen.getByRole('button', { name: 'position' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Position' }))
     fireEvent.change(screen.getByLabelText('Start position'), { target: { value: '120' } })
     fireEvent.change(screen.getByLabelText('End position'), { target: { value: '4000' } })
     fireEvent.click(screen.getByLabelText('Acknowledge unfiltered export'))
@@ -384,8 +386,35 @@ describe('BinlogExportPage', () => {
 	it('interrupted job 顯示中斷狀態並允許重試', async () => {
 		mockedListJobs.mockResolvedValue({ items: [{ ...baseJob, status: 'interrupted', error_message: 'service restarted' }], total: 1 })
 		render(<BinlogExportPage />)
-		expect(await screen.findByText('interrupted')).toBeInTheDocument()
+		expect(await screen.findByText('Interrupted')).toBeInTheDocument()
 		expect(screen.getByText('service restarted')).toBeInTheDocument()
 		expect(screen.getByRole('button', { name: 'Retry job 41' })).toBeInTheDocument()
 	})
+
+  it('繁中 Position mode 維持 Binlog 範圍與 filter payload 原值', async () => {
+    await i18n.changeLanguage('zh-TW')
+    render(<BinlogExportPage />)
+    expect(await screen.findByText('新增匯出')).toBeInTheDocument()
+    selectOption('資料庫連線', 'Primary MySQL')
+    await waitFor(() => expect(mockedListBinlogs).toHaveBeenCalledWith(3))
+    fireEvent.click(screen.getByRole('button', { name: 'Position' }))
+    fireEvent.change(screen.getByLabelText('開始 Position'), { target: { value: '120' } })
+    fireEvent.change(screen.getByLabelText('結束 Position'), { target: { value: '4000' } })
+    fireEvent.click(screen.getByLabelText('確認未篩選匯出'))
+    fireEvent.click(screen.getByRole('button', { name: '加入匯出佇列' }))
+
+    await waitFor(() => expect(mockedCreate).toHaveBeenCalledWith({
+      source_connection_id: 3,
+      range_mode: 'position',
+      timezone: 'UTC',
+      database: undefined,
+      tables: [],
+      dml_types: ['insert', 'update', 'delete'],
+      acknowledge_unfiltered: true,
+      start_file: 'mysql-bin.000010',
+      start_pos: 120,
+      end_file: 'mysql-bin.000010',
+      end_pos: 4000,
+    }))
+  })
 })
