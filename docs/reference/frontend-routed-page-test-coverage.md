@@ -15,6 +15,15 @@
 
 測試應驗證使用者可觀察的結果與送出的 API payload，不依賴 CSS class、內部 state 或 implementation-only function。每個已修復的頁面回歸都必須留下可在回歸時失敗的測試。
 
+## 多語系測試契約
+
+- 測試環境每個案例預設恢復 `en`，避免 locale 在測試間污染。
+- Locale resource 測試必須遞迴比較 `en`、`zh-TW`、`zh-CN` 的完整 key set，任何缺 key 都應使 gate 失敗。
+- 新增或大幅修改 routed page 時，至少有一個非英文關鍵流程案例；可寫入頁面必須驗證翻譯後的 UI 仍送出原始 stable code 與 mutation payload。
+- 語言切換測試應依頁面風險確認 route、表單內容、dynamic data、polling／SSE 與 API 載入次數不變。
+- Backend／DB／tool error、SQL、identifier、status code 等原始資料的 assertion 不應改成翻譯文字。
+- 文字長度與重疊屬瀏覽器視覺驗收，不由 jsdom 單元測試取代；在 I6-C 或重大 UI 變更時執行桌面與行動版三語 QA。
+
 ## Route 覆蓋盤點
 
 狀態說明：`達標` 表示現有測試已涵蓋該等級的核心風險；`補強` 表示已有頁面測試但仍缺最低案例；`缺少` 表示沒有真實 page component 整合測試。
@@ -67,3 +76,4 @@
 3. 測試只有在意圖重複、被較高層測試完整取代或對應功能已刪除時才能移除。
 4. 不以測試檔案年齡作為刪除理由；舊測試仍能保護有效行為時必須保留。
 5. 清理後必須執行 `npm run lint`、`npm test` 與 `npm run build`。
+6. 新增固定文案時必須同步三份 locale resource；新增 mutation 流程時，非英文案例需確認 payload 不被翻譯或改寫。
