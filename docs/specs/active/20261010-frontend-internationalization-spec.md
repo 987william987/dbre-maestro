@@ -64,11 +64,20 @@ UI 可以翻譯原始結果外層的固定 label，例如 `Execution failed`，�
 
 Gate：既有 UI 預設仍為英文；完整 lint、test、build 通過。2026-10-10 已完成，語言選單與頁面文字搬移從 I2 開始。
 
-### I2：AppShell 與語言選單
+### I2：AppShell 與語言選單（進行中）
+
+#### I2-A：Shell 導航與語言入口（已完成）
 
 - 新增右上角語言切換器。
-- 搬移導航、header、通知、使用者選單、Theme 選單與 Page Help 文字。
-- 驗證所有 header popover 互斥及 responsive layout。
+- 搬移導航、breadcrumb、sidebar、通知 header、使用者選單、Theme 與 Color Theme 選單的固定文字。
+- 導航仍以 stable key、route 與 permission 判斷，不以翻譯文字參與程式邏輯。
+- 驗證 header popover 互斥，以及語言切換不清除 Outlet 狀態、不重讀通知 API、不重建 SSE。
+
+#### I2-B：Shell 說明與通知動態文案（待完成）
+
+- 搬移 Page Help title/items 與相關 aria-label。
+- 搬移通知類型、相對時間、通知 Toast 與登入方式 label。
+- notification subscription 不依賴翻譯函式，避免語言切換造成 SSE 重連或 API 重讀。
 
 Gate：三種語言可即時切換且不 reload；導航與 route 行為不變。
 

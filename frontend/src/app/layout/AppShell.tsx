@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AlertTriangle, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { listNotifications, listNotificationSummary, markAllNotificationsRead, markNotificationRead } from '@/modules/notifications/api'
 import { openEventStream } from '@/shared/api/client'
 import { hasAnyPermission, TICKET_WORKSPACE_PERMISSIONS } from '@/shared/auth/permissions'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { useLanguage } from '@/shared/i18n/LanguageContext'
+import { SUPPORTED_LOCALES, type AppLocale } from '@/shared/i18n/i18n'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import { THEME_PRESETS, useTheme, type ThemeMode } from '@/shared/theme/ThemeContext'
 import type { CurrentUser } from '@/shared/types/auth'
@@ -14,14 +17,14 @@ import { useToast } from '@/shared/ui/ToastContext'
 
 type NavLeafItem = {
   to: string
-  label: string
+  labelKey: string
   icon: typeof Ticket
   allowed?: (permissions: string[]) => boolean
 }
 
 type NavItem = {
   key: string
-  label: string
+  labelKey: string
   icon: typeof Ticket
   allowed: (permissions: string[]) => boolean
   to?: string
@@ -31,142 +34,142 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   {
     key: 'dashboard',
-    label: 'Dashboard',
+    labelKey: 'navigation.dashboard',
     icon: LayoutDashboard,
     allowed: () => true,
     to: '/dashboard',
   },
   {
     key: 'tickets',
-    label: 'Tickets',
+    labelKey: 'navigation.tickets',
     icon: Ticket,
     allowed: (permissions) => hasAnyPermission(permissions, TICKET_WORKSPACE_PERMISSIONS),
     to: '/tickets',
     children: [
-      { to: '/tickets', label: 'All Tickets', icon: Ticket },
-      { to: '/tickets/new', label: 'New Single Ticket', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
-      { to: '/tickets/change-plans', label: 'All Change Plans', icon: Ticket, allowed: (permissions) => permissions.includes('tickets.apply') },
-      { to: '/tickets/change-plans/new', label: 'New Change Plan', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets', labelKey: 'navigation.allTickets', icon: Ticket },
+      { to: '/tickets/new', labelKey: 'navigation.newSingleTicket', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets/change-plans', labelKey: 'navigation.allChangePlans', icon: Ticket, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets/change-plans/new', labelKey: 'navigation.newChangePlan', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
     ],
   },
   {
     key: 'sql-editor',
-    label: 'SQL Editor',
+    labelKey: 'navigation.sqlEditor',
     icon: SquareTerminal,
     allowed: (permissions) => permissions.includes('sql_editor.read'),
     to: '/sql-editor',
   },
   {
     key: 'scheduled-sql-reports',
-    label: 'Scheduled Reports',
+    labelKey: 'navigation.scheduledReports',
     icon: CalendarClock,
     allowed: (permissions) => permissions.includes('scheduled_sql_reports.read') || permissions.includes('scheduled_sql_reports.write'),
     to: '/scheduled-sql-reports',
   },
   {
     key: 'binlog-export',
-    label: 'Binlog Export',
+    labelKey: 'navigation.binlogExport',
     icon: DatabaseBackup,
     allowed: (permissions) => permissions.includes('binlog_exports.read'),
     to: '/dba-tools/binlog-export',
   },
   {
     key: 'session-management',
-    label: 'Session Management',
+    labelKey: 'navigation.sessionManagement',
     icon: Activity,
     allowed: (permissions) => permissions.includes('db_sessions.read'),
     to: '/dba-tools/sessions-management',
   },
   {
     key: 'table-schemas',
-    label: 'Table Schemas',
+    labelKey: 'navigation.tableSchemas',
     icon: TableProperties,
     allowed: (permissions) => permissions.includes('table_schemas.read'),
     to: '/dba-tools/table-schemas',
   },
   {
     key: 'users',
-    label: 'Users',
+    labelKey: 'navigation.users',
     icon: Users,
     allowed: (permissions) => permissions.includes('users.read') || permissions.includes('users.write'),
     to: '/users',
     children: [
-      { to: '/users', label: 'Users', icon: Users },
-      { to: '/users/groups', label: 'Auth Groups', icon: Users },
-      { to: '/users/resources', label: 'Resources', icon: Users },
-      { to: '/users/query-access', label: 'Query Access', icon: Users },
+      { to: '/users', labelKey: 'navigation.users', icon: Users },
+      { to: '/users/groups', labelKey: 'navigation.authGroups', icon: Users },
+      { to: '/users/resources', labelKey: 'navigation.resources', icon: Users },
+      { to: '/users/query-access', labelKey: 'navigation.queryAccess', icon: Users },
     ],
   },
   {
     key: 'db-connections',
-    label: 'DB Connections',
+    labelKey: 'navigation.dbConnections',
     icon: Database,
     allowed: (permissions) => permissions.some((permission) => ['db_connections.read', 'db_connections.write', 'db_connections.overview', 'db_connections.databases', 'db_connections.accounts'].includes(permission)),
     to: '/db-connections',
   },
   {
     key: 'db-metadata',
-    label: 'DB Metadata',
+    labelKey: 'navigation.dbMetadata',
     icon: DatabaseZap,
     allowed: (permissions) => permissions.includes('db_metadata.read'),
     to: '/db-metadata/inventory',
     children: [
-      { to: '/db-metadata/inventory', label: 'Inventory', icon: DatabaseZap },
-      { to: '/db-metadata/objects', label: 'Objects', icon: DatabaseZap },
+      { to: '/db-metadata/inventory', labelKey: 'navigation.inventory', icon: DatabaseZap },
+      { to: '/db-metadata/objects', labelKey: 'navigation.objects', icon: DatabaseZap },
     ],
   },
   {
     key: 'masking-rules',
-    label: 'Masking Rules',
+    labelKey: 'navigation.maskingRules',
     icon: ShieldAlert,
     allowed: (permissions) => permissions.includes('masking_rules.read') || permissions.includes('masking_rules.write'),
     to: '/masking-rules',
   },
   {
     key: 'sql-review-rules',
-    label: 'SQL Review',
+    labelKey: 'navigation.sqlReview',
     icon: ShieldCheck,
     allowed: (permissions) => permissions.includes('sql_review.read') || permissions.includes('sql_review.write'),
     to: '/sql-review-rules/mysql',
     children: [
-      { to: '/sql-review-rules/mysql', label: 'MySQL', icon: ShieldCheck },
-      { to: '/sql-review-rules/postgresql', label: 'PostgreSQL', icon: ShieldCheck },
-      { to: '/sql-review-rules/redis', label: 'Redis', icon: ShieldCheck },
+      { to: '/sql-review-rules/mysql', labelKey: 'navigation.mysql', icon: ShieldCheck },
+      { to: '/sql-review-rules/postgresql', labelKey: 'navigation.postgresql', icon: ShieldCheck },
+      { to: '/sql-review-rules/redis', labelKey: 'navigation.redis', icon: ShieldCheck },
     ],
   },
   {
     key: 'audit-logs',
-    label: 'Audit Logs',
+    labelKey: 'navigation.auditLogs',
     icon: FileClock,
     allowed: (permissions) => permissions.includes('audit_logs.read') || permissions.includes('audit_logs.write'),
     to: '/audit-logs',
   },
   {
     key: 'settings',
-    label: 'Settings',
+    labelKey: 'navigation.settings',
     icon: Settings2,
     allowed: (permissions) => permissions.includes('settings.read') || permissions.includes('settings.write'),
     to: '/settings/workflow',
     children: [
-      { to: '/settings/workflow', label: 'Workflow', icon: Settings2 },
-      { to: '/settings/scans', label: 'Scans', icon: Settings2 },
-      { to: '/settings/query-execution', label: 'Query & Execution', icon: Settings2 },
-      { to: '/settings/integrations', label: 'Integrations', icon: Settings2 },
+      { to: '/settings/workflow', labelKey: 'navigation.workflow', icon: Settings2 },
+      { to: '/settings/scans', labelKey: 'navigation.scans', icon: Settings2 },
+      { to: '/settings/query-execution', labelKey: 'navigation.queryExecution', icon: Settings2 },
+      { to: '/settings/integrations', labelKey: 'navigation.integrations', icon: Settings2 },
     ],
   },
 ]
 
 const NAV_GROUPS = [
   {
-    title: 'Workbench',
+    key: 'workbench',
     items: ['/dashboard', '/tickets', '/tickets/new', '/sql-editor', '/scheduled-sql-reports'],
   },
   {
-    title: 'DBA Tools',
+    key: 'dbaTools',
     items: ['/dba-tools/binlog-export', '/dba-tools/sessions-management', '/dba-tools/table-schemas'],
   },
   {
-    title: 'Governance',
+    key: 'governance',
     items: ['/users', '/db-connections', '/db-metadata/inventory', '/db-metadata/objects', '/masking-rules', '/sql-review-rules/mysql', '/audit-logs', '/settings/workflow'],
   },
 ]
@@ -439,21 +442,21 @@ function findNavGroupTitle(pathname: string, items: NavItem[]) {
     const groupItems = items.filter((item) => (item.to ? group.items.includes(item.to) : false))
     for (const item of groupItems) {
       if (item.children?.some((child) => isPathActive(pathname, child.to))) {
-        return group.title
+        return group.key
       }
       if (item.to != null && isPathActive(pathname, item.to)) {
-        return group.title
+        return group.key
       }
     }
   }
-  return 'DBRE Maestro'
+  return 'brand'
 }
 
-function groupIcon(title: string) {
-  switch (title) {
-    case 'Workbench':
+function groupIcon(key: string) {
+  switch (key) {
+    case 'workbench':
       return BriefcaseBusiness
-    case 'Governance':
+    case 'governance':
       return ShieldEllipsis
     default:
       return BriefcaseBusiness
@@ -480,6 +483,8 @@ export function AppShell() {
 }
 
 function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: () => Promise<void> }) {
+  const { t } = useTranslation()
+  const { locale, setLocale } = useLanguage()
   const location = useLocation()
   const navigate = useNavigate()
   const { pushToast } = useToast()
@@ -488,6 +493,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const [notificationOpen, setNotificationOpen] = useState(false)
   const [themeOpen, setThemeOpen] = useState(false)
   const [presetOpen, setPresetOpen] = useState(false)
+  const [languageOpen, setLanguageOpen] = useState(false)
   const [pageHelpOpen, setPageHelpOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -505,6 +511,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const notificationRef = useRef<HTMLDivElement | null>(null)
   const themeRef = useRef<HTMLDivElement | null>(null)
   const presetRef = useRef<HTMLDivElement | null>(null)
+  const languageRef = useRef<HTMLDivElement | null>(null)
   const bootstrappedNotificationsRef = useRef(false)
   const seenNotificationIDsRef = useRef<Set<number>>(new Set())
 
@@ -523,6 +530,9 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
       if (!presetRef.current?.contains(target)) {
         setPresetOpen(false)
       }
+      if (!languageRef.current?.contains(target)) {
+        setLanguageOpen(false)
+      }
     }
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -530,6 +540,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
         setMenuOpen(false)
         setThemeOpen(false)
         setPresetOpen(false)
+        setLanguageOpen(false)
       }
     }
 
@@ -611,6 +622,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const handleLogout = () => {
     setMenuOpen(false)
     setNotificationOpen(false)
+    setLanguageOpen(false)
     void logout()
       .catch(() => undefined)
       .then(() => navigate('/login', { replace: true }))
@@ -675,25 +687,26 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     () => (activeNavItem ? findActiveNavChild(location.pathname, activeNavItem) : null),
     [activeNavItem, location.pathname],
   )
-  const currentSectionTitle = useMemo(
+  const currentSectionKey = useMemo(
     () => findNavGroupTitle(location.pathname, navItems),
     [location.pathname, navItems],
   )
-  const CurrentSectionIcon = groupIcon(currentSectionTitle)
+  const currentSectionTitle = currentSectionKey === 'brand' ? 'DBRE Maestro' : t(`navigation.groups.${currentSectionKey}`)
+  const CurrentSectionIcon = groupIcon(currentSectionKey)
   const pageHelp = useMemo(
     () => PAGE_HELP.find((help) => help.match(location.pathname)) ?? null,
     [location.pathname],
   )
   const breadcrumbItems = useMemo(() => {
     const items = ['DBRE Maestro']
-    if (activeNavItem?.label) {
-      items.push(activeNavItem.label)
+    if (activeNavItem?.labelKey) {
+      items.push(t(activeNavItem.labelKey))
     }
-    if (activeNavChild?.label && activeNavChild.label !== activeNavItem?.label) {
-      items.push(activeNavChild.label)
+    if (activeNavChild?.labelKey && activeNavChild.labelKey !== activeNavItem?.labelKey) {
+      items.push(t(activeNavChild.labelKey))
     }
     return items
-  }, [activeNavChild, activeNavItem])
+  }, [activeNavChild, activeNavItem, t])
   const headerNotice = useMemo(() => {
     return getReadOnlyHeaderNotice(location.pathname, user.permissions)
   }, [location.pathname, user.permissions])
@@ -753,8 +766,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
         <button
           type="button"
           onClick={() => setSidebarCollapsed((current) => !current)}
-          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={sidebarCollapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')}
+          title={sidebarCollapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')}
           className="absolute -right-2 top-0 z-30 hidden h-full w-4 focus-visible:outline-none lg:block before:absolute before:left-1/2 before:top-0 before:h-full before:w-[2px] before:-translate-x-1/2 before:rounded-full before:bg-ink/20 before:opacity-0 before:transition-opacity before:duration-150 hover:before:opacity-100 focus-visible:before:opacity-100"
           style={{ cursor: sidebarCollapsed ? SIDEBAR_EXPAND_CURSOR : SIDEBAR_COLLAPSE_CURSOR }}
         />
@@ -772,7 +785,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               : 'max-w-[172px] translate-x-0 opacity-100 delay-100 duration-300',
           )}>
             <p className="truncate text-[14px] font-semibold leading-tight text-ink">DBRE Maestro</p>
-            <p className="truncate text-[12px] leading-tight text-muted">Operations Control Plane</p>
+            <p className="truncate text-[12px] leading-tight text-muted">{t('shell.operationsControlPlane')}</p>
           </div>
         </div>
 
@@ -784,14 +797,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             }
 
             return (
-              <div key={group.title} className={cn('mb-6 transition-[margin] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'mb-3')}>
+              <div key={group.key} className={cn('mb-6 transition-[margin] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'mb-3')}>
                 <p
                   className={cn(
                     'overflow-hidden whitespace-nowrap px-2 text-[11px] font-medium text-muted transition-[max-height,opacity,transform] ease-out',
                     sidebarCollapsed ? 'max-h-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-h-5 translate-x-0 opacity-100 delay-100 duration-300',
                   )}
                 >
-                  {group.title}
+                  {t(`navigation.groups.${group.key}`)}
                 </p>
                 <nav className="mt-2 flex flex-col gap-1">
                   {items.map((item) => {
@@ -804,7 +817,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
                     if (!hasChildren && item.to) {
                       return (
-                        <NavLink key={item.key} to={item.to} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} className="group/navitem relative block">
+                        <NavLink key={item.key} to={item.to} aria-label={t(item.labelKey)} title={sidebarCollapsed ? t(item.labelKey) : undefined} className="group/navitem relative block">
                           {({ isActive: linkActive }) => (
                             <>
                               <div
@@ -821,14 +834,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                                   'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
                                   sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[170px] translate-x-0 opacity-100 delay-100 duration-300',
                                 )}>
-                                  {item.label}
+                                  {t(item.labelKey)}
                                 </span>
                               </div>
                               <span className={cn(
                                 'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
                                 sidebarCollapsed ? 'group-hover/navitem:opacity-100 group-focus-visible/navitem:opacity-100' : 'hidden',
                               )}>
-                                {item.label}
+                                {t(item.labelKey)}
                               </span>
                             </>
                           )}
@@ -855,15 +868,15 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                               : 'text-muted hover:bg-panel-soft/60 hover:text-ink',
                           )}
                           aria-expanded={isExpanded}
-                          aria-label={item.label}
-                          title={sidebarCollapsed ? item.label : undefined}
+                          aria-label={t(item.labelKey)}
+                          title={sidebarCollapsed ? t(item.labelKey) : undefined}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
                           <span className={cn(
                             'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
                             sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[150px] translate-x-0 opacity-100 delay-100 duration-300',
                           )}>
-                            {item.label}
+                            {t(item.labelKey)}
                           </span>
                           <ChevronDown
                             className={cn(
@@ -876,7 +889,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                             'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
                             sidebarCollapsed ? 'group-hover/navitem:opacity-100 group-focus-visible/navitem:opacity-100' : 'hidden',
                           )}>
-                            {item.label}
+                            {t(item.labelKey)}
                           </span>
                         </button>
                         <div className={cn(
@@ -896,7 +909,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                                           : 'text-muted hover:bg-panel-soft/60 hover:text-ink',
                                       )}
                                     >
-                                      {child.label}
+                                      {t(child.labelKey)}
                                     </div>
                                   )}
                                 </NavLink>
@@ -924,13 +937,13 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             )}>
               <p className="truncate text-[13px] font-semibold leading-tight text-ink">{user.username}</p>
               <p className="truncate text-[11px] leading-tight text-muted">
-                {user.authGroups.length > 0 ? user.authGroups.join(', ') : 'No group'}
+                {user.authGroups.length > 0 ? user.authGroups.join(', ') : t('shell.noGroup')}
               </p>
             </div>
             <button
               type="button"
               onClick={handleLogout}
-              title="Sign out"
+              title={t('shell.signOut')}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-panel-soft hover:text-ink"
             >
               <LogOut className="h-4 w-4" />
@@ -954,12 +967,18 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             <div ref={notificationRef} className="relative">
               <button
                 type="button"
-                onClick={() => setNotificationOpen((current) => !current)}
+                onClick={() => {
+                  setNotificationOpen((current) => !current)
+                  setLanguageOpen(false)
+                  setThemeOpen(false)
+                  setPresetOpen(false)
+                  setMenuOpen(false)
+                }}
                 className={cn(
                   'relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
                   notificationOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
-                aria-label={`Notifications${notificationActionCount > 0 ? `, ${notificationActionCount} pending actions` : ''}`}
+                aria-label={`${t('shell.notifications')}${notificationActionCount > 0 ? `, ${t('shell.pendingActions', { count: notificationActionCount })}` : ''}`}
               >
                 <Bell className="h-4 w-4" />
                 {notificationActionCount > 0 ? (
@@ -972,25 +991,25 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               {notificationOpen ? (
                 <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-panel shadow-card">
                   <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                    <p className="text-[15px] font-semibold text-ink">Notifications</p>
+                    <p className="text-[15px] font-semibold text-ink">{t('shell.notifications')}</p>
                     <button
                       type="button"
                       onClick={() => void handleMarkAllRead()}
                       disabled={unreadCount === 0}
                       className="text-[12px] font-medium text-muted transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      Mark all read
+                      {t('shell.markAllRead')}
                     </button>
                   </div>
 
                   <div className="flex items-center gap-4 border-b border-border bg-panel-soft px-4 py-2 text-[12px] leading-5">
-                    <NotificationSummaryItem label="Pending" count={notificationSummary.pending} onClick={openTicketQueue} />
-                    <NotificationSummaryItem label="Review" count={notificationSummary.review_required} onClick={openTicketQueue} />
-                    <NotificationSummaryItem label="Execute" count={notificationSummary.execution_required} onClick={openTicketQueue} />
+                    <NotificationSummaryItem label={t('shell.pending')} count={notificationSummary.pending} onClick={openTicketQueue} />
+                    <NotificationSummaryItem label={t('shell.review')} count={notificationSummary.review_required} onClick={openTicketQueue} />
+                    <NotificationSummaryItem label={t('shell.execute')} count={notificationSummary.execution_required} onClick={openTicketQueue} />
                   </div>
 
                   {notifications.length === 0 ? (
-                    <div className="px-4 py-5 text-[13px] text-muted">No notifications.</div>
+                    <div className="px-4 py-5 text-[13px] text-muted">{t('shell.noNotifications')}</div>
                   ) : (
                     <div className="max-h-[420px] overflow-auto">
                       {notifications.map((notification) => (
@@ -1015,12 +1034,56 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               ) : null}
             </div>
 
+            <div ref={languageRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setLanguageOpen((current) => !current)
+                  setNotificationOpen(false)
+                  setThemeOpen(false)
+                  setPresetOpen(false)
+                  setMenuOpen(false)
+                }}
+                className={cn(
+                  'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
+                  languageOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
+                )}
+                aria-label={`${t('language.selector')}: ${locale}`}
+                aria-expanded={languageOpen}
+              >
+                <Globe2 className="h-4 w-4" />
+              </button>
+
+              {languageOpen ? (
+                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-48 rounded-lg border border-border bg-panel p-1 shadow-card">
+                  {SUPPORTED_LOCALES.map((item) => {
+                    const labelKey = item === 'en' ? 'language.english' : item === 'zh-TW' ? 'language.traditionalChinese' : 'language.simplifiedChinese'
+                    return (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => {
+                          setLocale(item as AppLocale)
+                          setLanguageOpen(false)
+                        }}
+                        className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                      >
+                        <span className="flex-1 text-left">{t(labelKey)}</span>
+                        {locale === item ? <Check className="h-4 w-4" /> : null}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+
             <div ref={themeRef} className="relative">
               <button
                 type="button"
                 onClick={() => {
                   setThemeOpen((current) => !current)
                   setPresetOpen(false)
+                  setLanguageOpen(false)
                   setNotificationOpen(false)
                   setMenuOpen(false)
                 }}
@@ -1028,7 +1091,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
                   themeOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
-                aria-label={`Theme: ${mode[0].toUpperCase()}${mode.slice(1)}`}
+                aria-label={`${t('shell.theme')}: ${t(`shell.${mode}`)}`}
               >
                 {resolvedMode === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
@@ -1036,10 +1099,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               {themeOpen ? (
                 <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-40 rounded-lg border border-border bg-panel p-1 shadow-card">
                   {([
-                    { value: 'light', label: 'Light', icon: Sun },
-                    { value: 'dark', label: 'Dark', icon: Moon },
-                    { value: 'system', label: 'System', icon: Monitor },
-                  ] satisfies Array<{ value: ThemeMode; label: string; icon: typeof Sun }>).map((item) => {
+                    { value: 'light', labelKey: 'shell.light', icon: Sun },
+                    { value: 'dark', labelKey: 'shell.dark', icon: Moon },
+                    { value: 'system', labelKey: 'shell.system', icon: Monitor },
+                  ] satisfies Array<{ value: ThemeMode; labelKey: string; icon: typeof Sun }>).map((item) => {
                     const Icon = item.icon
                     return (
                       <button
@@ -1050,10 +1113,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           setThemeOpen(false)
                         }}
                         className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
-                        aria-label={`${item.label} theme`}
+                        aria-label={`${t(item.labelKey)} ${t('shell.theme')}`}
                       >
                         <Icon className="h-4 w-4 text-muted" />
-                        <span className="flex-1 text-left">{item.label}</span>
+                        <span className="flex-1 text-left">{t(item.labelKey)}</span>
                         {mode === item.value ? <Check className="h-4 w-4" /> : null}
                       </button>
                     )
@@ -1068,6 +1131,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 onClick={() => {
                   setPresetOpen((current) => !current)
                   setThemeOpen(false)
+                  setLanguageOpen(false)
                   setNotificationOpen(false)
                   setMenuOpen(false)
                 }}
@@ -1075,7 +1139,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   'inline-flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink transition-colors',
                   presetOpen ? 'bg-panel-soft' : 'hover:bg-panel-soft',
                 )}
-                aria-label={`Color theme: ${selectedPreset.label}`}
+                aria-label={`${t('shell.colorTheme')}: ${t(`shell.${selectedPreset.value}`)}`}
               >
                 <Palette className="h-4 w-4 sm:hidden" aria-hidden="true" />
                 <span className="hidden items-center -space-x-0.5 sm:flex" aria-hidden="true">
@@ -1083,13 +1147,13 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     <span key={color} className="h-3.5 w-3.5 rounded-full border border-black/10" style={{ backgroundColor: color }} />
                   ))}
                 </span>
-                <span className="hidden lg:inline">{selectedPreset.label}</span>
+                <span className="hidden lg:inline">{t(`shell.${selectedPreset.value}`)}</span>
                 <ChevronDown className={cn('hidden h-3.5 w-3.5 text-muted transition-transform sm:block', presetOpen && 'rotate-180')} />
               </button>
 
               {presetOpen ? (
                 <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-60 rounded-lg border border-border bg-panel p-1 shadow-card">
-                  <p className="px-2 py-1.5 text-[11px] font-semibold text-muted">Color theme</p>
+                  <p className="px-2 py-1.5 text-[11px] font-semibold text-muted">{t('shell.colorTheme')}</p>
                   {THEME_PRESETS.map((item) => (
                     <button
                       key={item.value}
@@ -1099,14 +1163,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                         setPresetOpen(false)
                       }}
                       className="flex h-10 w-full items-center gap-3 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
-                      aria-label={`${item.label} color theme`}
+                      aria-label={`${t(`shell.${item.value}`)} ${t('shell.colorTheme')}`}
                     >
                       <span className="flex items-center -space-x-0.5" aria-hidden="true">
                         {item.swatches.map((color) => (
                           <span key={color} className="h-4 w-4 rounded-full border border-black/10" style={{ backgroundColor: color }} />
                         ))}
                       </span>
-                      <span className="flex-1 text-left">{item.label}</span>
+                      <span className="flex-1 text-left">{t(`shell.${item.value}`)}</span>
                       {preset === item.value ? <Check className="h-4 w-4" /> : null}
                     </button>
                   ))}
@@ -1122,6 +1186,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setNotificationOpen(false)
                   setThemeOpen(false)
                   setPresetOpen(false)
+                  setLanguageOpen(false)
                 }}
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-[12px] font-medium text-ink transition-colors',
@@ -1135,7 +1200,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               {menuOpen ? (
                 <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 min-w-[200px] rounded-lg border border-border bg-panel p-1 shadow-card">
                   <div className="flex items-center justify-between rounded-md px-2 py-2">
-                    <span className="text-[11px] font-medium text-muted">Account</span>
+                    <span className="text-[11px] font-medium text-muted">{t('shell.account')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
                       {user.username}
                     </span>
@@ -1144,14 +1209,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   <div className="my-1 h-px bg-border" />
 
                   <div className="flex items-center justify-between gap-2 rounded-md px-2 py-2">
-                    <span className="shrink-0 text-[11px] font-medium text-muted">Signed in via</span>
+                    <span className="shrink-0 text-[11px] font-medium text-muted">{t('shell.signedInVia')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
                       {authMethodLabel}
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 rounded-md px-2 py-2">
-                    <span className="shrink-0 text-[11px] font-medium text-muted">Auth Groups</span>
+                    <span className="shrink-0 text-[11px] font-medium text-muted">{t('shell.authGroups')}</span>
                     <div className="flex flex-wrap justify-end gap-1">
                       {user.authGroups.length > 0 ? (
                         user.authGroups.map((group) => (
@@ -1163,7 +1228,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           </span>
                         ))
                       ) : (
-                        <span className="text-[11px] text-muted">No group</span>
+                        <span className="text-[11px] text-muted">{t('shell.noGroup')}</span>
                       )}
                     </div>
                   </div>
@@ -1178,7 +1243,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     }}
                     className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
-                    <span>Access Scopes</span>
+                    <span>{t('shell.accessScopes')}</span>
                     <KeyRound className="h-3.5 w-3.5 text-muted" />
                   </button>
 
@@ -1190,7 +1255,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     }}
                     className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
-                    <span>Sessions</span>
+                    <span>{t('shell.sessions')}</span>
                     <ShieldCheck className="h-3.5 w-3.5 text-muted" />
                   </button>
 
@@ -1199,7 +1264,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     onClick={handleLogout}
                     className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
-                    <span>Sign out</span>
+                    <span>{t('shell.signOut')}</span>
                     <LogOut className="h-3.5 w-3.5 text-muted" />
                   </button>
                 </div>
@@ -1267,14 +1332,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  Back To Rules
+                  {t('shell.backToRules')}
                 </button>
               ) : null}
             </div>
             {headerNotice ? (
               <div className="inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 text-[12px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {headerNotice.label}
+                {t('shell.readOnlyMode')}
               </div>
             ) : null}
           </div>
@@ -1297,7 +1362,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   )}
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  <span>{item.label}</span>
+                  <span>{t(item.labelKey)}</span>
                 </NavLink>
               )
             })}
@@ -1307,7 +1372,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-panel-soft hover:text-ink"
             >
               <LogOut className="h-3.5 w-3.5" />
-              Sign out
+              {t('shell.signOut')}
             </button>
           </nav>
         </header>

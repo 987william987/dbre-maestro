@@ -1,7 +1,21 @@
 export const en = {
   language: {
+    selector: 'Language',
     english: 'English',
-    traditionalChinese: 'Traditional Chinese',
-    simplifiedChinese: 'Simplified Chinese',
+    traditionalChinese: '繁體中文',
+    simplifiedChinese: '简体中文',
+  },
+  navigation: {
+    groups: { workbench: 'Workbench', dbaTools: 'DBA Tools', governance: 'Governance' },
+    dashboard: 'Dashboard', tickets: 'Tickets', allTickets: 'All Tickets', newSingleTicket: 'New Single Ticket', allChangePlans: 'All Change Plans', newChangePlan: 'New Change Plan',
+    sqlEditor: 'SQL Editor', scheduledReports: 'Scheduled Reports', binlogExport: 'Binlog Export', sessionManagement: 'Session Management', tableSchemas: 'Table Schemas',
+    users: 'Users', authGroups: 'Auth Groups', resources: 'Resources', queryAccess: 'Query Access', dbConnections: 'DB Connections', dbMetadata: 'DB Metadata', inventory: 'Inventory', objects: 'Objects',
+    maskingRules: 'Masking Rules', sqlReview: 'SQL Review', mysql: 'MySQL', postgresql: 'PostgreSQL', redis: 'Redis', auditLogs: 'Audit Logs', settings: 'Settings', workflow: 'Workflow', scans: 'Scans', queryExecution: 'Query & Execution', integrations: 'Integrations',
+  },
+  shell: {
+    operationsControlPlane: 'Operations Control Plane', expandSidebar: 'Expand sidebar', collapseSidebar: 'Collapse sidebar', readOnlyMode: 'Read-only mode',
+    signOut: 'Sign out', noGroup: 'No group', account: 'Account', signedInVia: 'Signed in via', authGroups: 'Auth Groups', accessScopes: 'Access Scopes', sessions: 'Sessions', backToRules: 'Back To Rules',
+    notifications: 'Notifications', pendingActions: '{{count}} pending actions', markAllRead: 'Mark all read', pending: 'Pending', review: 'Review', execute: 'Execute', noNotifications: 'No notifications.', markReadFailed: 'Failed to mark notifications as read.',
+    theme: 'Theme', colorTheme: 'Color theme', light: 'Light', dark: 'Dark', system: 'System', default: 'Default', ocean: 'Ocean', forest: 'Forest', amber: 'Amber', amethyst: 'Amethyst',
   },
 } as const
