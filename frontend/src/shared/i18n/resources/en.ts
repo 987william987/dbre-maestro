@@ -16,6 +16,10 @@ export const en = {
     operationsControlPlane: 'Operations Control Plane', expandSidebar: 'Expand sidebar', collapseSidebar: 'Collapse sidebar', readOnlyMode: 'Read-only mode',
     signOut: 'Sign out', noGroup: 'No group', account: 'Account', signedInVia: 'Signed in via', authGroups: 'Auth Groups', accessScopes: 'Access Scopes', sessions: 'Sessions', backToRules: 'Back To Rules',
     notifications: 'Notifications', pendingActions: '{{count}} pending actions', markAllRead: 'Mark all read', pending: 'Pending', review: 'Review', execute: 'Execute', noNotifications: 'No notifications.', markReadFailed: 'Failed to mark notifications as read.',
+    authMethod: { password: 'Password', unknown: 'Unknown' },
+    notificationToast: { pendingReview: 'Ticket pending review: {{title}}', pendingExecution: 'Ticket pending execution: {{title}}' },
+    notificationType: { submitted: 'Submitted', pendingReview: 'Pending review', autoApproved: 'Auto approved', pendingExecution: 'Pending execution', approved: 'Approved', rejected: 'Rejected', completed: 'Completed', executionFailed: 'Execution failed', needsAdminAttention: 'Needs admin attention', revoked: 'Revoked', withdrawn: 'Withdrawn', exportApproved: 'Export approved', exportRejected: 'Export rejected' },
+    relativeTime: { justNow: 'Just now', minutesAgo: '{{count}}m ago', hoursAgo: '{{count}}h ago', yesterday: 'Yesterday', daysAgo: '{{count}}d ago' },
     theme: 'Theme', colorTheme: 'Color theme', light: 'Light', dark: 'Dark', system: 'System', default: 'Default', ocean: 'Ocean', forest: 'Forest', amber: 'Amber', amethyst: 'Amethyst',
   },
 } as const
