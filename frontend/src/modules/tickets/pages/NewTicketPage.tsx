@@ -6,6 +6,7 @@ import { CheckCircle2, FileText, Loader2, Minus, Plus, ScrollText, Trash2, Wand2
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { format as formatSQL } from 'sql-formatter'
 import { ApiError } from '@/shared/api/client'
+import { formatNumber } from '@/shared/lib/format'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
@@ -246,7 +247,7 @@ function formatReviewRows(rows: number | null) {
   if (rows == null || !Number.isFinite(rows)) {
     return '—'
   }
-  return Math.round(rows).toLocaleString()
+  return formatNumber(Math.round(rows))
 }
 
 function formatReviewBytes(bytes: number | null) {
@@ -257,7 +258,7 @@ function formatReviewBytes(bytes: number | null) {
     return '0.00 GB'
   }
   const gb = bytes / 1024 / 1024 / 1024
-  return `${gb.toLocaleString(undefined, {
+  return `${formatNumber(gb, {
     minimumFractionDigits: gb < 10 ? 2 : 1,
     maximumFractionDigits: gb < 10 ? 2 : 1,
   })} GB`

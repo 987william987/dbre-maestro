@@ -92,6 +92,10 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I3-B 已完成：共用 Ticket `StatusBadge` 的 11 種 enum 狀態已三語化，狀態判斷、色彩、動畫及 legacy `interrupted` 對外顯示為 Failed／失敗的語意均未改變。Change Plan 與各 job 的獨立狀態集合不共用這份 mapping，留待對應領域階段處理；`npm test` 41 files／381 tests、lint 與 build 均已通過。
 
+前端多語系 I3-C 已完成：日期、數字與 Dashboard UTC chart 日期顯示會跟隨 application locale，並已套用於共用 formatter、Dashboard、SQL Review 數值、Metadata 數值、Online DDL metrics 與 Audit timestamp。API ISO value、日期輸入與 Binlog 時區換算未改變；`npm test` 42 files／383 tests、lint 與 build 均已通過。
+
+前端多語系 I3 已完成：I3-D 為 `LoadingBlock` 與 `SearchInput` 加入三語 fallback，同時保留 caller 明確傳入的業務文案。現行 EmptyState 與 validation 都是頁面領域內容，會在 I4／I5 隨頁面搬移，不新增無 consumer 的共用 abstraction；`npm test` 42 files／384 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。

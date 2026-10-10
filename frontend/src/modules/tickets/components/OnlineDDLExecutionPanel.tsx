@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { Loader2, Pause, Play, Settings2, Square, X } from 'lucide-react'
 import { ApiError } from '@/shared/api/client'
+import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import type { OnlineDDLMode, OnlineDDLParameters, OnlineDDLRun, TicketExecution } from '@/shared/types/ticket'
 import { controlOnlineDDL, dryRunOnlineDDL, getOnlineDDLRun, tuneOnlineDDL } from '@/modules/tickets/api'
 
@@ -184,9 +185,9 @@ export function OnlineDDLExecutionPanel(props: Props) {
 function RunStatus({ run }: { run: OnlineDDLRun }) {
   return <div className="mt-3 grid gap-2 rounded-md border border-border bg-panel p-3 text-[12px] sm:grid-cols-2 lg:grid-cols-4">
     <Metric label="Phase" value={run.phase ?? 'Waiting'} /><Metric label="Progress" value={run.progress_percent == null ? 'None' : `${run.progress_percent.toFixed(1)}%`} />
-    <Metric label="ETA" value={run.eta_display ?? (run.eta_seconds == null ? 'None' : `${run.eta_seconds}s`)} /><Metric label="Copied rows" value={run.copied_rows?.toLocaleString() ?? 'None'} />
+    <Metric label="ETA" value={run.eta_display ?? (run.eta_seconds == null ? 'None' : `${run.eta_seconds}s`)} /><Metric label="Copied rows" value={run.copied_rows == null ? 'None' : formatNumber(run.copied_rows)} />
     <Metric label="Replication lag" value={run.replication_lag_ms == null ? 'None' : `${run.replication_lag_ms} ms`} /><Metric label="Threads running" value={run.threads_running?.toString() ?? 'None'} />
-    <Metric label="Throttle" value={run.throttle_reason ?? 'None'} /><Metric label="Heartbeat" value={run.heartbeat_at ? new Date(run.heartbeat_at).toLocaleString() : 'Not received'} />
+    <Metric label="Throttle" value={run.throttle_reason ?? 'None'} /><Metric label="Heartbeat" value={run.heartbeat_at ? formatDateTime(run.heartbeat_at, true) : 'Not received'} />
     {run.outcome_confidence ? <Metric label="Outcome" value={run.outcome_confidence} /> : null}{run.error_code ? <Metric label="Error" value={run.error_code} /> : null}
     {run.artifact_summary && Object.keys(run.artifact_summary).length > 0 ? <div className="sm:col-span-2 lg:col-span-4"><span className="font-semibold text-muted">Artifacts</span><pre className="mt-1 overflow-auto whitespace-pre-wrap text-[11px] text-ink">{JSON.stringify(run.artifact_summary, null, 2)}</pre></div> : null}
     <details className="sm:col-span-2 lg:col-span-4"><summary className="cursor-pointer font-semibold text-muted">Initial and effective parameters</summary><div className="mt-2 grid gap-2 lg:grid-cols-2"><pre className="overflow-auto whitespace-pre-wrap rounded border border-border p-2 text-[11px] text-ink">Initial{`\n`}{JSON.stringify(run.initial_parameters, null, 2)}</pre><pre className="overflow-auto whitespace-pre-wrap rounded border border-border p-2 text-[11px] text-ink">Effective{`\n`}{JSON.stringify(run.effective_parameters, null, 2)}</pre></div></details>

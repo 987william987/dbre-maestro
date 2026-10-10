@@ -5,6 +5,7 @@ import { sql } from '@codemirror/lang-sql'
 import { ArrowDown, ArrowUp, CheckCircle2, FileText, Loader2, Minus, Plus, ScrollText, Trash2, XCircle } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError } from '@/shared/api/client'
+import { formatNumber } from '@/shared/lib/format'
 import { useTheme } from '@/shared/theme/ThemeContext'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
@@ -66,7 +67,7 @@ function reviewNote(statement: ChangePlanStatement) {
 
 function formatTableRows(statement: ChangePlanStatement) {
   const tables = statement.tables ?? []
-  const value = (rows?: number | null) => rows == null ? '—' : Math.round(rows).toLocaleString()
+  const value = (rows?: number | null) => rows == null ? '—' : formatNumber(Math.round(rows))
   if (tables.length === 0) return '—'
   if (tables.length === 1) return value(tables[0].row_count)
   return tables.map((table) => `${table.table_name}: ${value(table.row_count)}`).join('\n')
@@ -78,7 +79,7 @@ function formatTableSizes(statement: ChangePlanStatement) {
     if (bytes == null) return '—'
     if (bytes <= 0) return '0.00 GB'
     const gb = bytes / 1024 / 1024 / 1024
-    return `${gb.toLocaleString(undefined, { minimumFractionDigits: gb < 10 ? 2 : 1, maximumFractionDigits: gb < 10 ? 2 : 1 })} GB`
+    return `${formatNumber(gb, { minimumFractionDigits: gb < 10 ? 2 : 1, maximumFractionDigits: gb < 10 ? 2 : 1 })} GB`
   }
   if (tables.length === 0) return '—'
   if (tables.length === 1) return value(tables[0].data_size_bytes)
