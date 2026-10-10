@@ -140,6 +140,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-A6 已完成：Masking Rules 管理頁的 Global Rules、Unmask Whitelist、Redis Sensitive Prefix 清單與三套 CRUD／toggle 介面，以及 Mask DSL Guide 的結構、mode、範例、Whitelist 配合方式與建議流程均已三語化。masking stable code、JSON／regex／mode 技術範例、DB identifiers、Redis prefix／reason 與 mutation payload 保持原值；繁中案例覆蓋建立規則 payload 與 DSL 原始內容。`npm test` 42 files／405 tests、lint 與 build 均已通過。
 
+前端多語系 I5-A7 已完成：Scheduled SQL Reports 的表單、target metadata、收件人、報表清單、run history、empty state 與操作回饋已三語化；SQL、cron、timezone、DB identifiers、recipient identity、run status、backend error 與 mutation payload 保持原值。繁中案例確認完整建立 payload 不受語系影響；`npm test` 42 files／406 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。

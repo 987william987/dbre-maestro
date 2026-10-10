@@ -78,6 +78,17 @@ export const zhCN = {
     whitelist: { title: '脱敏规则与取消脱敏白名单如何配合', description: '`Masking Rules` 先做广泛匹配，`Unmask Whitelist` 再对特定 `connection / database / table / column` 做精确豁免。', step1Title: '步骤 1：创建广泛规则', step1Description: '若要脱敏所有 `email` 类字段，可以用一条 regex 规则匹配多个字段名称：', step1Result: '这条规则会匹配 MySQL / PostgreSQL 查询结果中名为 `email`、`contact_email`、`backup_email` 的字段。', step2Title: '步骤 2：豁免特定数据表', step2Description: '若 `analytics.crm_contacts.email` 是误判而不应脱敏，请在 `Unmask Whitelist` 新增一条精确豁免：', step3Title: '步骤 3：最终效果', result1: '`analytics.users.email`：符合 regex 且没有 whitelist，因此结果会被脱敏。', result2: '`analytics.crm_contacts.email`：同时符合 regex 与 whitelist，因此结果不会被脱敏。', result3: '`analytics.orders.owner_email`：字段名称不符合 `^(email|contact_email|backup_email)$`，因此不应用此规则。' },
     workflow: { title: '建议流程', step1Title: '1. 先定义广泛规则', step1Line1: '先从字段命名规则出发，例如 `email`、`phone`、`wallet_address`。', step1Line2: '字段很多时优先使用 `regex`，不要逐条创建。', step2Title: '2. 再选择 mode', step2Line1: '需要可读性时使用 `partial` / `email`。', step2Line2: '需要完全不可逆时使用 `hash` 或 `fixed`。', step3Title: '3. 最后补 whitelist', step3Line1: '若少数数据表不该脱敏，不要拆散广泛规则。', step3Line2: '保留广泛规则，再用 whitelist 精确豁免特定字段。' },
   },
+  scheduledReportsPage: {
+    active: '启用', reports: '报表', runHistory: '执行记录', next: '下次执行', rows: '行数', deleteConfirm: '确定删除定时 SQL 报表“{{name}}”？',
+    loading: { reports: '正在加载定时 SQL 报表...', databases: '正在加载数据库...', schemas: '正在加载 Schema...' },
+    select: { connection: '选择连接', database: '选择数据库', schema: '选择 Schema', schemaNotRequired: 'MySQL 不需要 Schema' },
+    form: { create: '创建报表', edit: '编辑报表', view: '查看报表', description: '只接受 SELECT、WITH 和 SHOW。保存时会拒绝敏感字段。' },
+    fields: { name: '名称', connection: '数据库连接', database: '数据库', schema: 'Schema', cron: 'Cron', timezone: '时区', sql: 'SQL', recipients: 'Lark 收件人', description: '描述' },
+    actions: { new: '新增报表', cancel: '取消', save: '保存报表', saving: '保存中...', edit: '编辑', view: '查看', delete: '删除' },
+    empty: { recipients: '没有用户设置 Lark 收件信息。', reports: '暂无定时 SQL 报表。', selectReport: '请选择报表以查看执行记录。', runs: '暂无执行记录。' },
+    messages: { saved: '已保存定时 SQL 报表。', deleted: '已删除定时 SQL 报表。' },
+    errors: { load: '无法加载定时 SQL 报表。', databases: '无法加载数据库。', schemas: '无法加载 Schema。', runs: '无法加载执行记录。', save: '无法保存定时 SQL 报表。', delete: '无法删除定时 SQL 报表。' },
+  },
   settingsPage: {
     tabs: { workflow: '工作流', scans: '扫描', queryExecution: '查询与执行', integrations: '集成' },
     loading: '正在加载平台设置...', saving: '保存中...', save: '保存设置',

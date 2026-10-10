@@ -82,6 +82,17 @@ export const en = {
     whitelist: { title: 'How Masking Rules Work With Unmask Whitelist', description: '`Masking Rules` match broadly, then `Unmask Whitelist` exempts a specific `connection / database / table / column`.', step1Title: 'Step 1. Create a broad rule', step1Description: 'To mask all email-like fields, use one regex rule to match multiple column names:', step1Result: 'This rule matches MySQL / PostgreSQL result columns named `email`, `contact_email`, or `backup_email`.', step2Title: 'Step 2. Exempt a specific table', step2Description: 'If `analytics.crm_contacts.email` is a false positive, add an exact exemption to `Unmask Whitelist`:', step3Title: 'Step 3. Final result', result1: '`analytics.users.email`: matches the regex without a whitelist entry, so it is masked.', result2: '`analytics.crm_contacts.email`: matches both the regex and whitelist, so it is not masked.', result3: '`analytics.orders.owner_email`: does not match `^(email|contact_email|backup_email)$`, so this rule does not apply.' },
     workflow: { title: 'Recommended Workflow', step1Title: '1. Define broad rules', step1Line1: 'Start from naming patterns such as `email`, `phone`, and `wallet_address`.', step1Line2: 'For many columns, prefer `regex` over creating rules one by one.', step2Title: '2. Choose a mode', step2Line1: 'Use `partial` / `email` when readability matters.', step2Line2: 'Use `hash` or `fixed` when values must be irreversible.', step3Title: '3. Add whitelist entries', step3Line1: 'Do not split a broad rule when only a few tables need exemption.', step3Line2: 'Keep the broad rule and use whitelist entries for exact column exemptions.' },
   },
+  scheduledReportsPage: {
+    active: 'Active', reports: 'Reports', runHistory: 'Run History', next: 'Next', rows: 'Rows', deleteConfirm: 'Delete scheduled SQL report "{{name}}"?',
+    loading: { reports: 'Loading scheduled SQL reports...', databases: 'Loading databases...', schemas: 'Loading schemas...' },
+    select: { connection: 'Select connection', database: 'Select database', schema: 'Select schema', schemaNotRequired: 'Not required for MySQL' },
+    form: { create: 'Create Report', edit: 'Edit Report', view: 'View Report', description: 'Only SELECT, WITH, and SHOW are accepted. Sensitive columns are rejected during save.' },
+    fields: { name: 'Name', connection: 'DB Connection', database: 'Database', schema: 'Schema', cron: 'Cron', timezone: 'Timezone', sql: 'SQL', recipients: 'Lark Recipients', description: 'Description' },
+    actions: { new: 'New Report', cancel: 'Cancel', save: 'Save Report', saving: 'Saving...', edit: 'Edit', view: 'View', delete: 'Delete' },
+    empty: { recipients: 'No users have Lark recipient configured.', reports: 'No scheduled SQL reports yet.', selectReport: 'Select a report to view runs.', runs: 'No runs yet.' },
+    messages: { saved: 'Scheduled SQL report saved.', deleted: 'Scheduled SQL report deleted.' },
+    errors: { load: 'Failed to load scheduled SQL reports.', databases: 'Failed to load databases.', schemas: 'Failed to load schemas.', runs: 'Failed to load run history.', save: 'Failed to save scheduled SQL report.', delete: 'Failed to delete scheduled SQL report.' },
+  },
   settingsPage: {
     tabs: { workflow: 'Workflow', scans: 'Scans', queryExecution: 'Query & Execution', integrations: 'Integrations' },
     loading: 'Loading platform settings...', saving: 'Saving...', save: 'Save Settings',
