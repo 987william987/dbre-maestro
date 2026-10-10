@@ -45,6 +45,8 @@ import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { SearchInput } from '@/shared/ui/SearchInput'
 import { useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import { i18n } from '@/shared/i18n/i18n'
 import { createExportRequest } from '@/modules/exports/api'
 import { AdminQueryConsole } from '@/modules/sql-editor/components/AdminQueryConsole'
 import {
@@ -198,7 +200,7 @@ const EDITOR_VERTICAL_PADDING = 8
 const EDITOR_MIN_HEIGHT = EDITOR_VERTICAL_PADDING + EDITOR_BASE_VISIBLE_LINES * EDITOR_LINE_HEIGHT
 const RESULT_PAGE_SIZE = 50
 const EMPTY_RESULT_BLOCK_MIN_HEIGHT = 180
-const METADATA_ERROR_MESSAGE = 'Metadata is temporarily unavailable. Please try again later.'
+const metadataErrorMessage = () => i18n.t('sqlEditorPage.errors.metadataUnavailable')
 const DEFAULT_SENSITIVE_ACCESS_DURATION_MINUTES = 10
 const MAX_SENSITIVE_ACCESS_DURATION_MINUTES = 3 * 24 * 60
 const SENSITIVE_ACCESS_DURATION_PRESETS = [
@@ -284,7 +286,7 @@ function buildExplainSQL(sqlText: string) {
     return `${trimmed};`
   }
   if (trimmed.includes(';')) {
-    throw new Error('Explain currently supports only a single SQL statement.')
+    throw new Error(i18n.t('sqlEditorPage.errors.explainSingleStatement'))
   }
   return `EXPLAIN ${trimmed};`
 }
@@ -350,7 +352,7 @@ function formatMetadataError(error: unknown): string {
   if (error instanceof ApiError && error.status < 500) {
     return error.message
   }
-  return METADATA_ERROR_MESSAGE
+  return metadataErrorMessage()
 }
 
 function isQueryAccessDeniedMessage(message: string) {
@@ -389,33 +391,33 @@ function formatResultMetaLine(params: {
   const { resultView, result, selectedTable, detailHint, historyCount, historyRetentionDays, savedCount, currentPage, totalPages } = params
 
   if ((resultView === 'result' || resultView === 'vertical') && result) {
-    const parts = [`${result.row_count} rows`, `${result.duration_ms} ms`]
+    const parts = [i18n.t('sqlEditorPage.rowCount', { count: result.row_count }), `${result.duration_ms} ms`]
     if (totalPages > 1) {
-      parts.push(`Page ${currentPage} / ${totalPages}`)
+      parts.push(i18n.t('sqlEditorPage.page', { current: currentPage, total: totalPages }))
     }
     return parts.join(' / ')
   }
   if (resultView === 'object-meta') {
-    return selectedTable ? `${selectedTable.schema}.${selectedTable.name}` : detailHint || 'Select a table to inspect its structure'
+    return selectedTable ? `${selectedTable.schema}.${selectedTable.name}` : detailHint || i18n.t('sqlEditorPage.results.selectTable')
   }
   if (resultView === 'history') {
-    return `${historyCount} entries / ${historyRetentionDays} days`
+    return i18n.t('sqlEditorPage.results.historyMeta', { count: historyCount, days: historyRetentionDays })
   }
-  return `${savedCount} entries`
+  return i18n.t('sqlEditorPage.results.entries', { count: savedCount })
 }
 
 function validateSensitiveAccessDurationInput(rawValue: string) {
   const value = rawValue.trim()
   if (!value) {
-    return { error: `Enter a duration between 1 and ${MAX_SENSITIVE_ACCESS_DURATION_MINUTES} minutes.` }
+    return { error: i18n.t('sqlEditorPage.errors.durationRange', { max: MAX_SENSITIVE_ACCESS_DURATION_MINUTES }) }
   }
   if (!/^\d+$/.test(value)) {
-    return { error: 'Duration must be a whole number of minutes.' }
+    return { error: i18n.t('sqlEditorPage.errors.durationWhole') }
   }
 
   const minutes = Number(value)
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_SENSITIVE_ACCESS_DURATION_MINUTES) {
-    return { error: `Duration must be between 1 and ${MAX_SENSITIVE_ACCESS_DURATION_MINUTES} minutes.` }
+    return { error: i18n.t('sqlEditorPage.errors.durationRange', { max: MAX_SENSITIVE_ACCESS_DURATION_MINUTES }) }
   }
 
   return { minutes }
@@ -423,7 +425,7 @@ function validateSensitiveAccessDurationInput(rawValue: string) {
 
 function formatSensitiveAccessDuration(minutes: number) {
   if (minutes < 60) {
-    return `${minutes} minute${minutes === 1 ? '' : 's'}`
+    return i18n.t('sqlEditorPage.duration.minutes', { count: minutes })
   }
 
   const days = Math.floor(minutes / 1440)
@@ -432,13 +434,13 @@ function formatSensitiveAccessDuration(minutes: number) {
   const parts: string[] = []
 
   if (days > 0) {
-    parts.push(`${days} day${days === 1 ? '' : 's'}`)
+    parts.push(i18n.t('sqlEditorPage.duration.days', { count: days }))
   }
   if (hours > 0) {
-    parts.push(`${hours} hour${hours === 1 ? '' : 's'}`)
+    parts.push(i18n.t('sqlEditorPage.duration.hours', { count: hours }))
   }
   if (remainingMinutes > 0) {
-    parts.push(`${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'}`)
+    parts.push(i18n.t('sqlEditorPage.duration.minutes', { count: remainingMinutes }))
   }
 
   return parts.join(' ')
@@ -459,6 +461,11 @@ function formatQuerySchema(entry: Pick<QueryHistoryEntry, 'database_name' | 'sch
     return `${databaseName} / ${schemaName}`
   }
   return schemaName || databaseName || '-'
+}
+
+function displayEditorTabTitle(title: string) {
+  const match = /^Query (\d+)$/.exec(title)
+  return match ? i18n.t('sqlEditorPage.queryTab', { number: Number(match[1]) }) : title
 }
 
 function createTab(seed = 1): EditorTab {
@@ -1211,7 +1218,7 @@ function AssetTree({
           <span className="flex h-7 items-center gap-2 text-left">
             <span className="flex h-4 w-4 items-center justify-center text-faint group-hover:text-muted">{iconForNode(node)}</span>
             <span className="whitespace-nowrap font-medium">{node.label}</span>
-            {node.loading ? <span className="whitespace-nowrap text-[10px] font-semibold text-faint">Loading…</span> : null}
+            {node.loading ? <span className="whitespace-nowrap text-[10px] font-semibold text-faint">{i18n.t('sqlEditorPage.loading')}</span> : null}
           </span>
         </button>
         {node.expanded && hasChildren ? <div className="mt-0.5 space-y-0.5">{node.children.map((child) => renderNode(child, depth + 1))}</div> : null}
@@ -1223,6 +1230,7 @@ function AssetTree({
 }
 
 export function SQLEditorPage() {
+  const { t } = useTranslation()
   const { resolvedMode } = useTheme()
   const editorContainerRef = useRef<HTMLDivElement | null>(null)
   const editorShellRef = useRef<HTMLElement | null>(null)
@@ -1366,7 +1374,7 @@ export function SQLEditorPage() {
         setConnections(response.connections)
       } catch (error) {
         if (active) {
-          setConnectionsError(error instanceof ApiError ? error.message : 'Failed to load database connections.')
+          setConnectionsError(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.connections'))
         }
       } finally {
         if (active) {
@@ -1420,7 +1428,7 @@ export function SQLEditorPage() {
       setHistoryTotal(response.total)
       setHistoryRetentionDays(response.retention_days)
     } catch (error) {
-      pushToast(error instanceof ApiError ? error.message : 'Failed to load query history.', 'error')
+      pushToast(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.history'), 'error')
     }
   }, [pushToast])
 
@@ -1445,7 +1453,7 @@ export function SQLEditorPage() {
         }
       } catch (error) {
         if (active) {
-          pushToast(error instanceof ApiError ? error.message : 'Failed to load saved queries.', 'error')
+          pushToast(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.savedQueries'), 'error')
         }
       }
     }
@@ -1461,7 +1469,7 @@ export function SQLEditorPage() {
       })
       .catch((error) => {
         if (active) {
-          pushToast(error instanceof ApiError ? error.message : 'Failed to load query history.', 'error')
+          pushToast(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.history'), 'error')
         }
       })
     void loadSavedQueries()
@@ -1647,7 +1655,7 @@ export function SQLEditorPage() {
           searchIndexStatus: 'error',
           searchIndexItems: [],
           searchIndexTruncated: false,
-          searchIndexError: error instanceof ApiError ? error.message : 'Object search index is temporarily unavailable.',
+          searchIndexError: error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.searchIndex'),
         })
       })
   }, [updateTabByID])
@@ -1957,7 +1965,7 @@ export function SQLEditorPage() {
 
   function handleAddTab() {
     if (tabs.length >= MAX_EDITOR_TABS) {
-      pushToast(`You can open up to ${MAX_EDITOR_TABS} query workspaces.`, 'info')
+      pushToast(i18n.t('sqlEditorPage.messages.maxTabs', { max: MAX_EDITOR_TABS }), 'info')
       return
     }
     const nextTab = createTab(getNextTabSeed(tabs))
@@ -2004,12 +2012,12 @@ export function SQLEditorPage() {
 
   async function executeEditorSQL(mode: 'run' | 'explain') {
     if (!canQuery) {
-      updateActiveTab({ error: 'SQL query permission is required to run queries.' })
+      updateActiveTab({ error: i18n.t('sqlEditorPage.errors.queryPermission') })
       return
     }
     const sqlToExecute = activeExecutionSQL
     if (!activeTab?.connectionId || !sqlToExecute) {
-      updateActiveTab({ error: 'Select a database connection and enter a query first.' })
+      updateActiveTab({ error: i18n.t('sqlEditorPage.errors.queryRequired') })
       return
     }
 
@@ -2039,14 +2047,14 @@ export function SQLEditorPage() {
         resultView: 'result',
       })
       void loadHistoryPage(0)
-      pushToast(mode === 'explain' ? 'Explain completed.' : 'Query completed.', 'success')
+      pushToast(mode === 'explain' ? i18n.t('sqlEditorPage.messages.explainCompleted') : i18n.t('sqlEditorPage.messages.queryCompleted'), 'success')
     } catch (error) {
       if (controller.signal.aborted) {
         updateTabByID(tabID, { error: '' })
-        pushToast('Query stopped.', 'info')
+        pushToast(i18n.t('sqlEditorPage.messages.queryStopped'), 'info')
         return
       }
-      const message = error instanceof ApiError || error instanceof Error ? error.message : 'Query execution failed.'
+      const message = error instanceof ApiError || error instanceof Error ? error.message : i18n.t('sqlEditorPage.errors.queryExecution')
       updateTabByID(tabID, {
         error: message,
         result: null,
@@ -2089,7 +2097,7 @@ export function SQLEditorPage() {
         credentialRole: response.credential_role,
       })
     } catch (error) {
-      pushToast(error instanceof Error ? error.message : 'Failed to enable admin mode.', 'error')
+      pushToast(error instanceof Error ? error.message : i18n.t('sqlEditorPage.errors.adminMode'), 'error')
     }
   }
 
@@ -2113,7 +2121,7 @@ export function SQLEditorPage() {
       return
     }
     if (!activeTab?.connectionId) {
-      pushToast('Select a database connection first.', 'info')
+      pushToast(i18n.t('sqlEditorPage.messages.selectConnection'), 'info')
       return
     }
 
@@ -2241,7 +2249,7 @@ export function SQLEditorPage() {
     }
     const state = buildRequestConfirmState('export')
     if (!state) {
-      pushToast('Run this SQL successfully before exporting.', 'info', { placement: 'center' })
+      pushToast(i18n.t('sqlEditorPage.messages.runBeforeExport'), 'info', { placement: 'center' })
       return
     }
     setRequestConfirmState(state)
@@ -2252,7 +2260,7 @@ export function SQLEditorPage() {
       return
     }
     if (activeConnection?.db_type !== 'mysql') {
-      pushToast('Sensitive Access currently supports MySQL only.', 'info', { placement: 'center' })
+      pushToast(i18n.t('sqlEditorPage.messages.sensitiveMySQLOnly'), 'info', { placement: 'center' })
       return
     }
 
@@ -2285,7 +2293,7 @@ export function SQLEditorPage() {
       sensitiveAccessDuration: validation.minutes,
     })
     if (!state) {
-      pushToast('Run this SQL successfully before creating a Sensitive Access request.', 'info', { placement: 'center' })
+      pushToast(i18n.t('sqlEditorPage.messages.runBeforeSensitive'), 'info', { placement: 'center' })
       setSensitiveAccessDurationDialog(null)
       return
     }
@@ -2317,14 +2325,14 @@ export function SQLEditorPage() {
       sourceTab.executedDatabase !== database ||
       sourceTab.executedSchema !== contextSchema
     ) {
-      pushToast('Run this SQL successfully before creating the request.', 'info', { placement: 'center' })
+      pushToast(i18n.t('sqlEditorPage.messages.runBeforeRequest'), 'info', { placement: 'center' })
       setRequestConfirmState(null)
       return
     }
 
     const reason = exportReason.trim()
     if (!reason) {
-      pushToast(kind === 'export' ? 'Enter an export reason before submitting.' : 'Enter an access reason before submitting.', 'info', { placement: 'center' })
+      pushToast(kind === 'export' ? i18n.t('sqlEditorPage.messages.exportReasonRequired') : i18n.t('sqlEditorPage.messages.accessReasonRequired'), 'info', { placement: 'center' })
       return
     }
 
@@ -2339,11 +2347,11 @@ export function SQLEditorPage() {
           query_context_token: queryContextToken,
           reason,
         })
-        pushToast(`Export ticket ${response.ticket_no} created.`, 'success', { placement: 'center' })
+        pushToast(i18n.t('sqlEditorPage.messages.exportCreated', { ticketNo: response.ticket_no }), 'success', { placement: 'center' })
         setRequestConfirmState(null)
         setExportReason('')
       } catch (error) {
-        pushToast(error instanceof ApiError ? error.message : 'Failed to create export request.', 'error')
+        pushToast(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.exportRequest'), 'error')
       } finally {
         setExportingTabIDs((current) => current.filter((id) => id !== tabID))
       }
@@ -2361,11 +2369,11 @@ export function SQLEditorPage() {
         query_context_token: queryContextToken,
         reason,
       })
-      pushToast(`Sensitive Access ticket ${response.ticket_no} created.`, 'success', { placement: 'center' })
+      pushToast(i18n.t('sqlEditorPage.messages.sensitiveCreated', { ticketNo: response.ticket_no }), 'success', { placement: 'center' })
       setRequestConfirmState(null)
       setExportReason('')
     } catch (error) {
-      pushToast(error instanceof ApiError ? error.message : 'Failed to create Sensitive Access ticket.', 'error')
+      pushToast(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.sensitiveRequest'), 'error')
     } finally {
       setSensitiveAccessTabIDs((current) => current.filter((id) => id !== tabID))
     }
@@ -2401,12 +2409,12 @@ export function SQLEditorPage() {
       schema: activeSchema,
       redisDbIndex,
     })) {
-      pushToast('This SQL is already in your saved queries.', 'info')
+      pushToast(i18n.t('sqlEditorPage.messages.alreadySaved'), 'info')
       return
     }
 
     if (savedQueries.length >= SAVED_QUERY_LIMIT) {
-      pushToast('You can save up to 20 queries.', 'error')
+      pushToast(i18n.t('sqlEditorPage.messages.maxSaved', { max: SAVED_QUERY_LIMIT }), 'error')
       return
     }
 
@@ -2428,11 +2436,11 @@ export function SQLEditorPage() {
     }
     const label = saveQueryDialog.label.trim()
     if (!label) {
-      setSaveQueryDialog((current) => current ? { ...current, error: 'Enter a saved query alias.' } : current)
+      setSaveQueryDialog((current) => current ? { ...current, error: i18n.t('sqlEditorPage.errors.aliasRequired') } : current)
       return
     }
     if (label.length > SAVED_QUERY_LABEL_MAX_LENGTH) {
-      setSaveQueryDialog((current) => current ? { ...current, error: `Alias must be ${SAVED_QUERY_LABEL_MAX_LENGTH} characters or fewer.` } : current)
+      setSaveQueryDialog((current) => current ? { ...current, error: i18n.t('sqlEditorPage.errors.aliasLength', { max: SAVED_QUERY_LABEL_MAX_LENGTH }) } : current)
       return
     }
 
@@ -2443,7 +2451,7 @@ export function SQLEditorPage() {
       schema: saveQueryDialog.schema,
       redisDbIndex: saveQueryDialog.redisDbIndex,
     })) {
-      pushToast('This SQL is already in your saved queries.', 'info')
+      pushToast(i18n.t('sqlEditorPage.messages.alreadySaved'), 'info')
       setSaveQueryDialog(null)
       return
     }
@@ -2460,10 +2468,10 @@ export function SQLEditorPage() {
       setSavedQueries((current) => [created, ...current].slice(0, SAVED_QUERY_LIMIT))
       setSaveQueryDialog(null)
     } catch (error) {
-      pushToast(error instanceof ApiError ? error.message : 'Failed to save query.', 'error')
+      pushToast(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.saveQuery'), 'error')
       return
     }
-    pushToast('Saved query added.', 'success')
+    pushToast(i18n.t('sqlEditorPage.messages.savedAdded'), 'success')
   }
 
   const applySavedQuery = useCallback((entry: { connectionId: number; sql: string; label: string; database?: string | null; schema?: string | null; redisDbIndex?: number | null; preserveTitle?: boolean }) => {
@@ -2499,7 +2507,7 @@ export function SQLEditorPage() {
       resultView: 'result',
       explorerSearch: '',
       searchTreeNodes: [],
-      metadataError: connection ? '' : 'Selected query connection is no longer available.',
+      metadataError: connection ? '' : i18n.t('sqlEditorPage.errors.connectionUnavailable'),
       ...(loadingRootNode ? { explorerNodes: [loadingRootNode] } : {}),
     })
 
@@ -2849,7 +2857,7 @@ export function SQLEditorPage() {
       const response = await listQueryConnections()
       setConnections(response.connections)
     } catch (error) {
-      setConnectionsError(error instanceof ApiError ? error.message : 'Failed to load database connections.')
+      setConnectionsError(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.connections'))
     } finally {
       setConnectionsLoading(false)
     }
@@ -2882,10 +2890,10 @@ export function SQLEditorPage() {
 
   function metadataHint(dbType: string | undefined, schema: string) {
     if (dbType === 'redis') {
-      return 'Redis currently supports DB 0-15 selection only. Key browsing is not available yet.'
+      return i18n.t('sqlEditorPage.results.redisHint')
     }
     if (dbType === 'postgres' && !schema) {
-      return 'Select a schema first.'
+      return i18n.t('sqlEditorPage.results.selectSchema')
     }
     return ''
   }
@@ -3015,9 +3023,9 @@ export function SQLEditorPage() {
     try {
       await deleteSavedQuery(entry.id)
       setSavedQueries((current) => current.filter((item) => item.id !== entry.id))
-      pushToast('Saved query deleted.', 'success')
+      pushToast(i18n.t('sqlEditorPage.messages.savedDeleted'), 'success')
     } catch (error) {
-      pushToast(error instanceof ApiError ? error.message : 'Failed to delete saved query.', 'error')
+      pushToast(error instanceof ApiError ? error.message : i18n.t('sqlEditorPage.errors.deleteSaved'), 'error')
     } finally {
       setSavedQueryToDelete(null)
     }
@@ -3053,10 +3061,10 @@ export function SQLEditorPage() {
                     : 'border-transparent text-muted hover:text-ink',
                 )}
               >
-                <span>{tab.title}</span>
+                <span>{displayEditorTabTitle(tab.title)}</span>
                 <span
                   role="button"
-                  aria-label={`Close ${tab.title}`}
+                  aria-label={t('sqlEditorPage.closeTab', { title: displayEditorTabTitle(tab.title) })}
                   onClick={(event) => {
                     event.stopPropagation()
                     handleCloseTab(tab.id)
@@ -3071,11 +3079,11 @@ export function SQLEditorPage() {
               type="button"
               onClick={handleAddTab}
               disabled={tabs.length >= MAX_EDITOR_TABS}
-              title={tabs.length >= MAX_EDITOR_TABS ? `最多可開啟 ${MAX_EDITOR_TABS} 個子工作區` : undefined}
+              title={tabs.length >= MAX_EDITOR_TABS ? t('sqlEditorPage.messages.maxTabs', { max: MAX_EDITOR_TABS }) : undefined}
               className="inline-flex items-center gap-2 border-b-2 border-transparent px-0.5 py-3 text-[13px] font-medium text-muted transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:text-muted"
             >
               <Plus className="h-4 w-4" />
-              New Tab
+              {t('sqlEditorPage.newTab')}
             </button>
           </div>
         </div>
@@ -3087,7 +3095,7 @@ export function SQLEditorPage() {
               <div className="relative">
                 <button
                   type="button"
-                  aria-label="Asset Selector"
+                  aria-label={t('sqlEditorPage.assetSelector')}
                   onClick={() => updateActiveTab({ assetPickerOpen: !activeAssetPickerOpen })}
                   className="group flex min-h-10 w-full items-center gap-2 rounded-lg px-1 py-1 text-left text-[12px] text-ink transition hover:bg-panel-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
                 >
@@ -3101,7 +3109,7 @@ export function SQLEditorPage() {
                         </p>
                       </div>
                     ) : (
-                      <span className="text-[13px] font-semibold text-ink">Select assets</span>
+                      <span className="text-[13px] font-semibold text-ink">{t('sqlEditorPage.selectAssets')}</span>
                     )}
                   </div>
                 </button>
@@ -3111,17 +3119,17 @@ export function SQLEditorPage() {
                   <div className="flex items-center rounded-lg border border-border bg-panel px-2 transition focus-within:border-border-strong">
                     <div className="min-w-0 flex-1">
                       <SearchInput
-                        aria-label="Asset Picker Search"
+                        aria-label={t('sqlEditorPage.assetPickerSearch')}
                         value={activeAssetPickerSearch}
                         onChange={(event) => updateActiveTab({ assetPickerSearch: event.target.value })}
-                        placeholder="Search assets"
+                        placeholder={t('sqlEditorPage.searchAssets')}
                         wrapperClassName="h-8 rounded-none border-0 bg-transparent px-0 shadow-none focus-within:border-transparent"
                       />
                     </div>
                     <button
                       type="button"
-                      aria-label="Reload DB instances"
-                      title="Reload DB instances"
+                      aria-label={t('sqlEditorPage.reloadInstances')}
+                      title={t('sqlEditorPage.reloadInstances')}
                       onClick={() => void handleReloadConnections()}
                       disabled={!canQuery || connectionsLoading}
                       className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-panel-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
@@ -3131,7 +3139,7 @@ export function SQLEditorPage() {
                   </div>
                   <div className="mt-3 max-h-[440px] overflow-auto">
                     {filteredConnections.length === 0 ? (
-                      <p className="px-1 py-2 text-[12px] text-muted">No matching assets.</p>
+                      <p className="px-1 py-2 text-[12px] text-muted">{t('sqlEditorPage.noMatchingAssets')}</p>
                     ) : (
                       <div>
                         {groupedAssetPickerConnections.map((group) => (
@@ -3180,17 +3188,17 @@ export function SQLEditorPage() {
               <div className="flex items-center rounded-lg border border-border bg-panel px-2 transition focus-within:border-border-strong">
                 <div className="min-w-0 flex-1">
                   <SearchInput
-                    aria-label="Explorer Search"
+                    aria-label={t('sqlEditorPage.explorerSearch')}
                     value={activeExplorerSearch}
                     onChange={(event) => updateActiveTab({ explorerSearch: event.target.value })}
-                    placeholder="Search objects"
+                    placeholder={t('sqlEditorPage.searchObjects')}
                     wrapperClassName="h-8 rounded-none border-0 bg-transparent px-0 shadow-none focus-within:border-transparent"
                   />
                 </div>
                 <button
                   type="button"
-                  aria-label="Reload assets"
-                  title="Reload assets"
+                  aria-label={t('sqlEditorPage.reloadAssets')}
+                  title={t('sqlEditorPage.reloadAssets')}
                   onClick={handleReloadAssets}
                   disabled={!activeConnection || activeSearchIndexStatus === 'loading' || activeExplorerRootLoading}
                   className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-panel-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
@@ -3200,21 +3208,21 @@ export function SQLEditorPage() {
               </div>
               <div ref={explorerTreeContainerRef} className="mt-2 min-h-0 flex-1 overflow-auto" style={{ maxHeight: explorerTreeMaxHeight }}>
                 {connectionsLoading ? (
-                  <p className="px-1 py-1 text-[12px] text-muted">Loading connections...</p>
+                  <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.loadingConnections')}</p>
                 ) : activeExplorerRootLoading ? (
-                  <p className="px-1 py-1 text-[12px] text-muted">Loading assets...</p>
+                  <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.loadingAssets')}</p>
                 ) : activeExplorerSearch.trim() && activeExplorerSearch.trim().length < SEARCH_INDEX_MIN_KEYWORD_LENGTH ? (
-                  <p className="px-1 py-1 text-[12px] text-muted">Enter at least 3 characters to search objects.</p>
+                  <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.searchMinimum', { count: SEARCH_INDEX_MIN_KEYWORD_LENGTH })}</p>
                 ) : activeExplorerSearch.trim() && (activeSearchingAssets || activeSearchIndexStatus === 'loading') ? (
-                  <p className="px-1 py-1 text-[12px] text-muted">Loading...</p>
+                  <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.loading')}</p>
                 ) : activeExplorerSearch.trim() && activeSearchIndexStatus === 'error' ? (
-                  <p className="px-1 py-1 text-[12px] text-muted">{activeSearchIndexError || 'Object search is temporarily unavailable.'}</p>
+                  <p className="px-1 py-1 text-[12px] text-muted">{activeSearchIndexError || t('sqlEditorPage.errors.objectSearch')}</p>
                 ) : activeExplorerSearch.trim() && activeSearchIndexTruncated ? (
-                  <p className="px-1 py-1 text-[12px] text-muted">Metadata too large, narrow search by expanding database.</p>
+                  <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.metadataTooLarge')}</p>
                 ) : !activeConnection || activeExplorerNodes.length === 0 ? (
-                  <p className="px-1 py-1 text-[12px] text-muted">Select a connection to browse objects.</p>
+                  <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.selectConnectionToBrowse')}</p>
                 ) : renderedExplorerNodes.length === 0 ? (
-                  <p className="px-1 py-1 text-[12px] text-muted">No matching assets.</p>
+                  <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.noMatchingAssets')}</p>
                 ) : (
                   <AssetTree
                     nodes={renderedExplorerNodes}
@@ -3229,7 +3237,7 @@ export function SQLEditorPage() {
 
           <section className="flex min-h-0 flex-col bg-panel">
             {!activeTab ? (
-              <LoadingBlock message="Loading editor..." className="m-4 min-h-[320px] rounded-xl border-border bg-panel" />
+              <LoadingBlock message={t('sqlEditorPage.loadingEditor')} className="m-4 min-h-[320px] rounded-xl border-border bg-panel" />
             ) : activeAdminMode ? (
               <AdminQueryConsole
                 key={`${activeAdminMode.tabID}-${activeAdminMode.connection.id}`}
@@ -3244,9 +3252,9 @@ export function SQLEditorPage() {
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pt-3 pb-2">
                   <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-muted">
-                    <span>Limit {queryConstraintBadges.limit}</span>
+                    <span>{t('sqlEditorPage.limit', { value: queryConstraintBadges.limit })}</span>
                     <span className="text-faint">·</span>
-                    <span>Timeout {queryConstraintBadges.timeoutSeconds}s</span>
+                    <span>{t('sqlEditorPage.timeout', { value: queryConstraintBadges.timeoutSeconds })}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {canAdmin ? (
@@ -3259,7 +3267,7 @@ export function SQLEditorPage() {
                         className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${activeAdminMode ? 'border-amber-500 bg-amber-500 text-black' : 'border-border bg-panel text-ink hover:bg-page'}`}
                       >
                         <ShieldAlert className="h-4 w-4" />
-                        {activeAdminMode ? 'Exit admin mode' : 'Admin mode'}
+                        {activeAdminMode ? t('sqlEditorPage.exitAdminMode') : t('sqlEditorPage.adminMode')}
                       </button>
                     ) : null}
                     <button
@@ -3268,7 +3276,7 @@ export function SQLEditorPage() {
                       disabled={!activeTab.sql.trim()}
                       className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-panel"
                     >
-                      Format
+                      {t('sqlEditorPage.format')}
                       <span aria-hidden="true" className="text-[11px] font-normal text-ink">{FORMAT_SHORTCUT_LABEL}</span>
                     </button>
                     <button
@@ -3277,9 +3285,9 @@ export function SQLEditorPage() {
                       disabled={!canQuery || activeTabRunning || !activeTab.connectionId || !(activeSelectedSQL.trim() || activeTab.sql.trim())}
                       className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-panel"
                     >
-                      {activeTabRunning ? 'Running...' : (
+                      {activeTabRunning ? t('sqlEditorPage.running') : (
                         <>
-                          Explain
+                          {t('sqlEditorPage.explain')}
                           <span aria-hidden="true" className="text-[11px] font-normal text-ink">{EXPLAIN_SHORTCUT_LABEL}</span>
                         </>
                       )}
@@ -3288,7 +3296,7 @@ export function SQLEditorPage() {
                       type="button"
                       onClick={activeTabCanStop ? handleStopQuery : handleRunQuery}
                       disabled={activeTabRunning ? !activeTabCanStop : (!canQuery || !activeTab.connectionId || !(activeSelectedSQL.trim() || activeTab.sql.trim()))}
-                      title={activeTabCanStop ? 'Stop the running query' : undefined}
+                      title={activeTabCanStop ? t('sqlEditorPage.stopTitle') : undefined}
                       className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px] font-bold text-white transition disabled:cursor-not-allowed disabled:bg-border disabled:text-faint ${
                         activeTabCanStop ? 'bg-danger hover:bg-red-700' : 'bg-brand hover:bg-brand/90'
                       }`}
@@ -3296,14 +3304,14 @@ export function SQLEditorPage() {
                       {activeTabCanStop ? (
                         <>
                           <Square className="h-3.5 w-3.5" />
-                          Stop
+                          {t('sqlEditorPage.stop')}
                         </>
                       ) : activeTabRunning ? (
-                        'Running...'
+                        t('sqlEditorPage.running')
                       ) : (
                         <>
                           <Play className="h-4 w-4" />
-                          Run
+                          {t('sqlEditorPage.run')}
                           <span aria-hidden="true" className="text-[11px] font-medium text-white">{RUN_QUERY_SHORTCUT_LABEL}</span>
                         </>
                       )}
@@ -3329,7 +3337,7 @@ export function SQLEditorPage() {
               <div className="flex min-h-0 flex-1 flex-col px-4 pt-2 pb-3">
                 {hasSensitiveOverride || activeTab.result?.sensitive_override_active ? (
                   <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
-                    <span className="font-semibold">Sensitive override active.</span> Queries and exports for this account will display unmasked data directly.
+                    <span className="font-semibold">{t('sqlEditorPage.sensitiveOverrideTitle')}</span> {t('sqlEditorPage.sensitiveOverrideDescription')}
                   </div>
                 ) : null}
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -3343,7 +3351,7 @@ export function SQLEditorPage() {
                         }`}
                       >
                         <FileClock className="h-4 w-4" />
-                        Result
+                        {t('sqlEditorPage.views.result')}
                       </button>
                       <button
                         type="button"
@@ -3353,7 +3361,7 @@ export function SQLEditorPage() {
                         }`}
                       >
                         <Layers3 className="h-4 w-4" />
-                        Vertical
+                        {t('sqlEditorPage.views.vertical')}
                       </button>
                       <button
                         type="button"
@@ -3363,7 +3371,7 @@ export function SQLEditorPage() {
                         }`}
                       >
                         <Database className="h-4 w-4" />
-                        Object Meta
+                        {t('sqlEditorPage.views.objectMeta')}
                       </button>
                       <button
                         type="button"
@@ -3373,7 +3381,7 @@ export function SQLEditorPage() {
                         }`}
                       >
                         <History className="h-4 w-4" />
-                        History
+                        {t('sqlEditorPage.views.history')}
                       </button>
                     </div>
                   </div>
@@ -3384,7 +3392,7 @@ export function SQLEditorPage() {
                       className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Star className="h-4 w-4" />
-                      Saved
+                      {t('sqlEditorPage.views.saved')}
                     </button>
                     <button
                       type="button"
@@ -3393,7 +3401,7 @@ export function SQLEditorPage() {
                       className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isFavorited ? <StarOff className="h-4 w-4" /> : <Star className="h-4 w-4" />}
-                      {isFavorited ? 'Saved' : 'Save'}
+                      {isFavorited ? t('sqlEditorPage.saved') : t('sqlEditorPage.save')}
                     </button>
                     <button
                       type="button"
@@ -3401,7 +3409,7 @@ export function SQLEditorPage() {
                       disabled={!canApplySensitiveAccess || activeTabCreatingSensitiveAccess || !activeTab.connectionId || !activeExecutionSQL || !activeResultMatchesSQL || !activeResultHasSensitiveColumns}
                       className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {activeTabCreatingSensitiveAccess ? 'Submitting...' : 'Sensitive Access'}
+                      {activeTabCreatingSensitiveAccess ? t('sqlEditorPage.submitting') : t('sqlEditorPage.sensitiveAccess')}
                     </button>
                     {canApplyTicket ? (
                     <AttentionPulse activeKey={activeQueryAccessAttentionKey} disabled={!activeTab.connectionId}>
@@ -3411,7 +3419,7 @@ export function SQLEditorPage() {
                         disabled={!activeTab.connectionId}
                         className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        Query Access
+                        {t('sqlEditorPage.queryAccess')}
                       </button>
                     </AttentionPulse>
                     ) : null}
@@ -3423,18 +3431,18 @@ export function SQLEditorPage() {
                         className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Filter className="h-4 w-4" />
-                        Filter Columns
+                        {t('sqlEditorPage.filterColumns')}
                       </button>
                       {activeColumnFilterOpen && activeTab.result ? (
                         <div className="absolute right-0 top-[calc(100%+8px)] z-10 w-64 rounded-lg border border-border bg-panel p-3 shadow-soft">
                           <div className="mb-2 flex items-center justify-between">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">Visible Columns</p>
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.visibleColumns')}</p>
                             <button
                               type="button"
                               onClick={() => updateActiveTab({ visibleColumnIndexes: activeTab.result?.columns.map((_, index) => index) ?? [] })}
                               className="text-[11px] font-semibold text-accent"
                             >
-                              Reset
+                              {t('sqlEditorPage.reset')}
                             </button>
                           </div>
                           <div className="max-h-64 space-y-2 overflow-y-auto">
@@ -3462,7 +3470,7 @@ export function SQLEditorPage() {
                       className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Download className="h-4 w-4" />
-                      {activeTabExporting ? 'Exporting...' : 'EXPORT'}
+                      {activeTabExporting ? t('sqlEditorPage.exporting') : t('sqlEditorPage.export')}
                     </button>
                   </div>
                 </div>
@@ -3470,7 +3478,7 @@ export function SQLEditorPage() {
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-muted">
                   {(activeResultView === 'result' || activeResultView === 'vertical') && activeTab.result ? (
                     <span className="inline-flex items-center rounded-full bg-emerald-50 px-3 py-1 font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
-                      Executed in {(activeTab.result.duration_ms / 1000).toFixed(activeTab.result.duration_ms >= 1000 ? 2 : 3)}s
+                      {t('sqlEditorPage.executedIn', { seconds: (activeTab.result.duration_ms / 1000).toFixed(activeTab.result.duration_ms >= 1000 ? 2 : 3) })}
                     </span>
                   ) : null}
                   {activeTab.lastRunAt ? (
@@ -3490,18 +3498,18 @@ export function SQLEditorPage() {
                     {activeResultView === 'history' ? (
                       history.length === 0 ? (
                         <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                          No query history yet.
+                          {t('sqlEditorPage.results.noHistory')}
                         </div>
                       ) : (
                         <DataTable className="min-w-[980px]">
                           <DataTableHead>
                             <tr>
                               <DataTableHeaderCell>SQL</DataTableHeaderCell>
-                              <DataTableHeaderCell>Connection</DataTableHeaderCell>
-                              <DataTableHeaderCell>Schema</DataTableHeaderCell>
-                              <DataTableHeaderCell>Rows</DataTableHeaderCell>
-                              <DataTableHeaderCell>Duration</DataTableHeaderCell>
-                              <DataTableHeaderCell>Executed At</DataTableHeaderCell>
+                              <DataTableHeaderCell>{t('sqlEditorPage.columns.connection')}</DataTableHeaderCell>
+                              <DataTableHeaderCell>{t('sqlEditorPage.columns.schema')}</DataTableHeaderCell>
+                              <DataTableHeaderCell>{t('sqlEditorPage.columns.rows')}</DataTableHeaderCell>
+                              <DataTableHeaderCell>{t('sqlEditorPage.columns.duration')}</DataTableHeaderCell>
+                              <DataTableHeaderCell>{t('sqlEditorPage.columns.executedAt')}</DataTableHeaderCell>
                             </tr>
                           </DataTableHead>
                           <DataTableBody>
@@ -3535,18 +3543,18 @@ export function SQLEditorPage() {
                     ) : activeResultView === 'saved' ? (
                     savedQueries.length === 0 ? (
                       <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                        No saved queries yet.
+                        {t('sqlEditorPage.results.noSaved')}
                       </div>
                     ) : (
                       <DataTable className="min-w-[1040px]">
                         <DataTableHead>
                           <tr>
-                            <DataTableHeaderCell>Label</DataTableHeaderCell>
+                            <DataTableHeaderCell>{t('sqlEditorPage.columns.label')}</DataTableHeaderCell>
                             <DataTableHeaderCell>SQL</DataTableHeaderCell>
-                            <DataTableHeaderCell>Connection</DataTableHeaderCell>
-                            <DataTableHeaderCell>Schema</DataTableHeaderCell>
-                            <DataTableHeaderCell>Updated</DataTableHeaderCell>
-                            {canQuery ? <DataTableHeaderCell className="text-right">Action</DataTableHeaderCell> : null}
+                            <DataTableHeaderCell>{t('sqlEditorPage.columns.connection')}</DataTableHeaderCell>
+                            <DataTableHeaderCell>{t('sqlEditorPage.columns.schema')}</DataTableHeaderCell>
+                            <DataTableHeaderCell>{t('sqlEditorPage.columns.updated')}</DataTableHeaderCell>
+                            {canQuery ? <DataTableHeaderCell className="text-right">{t('sqlEditorPage.columns.action')}</DataTableHeaderCell> : null}
                           </tr>
                         </DataTableHead>
                         <DataTableBody>
@@ -3581,7 +3589,7 @@ export function SQLEditorPage() {
                                       setSavedQueryToDelete(entry)
                                     }}
                                     className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition hover:bg-page hover:text-danger"
-                                    aria-label={`Delete saved query ${entry.label}`}
+                                    aria-label={t('sqlEditorPage.deleteSavedAria', { label: entry.label })}
                                   >
                                     <Trash2 className="h-4 w-4" />
                                   </button>
@@ -3595,7 +3603,7 @@ export function SQLEditorPage() {
                   ) : activeResultView === 'object-meta' ? (
                     !activeSelectedTable ? (
                       <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                        {detailHint || 'Select a table from the asset tree to inspect its structure.'}
+                        {detailHint || t('sqlEditorPage.results.selectTableLong')}
                       </div>
                     ) : (
                       <div className="flex min-h-[180px] flex-col">
@@ -3608,7 +3616,7 @@ export function SQLEditorPage() {
                                 activeObjectMetaTab === 'columns' ? 'bg-panel-soft text-ink' : 'text-muted hover:text-ink'
                               }`}
                             >
-                              Columns
+                              {t('sqlEditorPage.columns.columns')}
                             </button>
                             <button
                               type="button"
@@ -3617,27 +3625,27 @@ export function SQLEditorPage() {
                                 activeObjectMetaTab === 'definition' ? 'bg-panel-soft text-ink' : 'text-muted hover:text-ink'
                               }`}
                             >
-                              Definition
+                              {t('sqlEditorPage.columns.definition')}
                             </button>
                           </div>
                         </div>
                         {activeObjectMetaTab === 'columns' ? (
                           activeColumnsLoading ? (
                             <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                              Loading table structure...
+                              {t('sqlEditorPage.results.loadingStructure')}
                             </div>
                           ) : activeColumns.length === 0 ? (
                             <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                              No table structure available.
+                              {t('sqlEditorPage.results.noStructure')}
                             </div>
                           ) : (
                             <DataTable>
                               <DataTableHead>
                                 <tr>
-                                  <DataTableHeaderCell>Column</DataTableHeaderCell>
-                                  <DataTableHeaderCell>Type</DataTableHeaderCell>
-                                  <DataTableHeaderCell>Nullable</DataTableHeaderCell>
-                                  <DataTableHeaderCell>Default</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('sqlEditorPage.columns.column')}</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('sqlEditorPage.columns.type')}</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('sqlEditorPage.columns.nullable')}</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('sqlEditorPage.columns.default')}</DataTableHeaderCell>
                                 </tr>
                               </DataTableHead>
                               <DataTableBody>
@@ -3646,7 +3654,7 @@ export function SQLEditorPage() {
                                     <DataTableCell>{column.name}</DataTableCell>
                                     <DataTableCell>{column.column_type}</DataTableCell>
                                     <DataTableCell>{column.is_nullable}</DataTableCell>
-                                    <DataTableCell>{column.default || <span className="text-muted">(none)</span>}</DataTableCell>
+                                    <DataTableCell>{column.default || <span className="text-muted">{t('sqlEditorPage.none')}</span>}</DataTableCell>
                                   </DataTableRow>
                                 ))}
                               </DataTableBody>
@@ -3654,11 +3662,11 @@ export function SQLEditorPage() {
                           )
                         ) : activeDefinitionLoading ? (
                           <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                            Loading definition...
+                            {t('sqlEditorPage.results.loadingDefinition')}
                           </div>
                         ) : !activeDefinition?.definition.trim() ? (
                           <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                            No definition available.
+                            {t('sqlEditorPage.results.noDefinition')}
                           </div>
                         ) : (
                           <pre className="overflow-x-auto px-4 py-3 font-mono text-[12px] leading-6 text-ink">{activeDefinition.definition}</pre>
@@ -3668,14 +3676,14 @@ export function SQLEditorPage() {
                   ) : activeResultView === 'vertical' ? (
                     !activeTab.result ? (
                       <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                        No query has been executed yet.
+                        {t('sqlEditorPage.results.noQuery')}
                       </div>
                     ) : (
                       <div className="divide-y divide-border">
                         {pagedResultRows.map((row, rowOffset) => (
                           <div key={`${activeTab.id}-vertical-${activeResultPage}-${rowOffset}`} className="px-4 py-2.5">
                             <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-faint">
-                              Row {(activeResultPage - 1) * RESULT_PAGE_SIZE + rowOffset + 1}
+                              {t('sqlEditorPage.results.row', { number: (activeResultPage - 1) * RESULT_PAGE_SIZE + rowOffset + 1 })}
                             </p>
                             <div className="grid grid-cols-[max-content_minmax(240px,1fr)] rounded-lg border border-border bg-panel-soft">
                               {visibleResultColumnIndexes.map((columnIndex, fieldOffset) => (
@@ -3691,7 +3699,7 @@ export function SQLEditorPage() {
                                   </p>
                                   <p className={cn('break-all px-3 py-2 text-[12px] text-ink', fieldOffset > 0 ? 'border-t border-border' : '')}>
                                     {!Array.isArray(row)
-                                      ? <span className="text-muted">(empty)</span>
+                                      ? <span className="text-muted">{t('sqlEditorPage.emptyValue')}</span>
                                       : row[columnIndex] === null
                                         ? <span className="text-muted">(null)</span>
                                         : String(row[columnIndex])}
@@ -3716,7 +3724,7 @@ export function SQLEditorPage() {
                                   {activeTab.result?.columns[columnIndex]}
                                   <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-warning" />
                                   <span className="pointer-events-none absolute left-1/2 top-full z-10 mt-1.5 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-xs font-semibold text-white shadow-lg group-hover/sensitive:block">
-                                    Sensitive column
+                                    {t('sqlEditorPage.sensitiveColumn')}
                                   </span>
                                 </span>
                               ) : (
@@ -3734,7 +3742,7 @@ export function SQLEditorPage() {
                             {visibleResultColumnIndexes.map((columnIndex) => (
                               <DataTableCell key={`${activeTab.id}-cell-${rowOffset}-${columnIndex}`} className="whitespace-nowrap align-top">
                                 {!Array.isArray(row)
-                                  ? <span className="text-muted">(empty)</span>
+                                  ? <span className="text-muted">{t('sqlEditorPage.emptyValue')}</span>
                                   : row[columnIndex] === null
                                     ? <span className="text-muted">(null)</span>
                                     : String(row[columnIndex])}
@@ -3746,7 +3754,7 @@ export function SQLEditorPage() {
                     </DataTable>
                   ) : (
                     <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">
-                      No query has been executed yet.
+                      {t('sqlEditorPage.results.noQuery')}
                     </div>
                     )}
                   </div>
@@ -3782,7 +3790,7 @@ export function SQLEditorPage() {
       </section>
       <ConfirmDialog
         open={sensitiveAccessDurationDialog !== null}
-        title="Set Sensitive Access Duration"
+        title={t('sqlEditorPage.dialogs.durationTitle')}
         description={sensitiveAccessDurationDialog ? (
           <div className="space-y-4">
             <p className="text-[13px] leading-6 text-muted">
@@ -3790,7 +3798,7 @@ export function SQLEditorPage() {
               (3 days). You will review the request details in the next step.
             </p>
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">Quick Select</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.dialogs.quickSelect')}</p>
               <div className="flex flex-wrap gap-2">
                 {SENSITIVE_ACCESS_DURATION_PRESETS.map((preset) => (
                   <button
@@ -3824,7 +3832,7 @@ export function SQLEditorPage() {
                 htmlFor="sensitive-access-duration"
                 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint"
               >
-                Requested Access Duration (minutes)
+                {t('sqlEditorPage.dialogs.requestedDurationMinutes')}
               </label>
               <input
                 id="sensitive-access-duration"
@@ -3847,7 +3855,7 @@ export function SQLEditorPage() {
                 }
                 className="h-10 w-full rounded-control border border-border bg-panel px-3 text-sm text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
               />
-              <p className="text-[12px] text-faint">Examples: 30 for 30 minutes, 120 for 2 hours, 1440 for 1 day.</p>
+              <p className="text-[12px] text-faint">{t('sqlEditorPage.dialogs.durationExamples')}</p>
               {sensitiveAccessDurationDialog.error ? (
                 <p className="text-[12px] font-medium text-danger">{sensitiveAccessDurationDialog.error}</p>
               ) : null}
@@ -3860,14 +3868,14 @@ export function SQLEditorPage() {
 
               return (
                 <div className="rounded-xl border border-border bg-panel/80 p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">Access Preview</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.dialogs.accessPreview')}</p>
                   <div className="mt-3 grid gap-2 sm:grid-cols-2">
                     <div>
-                      <p className="text-[11px] font-semibold text-faint">Human Readable</p>
+                      <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.dialogs.humanReadable')}</p>
                       <p className="mt-1 text-[13px] font-semibold text-ink">{formatSensitiveAccessDuration(validation.minutes)}</p>
                     </div>
                     <div>
-                      <p className="text-[11px] font-semibold text-faint">Expires At</p>
+                      <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.dialogs.expiresAt')}</p>
                       <p className="mt-1 text-[13px] font-semibold text-ink">{formatSensitiveAccessExpiry(validation.minutes)}</p>
                     </div>
                   </div>
@@ -3876,44 +3884,44 @@ export function SQLEditorPage() {
             })()}
           </div>
         ) : null}
-        confirmLabel="Continue"
-        cancelLabel="Cancel"
+        confirmLabel={t('sqlEditorPage.dialogs.continue')}
+        cancelLabel={t('common.actions.cancel')}
         panelClassName="max-w-lg"
         onCancel={() => setSensitiveAccessDurationDialog(null)}
         onConfirm={handleSensitiveAccessDurationContinue}
       />
       <ConfirmDialog
         open={requestConfirmState !== null}
-        title={requestConfirmState?.kind === 'sensitive-access' ? 'Confirm Sensitive Access Request' : 'Confirm Export Request'}
+        title={requestConfirmState?.kind === 'sensitive-access' ? t('sqlEditorPage.dialogs.confirmSensitive') : t('sqlEditorPage.dialogs.confirmExport')}
         description={requestConfirmState ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-border bg-panel/80 p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">Asset Context</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.dialogs.assetContext')}</p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 <div>
-                  <p className="text-[11px] font-semibold text-faint">Connection</p>
+                  <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.columns.connection')}</p>
                   <p className="mt-1 text-[13px] font-semibold text-ink">{requestConfirmState.connectionName}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold text-faint">Type</p>
+                  <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.columns.type')}</p>
                   <p className="mt-1 text-[13px] font-semibold uppercase text-ink">{requestConfirmState.connectionType}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold text-faint">Database</p>
-                  <p className="mt-1 text-[13px] text-ink">{requestConfirmState.database || 'Not selected'}</p>
+                  <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.columns.database')}</p>
+                  <p className="mt-1 text-[13px] text-ink">{requestConfirmState.database || t('sqlEditorPage.notSelected')}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold text-faint">Schema</p>
-                  <p className="mt-1 text-[13px] text-ink">{requestConfirmState.schema || 'Not selected'}</p>
+                  <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.columns.schema')}</p>
+                  <p className="mt-1 text-[13px] text-ink">{requestConfirmState.schema || t('sqlEditorPage.notSelected')}</p>
                 </div>
                 <div className="sm:col-span-2">
-                  <p className="text-[11px] font-semibold text-faint">Selected Table</p>
-                  <p className="mt-1 text-[13px] text-ink">{requestConfirmState.tableName || 'No table selected in asset tree'}</p>
+                  <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.dialogs.selectedTable')}</p>
+                  <p className="mt-1 text-[13px] text-ink">{requestConfirmState.tableName || t('sqlEditorPage.dialogs.noTableSelected')}</p>
                 </div>
                 {requestConfirmState.kind === 'sensitive-access' ? (
                   <div className="sm:col-span-2">
-                    <p className="text-[11px] font-semibold text-faint">Requested Access Duration</p>
-                    <p className="mt-1 text-[13px] text-ink">{requestConfirmState.sensitiveAccessDuration} minutes</p>
+                    <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.dialogs.requestedDuration')}</p>
+                    <p className="mt-1 text-[13px] text-ink">{t('sqlEditorPage.duration.minutes', { count: requestConfirmState.sensitiveAccessDuration })}</p>
                   </div>
                 ) : null}
               </div>
@@ -3923,7 +3931,7 @@ export function SQLEditorPage() {
                 htmlFor="request-reason"
                 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint"
               >
-                {requestConfirmState.kind === 'export' ? 'Export Reason' : 'Access Reason'}
+                {requestConfirmState.kind === 'export' ? t('sqlEditorPage.dialogs.exportReason') : t('sqlEditorPage.dialogs.accessReason')}
               </label>
               <textarea
                 id="request-reason"
@@ -3931,19 +3939,19 @@ export function SQLEditorPage() {
                 onChange={(event) => setExportReason(event.target.value)}
                 rows={3}
                 className="w-full resize-y rounded-control border border-border bg-panel px-3 py-2 text-sm text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                placeholder={requestConfirmState.kind === 'export' ? 'Explain why this data export is needed.' : 'Explain why unmasked sensitive data access is needed.'}
+                placeholder={requestConfirmState.kind === 'export' ? t('sqlEditorPage.dialogs.exportReasonPlaceholder') : t('sqlEditorPage.dialogs.accessReasonPlaceholder')}
               />
             </div>
             <div className="rounded-xl border border-border bg-slate-950 p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-300">SQL To Submit</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-300">{t('sqlEditorPage.dialogs.sqlToSubmit')}</p>
               <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-slate-100">
                 {requestConfirmState.sql}
               </pre>
             </div>
           </div>
         ) : null}
-        confirmLabel={requestConfirmState?.kind === 'sensitive-access' ? 'Confirm and Submit' : 'Confirm and Export'}
-        cancelLabel="Cancel"
+        confirmLabel={requestConfirmState?.kind === 'sensitive-access' ? t('sqlEditorPage.dialogs.confirmSubmit') : t('sqlEditorPage.dialogs.confirmAndExport')}
+        cancelLabel={t('common.actions.cancel')}
         loading={requestConfirmLoading}
         confirmDisabled={requestConfirmState !== null && exportReason.trim() === ''}
         panelClassName="max-w-3xl"
@@ -3957,7 +3965,7 @@ export function SQLEditorPage() {
       />
       <ConfirmDialog
         open={saveQueryDialog !== null}
-        title="Save SQL"
+        title={t('sqlEditorPage.dialogs.saveSQL')}
         description={saveQueryDialog ? (
           <div className="space-y-4">
             <div className="space-y-2">
@@ -3965,7 +3973,7 @@ export function SQLEditorPage() {
                 htmlFor="saved-query-alias"
                 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint"
               >
-                Alias
+                {t('sqlEditorPage.dialogs.alias')}
               </label>
               <input
                 id="saved-query-alias"
@@ -3983,7 +3991,7 @@ export function SQLEditorPage() {
                   ))
                 }
                 className="h-10 w-full rounded-control border border-border bg-panel px-3 text-sm text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                placeholder="Name this saved SQL"
+                placeholder={t('sqlEditorPage.dialogs.aliasPlaceholder')}
                 autoFocus
               />
               {saveQueryDialog.error ? (
@@ -3991,15 +3999,15 @@ export function SQLEditorPage() {
               ) : null}
             </div>
             <div className="rounded-xl border border-border bg-slate-950 p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-300">SQL To Save</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-300">{t('sqlEditorPage.dialogs.sqlToSave')}</p>
               <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-slate-100">
                 {saveQueryDialog.sql}
               </pre>
             </div>
           </div>
         ) : null}
-        confirmLabel="Save"
-        cancelLabel="Cancel"
+        confirmLabel={t('sqlEditorPage.save')}
+        cancelLabel={t('common.actions.cancel')}
         confirmDisabled={saveQueryDialog !== null && saveQueryDialog.label.trim() === ''}
         panelClassName="max-w-2xl"
         onCancel={() => setSaveQueryDialog(null)}
@@ -4009,10 +4017,10 @@ export function SQLEditorPage() {
       />
       <ConfirmDialog
         open={savedQueryToDelete !== null}
-        title="Delete Saved Query"
-        description={savedQueryToDelete ? `Delete "${savedQueryToDelete.label}"? If you were at the 20-query limit, deleting it will free up a slot.` : ''}
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
+        title={t('sqlEditorPage.dialogs.deleteSaved')}
+        description={savedQueryToDelete ? t('sqlEditorPage.dialogs.deleteSavedDescription', { label: savedQueryToDelete.label, max: SAVED_QUERY_LIMIT }) : ''}
+        confirmLabel={t('sqlEditorPage.delete')}
+        cancelLabel={t('common.actions.cancel')}
         tone="danger"
         onCancel={() => setSavedQueryToDelete(null)}
         onConfirm={() => {
@@ -4026,7 +4034,7 @@ export function SQLEditorPage() {
           className="pointer-events-none fixed z-50 -translate-y-1/2 rounded-md bg-ink px-2 py-1 text-[11px] font-semibold text-white shadow-lg"
           style={{ left: copiedIndicator.x + 14, top: copiedIndicator.y }}
         >
-          Copied
+          {t('sqlEditorPage.copied')}
         </div>
       ) : null}
     </div>

@@ -481,10 +481,12 @@ function planStatusClass(status: string) {
 }
 
 function changePlanStatusLabel(status: string) {
-  return status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+  const translated = i18n.t(`tickets.changePlans.statuses.${status}`, { defaultValue: '' })
+  return translated || status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
 function ChangePlanList() {
+  const { t } = useTranslation()
   const [plans, setPlans] = useState<ChangePlan[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
@@ -506,7 +508,7 @@ function ChangePlanList() {
       setTotal(response.total)
     }).catch((loadError) => {
       if (!active) return
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load change plans.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.changePlans.errors.load'))
     }).finally(() => {
       if (active) setLoading(false)
     })
@@ -519,45 +521,45 @@ function ChangePlanList() {
     setExpanded(plan.id)
     if (details[plan.id]) return
     try { const detail = await getChangePlan(String(plan.id)); setDetails((current) => ({ ...current, [plan.id]: detail })) }
-    catch (loadError) { setError(loadError instanceof ApiError ? loadError.message : 'Failed to load child tickets.') }
+    catch (loadError) { setError(loadError instanceof ApiError ? loadError.message : t('tickets.changePlans.errors.children')) }
   }
 
   return <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
     <section className="flex w-full flex-nowrap items-end gap-2.5 overflow-x-auto py-1">
-      <FilterHint hint="Search by plan number." className="w-[170px] shrink-0"><SearchInput value={filters.planNo} onChange={(event) => updateFilters({ planNo: event.target.value })} placeholder="Plan no." /></FilterHint>
-      <FilterHint hint="Search by plan title." className="w-[170px] shrink-0"><SearchInput value={filters.title} onChange={(event) => updateFilters({ title: event.target.value })} placeholder="Title" /></FilterHint>
-      <FilterHint hint="Search by submitter username." className="w-[160px] shrink-0"><SearchInput value={filters.submitter} onChange={(event) => updateFilters({ submitter: event.target.value })} placeholder="Submitter" /></FilterHint>
-      <FilterHint hint="Filter by plan status." className="w-[190px] shrink-0"><SelectField ariaLabel="Plan status" value={filters.status} onChange={(status) => updateFilters({ status })} options={[{ value: '', label: 'All Status' }, { value: 'draft', label: 'Draft' }, { value: 'active', label: 'Active' }, { value: 'needs_admin_attention', label: 'Needs Admin Attention' }, { value: 'failed', label: 'Failed' }, { value: 'withdrawn', label: 'Withdrawn' }, { value: 'completed', label: 'Completed' }]} /></FilterHint>
-      <FilterHint hint="Show plans created after this time." className="w-[180px] shrink-0"><DateTimeField value={filters.from} onChange={(from) => updateFilters({ from })} placeholder="Start date and time" presets={FROM_DATE_PRESETS} /></FilterHint>
-      <FilterHint hint="Show plans created before this time." className="w-[180px] shrink-0"><DateTimeField value={filters.to} onChange={(to) => updateFilters({ to })} placeholder="End date and time" presets={TO_DATE_PRESETS} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.planNoHint')} className="w-[170px] shrink-0"><SearchInput value={filters.planNo} onChange={(event) => updateFilters({ planNo: event.target.value })} placeholder={t('tickets.changePlans.filters.planNo')} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.titleHint')} className="w-[170px] shrink-0"><SearchInput value={filters.title} onChange={(event) => updateFilters({ title: event.target.value })} placeholder={t('tickets.changePlans.filters.title')} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.submitterHint')} className="w-[160px] shrink-0"><SearchInput value={filters.submitter} onChange={(event) => updateFilters({ submitter: event.target.value })} placeholder={t('tickets.changePlans.filters.submitter')} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.statusHint')} className="w-[190px] shrink-0"><SelectField ariaLabel={t('tickets.changePlans.filters.status')} value={filters.status} onChange={(status) => updateFilters({ status })} options={['', 'draft', 'active', 'needs_admin_attention', 'failed', 'withdrawn', 'completed'].map((status) => ({ value: status, label: status ? changePlanStatusLabel(status) : t('tickets.changePlans.filters.allStatuses') }))} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.fromHint')} className="w-[180px] shrink-0"><DateTimeField value={filters.from} onChange={(from) => updateFilters({ from })} placeholder={t('tickets.changePlans.filters.from')} presets={FROM_DATE_PRESETS} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.toHint')} className="w-[180px] shrink-0"><DateTimeField value={filters.to} onChange={(to) => updateFilters({ to })} placeholder={t('tickets.changePlans.filters.to')} presets={TO_DATE_PRESETS} /></FilterHint>
     </section>
     {error ? <InlineAlert>{error}</InlineAlert> : null}
     <DataTableSurface>
-      {loading ? <LoadingBlock message="Loading change plans..." className="h-[320px] rounded-none border-0 bg-transparent" /> : plans.length === 0 ? (
-        <div className="bg-panel px-6 py-16 text-center text-[13px] text-muted">No change plans yet.</div>
+      {loading ? <LoadingBlock message={t('tickets.changePlans.loading')} className="h-[320px] rounded-none border-0 bg-transparent" /> : plans.length === 0 ? (
+        <div className="bg-panel px-6 py-16 text-center text-[13px] text-muted">{t('tickets.changePlans.empty')}</div>
       ) : <DataTableScroll>
         <DataTable className="min-w-[1280px] table-fixed">
           <colgroup><col className="w-[44px]" /><col className="w-[230px]" /><col className="w-[220px]" /><col className="w-[280px]" /><col className="w-[130px]" /><col className="w-[130px]" /><col className="w-[140px]" /><col className="w-[170px]" /></colgroup>
-          <DataTableHead><tr><DataTableHeaderCell><span className="sr-only">Expand</span></DataTableHeaderCell><DataTableHeaderCell>Plan No.</DataTableHeaderCell><DataTableHeaderCell>Title</DataTableHeaderCell><DataTableHeaderCell>Description</DataTableHeaderCell><DataTableHeaderCell>Submitter</DataTableHeaderCell><DataTableHeaderCell>Status</DataTableHeaderCell><DataTableHeaderCell>Progress</DataTableHeaderCell><DataTableHeaderCell>Created</DataTableHeaderCell></tr></DataTableHead>
+          <DataTableHead><tr><DataTableHeaderCell><span className="sr-only">{t('tickets.changePlans.expand')}</span></DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.planNo')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.title')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.description')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.submitter')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.status')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.progress')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.created')}</DataTableHeaderCell></tr></DataTableHead>
           <DataTableBody>{plans.map((plan) => <Fragment key={plan.id}><DataTableRow>
-            <DataTableCell><button type="button" aria-label={`Expand ${plan.plan_no}`} aria-expanded={expanded === plan.id} onClick={() => void togglePlan(plan)} className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-panel-soft"><ChevronDown className={cn('h-4 w-4 transition-transform', expanded === plan.id && 'rotate-180')} /></button></DataTableCell>
+            <DataTableCell><button type="button" aria-label={t('tickets.changePlanList.expandPlan', { planNo: plan.plan_no })} aria-expanded={expanded === plan.id} onClick={() => void togglePlan(plan)} className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-panel-soft"><ChevronDown className={cn('h-4 w-4 transition-transform', expanded === plan.id && 'rotate-180')} /></button></DataTableCell>
             <DataTableCell><Link to={`/tickets/change-plans/${plan.id}`} className="inline-flex max-w-full rounded-md px-1.5 py-0.5 text-[12px] text-ink hover:bg-accent-soft hover:text-accent"><span className="truncate">{plan.plan_no}</span></Link></DataTableCell>
             <DataTableCell><p className="truncate text-[12px] text-ink" title={plan.title}>{plan.title}</p></DataTableCell>
             <DataTableCell><p className="truncate text-[12px] text-ink" title={plan.description || undefined}>{plan.description || '-'}</p></DataTableCell>
             <DataTableCell><p className="truncate">{plan.submitter_name || plan.submitter_id}</p></DataTableCell>
-            <DataTableCell><span className={cn('inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize', planStatusClass(plan.status))}>{plan.status}</span></DataTableCell>
-            <DataTableCell>{plan.current_stage_position ? `Stage ${plan.current_stage_position}` : '-'}</DataTableCell>
+            <DataTableCell><span className={cn('inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize', planStatusClass(plan.status))}>{changePlanStatusLabel(plan.status)}</span></DataTableCell>
+            <DataTableCell>{plan.current_stage_position ? t('tickets.changePlanList.stage', { number: plan.current_stage_position }) : '-'}</DataTableCell>
             <DataTableCell className="whitespace-nowrap">{formatDateTime(plan.created_at)}</DataTableCell>
           </DataTableRow>{expanded === plan.id ? <tr><td colSpan={8} className="border-b border-border bg-panel-soft/50 px-3 py-1">{details[plan.id] ? <div>{details[plan.id].stages.map((stage) => {
             const item = stage.items[0]
             const status = item?.child_ticket_status ?? stage.status
-            return <div key={stage.id} aria-label={`Stage ${stage.position} child ticket summary`} className="grid min-h-10 grid-cols-[minmax(260px,320px)_160px_minmax(220px,300px)_minmax(140px,220px)] items-center gap-4 border-b border-border/70 py-1.5 text-[12px] last:border-b-0">
-              <span className="truncate">{item?.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : <span className="text-muted">Not created</span>}</span>
-              <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 font-medium text-ink">Stage {stage.position}</span><span className={cn('inline-flex min-w-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold', planStatusClass(status))}>{changePlanStatusLabel(status)}</span></div>
+            return <div key={stage.id} aria-label={t('tickets.changePlanList.childSummary', { number: stage.position })} className="grid min-h-10 grid-cols-[minmax(260px,320px)_160px_minmax(220px,300px)_minmax(140px,220px)] items-center gap-4 border-b border-border/70 py-1.5 text-[12px] last:border-b-0">
+              <span className="truncate">{item?.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : <span className="text-muted">{t('tickets.changePlanList.notCreated')}</span>}</span>
+              <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 font-medium text-ink">{t('tickets.changePlanList.stage', { number: stage.position })}</span><span className={cn('inline-flex min-w-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold', planStatusClass(status))}>{changePlanStatusLabel(status)}</span></div>
               <span className="truncate text-muted" title={item?.db_connection_name}>{item?.db_connection_name || '-'}</span>
               <span className="truncate text-muted" title={item?.database_name}>{item?.database_name || '-'}</span>
             </div>
-          })}</div> : <span className="text-[12px] text-muted">Loading child tickets...</span>}</td></tr> : null}</Fragment>)}</DataTableBody>
+          })}</div> : <span className="text-[12px] text-muted">{t('tickets.changePlanList.loadingChildren')}</span>}</td></tr> : null}</Fragment>)}</DataTableBody>
         </DataTable>
       </DataTableScroll>}
     </DataTableSurface>

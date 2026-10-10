@@ -112,6 +112,12 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I4-D2-B 已完成：Ticket Detail 的 mutation controls、確認視窗、rollback、activity detail、execution outcome 與 fallback errors 已三語化；API payload、capability、confirm 流程及 SQL／DB／tool／backend 原始錯誤維持不變。繁中撤回案例確認 reason payload 未被翻譯或改寫；Online DDL panel 本體留待 I5。`npm test` 42 files／391 tests、lint 與 build 均已通過。
 
+前端多語系 I4-D3-A 已完成：New Change Plan 的 SQL Input、Review Results、Stage Preview、continuation、validation 與 fallback errors 已三語化；SQL、target identifiers、backend review message、preview hash 與 create／submit payload 維持原值。繁中 SQL Review 案例確認 payload 不會被翻譯或改寫；Change Plan 清單／詳情與 SQL Editor 仍待後續 I4 階段處理。`npm test` 42 files／392 tests、lint 與 build 均已通過。
+
+前端多語系 I4-D3-B 已完成：All Change Plans 清單與 Change Plan Detail 固定文案及完整 Plan／Stage／Item／child ticket 狀態集合已三語化；狀態判斷、polling、權限與 mutation 仍只使用 stable code。Plan／ticket 編號、title、description、SQL、connection／database、backend error 與 API payload 保持原值；繁中案例確認 `failed` filter 與 Withdraw payload 不變。SQL Editor 留待下一個 I4 階段處理；`npm test` 42 files／394 tests、lint 與 build 均已通過。
+
+前端多語系 I4 已完成：最後的 I4-E 已將 SQL Editor 一般 workspace 與 Admin Console 固定文案三語化，涵蓋資產瀏覽、查詢／停止、結果、History、Saved、Object Meta、匯出、Query Access 與 Sensitive Access。SQL／Redis command、所有 DB 識別值、query result、backend error、ticket number 與 API payload 保持原值；預設 `Query N` 只翻譯顯示值，workspace snapshot 不變。繁中案例確認 query payload 與 target ID 不變；`npm test` 42 files／395 tests、lint 與 build 均已通過。後續從 I5 管理頁面與 DBA Tools 開始。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
