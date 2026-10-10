@@ -119,6 +119,11 @@ Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 
 - I5-A2b（已完成）：Auth Groups、permission catalog、direct permissions／DB Scope、Resources 與 effective access 的介面、確認摘要與 mutation feedback 已三語化。Permission catalog 以既有英文 metadata 與 stable key 作搜尋基線，顯示時才翻譯 module／action／description，並可同時用 key、英文或當前語系搜尋；permission key、group key、user／connection identifier 與 API payload 維持原值。繁中建立 Auth Group 案例驗證中文顯示與 user IDs、permission key、DB scope IDs 不受語系影響。42 files／398 tests、lint 與 build 已通過。
 - I5-A2c（已完成）：Query Access 規則、Sessions，以及 MFA／帳號控制的固定文案與 mutation feedback 已三語化；subject type、effect、status、session ID、scope pattern、duration value、permission key 與 API payload 均維持 stable 原值，backend `ApiError.message` 亦保持原文。繁中 Query Access 建立失敗案例確認表單保留且 `subject_type`、`effect`、scope 與 duration payload 未被翻譯或改寫。42 files／398 tests、lint 與 build 已通過。
 - I5-A2 已完成；Users 管理頁的使用者、Auth Groups、Resources、Query Access、Sessions 與帳號控制均已納入三語介面。
+- I5-A3 拆分為 A3a Workflow 與共用頁框、A3b Scans、A3c Query & Execution、A3d Integrations，避免四類高風險設定在同一批修改。
+- I5-A3a（已完成）：Settings 共用 route tabs、載入／儲存 feedback、Workflow Safety Exceptions、Workflow Rules、validation 與 effective preview 固定文案已三語化；rule name、ticket type、execution mode、permission key、auth group key、connection ID 與 `patchSettings` payload 維持原值。載入 fallback 使用非 reactive i18n instance，切換語言不會重新呼叫 Settings APIs；繁中儲存案例確認 workflow rules 與 Online DDL flags 未被翻譯或改寫。42 files／398 tests、lint 與 build 已通過。
+- I5-A3b（待處理）：Settings Scans。
+- I5-A3c（待處理）：Settings Query & Execution。
+- I5-A3d（待處理）：Settings Integrations。
 
 Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
 

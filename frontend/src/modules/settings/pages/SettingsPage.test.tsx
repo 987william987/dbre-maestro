@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsPage } from '@/modules/settings/pages/SettingsPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 import { ToastProvider } from '@/shared/ui/ToastContext'
 import type { PlatformSettings } from '@/shared/types/settings'
 
@@ -146,7 +147,8 @@ function renderSettingsPageSection(section: 'workflow' | 'scans' | 'query-execut
 }
 
 describe('SettingsPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     mockedGetSettings.mockReset()
     mockedListSettingsDBConnections.mockReset()
     mockedPreviewWorkflowRules.mockReset()
@@ -159,15 +161,21 @@ describe('SettingsPage', () => {
   })
 
   it('共用 save handler 會儲存目前 section 的設定', async () => {
+    await i18n.changeLanguage('zh-TW')
     const settings = makeSettings({ ddl_ghost_enabled: true, ddl_ptosc_enabled: true })
     mockedGetSettings.mockResolvedValue(settings)
     mockedPatchSettings.mockResolvedValue(settings)
     mockSettingsDependencies()
     renderSettingsPageSection('workflow')
-    fireEvent.click(await screen.findByRole('button', { name: 'Save Settings' }))
+    expect(await screen.findByText('工作流程安全例外')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
     await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalled())
-    expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({ ddl_ghost_enabled: true, ddl_ptosc_enabled: true }))
-    expect(await screen.findByText('Platform settings updated.')).toBeInTheDocument()
+    expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      ddl_ghost_enabled: true,
+      ddl_ptosc_enabled: true,
+      workflow_rules: settings.workflow_rules,
+    }))
+    expect(await screen.findByText('平台設定已更新。')).toBeInTheDocument()
   })
 
   it('query execution 顯示 Online DDL binary readiness 並可更新 enablement', async () => {

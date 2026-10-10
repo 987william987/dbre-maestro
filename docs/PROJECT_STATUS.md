@@ -126,6 +126,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-A2c 已完成：Query Access 規則、Sessions，以及 MFA／帳號控制的固定文案與 mutation feedback 已三語化；subject type、effect、status、session ID、scope pattern、duration value、permission key、API payload 與 backend `ApiError.message` 均維持原值。繁中 Query Access 建立失敗案例確認表單保留且 mutation payload 未被翻譯或改寫；I5-A2 Users 管理頁範圍至此完成。`npm test` 42 files／398 tests、lint 與 build 均已通過。
 
+前端多語系 I5-A3a 已完成：Settings 共用 tabs、載入／儲存 feedback，以及 Workflow Safety Exceptions／Rules／validation／effective preview 已三語化；rule、enum、permission、auth group、connection identifiers 與完整設定 payload 保持原值，語言切換不會重新載入 Settings APIs。I5-A3 後續依序處理 Scans、Query & Execution、Integrations；`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
