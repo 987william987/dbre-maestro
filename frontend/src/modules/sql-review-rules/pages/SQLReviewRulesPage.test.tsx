@@ -158,6 +158,13 @@ describe('SQLReviewRulesPage', () => {
     expect(screen.getByDisplayValue('N/A')).toBeDisabled()
   })
 
+  it('keeps all rule controls reachable through horizontal scrolling on narrow viewports', async () => {
+    render(<MemoryRouter><ToastProvider><SQLReviewRulesPage /></ToastProvider></MemoryRouter>)
+
+    expect(await screen.findByText('high_row_count')).toBeInTheDocument()
+    expect(screen.getByRole('table')).toHaveClass('min-w-[920px]')
+  })
+
   it('filters rules by object category and saves warning severity', async () => {
     mockedListSQLReviewRules.mockResolvedValue({
       rules: [
