@@ -256,154 +256,78 @@ const PAGE_HELP = [
   {
     match: (pathname: string) => pathname === '/sql-editor',
     titleKey: 'pageHelp.sqlEditor.title',
-    items: [
-      'Select a DB connection and database first; object browsing and query execution are based on the active workspace context.',
-      'You can open multiple sub-workspaces to work with different connections or databases without losing the current editor state.',
-      'Run Query supports keyboard shortcuts: Cmd+Enter on macOS, Ctrl+Enter on Windows/Linux. The editor executes one SQL statement at a time; if multiple statements exist, highlight one statement to run only that selection.',
-      'SQL result row limits and query timeout are controlled by backend settings, including separate MySQL and PostgreSQL timeout policies.',
-      'Frequently used SQL can be saved and reused from saved queries.',
-      'Exports are split into normal and sensitive flows. Sensitive exports always require approval; normal exports may skip approval depending on admin workflow settings.',
-      'If query permission is missing, use the quick request action to create an access ticket from the current connection, database, and table context.',
-      'Quick access requests only cover the current context. For multiple databases or tables, submit a dedicated ticket from the ticket workflow.',
-      'Temporary sensitive-data access is also generated from the current context and enters the approval workflow automatically.',
-      'Successful executions are recorded in history and audit logs when the operation reaches the backend. History shows only your own latest 20 query records.',
-    ],
+    itemsKey: 'pageHelp.sqlEditor.items',
   },
   {
     match: (pathname: string) => pathname === '/scheduled-sql-reports',
     titleKey: 'pageHelp.scheduledReports.title',
-    items: [
-      'Scheduled reports run approved read-only SQL on a cron schedule and deliver CSV files to selected Lark users.',
-      'Only SELECT, WITH, and SHOW statements are accepted when saving a report.',
-      'Sensitive columns are rejected during save; use ticket/export workflows for sensitive data.',
-      'Recipients must be selected explicitly, and report execution follows the configured connection and database context.',
-    ],
+    itemsKey: 'pageHelp.scheduledReports.items',
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/binlog-export',
     titleKey: 'pageHelp.binlogExport.title',
-    items: [
-      'Choose a time range or exact binlog positions.',
-      'Limit the export to a database and tables whenever possible to reduce load.',
-      'Probe times reads the first event from each file; the next file starts the previous file end boundary.',
-      'The active binlog has no fixed end time. Completed jobs provide separate forward and rollback artifacts.',
-    ],
+    itemsKey: 'pageHelp.binlogExport.items',
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/sessions-management',
     titleKey: 'pageHelp.sessionManagement.title',
-    items: [
-      'Select a DB connection with an operations credential, then choose a live AWS physical node or enter a manual target.',
-      'AWS topology is loaded directly from AWS and only clusters owned by the selected DB connection are available.',
-      'Manual targets are checked against the configured host and CIDR policy on every request.',
-      'Protected system and tool-owned sessions are visible but cannot be acted on.',
-    ],
+    itemsKey: 'pageHelp.sessionManagement.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/users'),
     titleKey: 'pageHelp.userManagement.title',
-    items: [
-      'Manage users, auth groups, direct permissions, database scopes, resources, and query access rules.',
-      'Permission changes take effect only after saving and confirming the summary.',
-      'Protected admin users have stricter guardrails for password, MFA, active status, auth group, direct permission, and DB scope changes.',
-      'Lark OAuth can bind users by enterprise email and open_id, but does not grant elevated DBA/admin permissions automatically.',
-    ],
+    itemsKey: 'pageHelp.userManagement.items',
   },
   {
     match: (pathname: string) => pathname === '/db-connections',
     titleKey: 'pageHelp.dbConnections.title',
-    items: [
-      'DB connections support MySQL, PostgreSQL, and Redis endpoints.',
-      'Readonly credentials are used by SQL Editor and metadata browsing; readwrite credentials are used for ticket execution and validation that requires writes.',
-      'Leave database empty when you want SQL Editor to browse available databases automatically.',
-      'Host policy can warn or enforce allowlist/denylist checks based on deployment settings.',
-    ],
+    itemsKey: 'pageHelp.dbConnections.items',
   },
   {
     match: (pathname: string) => pathname === '/db-metadata/inventory',
     titleKey: 'pageHelp.inventory.title',
-    items: [
-      'Inventory shows AWS inventory snapshots rather than real-time live status.',
-      'Mapping is based on exact matches between discovered endpoints and DB Connection host values.',
-      'Use column filters to hide noisy fields while keeping cluster, instance, endpoint, mapping, and sync fields available.',
-      'Missing inventory usually means IAM discovery permission, region, or inventory sync errors need to be checked in logs.',
-    ],
+    itemsKey: 'pageHelp.inventory.items',
   },
   {
     match: (pathname: string) => pathname === '/db-metadata/objects',
     titleKey: 'pageHelp.objects.title',
-    items: [
-      'Objects shows scheduled metadata snapshots for MySQL and PostgreSQL databases.',
-      'The page does not query live object metadata on demand; results depend on the latest sync job.',
-      'Connection-level failures can come from database permissions, schema visibility, or snapshot write errors.',
-      'Use filters and visible columns to focus on database/schema/table size and sync timestamp.',
-    ],
+    itemsKey: 'pageHelp.objects.items',
   },
   {
     match: (pathname: string) => pathname === '/masking-rules',
     titleKey: 'pageHelp.maskDsl.title',
     href: '/masking-rules/dsl-guide',
-    items: [],
+    itemsKey: 'pageHelp.maskDsl.items',
   },
   {
     match: (pathname: string) => pathname === '/masking-rules/dsl-guide',
     titleKey: 'pageHelp.maskDsl.title',
-    items: [
-      'Use column_name, match_type, mask_mode, and mask_config to define a masking rule payload.',
-      'Use exact match for one known column name, and regex when one rule should match multiple related columns.',
-      'mask_config is JSON; modes without parameters can use an empty object.',
-      'This guide is reference material for DBAs before creating or reviewing masking rules.',
-    ],
+    itemsKey: 'pageHelp.maskDsl.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/sql-review-rules'),
     titleKey: 'pageHelp.sqlReviewRules.title',
-    items: [
-      'SQL review rules control parser and validation checks by engine.',
-      'MySQL review rules are implemented; PostgreSQL and Redis tabs are reserved for follow-up rule expansion.',
-      'Rules can enforce create/alter safety requirements, reject risky statements, and configure thresholds.',
-      'Enabled rules affect ticket review and validation before a workflow proceeds.',
-    ],
+    itemsKey: 'pageHelp.sqlReviewRules.items',
   },
   {
     match: (pathname: string) => pathname === '/audit-logs',
     titleKey: 'pageHelp.auditLogs.title',
-    items: [
-      'Audit logs record logins, tickets, exports, query attempts, permission changes, and platform configuration changes.',
-      'Use common filters for action type, actor, resource, status, and date ranges.',
-      'Complex details are available from the row detail panel instead of being expanded in the table.',
-      'Sensitive or blocked access attempts can still be audited even when history entries are not created.',
-    ],
+    itemsKey: 'pageHelp.auditLogs.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/settings'),
     titleKey: 'pageHelp.platformSettings.title',
-    items: [
-      'Settings control SQL Editor timeout policy, workflow behavior, Lark integration, and DB metadata scan settings.',
-      'AWS access still relies on the runtime IAM role; database credentials are managed in DB Connections.',
-      'Production-sensitive controls should be reviewed carefully because they affect workflow execution and access policy.',
-      'Save changes only after reviewing validation messages and the resulting configuration.',
-    ],
+    itemsKey: 'pageHelp.platformSettings.items',
   },
   {
     match: (pathname: string) => pathname === '/account/sessions',
     titleKey: 'pageHelp.accountSessions.title',
-    items: [
-      'Review active refresh sessions for your account.',
-      'Revoke sessions you no longer recognize or no longer use.',
-      'Revoking all other sessions keeps the current browser session active.',
-      'Revoking the current session signs you out and returns you to login.',
-    ],
+    itemsKey: 'pageHelp.accountSessions.items',
   },
   {
     match: (pathname: string) => pathname === '/account/access-scopes',
     titleKey: 'pageHelp.accessScopes.title',
-    items: [
-      'Submission DB Scope lists the database connections where you can submit workflow tickets.',
-      'Query Access Scope lists your active query permissions, including permissions inherited from auth groups.',
-      'Expiring access is highlighted so you can renew before it expires.',
-      'Use Request access to submit a query access ticket when a database or table is missing.',
-    ],
+    itemsKey: 'pageHelp.accessScopes.items',
   },
 ]
 
@@ -672,9 +596,9 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     () => PAGE_HELP.find((help) => help.match(location.pathname)) ?? null,
     [location.pathname],
   )
-  const pageHelpItems = pageHelp && 'itemsKey' in pageHelp && pageHelp.itemsKey
+  const pageHelpItems = pageHelp
     ? t(pageHelp.itemsKey, { returnObjects: true }) as unknown as string[]
-    : pageHelp?.items ?? []
+    : []
   const breadcrumbItems = useMemo(() => {
     const items = ['DBRE Maestro']
     if (activeNavItem?.labelKey) {
