@@ -120,6 +120,12 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-A1 已完成：DB Connections 清單、搜尋、建立／編輯 drawer、測試／刪除操作，以及 Detail 的 overview、database/account snapshot 固定文案已三語化；connection、endpoint、database、account、grant、credential role、API／DB error 與 mutation payload 保持原值。語言切換不會重新讀取 connection API；`npm test` 42 files／397 tests、lint 與 build 均已通過。
 
+前端多語系 I5-A2a 已完成：Users 頁籤、使用者清單與狀態、基本 User Profile，以及建立／更新／刪除使用者的確認與 feedback 已三語化；username、email、Lark identifier、auth group label、permission code、DB scope 與 mutation payload 保持原值。當時拆出的 Auth Groups／Resources／effective access 已由 I5-A2b 完成，Query Access／Sessions／帳號控制已由 I5-A2c 完成；`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A2b 已完成：Auth Groups、permission catalog、direct permissions／DB Scope、Resources 與 effective access 的固定文案、確認摘要與 mutation feedback 已三語化。Permission catalog 保留 stable key 與英文 metadata 作搜尋契約，顯示時翻譯 module／action／description，並支援 key、英文及當前語系搜尋；group key、user／connection identifier 與 API payload 保持原值。繁中建立 Auth Group 測試確認中文顯示與 user IDs、permission key、DB scope IDs 未被翻譯或改寫；當時尚未涵蓋的 Query Access／Sessions／帳號控制已由 I5-A2c 完成。`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A2c 已完成：Query Access 規則、Sessions，以及 MFA／帳號控制的固定文案與 mutation feedback 已三語化；subject type、effect、status、session ID、scope pattern、duration value、permission key、API payload 與 backend `ApiError.message` 均維持原值。繁中 Query Access 建立失敗案例確認表單保留且 mutation payload 未被翻譯或改寫；I5-A2 Users 管理頁範圍至此完成。`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。

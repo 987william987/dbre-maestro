@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { UsersPage } from '@/modules/users/pages/UsersPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 import { ToastProvider } from '@/shared/ui/ToastContext'
 
 const authMock = vi.hoisted(() => ({
@@ -120,7 +121,8 @@ function seedAuthGroups() {
 }
 
 describe('UsersPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.restoreAllMocks()
     authMock.currentUser = {
       id: 99,
@@ -170,6 +172,25 @@ describe('UsersPage', () => {
       auth_groups: [],
     })
     seedAuthGroups()
+  })
+
+  it('繁中建立使用者時維持原始 API payload', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedCreateUser.mockResolvedValue({ id: 8, username: 'alice_raw', email: 'alice@example.com', lark_recipient: 'ou_raw' })
+    mockedGetUser.mockResolvedValue({ id: 8, username: 'alice_raw', email: 'alice@example.com', lark_recipient: 'ou_raw', protected: false, is_active: true, created_at: '2026-06-10T00:00:00Z', updated_at: '2026-06-10T00:00:00Z', memberships: [], permissions: [], db_connection_ids: [], direct_permissions: [], direct_db_connection_ids: [] })
+
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '建立使用者' }))
+    fireEvent.change(screen.getByLabelText('使用者名稱'), { target: { value: 'alice_raw' } })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'alice@example.com' } })
+    fireEvent.change(screen.getByLabelText('Lark Open ID'), { target: { value: 'ou_raw' } })
+    fireEvent.change(screen.getByLabelText('密碼'), { target: { value: 'Secret123!' } })
+    fireEvent.click(screen.getByRole('button', { name: '確認建立' }))
+    fireEvent.click((await screen.findAllByRole('button', { name: '建立使用者' }))[1])
+
+    await waitFor(() => expect(mockedCreateUser).toHaveBeenCalledWith({
+      username: 'alice_raw', email: 'alice@example.com', lark_recipient: 'ou_raw', lark_recipient_type: 'open_id', lark_union_id: '', password: 'Secret123!',
+    }))
   })
 
   it('resource 子分頁會顯示 DB connection 的反查綁定', async () => {
@@ -607,6 +628,7 @@ describe('UsersPage', () => {
   })
 
   it('建立 auth group 不需要 group key 且可帶 users / permissions / db scope', async () => {
+    await i18n.changeLanguage('zh-TW')
     mockedListUserDBConnections.mockResolvedValue({
       connections: [
         {
@@ -657,17 +679,19 @@ describe('UsersPage', () => {
 
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Create Auth Group' }))
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ops' } })
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'operations' } })
-    selectOption('Auth Group user selection', 'amy')
-    fireEvent.click(screen.getByRole('button', { name: 'Add User' }))
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add' })[0])
-    fireEvent.change(screen.getByPlaceholderText('Search connection name, type, database'), { target: { value: 'analytics' } })
-    const addButtons = screen.getAllByRole('button', { name: 'Add' })
+    fireEvent.click(await screen.findByRole('button', { name: '建立權限群組' }))
+    fireEvent.change(screen.getByLabelText('名稱'), { target: { value: 'Ops' } })
+    fireEvent.change(screen.getByLabelText('描述'), { target: { value: 'operations' } })
+    selectOption('權限群組使用者選擇', 'amy')
+    fireEvent.click(screen.getByRole('button', { name: '加入使用者' }))
+    expect(screen.getByText('使用者 · 讀取')).toBeInTheDocument()
+    expect(screen.getByText('使用者／讀取權限。')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: '加入' })[0])
+    fireEvent.change(screen.getByPlaceholderText('搜尋連線名稱、類型或資料庫'), { target: { value: 'analytics' } })
+    const addButtons = screen.getAllByRole('button', { name: '加入' })
     fireEvent.click(addButtons[addButtons.length - 1])
-    fireEvent.click(screen.getAllByRole('button', { name: 'Create Auth Group' })[1])
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Create Auth Group' }))[2])
+    fireEvent.click(screen.getAllByRole('button', { name: '建立權限群組' })[1])
+    fireEvent.click((await screen.findAllByRole('button', { name: '建立權限群組' }))[2])
 
     await waitFor(() => {
       expect(mockedCreateAuthGroup).toHaveBeenCalledWith({
@@ -790,7 +814,7 @@ describe('UsersPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Auth Groups' }))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Manage' }))[0])
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove Tickets Apply' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Tickets · Apply' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save Auth Group' }))
     expect(await screen.findByText('Confirm Save Auth Group Changes')).toBeInTheDocument()
     fireEvent.click((await screen.findAllByRole('button', { name: 'Save Changes' }))[0])
@@ -942,6 +966,7 @@ describe('UsersPage', () => {
   })
 
   it('Query Access rule 建立失敗時保留表單並顯示錯誤', async () => {
+    await i18n.changeLanguage('zh-TW')
     mockedListUsers.mockResolvedValue({ users: [{
       id: 2, username: 'fly', email: 'fly@example.com', lark_recipient: '', auth_groups: ['developer'],
       db_connection_ids: [12], protected: false, is_active: true,
@@ -954,11 +979,20 @@ describe('UsersPage', () => {
     }] })
     mockedCreateQueryAccessRule.mockRejectedValue(new Error('offline'))
     render(<MemoryRouter><ToastProvider><UsersPage initialView="query-access" /></ToastProvider></MemoryRouter>)
-    expect(await screen.findByText('Manual Query Access Rule')).toBeInTheDocument()
-    selectOption('Query Access Subject', 'fly')
-    selectOption('Query Access DB Connection', 'orders-prod')
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    expect(await screen.findByText('Failed to save query access rule.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Query Access Subject' })).toHaveTextContent('fly')
+    expect(await screen.findByText('手動查詢權限規則')).toBeInTheDocument()
+    selectOption('查詢權限 主體', 'fly')
+    selectOption('查詢權限 資料庫連線', 'orders-prod')
+    fireEvent.click(screen.getByRole('button', { name: '新增' }))
+    expect(await screen.findByText('無法儲存查詢權限規則。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查詢權限 主體' })).toHaveTextContent('fly')
+    expect(mockedCreateQueryAccessRule).toHaveBeenCalledWith({
+      subject_type: 'user',
+      subject_id: 2,
+      effect: 'allow',
+      connection_id: 12,
+      database_pattern: '*',
+      table_pattern: '*',
+      duration_minutes: 1440,
+    })
   })
 })

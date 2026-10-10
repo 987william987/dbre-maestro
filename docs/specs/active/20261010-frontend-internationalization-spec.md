@@ -115,6 +115,10 @@ Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 
 - 處理 Binlog Export、Session Management、Table Schema Management 與 Online DDL panel。
 - I5-A1a（已完成）：DB Connection Detail 的 tabs、overview、database/account snapshot 欄位、empty state 與前端 fallback errors 已三語化；connection／endpoint／database／account／grant、API error 與原始狀態值保持原文。繁中案例驗證 connection、database 與 collation 原始值不變；42 files／396 tests、lint 與 build 已通過。
 - I5-A1b（已完成）：DB Connections 清單、搜尋、建立／編輯 drawer、connection／rollback 測試、刪除確認與 frontend fallback 已三語化；篩選、排序、權限、API payload 與 connection／endpoint／credential role／DB error 原始值維持不變。mount/load fallback 使用非 reactive i18n instance，切換語言不會重新讀取 connection API；繁中編輯案例驗證 payload 原值不變。42 files／397 tests、lint 與 build 已通過。
+- I5-A2a（已完成）：Users 頁籤、使用者清單、狀態、基本 User Profile，以及建立／更新／刪除使用者的確認與 frontend feedback 已三語化；username、email、Lark identifier、auth group label、permission code、DB scope 與 mutation payload 維持原值。workspace mount fallback 使用非 reactive i18n instance，切換語言不會重新載入 RBAC API；繁中建立案例驗證 payload 原值不變。42 files／398 tests、lint 與 build 已通過。
+- I5-A2b（已完成）：Auth Groups、permission catalog、direct permissions／DB Scope、Resources 與 effective access 的介面、確認摘要與 mutation feedback 已三語化。Permission catalog 以既有英文 metadata 與 stable key 作搜尋基線，顯示時才翻譯 module／action／description，並可同時用 key、英文或當前語系搜尋；permission key、group key、user／connection identifier 與 API payload 維持原值。繁中建立 Auth Group 案例驗證中文顯示與 user IDs、permission key、DB scope IDs 不受語系影響。42 files／398 tests、lint 與 build 已通過。
+- I5-A2c（已完成）：Query Access 規則、Sessions，以及 MFA／帳號控制的固定文案與 mutation feedback 已三語化；subject type、effect、status、session ID、scope pattern、duration value、permission key 與 API payload 均維持 stable 原值，backend `ApiError.message` 亦保持原文。繁中 Query Access 建立失敗案例確認表單保留且 `subject_type`、`effect`、scope 與 duration payload 未被翻譯或改寫。42 files／398 tests、lint 與 build 已通過。
+- I5-A2 已完成；Users 管理頁的使用者、Auth Groups、Resources、Query Access、Sessions 與帳號控制均已納入三語介面。
 
 Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
 

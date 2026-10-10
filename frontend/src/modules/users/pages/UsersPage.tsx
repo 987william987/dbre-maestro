@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Database, Info, KeyRound, Loader2, Plus, RefreshCw, Shield, Trash2, UserPlus, Users as UsersIcon, X } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createAuthGroup, deleteAuthGroup, getAuthGroup, listAuthGroups, patchAuthGroup } from '@/modules/auth-groups/api'
@@ -10,6 +12,7 @@ import type { QueryAccessRule } from '@/modules/users/api'
 import type { AccountSession } from '@/modules/account/api'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import type { AuthGroup, CurrentUser } from '@/shared/types/auth'
 import type { AuthGroupDetail } from '@/shared/types/authGroup'
@@ -83,6 +86,17 @@ const PAGE_SIZE = 20
 const SESSION_PAGE_SIZE = 5
 
 const PERMISSION_INDEX = new Map(PERMISSION_METADATA.map((item) => [item.key, item] as const))
+const PERMISSION_MODULE_KEYS: Record<string, string> = {
+  Users: 'users', 'Audit Logs': 'auditLogs', Settings: 'settings', 'DB Connections': 'dbConnections',
+  'DB Metadata': 'dbMetadata', 'Masking Rules': 'maskingRules', 'SQL Review': 'sqlReview', Tickets: 'tickets',
+  'SQL Editor': 'sqlEditor', 'Scheduled SQL Reports': 'scheduledReports', Global: 'global', Other: 'other',
+}
+const PERMISSION_ACTION_KEYS: Record<string, string> = {
+  Read: 'read', Write: 'write', Overview: 'overview', Databases: 'databases', Accounts: 'accounts', Apply: 'apply',
+  Review: 'review', Execute: 'execute', Query: 'query', Admin: 'admin', Export: 'export', 'Export Review': 'exportReview',
+  'Sensitive Apply': 'sensitiveApply', 'Sensitive Review': 'sensitiveReview', 'Sensitive Execute': 'sensitiveExecute',
+  Sensitive: 'sensitive', Custom: 'custom',
+}
 
 type ViewMode = 'users' | 'auth-groups' | 'resources' | 'query-access'
 type UsersSortKey = 'username' | 'status' | 'online' | 'lastLogin' | 'created' | 'updated'
@@ -243,6 +257,7 @@ function minutesUntil(value?: string | null) {
 }
 
 export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode }) {
+  const { t } = useTranslation()
   const { user: currentUser } = useAuth()
   const canWrite = currentUser?.permissions.includes('users.write') ?? false
   const { pushToast } = useToast()
@@ -313,7 +328,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         setQueryAccessRules(queryAccessRulesResponse.rules)
         setConnectionBindings(Object.fromEntries(bindingsEntries))
       } catch (loadError) {
-        setError(loadError instanceof ApiError ? loadError.message : 'Failed to load the RBAC workspace.')
+        setError(loadError instanceof ApiError ? loadError.message : i18n.t('usersPage.errors.loadWorkspace'))
       } finally {
         setLoading(false)
       }
@@ -424,12 +439,12 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   const authGroupOptions = authGroups.map((group) => group.name)
 
   const availableUserPermissions = useMemo(
-    () => filterPermissionCatalog(userPermissionSearch, userDraft.directPermissions),
-    [userPermissionSearch, userDraft.directPermissions],
+    () => filterPermissionCatalog(userPermissionSearch, userDraft.directPermissions, t),
+    [t, userPermissionSearch, userDraft.directPermissions],
   )
   const availableAuthGroupPermissions = useMemo(
-    () => filterPermissionCatalog(authGroupPermissionSearch, authGroupDraft.permissions),
-    [authGroupPermissionSearch, authGroupDraft.permissions],
+    () => filterPermissionCatalog(authGroupPermissionSearch, authGroupDraft.permissions, t),
+    [authGroupPermissionSearch, authGroupDraft.permissions, t],
   )
   const availableUserConnections = useMemo(
     () => filterConnections(connections, userDBScopeSearch, userDraft.directDBConnectionIDs),
@@ -503,7 +518,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       })
       setPendingUserAuthGroup(authGroupOptions.find((group) => !detail.memberships.some((membership) => membership.auth_group === group)) ?? authGroupOptions[0] ?? '')
     } catch (loadError) {
-      setDrawerError(loadError instanceof ApiError ? loadError.message : 'Failed to load user details.')
+      setDrawerError(loadError instanceof ApiError ? loadError.message : t('usersPage.errors.loadUser'))
     } finally {
       setDrawerLoading(false)
     }
@@ -517,7 +532,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       setSelectedUserSessions(response.sessions)
       setSelectedUserSessionsOffset((current) => Math.min(current, Math.max(0, Math.floor(Math.max(response.sessions.length - 1, 0) / SESSION_PAGE_SIZE) * SESSION_PAGE_SIZE)))
     } catch (loadError) {
-      setDrawerError(loadError instanceof ApiError ? loadError.message : 'Failed to load user sessions.')
+      setDrawerError(loadError instanceof ApiError ? loadError.message : t('usersPage.sessions.loadError'))
     } finally {
       setSessionsLoading(false)
     }
@@ -532,9 +547,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     try {
       await revokeUserSession(drawerState.userId, sessionID)
       await refreshSelectedUserSessions(drawerState.userId)
-      pushToast('Session revoked', 'success')
+      pushToast(t('usersPage.sessions.revokedMessage'), 'success')
     } catch (revokeError) {
-      setDrawerError(revokeError instanceof ApiError ? revokeError.message : 'Failed to revoke user session.')
+      setDrawerError(revokeError instanceof ApiError ? revokeError.message : t('usersPage.sessions.revokeError'))
     } finally {
       setSessionsActing(null)
     }
@@ -549,9 +564,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     try {
       await revokeUserSessions(drawerState.userId)
       await refreshSelectedUserSessions(drawerState.userId)
-      pushToast('All user sessions revoked', 'success')
+      pushToast(t('usersPage.sessions.allRevoked'), 'success')
     } catch (revokeError) {
-      setDrawerError(revokeError instanceof ApiError ? revokeError.message : 'Failed to revoke user sessions.')
+      setDrawerError(revokeError instanceof ApiError ? revokeError.message : t('usersPage.sessions.revokeAllError'))
     } finally {
       setSessionsActing(null)
     }
@@ -566,9 +581,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     try {
       await resetUserMFA(drawerState.userId)
       await refreshSelectedUserSessions(drawerState.userId)
-      pushToast('MFA reset. The user must set up MFA on next sign-in.', 'success')
+      pushToast(t('usersPage.controls.resetMFASuccess'), 'success')
     } catch (resetError) {
-      setDrawerError(resetError instanceof ApiError ? resetError.message : 'Failed to reset user MFA.')
+      setDrawerError(resetError instanceof ApiError ? resetError.message : t('usersPage.controls.resetMFAError'))
     } finally {
       setMFAResetting(false)
     }
@@ -618,20 +633,20 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
     if (drawerState.mode === 'create-user') {
       const createSummary = [
-        `Username: ${userDraft.username}`,
-        `Email: ${userDraft.email}`,
-        `Lark Open ID: ${userDraft.larkRecipient || 'Not set'}`,
-        `Lark Recipient Type: ${formatLarkRecipientType(userDraft.larkRecipientType)}`,
-        `Lark Union ID: ${userDraft.larkUnionID || 'Not set'}`,
-        `Auth Groups: ${formatAuthGroupList(userDraft.authGroups, authGroupLabelMap)}`,
-        `Direct Permissions: ${formatPermissionList(userDraft.directPermissions)}`,
-        `Direct DB Scope: ${formatConnectionIDs(userDraft.directDBConnectionIDs, connections)}`,
+        t('usersPage.confirm.username', { value: userDraft.username }),
+        t('usersPage.confirm.email', { value: userDraft.email }),
+        t('usersPage.confirm.larkOpenID', { value: userDraft.larkRecipient || t('usersPage.notSet') }),
+        t('usersPage.confirm.larkRecipientType', { value: formatLarkRecipientType(userDraft.larkRecipientType) }),
+        t('usersPage.confirm.larkUnionID', { value: userDraft.larkUnionID || t('usersPage.notSet') }),
+        t('usersPage.confirm.authGroups', { value: formatAuthGroupList(userDraft.authGroups, authGroupLabelMap) }),
+        t('usersPage.confirm.directPermissions', { value: formatPermissionList(userDraft.directPermissions, t) }),
+        t('usersPage.confirm.directDBScope', { value: formatConnectionIDs(userDraft.directDBConnectionIDs, connections) }),
       ]
       setConfirmState({
         kind: 'create-user',
-        title: 'Confirm Create User',
+        title: t('usersPage.confirm.createTitle'),
         lines: createSummary,
-        confirmLabel: 'Create User',
+        confirmLabel: t('usersPage.actions.createUser'),
       })
       return
     }
@@ -640,16 +655,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       return
     }
 
-    const changeSummary = summarizeUserChanges(selectedUser, userDraft, authGroupLabelMap, connections)
+    const changeSummary = summarizeUserChanges(selectedUser, userDraft, authGroupLabelMap, connections, t)
     if (changeSummary.length === 0) {
-      pushToast('No changes to save', 'success')
+      pushToast(t('usersPage.messages.noChanges'), 'success')
       return
     }
     setConfirmState({
       kind: userDraft.pendingDelete ? 'delete-user' : 'update-user',
-      title: userDraft.pendingDelete ? 'Confirm Delete User' : 'Confirm Save User Changes',
+      title: userDraft.pendingDelete ? t('usersPage.confirm.deleteTitle') : t('usersPage.confirm.saveTitle'),
       lines: changeSummary,
-      confirmLabel: userDraft.pendingDelete ? 'Delete User' : 'Save Changes',
+      confirmLabel: userDraft.pendingDelete ? t('usersPage.actions.deleteUser') : t('usersPage.actions.saveChanges'),
       tone: userDraft.pendingDelete ? 'danger' : 'default',
     })
   }
@@ -662,17 +677,17 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
     if (drawerState.mode === 'create-auth-group') {
       const createSummary = [
-        `Name: ${authGroupDraft.name}`,
-        `Description: ${authGroupDraft.description || 'None'}`,
-        `Bound Users: ${formatUserIDs(authGroupDraft.userIDs, users)}`,
-        `Permissions: ${formatPermissionList(authGroupDraft.permissions)}`,
-        `DB Scope: ${formatConnectionIDs(authGroupDraft.dbConnectionIDs, connections)}`,
+        `${t('usersPage.access.name')}: ${authGroupDraft.name}`,
+        `${t('usersPage.access.description')}: ${authGroupDraft.description || t('usersPage.notSet')}`,
+        `${t('usersPage.access.boundUsers')}: ${formatUserIDs(authGroupDraft.userIDs, users)}`,
+        `${t('usersPage.access.permissions')}: ${formatPermissionList(authGroupDraft.permissions, t)}`,
+        `${t('usersPage.access.dbScope')}: ${formatConnectionIDs(authGroupDraft.dbConnectionIDs, connections)}`,
       ]
       setConfirmState({
         kind: 'create-auth-group',
-        title: 'Confirm Create Auth Group',
+        title: t('usersPage.access.confirmCreate'),
         lines: createSummary,
-        confirmLabel: 'Create Auth Group',
+        confirmLabel: t('usersPage.access.createAuthGroup'),
       })
       return
     }
@@ -681,16 +696,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       return
     }
 
-    const changeSummary = summarizeAuthGroupChanges(selectedAuthGroup, authGroupDraft, users, connections)
+    const changeSummary = summarizeAuthGroupChanges(selectedAuthGroup, authGroupDraft, users, connections, t)
     if (changeSummary.length === 0) {
-      pushToast('No changes to save', 'success')
+      pushToast(t('usersPage.messages.noChanges'), 'success')
       return
     }
     setConfirmState({
       kind: authGroupDraft.pendingDelete ? 'delete-auth-group' : 'update-auth-group',
-      title: authGroupDraft.pendingDelete ? 'Confirm Delete Auth Group' : 'Confirm Save Auth Group Changes',
+      title: authGroupDraft.pendingDelete ? t('usersPage.access.confirmDelete') : t('usersPage.access.confirmSave'),
       lines: changeSummary,
-      confirmLabel: authGroupDraft.pendingDelete ? 'Delete Auth Group' : 'Save Changes',
+      confirmLabel: authGroupDraft.pendingDelete ? t('usersPage.actions.deleteUser') : t('usersPage.actions.saveChanges'),
       tone: authGroupDraft.pendingDelete ? 'danger' : 'default',
     })
   }
@@ -721,7 +736,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           })
         }
         await reloadAll()
-        pushToast('User created', 'success')
+        pushToast(t('usersPage.messages.created'), 'success')
         setConfirmState(null)
         await openEditUserDrawer(created.id)
         return
@@ -734,7 +749,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         if (confirmState.kind === 'delete-user') {
           await deleteUser(drawerState.userId)
           await reloadAll()
-          pushToast('User deleted', 'success')
+          pushToast(t('usersPage.messages.deleted'), 'success')
           setConfirmState(null)
           closeDrawer()
           return
@@ -774,7 +789,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
         await patchUser(drawerState.userId, payload)
         await reloadAll()
-        pushToast('User updated', 'success')
+        pushToast(t('usersPage.messages.updated'), 'success')
         setConfirmState(null)
         await openEditUserDrawer(drawerState.userId)
         return
@@ -789,7 +804,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           db_connection_ids: authGroupDraft.dbConnectionIDs,
         })
         await reloadAll()
-        pushToast('Auth group created', 'success')
+        pushToast(t('usersPage.access.created'), 'success')
         setConfirmState(null)
         await openEditAuthGroupDrawer(created.name as AuthGroup)
         return
@@ -802,7 +817,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         if (confirmState.kind === 'delete-auth-group') {
           await deleteAuthGroup(drawerState.authGroupKey)
           await reloadAll()
-          pushToast('Auth group deleted', 'success')
+          pushToast(t('usersPage.access.deleted'), 'success')
           setConfirmState(null)
           closeDrawer()
           return
@@ -816,7 +831,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           db_connection_ids: authGroupDraft.dbConnectionIDs,
         })
         await reloadAll()
-        pushToast('Auth group updated', 'success')
+        pushToast(t('usersPage.access.updated'), 'success')
         setConfirmState(null)
         await openEditAuthGroupDrawer(drawerState.authGroupKey)
       }
@@ -825,16 +840,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         saveError instanceof ApiError
           ? saveError.message
           : confirmState.kind === 'create-user'
-            ? 'Failed to create the user.'
+            ? t('usersPage.errors.createUser')
             : confirmState.kind === 'update-user'
-              ? 'Failed to update the user.'
+              ? t('usersPage.errors.updateUser')
               : confirmState.kind === 'delete-user'
-                ? 'Failed to delete the user.'
+                ? t('usersPage.errors.deleteUser')
                 : confirmState.kind === 'create-auth-group'
-                  ? 'Failed to create the auth group.'
+                  ? t('usersPage.access.createError')
                   : confirmState.kind === 'update-auth-group'
-                    ? 'Failed to update the auth group.'
-                    : 'Failed to delete the auth group.'
+                    ? t('usersPage.access.updateError')
+                    : t('usersPage.access.deleteError')
       setConfirmState(null)
       setDrawerError(message)
       pushToast(message, 'error', { placement: 'center', durationMs: 4200 })
@@ -854,7 +869,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       queryAccessRuleDraft.databasePattern.trim() === '' ||
       queryAccessRuleDraft.tablePattern.trim() === ''
     ) {
-      setError('Subject, DB connection, database pattern, and table pattern are required.')
+      setError(t('usersPage.queryAccess.required'))
       return
     }
     setSavingQueryAccessRule(true)
@@ -877,9 +892,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       await reloadAll()
       setQueryAccessRuleDraft(EMPTY_QUERY_ACCESS_RULE_DRAFT)
       setEditingQueryAccessRuleID(null)
-      pushToast(editingQueryAccessRuleID == null ? 'Query access rule created' : 'Query access rule updated', 'success')
+      pushToast(editingQueryAccessRuleID == null ? t('usersPage.queryAccess.created') : t('usersPage.queryAccess.updated'), 'success')
     } catch (createError) {
-      setError(createError instanceof ApiError ? createError.message : 'Failed to save query access rule.')
+      setError(createError instanceof ApiError ? createError.message : t('usersPage.queryAccess.saveError'))
     } finally {
       setSavingQueryAccessRule(false)
     }
@@ -916,9 +931,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     try {
       await revokeQueryAccessRule(ruleID)
       await reloadAll()
-      pushToast('Query access rule revoked', 'success')
+      pushToast(t('usersPage.queryAccess.revokedMessage'), 'success')
     } catch (revokeError) {
-      setError(revokeError instanceof ApiError ? revokeError.message : 'Failed to revoke query access rule.')
+      setError(revokeError instanceof ApiError ? revokeError.message : t('usersPage.queryAccess.revokeError'))
     } finally {
       setSavingQueryAccessRule(false)
     }
@@ -926,12 +941,12 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
   const drawerTitle =
     drawerState?.mode === 'create-user'
-      ? 'Create User'
+      ? t('usersPage.actions.createUser')
       : drawerState?.mode === 'edit-user'
-        ? selectedUser?.username ?? 'User'
+        ? selectedUser?.username ?? t('usersPage.user')
         : drawerState?.mode === 'create-auth-group'
-          ? 'Create Auth Group'
-          : selectedAuthGroup?.label ?? 'Auth Group'
+          ? t('usersPage.access.createAuthGroup')
+          : selectedAuthGroup?.label ?? t('usersPage.access.authGroup')
   const sortedUsers = useMemo(() => [...users].sort((left, right) => compareUsers(left, right, usersSortState)), [users, usersSortState])
   const sortedAuthGroups = useMemo(() => [...authGroups].sort((left, right) => compareAuthGroups(left, right, authGroupsSortState)), [authGroups, authGroupsSortState])
   const sortedResources = useMemo(() => [...connections].sort((left, right) => compareResources(left, right, resourcesSortState)), [connections, resourcesSortState])
@@ -952,15 +967,19 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     () => sortedQueryAccessRules.slice(queryAccessOffset, queryAccessOffset + PAGE_SIZE),
     [queryAccessOffset, sortedQueryAccessRules],
   )
+  const queryAccessDurationOptions = QUERY_ACCESS_DURATION_OPTIONS.map((option, index) => ({
+    ...option,
+    label: t(`usersPage.queryAccess.durations.${['day', 'week', 'month', 'year', 'years'][index]}`),
+  }))
   const databaseScopeOptions = [
-    { value: '*', label: 'All databases (*)' },
+    { value: '*', label: `${t('usersPage.queryAccess.allDatabases')} (*)` },
     ...(queryAccessRuleDraft.databasePattern && queryAccessRuleDraft.databasePattern !== '*' && !queryAccessDatabases.includes(queryAccessRuleDraft.databasePattern)
       ? [{ value: queryAccessRuleDraft.databasePattern, label: queryAccessRuleDraft.databasePattern }]
       : []),
     ...queryAccessDatabases.map((database) => ({ value: database, label: database })),
   ]
   const tableScopeOptions = [
-    { value: '*', label: 'All tables (*)' },
+    { value: '*', label: `${t('usersPage.queryAccess.allTables')} (*)` },
     ...(queryAccessRuleDraft.tablePattern && queryAccessRuleDraft.tablePattern !== '*' && !queryAccessTables.includes(queryAccessRuleDraft.tablePattern)
       ? [{ value: queryAccessRuleDraft.tablePattern, label: queryAccessRuleDraft.tablePattern }]
       : []),
@@ -1053,7 +1072,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           items={[
             {
               key: 'users',
-              label: 'Users',
+              label: t('usersPage.tabs.users'),
               active: viewMode === 'users',
               onClick: () => {
                 setViewMode('users')
@@ -1062,7 +1081,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             },
             {
               key: 'auth-groups',
-              label: 'Auth Groups',
+              label: t('usersPage.tabs.authGroups'),
               active: viewMode === 'auth-groups',
               onClick: () => {
                 setViewMode('auth-groups')
@@ -1071,7 +1090,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             },
             {
               key: 'resources',
-              label: 'Resources',
+              label: t('usersPage.tabs.resources'),
               active: viewMode === 'resources',
               onClick: () => {
                 setViewMode('resources')
@@ -1080,7 +1099,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             },
             {
               key: 'query-access',
-              label: 'Query Access',
+              label: t('usersPage.tabs.queryAccess'),
               active: viewMode === 'query-access',
               onClick: () => {
                 setViewMode('query-access')
@@ -1097,7 +1116,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
               className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90"
             >
               <UserPlus className="h-4 w-4" />
-              Create User
+              {t('usersPage.actions.createUser')}
             </button>
             <button
               type="button"
@@ -1105,30 +1124,30 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
               className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
             >
               <Shield className="h-4 w-4" />
-              Create Auth Group
+              {t('usersPage.access.createAuthGroup')}
             </button>
           </div>
         ) : null}
       </div>
 
       {loading ? (
-        <LoadingBlock message="Loading RBAC workspace..." className="min-h-[320px] rounded-xl border-border bg-panel" />
+        <LoadingBlock message={t('usersPage.loading')} className="min-h-[320px] rounded-xl border-border bg-panel" />
       ) : viewMode === 'users' ? (
             <DataTableSurface>
               <DataTableScroll>
                 <DataTable>
                   <DataTableHead>
                     <tr>
-                      <SortableDataTableHeaderCell label="Username" sortKey="username" sortState={usersSortState} onSort={toggleUsersSort} />
-                      <DataTableHeaderCell>Auth Groups</DataTableHeaderCell>
-                      <DataTableHeaderCell>Permissions</DataTableHeaderCell>
-                      <DataTableHeaderCell>DB Scope</DataTableHeaderCell>
-                      <SortableDataTableHeaderCell label="Status" sortKey="status" sortState={usersSortState} onSort={toggleUsersSort} />
-                      <SortableDataTableHeaderCell label="Online" sortKey="online" sortState={usersSortState} onSort={toggleUsersSort} />
-                      <SortableDataTableHeaderCell label="Last Login" sortKey="lastLogin" sortState={usersSortState} onSort={toggleUsersSort} />
-                      <SortableDataTableHeaderCell label="Created" sortKey="created" sortState={usersSortState} onSort={toggleUsersSort} />
-                      <SortableDataTableHeaderCell label="Updated" sortKey="updated" sortState={usersSortState} onSort={toggleUsersSort} />
-                      <DataTableHeaderCell>Action</DataTableHeaderCell>
+                      <SortableDataTableHeaderCell label={t('usersPage.columns.username')} sortKey="username" sortState={usersSortState} onSort={toggleUsersSort} />
+                      <DataTableHeaderCell>{t('usersPage.columns.authGroups')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('usersPage.columns.permissions')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('usersPage.columns.dbScope')}</DataTableHeaderCell>
+                      <SortableDataTableHeaderCell label={t('usersPage.columns.status')} sortKey="status" sortState={usersSortState} onSort={toggleUsersSort} />
+                      <SortableDataTableHeaderCell label={t('usersPage.columns.online')} sortKey="online" sortState={usersSortState} onSort={toggleUsersSort} />
+                      <SortableDataTableHeaderCell label={t('usersPage.columns.lastLogin')} sortKey="lastLogin" sortState={usersSortState} onSort={toggleUsersSort} />
+                      <SortableDataTableHeaderCell label={t('usersPage.columns.created')} sortKey="created" sortState={usersSortState} onSort={toggleUsersSort} />
+                      <SortableDataTableHeaderCell label={t('usersPage.columns.updated')} sortKey="updated" sortState={usersSortState} onSort={toggleUsersSort} />
+                      <DataTableHeaderCell>{t('usersPage.columns.action')}</DataTableHeaderCell>
                     </tr>
                   </DataTableHead>
                   <DataTableBody>
@@ -1141,7 +1160,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             <div>
                               <p>{user.username}</p>
                             </div>
-                            {user.protected ? <Tag label="protected" tone="danger" /> : null}
+                            {user.protected ? <Tag label={t('usersPage.status.protected')} tone="danger" /> : null}
                           </div>
                         </DataTableCell>
                         <DataTableCell>
@@ -1149,21 +1168,21 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         </DataTableCell>
                         <DataTableCell>
                           <BindingTags
-                            items={userHasAllPermissions ? ['All Permissions'] : (user.direct_permissions ?? []).map((permission) => getPermissionMeta(permission).label)}
+                            items={userHasAllPermissions ? [t('usersPage.allPermissions')] : (user.direct_permissions ?? []).map((permission) => localizePermissionMeta(getPermissionMeta(permission), t).label)}
                             emptyLabel="—"
                           />
                         </DataTableCell>
                         <DataTableCell>
                           <BindingTags
-                            items={userHasAllPermissions ? ['All DB Scope'] : (user.db_connection_ids ?? []).map((connectionId) => getConnectionLabel(connectionId, connections))}
+                            items={userHasAllPermissions ? [t('usersPage.allDBScope')] : (user.db_connection_ids ?? []).map((connectionId) => getConnectionLabel(connectionId, connections))}
                             emptyLabel="—"
                           />
                         </DataTableCell>
                         <DataTableCell>
-                          <Tag label={user.is_active ? 'active' : 'disabled'} tone={user.is_active ? 'success' : 'danger'} />
+                          <Tag label={user.is_active ? t('usersPage.status.active') : t('usersPage.status.disabled')} tone={user.is_active ? 'success' : 'danger'} />
                         </DataTableCell>
                         <DataTableCell>
-                          <Tag label={user.online ? 'online' : 'offline'} tone={user.online ? 'success' : 'default'} />
+                          <Tag label={user.online ? t('usersPage.status.online') : t('usersPage.status.offline')} tone={user.online ? 'success' : 'default'} />
                         </DataTableCell>
                         <DataTableCell className="whitespace-nowrap">{user.last_login_at ? formatDateTime(user.last_login_at) : '—'}</DataTableCell>
                         <DataTableCell>{formatDateTime(user.created_at)}</DataTableCell>
@@ -1174,7 +1193,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             onClick={() => void openEditUserDrawer(user.id)}
                             className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page"
                           >
-                            {canWrite ? 'Manage' : 'View'}
+                            {canWrite ? t('usersPage.actions.manage') : t('usersPage.actions.view')}
                           </button>
                         </DataTableCell>
                       </DataTableRow>
@@ -1190,13 +1209,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                 <DataTable>
                   <DataTableHead>
                     <tr>
-                      <SortableDataTableHeaderCell label="Auth Group" sortKey="authGroup" sortState={authGroupsSortState} onSort={toggleAuthGroupsSort} />
-                      <DataTableHeaderCell>Users</DataTableHeaderCell>
-                      <DataTableHeaderCell>Permissions</DataTableHeaderCell>
-                      <DataTableHeaderCell>DB Scope</DataTableHeaderCell>
-                      <SortableDataTableHeaderCell label="Created" sortKey="created" sortState={authGroupsSortState} onSort={toggleAuthGroupsSort} />
-                      <SortableDataTableHeaderCell label="Updated" sortKey="updated" sortState={authGroupsSortState} onSort={toggleAuthGroupsSort} />
-                      <DataTableHeaderCell>Action</DataTableHeaderCell>
+                      <SortableDataTableHeaderCell label={t('usersPage.access.authGroup')} sortKey="authGroup" sortState={authGroupsSortState} onSort={toggleAuthGroupsSort} />
+                      <DataTableHeaderCell>{t('usersPage.tabs.users')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('usersPage.access.permissions')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('usersPage.access.dbScope')}</DataTableHeaderCell>
+                      <SortableDataTableHeaderCell label={t('usersPage.columns.created')} sortKey="created" sortState={authGroupsSortState} onSort={toggleAuthGroupsSort} />
+                      <SortableDataTableHeaderCell label={t('usersPage.columns.updated')} sortKey="updated" sortState={authGroupsSortState} onSort={toggleAuthGroupsSort} />
+                      <DataTableHeaderCell>{t('usersPage.columns.action')}</DataTableHeaderCell>
                     </tr>
                   </DataTableHead>
                   <DataTableBody>
@@ -1210,13 +1229,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         </DataTableCell>
                         <DataTableCell>
                           <BindingTags
-                            items={group.all_permissions ? ['All Permissions'] : (group.permissions ?? []).map((permission) => getPermissionMeta(permission).label)}
+                            items={group.all_permissions ? [t('usersPage.allPermissions')] : (group.permissions ?? []).map((permission) => localizePermissionMeta(getPermissionMeta(permission), t).label)}
                             emptyLabel="—"
                           />
                         </DataTableCell>
                         <DataTableCell>
                           <BindingTags
-                            items={group.all_permissions ? ['All DB Scope'] : (group.db_connection_ids ?? []).map((connectionId) => getConnectionLabel(connectionId, connections))}
+                            items={group.all_permissions ? [t('usersPage.allDBScope')] : (group.db_connection_ids ?? []).map((connectionId) => getConnectionLabel(connectionId, connections))}
                             emptyLabel="—"
                           />
                         </DataTableCell>
@@ -1228,7 +1247,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             onClick={() => void openEditAuthGroupDrawer(group.name as AuthGroup)}
                             className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page"
                           >
-                            {canWrite ? 'Manage' : 'View'}
+                            {canWrite ? t('usersPage.actions.manage') : t('usersPage.actions.view')}
                           </button>
                         </DataTableCell>
                       </DataTableRow>
@@ -1243,11 +1262,11 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                 <DataTable>
                   <DataTableHead>
                     <tr>
-                      <SortableDataTableHeaderCell label="Resource" sortKey="resource" sortState={resourcesSortState} onSort={toggleResourcesSort} />
-                      <SortableDataTableHeaderCell label="Type" sortKey="type" sortState={resourcesSortState} onSort={toggleResourcesSort} />
-                      <DataTableHeaderCell>Direct Users</DataTableHeaderCell>
-                      <DataTableHeaderCell>Auth Groups</DataTableHeaderCell>
-                      <DataTableHeaderCell>Effective Users</DataTableHeaderCell>
+                      <SortableDataTableHeaderCell label={t('usersPage.access.resource')} sortKey="resource" sortState={resourcesSortState} onSort={toggleResourcesSort} />
+                      <SortableDataTableHeaderCell label={t('usersPage.access.type')} sortKey="type" sortState={resourcesSortState} onSort={toggleResourcesSort} />
+                      <DataTableHeaderCell>{t('usersPage.access.directUsers')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('usersPage.tabs.authGroups')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('usersPage.access.effectiveUsers')}</DataTableHeaderCell>
                     </tr>
                   </DataTableHead>
                   <DataTableBody>
@@ -1287,33 +1306,33 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                 <div className="mb-4 flex items-center gap-2">
                   <KeyRound className="h-4 w-4 text-accent" />
                   <div>
-                    <p className="text-[13px] font-semibold text-ink">{editingQueryAccessRuleID == null ? 'Manual Query Access Rule' : `Edit Query Access Rule #${editingQueryAccessRuleID}`}</p>
-                    <p className="text-[12px] text-muted">Create fallback rules for a user or auth group. * means all; other values are exact names, not fuzzy matches.</p>
+                    <p className="text-[13px] font-semibold text-ink">{editingQueryAccessRuleID == null ? t('usersPage.queryAccess.manual') : t('usersPage.queryAccess.edit', { id: editingQueryAccessRuleID })}</p>
+                    <p className="text-[12px] text-muted">{t('usersPage.queryAccess.help')}</p>
                   </div>
                 </div>
                 <div className="grid gap-3 xl:grid-cols-[120px_minmax(150px,220px)_100px_120px_minmax(220px,300px)_minmax(220px,1fr)_minmax(220px,1fr)_auto]">
                   <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    Subject Type
+                    {t('usersPage.queryAccess.subjectType')}
                     <DropdownSelect
-                      ariaLabel="Query Access Subject Type"
+                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.subjectType')}`}
                       value={queryAccessRuleDraft.subjectType}
                       onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, subjectType: value as 'user' | 'auth_group', subjectID: '' }))}
                       disabled={savingQueryAccessRule}
                       options={[
-                        { value: 'user', label: 'User' },
-                        { value: 'auth_group', label: 'Auth Group' },
+                        { value: 'user', label: t('usersPage.queryAccess.user') },
+                        { value: 'auth_group', label: t('usersPage.queryAccess.authGroup') },
                       ]}
                     />
                   </label>
                   <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint xl:max-w-[220px]">
-                    Subject
+                    {t('usersPage.queryAccess.subject')}
                     <DropdownSelect
-                      ariaLabel="Query Access Subject"
+                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.subject')}`}
                       value={queryAccessRuleDraft.subjectID}
                       onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, subjectID: value }))}
                       disabled={savingQueryAccessRule}
                       options={[
-                        { value: '', label: 'Not Selected' },
+                        { value: '', label: t('usersPage.queryAccess.notSelected') },
                         ...(queryAccessRuleDraft.subjectType === 'user'
                           ? users.map((user) => ({ value: String(user.id), label: user.username }))
                           : authGroups.map((group) => ({ value: String(group.id ?? ''), label: group.label })).filter((item) => item.value !== '')),
@@ -1321,46 +1340,46 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                     />
                   </label>
                   <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    Effect
+                    {t('usersPage.queryAccess.effect')}
                     <DropdownSelect
-                      ariaLabel="Query Access Effect"
+                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.effect')}`}
                       value={queryAccessRuleDraft.effect}
                       onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, effect: value as QueryAccessEffect }))}
                       disabled={savingQueryAccessRule}
                       options={[
-                        { value: 'allow', label: 'Allow' },
-                        { value: 'deny', label: 'Deny' },
+                        { value: 'allow', label: t('usersPage.queryAccess.allow') },
+                        { value: 'deny', label: t('usersPage.queryAccess.deny') },
                       ]}
                     />
                   </label>
                   <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    Duration
+                    {t('usersPage.queryAccess.duration')}
                     <DropdownSelect
-                      ariaLabel="Query Access Duration"
+                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.duration')}`}
                       value={queryAccessRuleDraft.durationMinutes}
                       onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, durationMinutes: value }))}
                       disabled={savingQueryAccessRule}
-                      options={QUERY_ACCESS_DURATION_OPTIONS}
+                      options={queryAccessDurationOptions}
                     />
                   </label>
                   <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    DB Connection
+                    {t('usersPage.queryAccess.connection')}
                     <DropdownSelect
-                      ariaLabel="Query Access DB Connection"
+                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.connection')}`}
                       value={queryAccessRuleDraft.connectionID}
                       onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, connectionID: value, databasePattern: '*', tablePattern: '*' }))}
                       disabled={savingQueryAccessRule}
                       options={[
-                        { value: '', label: 'Not Selected' },
+                        { value: '', label: t('usersPage.queryAccess.notSelected') },
                         ...groupedQueryAccessConnectionOptions,
                       ]}
                       menuClassName="max-h-[360px] overflow-y-auto"
                     />
                   </label>
                   <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    Database
+                    {t('usersPage.queryAccess.database')}
                     <DropdownSelect
-                      ariaLabel="Query Access Database"
+                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.database')}`}
                       value={queryAccessRuleDraft.databasePattern}
                       onChange={(value) => setQueryAccessRuleDraft((current) => ({
                         ...current,
@@ -1373,9 +1392,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                     />
                   </label>
                   <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    Table
+                    {t('usersPage.queryAccess.table')}
                     <DropdownSelect
-                      ariaLabel="Query Access Table"
+                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.table')}`}
                       value={queryAccessRuleDraft.tablePattern}
                       onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, tablePattern: value }))}
                       disabled={savingQueryAccessRule || queryAccessRuleDraft.connectionID === '' || queryAccessRuleDraft.databasePattern.trim() === ''}
@@ -1391,7 +1410,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         disabled={savingQueryAccessRule}
                         className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel px-3 text-[12px] font-bold text-ink shadow-soft transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        Cancel
+                        {t('common.actions.cancel')}
                       </button>
                     ) : null}
                     <button
@@ -1400,11 +1419,11 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <Plus className="h-4 w-4" />
-                      {editingQueryAccessRuleID == null ? 'Add' : 'Save'}
+                      {editingQueryAccessRuleID == null ? t('usersPage.queryAccess.add') : t('usersPage.queryAccess.save')}
                     </button>
                   </div>
                 </div>
-                {queryAccessMetadataLoading ? <p className="mt-3 text-[11px] text-muted">Loading metadata options...</p> : null}
+                {queryAccessMetadataLoading ? <p className="mt-3 text-[11px] text-muted">{t('usersPage.queryAccess.loading')}</p> : null}
               </form>
               ) : null}
 
@@ -1413,14 +1432,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                   <DataTable>
                     <DataTableHead>
                       <tr>
-                        <SortableDataTableHeaderCell label="Subject" sortKey="subject" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
-                        <SortableDataTableHeaderCell label="Subject Type" sortKey="subjectType" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
-                        <SortableDataTableHeaderCell label="Effect" sortKey="effect" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
-                        <DataTableHeaderCell>DB Scope</DataTableHeaderCell>
-                        <DataTableHeaderCell>Source</DataTableHeaderCell>
-                        <SortableDataTableHeaderCell label="Expires" sortKey="expires" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
-                        <SortableDataTableHeaderCell label="Status" sortKey="status" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
-                        {canWrite ? <DataTableHeaderCell>Action</DataTableHeaderCell> : null}
+                        <SortableDataTableHeaderCell label={t('usersPage.queryAccess.subject')} sortKey="subject" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
+                        <SortableDataTableHeaderCell label={t('usersPage.queryAccess.subjectType')} sortKey="subjectType" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
+                        <SortableDataTableHeaderCell label={t('usersPage.queryAccess.effect')} sortKey="effect" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
+                        <DataTableHeaderCell>{t('usersPage.access.dbScope')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('usersPage.queryAccess.source')}</DataTableHeaderCell>
+                        <SortableDataTableHeaderCell label={t('usersPage.queryAccess.expires')} sortKey="expires" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
+                        <SortableDataTableHeaderCell label={t('usersPage.columns.status')} sortKey="status" sortState={queryAccessSortState} onSort={toggleQueryAccessSort} />
+                        {canWrite ? <DataTableHeaderCell>{t('usersPage.columns.action')}</DataTableHeaderCell> : null}
                       </tr>
                     </DataTableHead>
                     <DataTableBody>
@@ -1432,18 +1451,18 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                               {formatQueryAccessSubject(rule, users, authGroups)}
                             </DataTableCell>
                             <DataTableCell>
-                              {formatQueryAccessSubjectType(rule.subject_type)}
+                              {t(`usersPage.queryAccess.${rule.subject_type === 'auth_group' ? 'authGroup' : 'user'}`)}
                             </DataTableCell>
                             <DataTableCell>
-                              <Tag label={rule.effect} tone={rule.effect === 'deny' ? 'danger' : 'success'} />
+                              <Tag label={t(`usersPage.queryAccess.${rule.effect}`)} tone={rule.effect === 'deny' ? 'danger' : 'success'} />
                             </DataTableCell>
                             <DataTableCell>
-                              {getConnectionLabel(rule.connection_id, connections)} / {rule.database_pattern === '*' ? 'All databases' : rule.database_pattern} / {rule.table_pattern === '*' ? 'All tables' : rule.table_pattern}
+                              {getConnectionLabel(rule.connection_id, connections)} / {rule.database_pattern === '*' ? t('usersPage.queryAccess.allDatabases') : rule.database_pattern} / {rule.table_pattern === '*' ? t('usersPage.queryAccess.allTables') : rule.table_pattern}
                             </DataTableCell>
-                            <DataTableCell>{formatQueryAccessSource(rule)}</DataTableCell>
-                            <DataTableCell>{rule.expires_at ? formatDateTime(rule.expires_at) : 'Never'}</DataTableCell>
+                            <DataTableCell>{formatQueryAccessSource(rule, t)}</DataTableCell>
+                            <DataTableCell>{rule.expires_at ? formatDateTime(rule.expires_at) : t('usersPage.queryAccess.never')}</DataTableCell>
                             <DataTableCell>
-                              <Tag label={active ? 'active' : rule.revoked_at ? 'revoked' : 'expired'} tone={active ? 'success' : 'default'} />
+                              <Tag label={t(`usersPage.queryAccess.${active ? 'active' : rule.revoked_at ? 'revoked' : 'expired'}`)} tone={active ? 'success' : 'default'} />
                             </DataTableCell>
                             {canWrite ? (
                             <DataTableCell>
@@ -1454,7 +1473,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                   disabled={!active || savingQueryAccessRule}
                                   className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                                 >
-                                  Edit
+                                  {t('usersPage.queryAccess.editAction')}
                                 </button>
                               <button
                                 type="button"
@@ -1462,7 +1481,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 disabled={!active || savingQueryAccessRule}
                                 className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                               >
-                                Revoke
+                                {t('usersPage.queryAccess.revoke')}
                               </button>
                               </div>
                             </DataTableCell>
@@ -1497,7 +1516,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">Account Detail</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('usersPage.accountDetail')}</p>
                 <h3 id="users-drawer-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
                   {drawerTitle}
                 </h3>
@@ -1506,7 +1525,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                 type="button"
                 onClick={closeDrawer}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-                aria-label="Close"
+                aria-label={t('usersPage.actions.close')}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1514,15 +1533,15 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               {drawerLoading ? (
-                <LoadingBlock message="Loading details..." className="min-h-[240px] rounded-xl border-border bg-panel" />
+                <LoadingBlock message={t('usersPage.loadingDetails')} className="min-h-[240px] rounded-xl border-border bg-panel" />
               ) : drawerState.mode === 'create-user' || drawerState.mode === 'edit-user' ? (
                 <form className="grid gap-4" onSubmit={handleSaveUser}>
-                  <CardSection title="User Profile" icon={<UsersIcon className="h-4 w-4 text-accent" />}>
+                  <CardSection title={t('usersPage.profile.title')} icon={<UsersIcon className="h-4 w-4 text-accent" />}>
                     <div className="grid gap-3">
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                        Username
+                        {t('usersPage.profile.username')}
                         <input
-                          aria-label="Username"
+                          aria-label={t('usersPage.profile.username')}
                           value={userDraft.username}
                           onChange={(event) => setUserDraft((current) => ({ ...current, username: event.target.value }))}
                           disabled={saving || userDrawerReadOnly}
@@ -1530,9 +1549,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         />
                       </label>
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                        Email
+                        {t('usersPage.profile.email')}
                         <input
-                          aria-label="Email"
+                          aria-label={t('usersPage.profile.email')}
                           value={userDraft.email}
                           onChange={(event) => setUserDraft((current) => ({ ...current, email: event.target.value }))}
                           disabled={saving || userDrawerReadOnly}
@@ -1541,34 +1560,34 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       </label>
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
                         <span className="flex items-center gap-1.5">
-                          <span>Lark Open ID</span>
+                          <span>{t('usersPage.profile.larkOpenID')}</span>
                           <span className="group relative inline-flex">
                             <span
                               className="inline-flex h-4 w-4 items-center justify-center rounded-full text-faint transition hover:text-muted"
-                              aria-label="Lark Open ID help"
+                              aria-label={t('usersPage.profile.larkOpenIDHelp')}
                               tabIndex={0}
                             >
                               <Info className="h-3.5 w-3.5" />
                             </span>
                             <span className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-20 hidden w-64 rounded-md border border-border bg-panel px-3 py-2 text-[11px] font-medium normal-case tracking-normal text-muted shadow-soft group-hover:block group-focus-within:block">
-                              After a new user is activated, an admin must manually bind a deliverable Lark Open ID or ticket notifications will not be delivered.
+                              {t('usersPage.profile.larkOpenIDDescription')}
                             </span>
                           </span>
                         </span>
                         <input
-                          aria-label="Lark Open ID"
+                          aria-label={t('usersPage.profile.larkOpenID')}
                           value={userDraft.larkRecipient}
                           onChange={(event) => setUserDraft((current) => ({ ...current, larkRecipient: event.target.value }))}
                           disabled={saving || userDrawerReadOnly}
-                          placeholder="Enter an open_id, for example ou_xxxxxxxxxxxxx"
+                          placeholder={t('usersPage.profile.larkOpenIDPlaceholder')}
                           className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:opacity-60"
                         />
                       </label>
                       <div className="grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">
                         <div className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          <span>Recipient Type</span>
+                          <span>{t('usersPage.profile.recipientType')}</span>
                           <DropdownSelect
-                            ariaLabel="Lark Recipient Type"
+                            ariaLabel={t('usersPage.profile.recipientType')}
                             value={userDraft.larkRecipientType}
                             onChange={(value) => setUserDraft((current) => ({ ...current, larkRecipientType: value === 'union_id' ? 'union_id' : 'open_id' }))}
                             options={LARK_RECIPIENT_TYPE_OPTIONS}
@@ -1578,21 +1597,21 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           />
                         </div>
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Lark Union ID
+                          {t('usersPage.profile.larkUnionID')}
                           <input
-                            aria-label="Lark Union ID"
+                            aria-label={t('usersPage.profile.larkUnionID')}
                             value={userDraft.larkUnionID}
                             onChange={(event) => setUserDraft((current) => ({ ...current, larkUnionID: event.target.value }))}
                             disabled={saving || userDrawerReadOnly}
-                            placeholder="Enter a union_id, for example on_xxxxxxxxxxxxx"
+                            placeholder={t('usersPage.profile.larkUnionIDPlaceholder')}
                             className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:opacity-60"
                           />
                         </label>
                       </div>
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                        Password
+                        {t('usersPage.profile.password')}
                         <input
-                          aria-label="Password"
+                          aria-label={t('usersPage.profile.password')}
                           type="password"
                           value={userDraft.password}
                           onChange={(event) => setUserDraft((current) => ({ ...current, password: event.target.value }))}
@@ -1603,23 +1622,23 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
                       {drawerState.mode === 'edit-user' && selectedUser ? (
                         <div className="grid gap-3 sm:grid-cols-2">
-                          <InfoBox label="Created" value={formatDateTime(selectedUser.created_at)} />
-                          <InfoBox label="Updated" value={formatDateTime(selectedUser.updated_at)} />
+                          <InfoBox label={t('usersPage.columns.created')} value={formatDateTime(selectedUser.created_at)} />
+                          <InfoBox label={t('usersPage.columns.updated')} value={formatDateTime(selectedUser.updated_at)} />
                         </div>
                       ) : null}
 
                       {selectedUserIsProtected ? (
                         <div className="rounded-lg border border-danger/20 bg-red-50 px-3 py-3 text-[12px] text-danger dark:bg-red-950/40">
                           {currentUserCanManageProtectedAccess
-                            ? 'The initial admin is protected. Only all-permissions admins can change high-risk fields.'
-                            : 'The initial admin is protected. Your account cannot change password, MFA, status, groups, permissions, DB scope, or delete this user.'}
+                            ? t('usersPage.profile.protectedManage')
+                            : t('usersPage.profile.protectedReadOnly')}
                         </div>
                       ) : null}
 
                     </div>
                   </CardSection>
 
-                  <CardSection title="Auth Groups" icon={<Shield className="h-4 w-4 text-accent" />}>
+                  <CardSection title={t('usersPage.tabs.authGroups')} icon={<Shield className="h-4 w-4 text-accent" />}>
                     <div className="grid gap-3">
                       <div className="flex flex-wrap gap-2">
                         {userDraft.authGroups.length > 0
@@ -1635,16 +1654,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 }))}
                               />
                             ))
-                          : <span className="text-[12px] text-muted">No auth groups assigned yet.</span>}
+                          : <span className="text-[12px] text-muted">{t('usersPage.access.noUsers')}</span>}
                       </div>
                       <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
                         <DropdownSelect
-                          ariaLabel="User auth group membership selection"
+                          ariaLabel={t('usersPage.membershipSelection')}
                           value={pendingUserAuthGroup}
                           onChange={setPendingUserAuthGroup}
                           disabled={saving || userDrawerReadOnly}
                           options={[
-                            { value: '', label: 'Select auth group' },
+                            { value: '', label: t('usersPage.selectAuthGroup') },
                             ...authGroupOptions
                               .filter((group) => !userDraft.authGroups.includes(group))
                               .filter((group) => currentUserCanManageProtectedAccess || !protectedAuthGroupNames.has(group))
@@ -1670,19 +1689,19 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           disabled={saving || userDrawerReadOnly || !pendingUserAuthGroup}
                           className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel-soft px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
                         >
-                          Add to Group
+                          {t('usersPage.addToGroup')}
                         </button>
                       </div>
                     </div>
                   </CardSection>
 
                   {drawerState.mode === 'edit-user' ? (
-                    <CardSection title="Direct Permissions" icon={<Shield className="h-4 w-4 text-accent" />}>
+                    <CardSection title={t('usersPage.access.directPermissions')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <PermissionGroupBoard
-                        title="Current Permissions"
-                        description="Extra capabilities granted only to this user."
-                        groupedPermissions={groupPermissions(userDraft.directPermissions)}
-                        emptyMessage="No direct permissions assigned yet."
+                        title={t('usersPage.access.currentPermissions')}
+                        description={t('usersPage.access.directPermissions')}
+                        groupedPermissions={groupPermissions(userDraft.directPermissions, t)}
+                        emptyMessage={t('usersPage.access.noPermissions')}
                         removable
                         disabled={saving || userDrawerReadOnly}
                         onRemove={(permissionKey) => setUserDraft((current) => ({
@@ -1692,13 +1711,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         }))}
                       />
                       <PermissionSearchPanel
-                        title="Add Direct Permission"
-                        description="Browse unassigned capabilities for this user by module."
+                        title={t('usersPage.access.addPermission')}
+                        description={t('usersPage.access.directPermissions')}
                         search={userPermissionSearch}
                         onSearchChange={setUserPermissionSearch}
                         permissions={availableUserPermissions}
                         disabled={saving || userDrawerReadOnly}
-                        emptyMessage="No matches found, or all direct permissions are already assigned."
+                        emptyMessage={t('usersPage.access.noMatches')}
                         onAdd={(permissionKey) => setUserDraft((current) => ({
                           ...current,
                           directPermissions: [...current.directPermissions, permissionKey],
@@ -1709,13 +1728,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                   ) : null}
 
                   {drawerState.mode === 'edit-user' ? (
-                    <CardSection title="Direct DB Scope" icon={<Database className="h-4 w-4 text-accent" />}>
+                    <CardSection title={t('usersPage.access.directDBScope')} icon={<Database className="h-4 w-4 text-accent" />}>
                       <DBScopeBoard
-                        title="Current DB Scope"
-                        description="Database connections granted only to this user."
+                        title={t('usersPage.access.currentDBScope')}
+                        description={t('usersPage.access.directDBScope')}
                         connectionIDs={userDraft.directDBConnectionIDs}
                         resolveConnection={(connectionId) => connections.find((item) => item.id === connectionId)}
-                        emptyMessage="No direct DB scope assigned yet."
+                        emptyMessage={t('usersPage.access.noDBScope')}
                         removable
                         disabled={saving || userDrawerReadOnly}
                         onRemove={(connectionId) => setUserDraft((current) => ({
@@ -1725,12 +1744,12 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         }))}
                       />
                       <DBScopePanel
-                        title="Add Direct DB Scope"
-                        description="Search assignable connections by name, type, or database."
+                        title={t('usersPage.access.addDBScope')}
+                        description={t('usersPage.access.directDBScope')}
                         search={userDBScopeSearch}
                         onSearchChange={setUserDBScopeSearch}
                         connections={availableUserConnections}
-                        emptyMessage="No matches found, or all direct DB scope entries are already assigned."
+                        emptyMessage={t('usersPage.access.noMatches')}
                         disabled={saving || userDrawerReadOnly}
                         onAdd={(connectionId) => setUserDraft((current) => ({
                           ...current,
@@ -1742,26 +1761,26 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                   ) : null}
 
                   {drawerState.mode === 'edit-user' && selectedUser ? (
-                    <CardSection title="Effective Access" icon={<Database className="h-4 w-4 text-accent" />}>
+                    <CardSection title={t('usersPage.access.effectiveAccess')} icon={<Database className="h-4 w-4 text-accent" />}>
                       <InfoList
-                        title="Effective Permissions"
-                        items={(selectedUser.permissions ?? []).map((permissionKey) => getPermissionMeta(permissionKey).label)}
-                        emptyMessage="No effective permissions."
+                        title={t('usersPage.access.effectivePermissions')}
+                        items={(selectedUser.permissions ?? []).map((permissionKey) => localizePermissionMeta(getPermissionMeta(permissionKey), t).label)}
+                        emptyMessage={t('usersPage.access.noPermissions')}
                       />
                       <InfoList
-                        title="Effective DB Scope"
+                        title={t('usersPage.access.effectiveDBScope')}
                         items={(selectedUser.db_connection_ids ?? []).map((connectionId) => getConnectionLabel(connectionId, connections))}
-                        emptyMessage="No effective DB scope."
+                        emptyMessage={t('usersPage.access.noDBScope')}
                       />
                     </CardSection>
                   ) : null}
 
                   {drawerState.mode === 'edit-user' && selectedUser ? (
-                    <CardSection title="Sessions" icon={<Shield className="h-4 w-4 text-accent" />}>
+                    <CardSection title={t('usersPage.sessions.title')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                          <p className="text-[12px] font-semibold text-ink">Session Management</p>
-                          <p className="mt-1 text-[11px] text-muted">Refresh the session list or revoke browser sessions for this user.</p>
+                          <p className="text-[12px] font-semibold text-ink">{t('usersPage.sessions.management')}</p>
+                          <p className="mt-1 text-[11px] text-muted">{t('usersPage.sessions.help')}</p>
                         </div>
                         <div className="flex items-center gap-2">
                           <button
@@ -1771,7 +1790,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:opacity-50"
                           >
                             <RefreshCw className={`h-3.5 w-3.5 ${sessionsLoading ? 'animate-spin' : ''}`} />
-                            Refresh
+                            {t('usersPage.sessions.refresh')}
                           </button>
                           <button
                             type="button"
@@ -1780,27 +1799,27 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             className="inline-flex h-9 items-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                            Revoke All
+                            {t('usersPage.sessions.revokeAll')}
                           </button>
                         </div>
                       </div>
 
                       {sessionsLoading ? (
-                        <LoadingBlock message="Loading sessions..." className="min-h-[120px] rounded-lg border-border bg-panel-soft" />
+                        <LoadingBlock message={t('usersPage.sessions.loading')} className="min-h-[120px] rounded-lg border-border bg-panel-soft" />
                       ) : selectedUserSessions.length === 0 ? (
-                        <div className="rounded-lg border border-border bg-panel-soft px-3 py-3 text-[12px] text-muted">No sessions found.</div>
+                        <div className="rounded-lg border border-border bg-panel-soft px-3 py-3 text-[12px] text-muted">{t('usersPage.sessions.empty')}</div>
                       ) : (
                         <div className="grid gap-3">
                           <div className="overflow-x-auto rounded-lg border border-border">
                             <DataTable>
                               <DataTableHead>
                                 <tr>
-                                  <DataTableHeaderCell>Session</DataTableHeaderCell>
-                                  <DataTableHeaderCell>IP</DataTableHeaderCell>
-                                  <DataTableHeaderCell>Created</DataTableHeaderCell>
-                                  <DataTableHeaderCell>Expires</DataTableHeaderCell>
-                                  <DataTableHeaderCell>Status</DataTableHeaderCell>
-                                  <DataTableHeaderCell className="text-right">Actions</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('usersPage.sessions.session')}</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('usersPage.sessions.ip')}</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('usersPage.sessions.created')}</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('usersPage.sessions.expires')}</DataTableHeaderCell>
+                                  <DataTableHeaderCell>{t('usersPage.sessions.status')}</DataTableHeaderCell>
+                                  <DataTableHeaderCell className="text-right">{t('usersPage.sessions.actions')}</DataTableHeaderCell>
                                 </tr>
                               </DataTableHead>
                               <DataTableBody>
@@ -1809,16 +1828,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                   return (
                                     <DataTableRow key={session.id} className="align-top">
                                       <DataTableCell className="max-w-[260px]">
-                                        <p>Session #{session.id}</p>
+                                        <p>{t('usersPage.sessions.sessionNumber', { id: session.id })}</p>
                                         <p className="mt-1 truncate text-[11px] text-muted" title={session.user_agent ?? ''}>
-                                          {session.user_agent || 'Unknown user agent'}
+                                          {session.user_agent || t('usersPage.sessions.unknownAgent')}
                                         </p>
                                       </DataTableCell>
                                       <DataTableCell className="whitespace-nowrap text-muted">{session.ip_address || '-'}</DataTableCell>
                                       <DataTableCell className="whitespace-nowrap text-muted">{formatDateTime(session.created_at)}</DataTableCell>
                                       <DataTableCell className="whitespace-nowrap text-muted">{formatDateTime(session.expires_at)}</DataTableCell>
                                       <DataTableCell className="whitespace-nowrap">
-                                        <Tag label={revoked ? 'Revoked' : 'Active'} tone={revoked ? 'default' : 'success'} />
+                                        <Tag label={revoked ? t('usersPage.sessions.revoked') : t('usersPage.sessions.active')} tone={revoked ? 'default' : 'success'} />
                                       </DataTableCell>
                                       <DataTableCell className="whitespace-nowrap text-right">
                                         <button
@@ -1828,7 +1847,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                           className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:opacity-50"
                                         >
                                           <Trash2 className="h-3.5 w-3.5" />
-                                          Revoke
+                                          {t('usersPage.sessions.revoke')}
                                         </button>
                                       </DataTableCell>
                                     </DataTableRow>
@@ -1850,12 +1869,12 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                   ) : null}
 
                   {drawerState.mode === 'edit-user' && canWrite && !selectedUserSecurityLocked ? (
-                    <CardSection title="Account Controls" icon={<Shield className="h-4 w-4 text-accent" />}>
+                    <CardSection title={t('usersPage.accountControls')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-3">
                           <div>
-                            <p className="text-[12px] font-semibold text-ink">Reset MFA</p>
-                            <p className="mt-1 text-[11px] text-muted">Clears this user's authenticator setup and revokes all sessions.</p>
+                            <p className="text-[12px] font-semibold text-ink">{t('usersPage.controls.resetMFA')}</p>
+                            <p className="mt-1 text-[11px] text-muted">{t('usersPage.controls.resetMFAHelp')}</p>
                           </div>
                           <button
                             type="button"
@@ -1864,13 +1883,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
                           >
                             {mfaResetting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                            Reset MFA
+                            {t('usersPage.controls.resetMFA')}
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 dark:border-amber-800 dark:bg-amber-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-amber-800 dark:text-amber-300">Sign-in Status</p>
-                            <p className="mt-1 text-[11px] text-amber-700/90 dark:text-amber-300/90">Disabling only updates the draft. The change is applied after you save at the bottom.</p>
+                            <p className="text-[12px] font-semibold text-amber-800 dark:text-amber-300">{t('usersPage.controls.signInStatus')}</p>
+                            <p className="mt-1 text-[11px] text-amber-700/90 dark:text-amber-300/90">{t('usersPage.controls.signInHelp')}</p>
                           </div>
                           <button
                             type="button"
@@ -1882,13 +1901,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 : 'border border-amber-200 bg-panel text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/40'
                             }`}
                           >
-                            {userDraft.isActive ? 'Mark Disabled' : 'Mark Enabled'}
+                            {userDraft.isActive ? t('usersPage.controls.markDisabled') : t('usersPage.controls.markEnabled')}
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-danger">Delete This User</p>
-                            <p className="mt-1 text-[11px] text-danger/80">This only marks the user for deletion. The deletion runs after you confirm Save Changes at the bottom.</p>
+                            <p className="text-[12px] font-semibold text-danger">{t('usersPage.controls.deleteUser')}</p>
+                            <p className="mt-1 text-[11px] text-danger/80">{t('usersPage.controls.deleteHelp')}</p>
                           </div>
                           <button
                             type="button"
@@ -1900,7 +1919,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 : 'border border-danger/20 bg-red-100 text-danger hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80'
                             }`}
                           >
-                            {userDraft.pendingDelete ? 'Cancel Delete' : 'Mark Delete'}
+                            {userDraft.pendingDelete ? t('usersPage.controls.cancelDelete') : t('usersPage.controls.markDelete')}
                           </button>
                         </div>
                       </div>
@@ -1921,7 +1940,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       className="inline-flex h-10 min-w-[180px] items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
                     >
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                      {drawerState.mode === 'create-user' ? 'Confirm Create' : userDraft.pendingDelete ? 'Confirm Delete' : 'Save Changes'}
+                      {drawerState.mode === 'create-user' ? t('usersPage.actions.confirmCreate') : userDraft.pendingDelete ? t('usersPage.actions.confirmDelete') : t('usersPage.actions.saveChanges')}
                     </button>
                   </div>
                   ) : null}
@@ -1930,12 +1949,12 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                 </form>
               ) : drawerState.mode === 'create-auth-group' || drawerState.mode === 'edit-auth-group' ? (
                 <form className="grid gap-4" onSubmit={handleSaveAuthGroup}>
-                  <CardSection title="Auth Group Profile" icon={<Shield className="h-4 w-4 text-accent" />}>
+                  <CardSection title={t('usersPage.access.authGroupProfile')} icon={<Shield className="h-4 w-4 text-accent" />}>
                     <div className="grid gap-3">
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                        Name
+                        {t('usersPage.access.name')}
                         <input
-                          aria-label="Name"
+                          aria-label={t('usersPage.access.name')}
                           value={authGroupDraft.name}
                           onChange={(event) => setAuthGroupDraft((current) => ({ ...current, name: event.target.value }))}
                           disabled={saving || authGroupDrawerReadOnly}
@@ -1943,9 +1962,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         />
                       </label>
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                        Description
+                        {t('usersPage.access.description')}
                         <input
-                          aria-label="Description"
+                          aria-label={t('usersPage.access.description')}
                           value={authGroupDraft.description}
                           onChange={(event) => setAuthGroupDraft((current) => ({ ...current, description: event.target.value }))}
                           disabled={saving || authGroupDrawerReadOnly}
@@ -1954,14 +1973,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       </label>
                       {selectedAuthGroup ? (
                         <div className="grid gap-3 sm:grid-cols-2">
-                          <InfoBox label="Created" value={formatDateTime(selectedAuthGroup.created_at ?? '')} />
-                          <InfoBox label="Updated" value={formatDateTime(selectedAuthGroup.updated_at ?? '')} />
+                          <InfoBox label={t('usersPage.columns.created')} value={formatDateTime(selectedAuthGroup.created_at ?? '')} />
+                          <InfoBox label={t('usersPage.columns.updated')} value={formatDateTime(selectedAuthGroup.updated_at ?? '')} />
                         </div>
                       ) : null}
                     </div>
                   </CardSection>
 
-                  <CardSection title="Bound Users" icon={<UsersIcon className="h-4 w-4 text-accent" />}>
+                  <CardSection title={t('usersPage.access.boundUsers')} icon={<UsersIcon className="h-4 w-4 text-accent" />}>
                     <div className="flex flex-wrap gap-2">
                       {authGroupDraft.userIDs.length > 0
                         ? authGroupDraft.userIDs.map((userID) => {
@@ -1979,16 +1998,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                               />
                             )
                           })
-                        : <span className="text-[12px] text-muted">No users assigned yet.</span>}
+                        : <span className="text-[12px] text-muted">{t('usersPage.access.noUsers')}</span>}
                     </div>
                     <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
                       <DropdownSelect
-                        ariaLabel="Auth Group user selection"
+                        ariaLabel={t('usersPage.access.userSelection')}
                         value={pendingAuthGroupUserID}
                         onChange={setPendingAuthGroupUserID}
                         disabled={saving || authGroupDrawerReadOnly}
                         options={[
-                          { value: '', label: 'Select user' },
+                          { value: '', label: t('usersPage.access.selectUser') },
                           ...users
                             .filter((user) => !authGroupDraft.userIDs.includes(user.id))
                             .filter((user) => currentUserCanManageProtectedAccess || user.protected !== true)
@@ -2015,17 +2034,17 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         disabled={saving || authGroupDrawerReadOnly || !pendingAuthGroupUserID}
                         className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel-soft px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
                       >
-                        Add User
+                        {t('usersPage.access.addUser')}
                       </button>
                     </div>
                   </CardSection>
 
-                  <CardSection title="Permissions" icon={<Shield className="h-4 w-4 text-accent" />}>
+                  <CardSection title={t('usersPage.access.permissions')} icon={<Shield className="h-4 w-4 text-accent" />}>
                     <PermissionGroupBoard
-                      title="Current Permissions"
-                      description="These capabilities apply to the entire auth group."
-                      groupedPermissions={groupPermissions(authGroupDraft.permissions)}
-                      emptyMessage="No auth group permissions yet."
+                      title={t('usersPage.access.currentPermissions')}
+                      description={t('usersPage.access.permissions')}
+                      groupedPermissions={groupPermissions(authGroupDraft.permissions, t)}
+                      emptyMessage={t('usersPage.access.noPermissions')}
                       removable
                       disabled={saving || authGroupDrawerReadOnly}
                       onRemove={(permissionKey) => setAuthGroupDraft((current) => ({
@@ -2035,13 +2054,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       }))}
                     />
                     <PermissionSearchPanel
-                      title="Add Permission"
-                      description="Browse or search permissions that are not yet assigned."
+                      title={t('usersPage.access.addPermission')}
+                      description={t('usersPage.access.addPermission')}
                       search={authGroupPermissionSearch}
                       onSearchChange={setAuthGroupPermissionSearch}
                       permissions={availableAuthGroupPermissions}
                       disabled={saving || authGroupDrawerReadOnly}
-                      emptyMessage="No matches found, or all permissions are already assigned."
+                      emptyMessage={t('usersPage.access.noMatches')}
                       onAdd={(permissionKey) => setAuthGroupDraft((current) => ({
                         ...current,
                         permissions: [...current.permissions, permissionKey],
@@ -2050,13 +2069,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                     />
                   </CardSection>
 
-                  <CardSection title="DB Scope" icon={<Database className="h-4 w-4 text-accent" />}>
+                  <CardSection title={t('usersPage.access.dbScope')} icon={<Database className="h-4 w-4 text-accent" />}>
                     <DBScopeBoard
-                      title="Current DB Scope"
-                      description="These database connections are inherited by the entire auth group."
+                      title={t('usersPage.access.currentDBScope')}
+                      description={t('usersPage.access.dbScope')}
                       connectionIDs={authGroupDraft.dbConnectionIDs}
                       resolveConnection={(connectionId) => connections.find((item) => item.id === connectionId)}
-                      emptyMessage="No auth group DB scope yet."
+                      emptyMessage={t('usersPage.access.noDBScope')}
                       removable
                       disabled={saving || authGroupDrawerReadOnly}
                       onRemove={(connectionId) => setAuthGroupDraft((current) => ({
@@ -2066,12 +2085,12 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       }))}
                     />
                     <DBScopePanel
-                      title="Add DB Scope"
-                      description="Search assignable database assets by name, type, or database."
+                      title={t('usersPage.access.addDBScope')}
+                      description={t('usersPage.access.addDBScope')}
                       search={authGroupDBScopeSearch}
                       onSearchChange={setAuthGroupDBScopeSearch}
                       connections={availableAuthGroupConnections}
-                      emptyMessage="No matches found, or all DB scope entries are already assigned."
+                      emptyMessage={t('usersPage.access.noMatches')}
                       disabled={saving || authGroupDrawerReadOnly}
                       onAdd={(connectionId) => setAuthGroupDraft((current) => ({
                         ...current,
@@ -2082,12 +2101,11 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                   </CardSection>
 
                   {drawerState.mode === 'edit-auth-group' && canWrite && !selectedAuthGroupIsProtected ? (
-                    <CardSection title="Account Controls" icon={<Shield className="h-4 w-4 text-accent" />}>
+                    <CardSection title={t('usersPage.accountControls')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-danger">Delete This Auth Group</p>
-                            <p className="mt-1 text-[11px] text-danger/80">This only marks the auth group for deletion. The deletion runs after you confirm Save Changes at the bottom.</p>
+                            <p className="text-[12px] font-semibold text-danger">{t('usersPage.access.confirmDelete')}</p>
                           </div>
                           <button
                             type="button"
@@ -2099,7 +2117,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 : 'border border-danger/20 bg-red-100 text-danger hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80'
                             }`}
                           >
-                            {authGroupDraft.pendingDelete ? 'Cancel Delete' : 'Mark Delete'}
+                            {authGroupDraft.pendingDelete ? t('common.actions.cancel') : t('usersPage.actions.confirmDelete')}
                           </button>
                         </div>
                       </div>
@@ -2114,7 +2132,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       className="inline-flex h-10 min-w-[180px] items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
                     >
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                      {drawerState.mode === 'create-auth-group' ? 'Create Auth Group' : authGroupDraft.pendingDelete ? 'Confirm Delete' : 'Save Auth Group'}
+                      {drawerState.mode === 'create-auth-group' ? t('usersPage.access.createAuthGroup') : authGroupDraft.pendingDelete ? t('usersPage.actions.confirmDelete') : t('usersPage.access.saveAuthGroup')}
                     </button>
                   </div>
                   ) : null}
@@ -2129,10 +2147,10 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       </div>
       <ConfirmDialog
         open={confirmState !== null}
-        title={confirmState?.title ?? 'Confirm Changes'}
+        title={confirmState?.title ?? t('usersPage.confirm.changes')}
         description={confirmState ? <ConfirmSummary lines={confirmState.lines} /> : null}
-        confirmLabel={confirmState?.confirmLabel ?? 'Confirm'}
-        cancelLabel="Cancel"
+        confirmLabel={confirmState?.confirmLabel ?? t('common.actions.confirm')}
+        cancelLabel={t('common.actions.cancel')}
         tone={confirmState?.tone ?? 'default'}
         loading={saving}
         panelClassName="max-w-2xl"
@@ -2154,9 +2172,10 @@ function summarizeUserChanges(
   draft: UserDraft,
   labelMap: Map<string, string>,
   connections: DBConnection[],
+  t: TFunction,
 ) {
   if (draft.pendingDelete) {
-    return [`Delete User: ${original.username}`]
+    return [t('usersPage.confirm.deleteUser', { value: original.username })]
   }
 
   const lines: string[] = []
@@ -2165,35 +2184,35 @@ function summarizeUserChanges(
   const originalDirectConnectionIDs = original.direct_db_connection_ids ?? []
 
   if (draft.username !== original.username) {
-    lines.push(`Username: ${original.username} -> ${draft.username}`)
+    lines.push(t('usersPage.confirm.changed', { field: t('usersPage.profile.username'), from: original.username, to: draft.username }))
   }
   if (draft.email !== original.email) {
-    lines.push(`Email: ${original.email} -> ${draft.email}`)
+    lines.push(t('usersPage.confirm.changed', { field: t('usersPage.profile.email'), from: original.email, to: draft.email }))
   }
   if (draft.larkRecipient !== original.lark_recipient) {
-    lines.push(`Lark Open ID: ${original.lark_recipient || 'Not set'} -> ${draft.larkRecipient || 'Not set'}`)
+    lines.push(t('usersPage.confirm.changed', { field: t('usersPage.profile.larkOpenID'), from: original.lark_recipient || t('usersPage.notSet'), to: draft.larkRecipient || t('usersPage.notSet') }))
   }
   const originalLarkRecipientType = original.lark_recipient_type === 'union_id' ? 'union_id' : 'open_id'
   if (draft.larkRecipientType !== originalLarkRecipientType) {
-    lines.push(`Lark Recipient Type: ${formatLarkRecipientType(original.lark_recipient_type)} -> ${formatLarkRecipientType(draft.larkRecipientType)}`)
+    lines.push(t('usersPage.confirm.changed', { field: t('usersPage.profile.recipientType'), from: formatLarkRecipientType(original.lark_recipient_type), to: formatLarkRecipientType(draft.larkRecipientType) }))
   }
   if (draft.larkUnionID !== (original.lark_union_id ?? '')) {
-    lines.push(`Lark Union ID: ${original.lark_union_id || 'Not set'} -> ${draft.larkUnionID || 'Not set'}`)
+    lines.push(t('usersPage.confirm.changed', { field: t('usersPage.profile.larkUnionID'), from: original.lark_union_id || t('usersPage.notSet'), to: draft.larkUnionID || t('usersPage.notSet') }))
   }
   if (draft.password.trim()) {
-    lines.push('Password: updated')
+    lines.push(t('usersPage.confirm.passwordUpdated'))
   }
   if (draft.isActive !== original.is_active) {
-    lines.push(`Status: ${original.is_active ? 'active' : 'disabled'} -> ${draft.isActive ? 'active' : 'disabled'}`)
+    lines.push(t('usersPage.confirm.changed', { field: t('usersPage.columns.status'), from: original.is_active ? t('usersPage.status.active') : t('usersPage.status.disabled'), to: draft.isActive ? t('usersPage.status.active') : t('usersPage.status.disabled') }))
   }
   if (!equalStringArrays(originalGroups, draft.authGroups)) {
-    lines.push(`Auth Groups: ${formatAuthGroupList(draft.authGroups, labelMap)}`)
+    lines.push(t('usersPage.confirm.authGroups', { value: formatAuthGroupList(draft.authGroups, labelMap) }))
   }
   if (!equalStringArrays(originalDirectPermissions, draft.directPermissions)) {
-    lines.push(`Direct Permissions: ${formatPermissionList(draft.directPermissions)}`)
+    lines.push(t('usersPage.confirm.directPermissions', { value: formatPermissionList(draft.directPermissions, t) }))
   }
   if (!equalNumberArrays(originalDirectConnectionIDs, draft.directDBConnectionIDs)) {
-    lines.push(`Direct DB Scope: ${formatConnectionIDs(draft.directDBConnectionIDs, connections)}`)
+    lines.push(t('usersPage.confirm.directDBScope', { value: formatConnectionIDs(draft.directDBConnectionIDs, connections) }))
   }
 
   return lines
@@ -2219,9 +2238,10 @@ function summarizeAuthGroupChanges(
   draft: AuthGroupDraft,
   users: UserSummary[],
   connections: DBConnection[],
+  t: TFunction,
 ) {
   if (draft.pendingDelete) {
-    return [`Delete Auth Group: ${original.label}`]
+    return [`${t('usersPage.access.confirmDelete')}: ${original.label}`]
   }
 
   const lines: string[] = []
@@ -2230,19 +2250,19 @@ function summarizeAuthGroupChanges(
   const originalConnectionIDs = original.db_connection_ids ?? []
 
   if (draft.name !== original.label) {
-    lines.push(`Name: ${original.label} -> ${draft.name}`)
+    lines.push(`${t('usersPage.access.name')}: ${original.label} -> ${draft.name}`)
   }
   if (draft.description !== original.description) {
-    lines.push('Description: updated')
+    lines.push(`${t('usersPage.access.description')}: ${t('usersPage.status.updated', { defaultValue: 'updated' })}`)
   }
   if (!equalNumberArrays(originalUserIDs, draft.userIDs)) {
-    lines.push(`Bound Users: ${formatUserIDs(draft.userIDs, users)}`)
+    lines.push(`${t('usersPage.access.boundUsers')}: ${formatUserIDs(draft.userIDs, users)}`)
   }
   if (!equalStringArrays(originalPermissions, draft.permissions)) {
-    lines.push(`Permissions: ${formatPermissionList(draft.permissions)}`)
+    lines.push(`${t('usersPage.access.permissions')}: ${formatPermissionList(draft.permissions, t)}`)
   }
   if (!equalNumberArrays(originalConnectionIDs, draft.dbConnectionIDs)) {
-    lines.push(`DB Scope: ${formatConnectionIDs(draft.dbConnectionIDs, connections)}`)
+    lines.push(`${t('usersPage.access.dbScope')}: ${formatConnectionIDs(draft.dbConnectionIDs, connections)}`)
   }
 
   return lines
@@ -2374,8 +2394,10 @@ function dateSortValue(value: string) {
   return Number.isFinite(time) ? time : Number.POSITIVE_INFINITY
 }
 
-function formatPermissionList(permissionKeys: string[]) {
-  return permissionKeys.length > 0 ? permissionKeys.map((permissionKey) => getPermissionMeta(permissionKey).label).join(', ') : 'None'
+function formatPermissionList(permissionKeys: string[], t: TFunction) {
+  return permissionKeys.length > 0
+    ? permissionKeys.map((permissionKey) => localizePermissionMeta(getPermissionMeta(permissionKey), t).label).join(', ')
+    : t('usersPage.notSet')
 }
 
 function getConnectionLabel(connectionId: number, connections: DBConnection[]) {
@@ -2410,7 +2432,7 @@ function formatQueryAccessSubjectType(subjectType: QueryAccessRule['subject_type
   return subjectType === 'auth_group' ? 'Auth Group' : 'User'
 }
 
-function formatQueryAccessSource(rule: QueryAccessRule) {
+function formatQueryAccessSource(rule: QueryAccessRule, t: TFunction) {
   if (rule.granted_via === 'ticket') {
     if (rule.source_ticket_no) {
       return (
@@ -2423,10 +2445,10 @@ function formatQueryAccessSource(rule: QueryAccessRule) {
         </Link>
       )
     }
-    return rule.source_ticket_id ? `Ticket grant #${rule.source_ticket_id}` : 'Ticket grant'
+    return rule.source_ticket_id ? t('usersPage.queryAccess.ticketGrantID', { id: rule.source_ticket_id }) : t('usersPage.queryAccess.ticketGrant')
   }
   if (rule.granted_via === 'manual') {
-    return 'Manual rule'
+    return t('usersPage.queryAccess.manualRule')
   }
   return rule.granted_via
 }
@@ -2446,6 +2468,7 @@ function hasAllPermissionsUser(user: UserSummary, authGroups: AuthGroupDetail[])
 }
 
 function BindingTags({ items, emptyLabel, maxVisible = 2 }: { items: string[]; emptyLabel: string; maxVisible?: number }) {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
 
   if (items.length === 0) {
@@ -2475,7 +2498,7 @@ function BindingTags({ items, emptyLabel, maxVisible = 2 }: { items: string[]; e
           onClick={() => setExpanded(false)}
           className="inline-flex items-center rounded-full border border-border bg-panel px-2 py-0.5 text-[10px] font-semibold text-muted transition hover:bg-panel-soft hover:text-ink"
         >
-          Less
+          {t('usersPage.less')}
         </button>
       ) : null}
     </div>
@@ -2500,10 +2523,24 @@ function getPermissionMeta(permissionKey: string): PermissionOption {
   }
 }
 
-function groupPermissions(permissionKeys: string[]) {
+function localizePermissionMeta(permission: PermissionOption, t: TFunction): PermissionOption {
+  const moduleKey = PERMISSION_MODULE_KEYS[permission.module] ?? 'other'
+  const actionKey = PERMISSION_ACTION_KEYS[permission.action] ?? 'custom'
+  const module = t(`usersPage.permissionCatalog.modules.${moduleKey}`)
+  const action = t(`usersPage.permissionCatalog.actions.${actionKey}`)
+  return {
+    ...permission,
+    module,
+    action,
+    label: `${module} · ${action}`,
+    description: t('usersPage.permissionCatalog.description', { module, action }),
+  }
+}
+
+function groupPermissions(permissionKeys: string[], t: TFunction) {
   const groups = new Map<string, PermissionOption[]>()
   permissionKeys.forEach((permissionKey) => {
-    const meta = getPermissionMeta(permissionKey)
+    const meta = localizePermissionMeta(getPermissionMeta(permissionKey), t)
     const current = groups.get(meta.module) ?? []
     current.push(meta)
     groups.set(meta.module, current)
@@ -2514,7 +2551,7 @@ function groupPermissions(permissionKeys: string[]) {
   }))
 }
 
-function filterPermissionCatalog(search: string, excluded: string[]) {
+function filterPermissionCatalog(search: string, excluded: string[], t: TFunction) {
   const keyword = search.trim().toLowerCase()
   return PERMISSION_METADATA.filter((permission) => {
     if (excluded.includes(permission.key)) {
@@ -2523,7 +2560,8 @@ function filterPermissionCatalog(search: string, excluded: string[]) {
     if (!keyword) {
       return true
     }
-    const haystack = [permission.key, permission.label, permission.module, permission.action, permission.description].join(' ').toLowerCase()
+    const localized = localizePermissionMeta(permission, t)
+    const haystack = [permission.key, permission.label, permission.module, permission.action, permission.description, localized.label, localized.module, localized.action, localized.description].join(' ').toLowerCase()
     return haystack.includes(keyword)
   })
 }
@@ -2610,6 +2648,7 @@ function ActionTag({
   disabled?: boolean
   onRemove: () => void
 }) {
+  const { t } = useTranslation()
   return (
     <div className="inline-flex items-center gap-2 rounded-lg border border-border bg-panel px-3 py-2">
       <div>
@@ -2621,7 +2660,7 @@ function ActionTag({
         onClick={onRemove}
         disabled={disabled}
         className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink disabled:opacity-40"
-        aria-label={`Remove ${label}`}
+        aria-label={t('usersPage.remove', { label })}
       >
         <X className="h-3.5 w-3.5" />
       </button>
@@ -2698,7 +2737,9 @@ function PermissionSearchPanel({
   emptyMessage: string
   onAdd: (permissionKey: string) => void
 }) {
-  const grouped = permissions.reduce<Record<string, PermissionOption[]>>((accumulator, permission) => {
+  const { t } = useTranslation()
+  const localizedPermissions = permissions.map((permission) => localizePermissionMeta(permission, t))
+  const grouped = localizedPermissions.reduce<Record<string, PermissionOption[]>>((accumulator, permission) => {
     accumulator[permission.module] = [...(accumulator[permission.module] ?? []), permission]
     return accumulator
   }, {})
@@ -2712,7 +2753,7 @@ function PermissionSearchPanel({
       <SearchInput
         value={search}
         onChange={(event) => onSearchChange(event.target.value)}
-        placeholder="Search module, action, or permission key"
+        placeholder={t('usersPage.access.permissionSearch')}
         disabled={disabled}
       />
       <div className="grid gap-3">
@@ -2732,7 +2773,7 @@ function PermissionSearchPanel({
                     disabled={disabled}
                     className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
                   >
-                    Add
+                    {t('usersPage.access.add')}
                   </button>
                 </div>
               ))}
@@ -2765,6 +2806,7 @@ function DBScopeBoard({
   disabled?: boolean
   onRemove?: (connectionId: number) => void
 }) {
+  const { t } = useTranslation()
   return (
     <div className="grid gap-3 rounded-xl border border-border bg-panel-soft/80 px-3 py-3">
       <div>
@@ -2774,7 +2816,7 @@ function DBScopeBoard({
       <div className="flex flex-wrap gap-2">
         {connectionIDs.length > 0 ? connectionIDs.map((connectionId) => {
           const connection = resolveConnection(connectionId)
-          const label = connection?.name ?? `Connection #${connectionId}`
+          const label = connection?.name ?? t('usersPage.connectionNumber', { id: connectionId })
           const meta = connection?.db_type
           return removable && onRemove ? (
             <ActionTag key={connectionId} label={label} meta={meta} disabled={disabled} onRemove={() => onRemove(connectionId)} />
@@ -2806,6 +2848,7 @@ function DBScopePanel({
   disabled: boolean
   onAdd: (connectionId: number) => void
 }) {
+  const { t } = useTranslation()
   return (
     <div className="grid gap-3 rounded-xl border border-border bg-panel-soft/80 px-3 py-3">
       <div>
@@ -2815,7 +2858,7 @@ function DBScopePanel({
       <SearchInput
         value={search}
         onChange={(event) => onSearchChange(event.target.value)}
-        placeholder="Search connection name, type, database"
+        placeholder={t('usersPage.access.connectionSearch')}
         disabled={disabled}
       />
       <div className="grid gap-2">
@@ -2831,7 +2874,7 @@ function DBScopePanel({
               disabled={disabled}
               className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
             >
-              Add
+              {t('usersPage.access.add')}
             </button>
           </div>
         )) : <span className="text-[12px] text-muted">{emptyMessage}</span>}
@@ -2841,10 +2884,11 @@ function DBScopePanel({
 }
 
 function ConfirmSummary({ lines }: { lines: string[] }) {
+  const { t } = useTranslation()
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-border bg-panel-soft/80 p-4">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">Change Summary</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('usersPage.access.changeSummary')}</p>
         <div className="mt-3 grid gap-2">
           {lines.length > 0 ? (
             lines.map((line) => (
@@ -2853,11 +2897,11 @@ function ConfirmSummary({ lines }: { lines: string[] }) {
               </div>
             ))
           ) : (
-            <div className="rounded-lg border border-border/80 bg-panel px-3 py-2 text-[13px] text-muted">No field changes.</div>
+            <div className="rounded-lg border border-border/80 bg-panel px-3 py-2 text-[13px] text-muted">{t('usersPage.access.noChanges')}</div>
           )}
         </div>
       </div>
-      <p className="text-[12px] text-muted">Please confirm these changes before continuing.</p>
+      <p className="text-[12px] text-muted">{t('usersPage.access.confirmSummary')}</p>
     </div>
   )
 }
