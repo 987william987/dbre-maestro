@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from '@/app/layout/AppShell'
+import { LanguageProvider } from '@/shared/i18n/LanguageContext'
 import { ThemeProvider } from '@/shared/theme/ThemeContext'
 import { ToastProvider } from '@/shared/ui/ToastContext'
 
@@ -39,11 +40,12 @@ const storage = new Map<string, string>()
 function createShell(initialEntry = '/tickets') {
   return (
     <MemoryRouter initialEntries={[initialEntry]}>
-      <ThemeProvider>
-        <ToastProvider>
-          <Routes>
-          <Route element={<AppShell />}>
-            <Route path="/tickets" element={<div>tickets page</div>} />
+      <LanguageProvider>
+        <ThemeProvider>
+          <ToastProvider>
+            <Routes>
+              <Route element={<AppShell />}>
+            <Route path="/tickets" element={<div>tickets page<input aria-label="draft" defaultValue="preserved" /></div>} />
             <Route path="/tickets/new" element={<div>new ticket page</div>} />
             <Route path="/tickets/change-plans/new" element={<div>new change plan page</div>} />
             <Route path="/tickets/:id" element={<div>ticket detail page</div>} />
@@ -66,10 +68,11 @@ function createShell(initialEntry = '/tickets') {
             <Route path="/settings/scans" element={<div>scan settings page</div>} />
             <Route path="/settings/query-execution" element={<div>query execution settings page</div>} />
             <Route path="/settings/integrations" element={<div>integration settings page</div>} />
-          </Route>
-          </Routes>
-        </ToastProvider>
-      </ThemeProvider>
+              </Route>
+            </Routes>
+          </ToastProvider>
+        </ThemeProvider>
+      </LanguageProvider>
     </MemoryRouter>
   )
 }
@@ -189,7 +192,7 @@ describe('AppShell notifications', () => {
 
     await waitFor(() => expect(mockedListNotifications).toHaveBeenCalled())
     fireEvent.click(screen.getByRole('button', { name: 'Theme: System' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Dark theme' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dark Theme' }))
 
     expect(document.documentElement).toHaveClass('dark')
     expect(window.localStorage.getItem('dbre-theme-mode')).toBe('dark')
@@ -201,12 +204,31 @@ describe('AppShell notifications', () => {
 
     await waitFor(() => expect(mockedListNotifications).toHaveBeenCalled())
     fireEvent.click(screen.getByRole('button', { name: 'Color theme: Default' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Ocean color theme' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ocean Color theme' }))
 
     expect(document.documentElement).toHaveAttribute('data-theme', 'ocean')
     expect(window.localStorage.getItem('dbre-theme-preset')).toBe('ocean')
     expect(window.localStorage.getItem('dbre-theme-mode')).toBeNull()
     expect(screen.getByRole('button', { name: 'Color theme: Ocean' })).toBeInTheDocument()
+  })
+
+  it('切換語言不會刷新頁面、重建通知連線或清除 Outlet 狀態', async () => {
+    renderShell('/tickets')
+
+    await waitFor(() => expect(mockedListNotifications).toHaveBeenCalledTimes(1))
+    const draft = screen.getByRole('textbox', { name: 'draft' })
+    fireEvent.change(draft, { target: { value: 'unsaved value' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Language: en' }))
+    fireEvent.click(screen.getByRole('button', { name: '繁體中文' }))
+
+    expect(screen.getAllByText('儀表板').length).toBeGreaterThan(0)
+    expect(document.documentElement).toHaveAttribute('lang', 'zh-TW')
+    expect(screen.getByRole('textbox', { name: 'draft' })).toHaveValue('unsaved value')
+    expect(screen.getByText('tickets page')).toBeInTheDocument()
+    expect(window.localStorage.getItem('dbre-language')).toBe('zh-TW')
+    expect(mockedListNotifications).toHaveBeenCalledTimes(1)
+    expect(mockedOpenEventStream).toHaveBeenCalledTimes(1)
   })
 
   it('可將全部通知標示已讀', async () => {
