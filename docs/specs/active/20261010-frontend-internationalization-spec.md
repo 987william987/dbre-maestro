@@ -125,6 +125,7 @@ Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 
 - I5-A3c（已完成）：Settings Query & Execution 的 SQL Editor／Admin Console／Export timeout、Online DDL tool readiness 與 MySQL rollback 固定文案已三語化；timeout 數值、tool mode/version/readiness、rollback engine code/path/limits 與 API payload 保持原值。繁中 mutation 案例確認 gh-ost enablement、pt-osc flag、七項 timeout 及 rollback 設定未被翻譯或改型。42 files／399 tests、lint 與 build 已通過。
 - I5-A3d（已完成）：Settings Integrations 的 Lark 通知、互動式工單卡片、callback mode、Lark OAuth 與 OIDC SSO 固定文案已三語化；`http`／`long_connection`、`lark`／`feishu`、App／Client ID、URL、scope、secret 空值與 configured flags，以及完整 `patchSettings` payload 保持原值。繁中 mutation 案例確認既有 secret 留空保留契約與 enum／URL／scope payload 未被翻譯或改寫。42 files／400 tests、lint 與 build 已通過。
 - I5-A3 已完成；Settings 的 Workflow、Scans、Query & Execution 與 Integrations 均已納入三語介面。
+- I5-A4（已完成）：Audit Logs 的篩選器、日期選擇器、表格、分頁、詳情、action／resource 顯示與匯出 feedback 已三語化；action/resource stable code、actor／resource keyword、日期 ISO、原始 audit details、backend error 與 list/export payload 保持原值。繁中案例確認 `db_connection` resource filter、actor keyword 與 export payload 未被翻譯或改寫；語言切換不會重新載入 Audit API。42 files／401 tests、lint 與 build 已通過。
 
 Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
 

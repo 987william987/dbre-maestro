@@ -134,6 +134,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-A3d 已完成：Settings Integrations 的 Lark 通知、互動式工單卡片、callback mode、Lark OAuth 與 OIDC SSO 介面已三語化；callback／site enum、App／Client ID、URL、scope、secret 空值與 configured flags，以及完整設定 payload 保持原值。繁中 mutation 案例覆蓋既有 secret 留空保留契約；I5-A3 Settings 四個 route 至此全部完成。`npm test` 42 files／400 tests、lint 與 build 均已通過。
 
+前端多語系 I5-A4 已完成：Audit Logs 的篩選、日期、表格、分頁、詳情、action／resource 顯示與匯出 feedback 已三語化；stable code、actor／resource、ISO 日期、原始 audit details、backend error 與 API payload 保持原值。繁中案例確認 list/export filter contract 不受翻譯影響，語言切換不會重新讀取 Audit API；`npm test` 42 files／401 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
