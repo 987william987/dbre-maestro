@@ -121,9 +121,10 @@ Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 
 - I5-A2 已完成；Users 管理頁的使用者、Auth Groups、Resources、Query Access、Sessions 與帳號控制均已納入三語介面。
 - I5-A3 拆分為 A3a Workflow 與共用頁框、A3b Scans、A3c Query & Execution、A3d Integrations，避免四類高風險設定在同一批修改。
 - I5-A3a（已完成）：Settings 共用 route tabs、載入／儲存 feedback、Workflow Safety Exceptions、Workflow Rules、validation 與 effective preview 固定文案已三語化；rule name、ticket type、execution mode、permission key、auth group key、connection ID 與 `patchSettings` payload 維持原值。載入 fallback 使用非 reactive i18n instance，切換語言不會重新呼叫 Settings APIs；繁中儲存案例確認 workflow rules 與 Online DDL flags 未被翻譯或改寫。42 files／398 tests、lint 與 build 已通過。
-- I5-A3b（待處理）：Settings Scans。
-- I5-A3c（待處理）：Settings Query & Execution。
-- I5-A3d（待處理）：Settings Integrations。
+- I5-A3b（已完成）：Settings 的 Database Account、AWS Inventory 與 Object Metadata scan 區塊已三語化，包含說明、enablement、cron 欄位、connection scope、選取數量、empty state 與 aria-label；connection name／ID、DB type、region、engine、cron、timezone 與 API payload 保持原值。繁中 Scans 儲存案例確認三類 enablement、connection IDs、schedule 與 inventory values 未被翻譯或改寫。42 files／399 tests、lint 與 build 已通過。
+- I5-A3c（已完成）：Settings Query & Execution 的 SQL Editor／Admin Console／Export timeout、Online DDL tool readiness 與 MySQL rollback 固定文案已三語化；timeout 數值、tool mode/version/readiness、rollback engine code/path/limits 與 API payload 保持原值。繁中 mutation 案例確認 gh-ost enablement、pt-osc flag、七項 timeout 及 rollback 設定未被翻譯或改型。42 files／399 tests、lint 與 build 已通過。
+- I5-A3d（已完成）：Settings Integrations 的 Lark 通知、互動式工單卡片、callback mode、Lark OAuth 與 OIDC SSO 固定文案已三語化；`http`／`long_connection`、`lark`／`feishu`、App／Client ID、URL、scope、secret 空值與 configured flags，以及完整 `patchSettings` payload 保持原值。繁中 mutation 案例確認既有 secret 留空保留契約與 enum／URL／scope payload 未被翻譯或改寫。42 files／400 tests、lint 與 build 已通過。
+- I5-A3 已完成；Settings 的 Workflow、Scans、Query & Execution 與 Integrations 均已納入三語介面。
 
 Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
 
