@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/shared/api/client'
 import { ChangePlanCreatePage } from '@/modules/tickets/pages/ChangePlanCreatePage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
 vi.mock('react-router-dom', async () => ({ ...await vi.importActual<typeof import('react-router-dom')>('react-router-dom'), useNavigate: () => navigate }))
@@ -28,7 +29,8 @@ const preview = {
 }
 
 describe('ChangePlanCreatePage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.clearAllMocks()
     vi.mocked(listConnections).mockResolvedValue({ connections: [
       { id: 1, name: 'primary', db_type: 'mysql', host: 'db', port: 3306, username: 'user', encryption_key_version: 1, ssl_mode: 'prefer', created_by: 1, created_at: '', updated_at: '' },
@@ -226,5 +228,30 @@ describe('ChangePlanCreatePage', () => {
     expect(screen.getByRole('link', { name: 'CP-004' })).toHaveAttribute('href', '/tickets/change-plans/4')
     expect(createChangePlan).not.toHaveBeenCalled()
     expect(submitChangePlan).not.toHaveBeenCalled()
+  })
+
+  it('繁中建立流程保留 SQL 與 preview payload 原值', async () => {
+    await i18n.changeLanguage('zh-TW')
+    render(<MemoryRouter><ChangePlanCreatePage /></MemoryRouter>)
+
+    fireEvent.change(await screen.findByLabelText('計畫標題'), { target: { value: 'Release 原始標題' } })
+    fireEvent.click(screen.getByRole('button', { name: 'SQL 區塊 1 連線' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'primary' }))
+    await waitFor(() => expect(listTicketDatabases).toHaveBeenCalledWith(1))
+    fireEvent.click(screen.getByRole('button', { name: 'SQL 區塊 1 資料庫' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'app' }))
+    const originalSQL = "insert into events values ('測試')"
+    fireEvent.change(screen.getByLabelText('SQL 區塊 1'), { target: { value: originalSQL } })
+    fireEvent.click(screen.getByRole('button', { name: 'SQL 審查' }))
+
+    await screen.findByText('審查結果')
+    expect(previewChangePlan).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Release 原始標題',
+      sql_blocks: [expect.objectContaining({ db_connection_id: 1, database_name: 'app', sql_content: originalSQL })],
+    }), expect.any(AbortSignal))
+    expect(screen.getAllByText("insert into events values ('測試')")).toHaveLength(2)
+
+    cleanup()
+    await i18n.changeLanguage(DEFAULT_LOCALE)
   })
 })

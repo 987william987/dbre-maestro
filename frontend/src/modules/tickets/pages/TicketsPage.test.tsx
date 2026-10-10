@@ -46,7 +46,7 @@ describe('TicketsPage', () => {
     expect(screen.queryByText('Beta')).not.toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'CP-20261007-001' })).toHaveAttribute('href', '/tickets/change-plans/4')
     expect(screen.getByText('Stage 2')).toBeInTheDocument()
-    expect(screen.getByText('active')).toBeInTheDocument()
+    expect(screen.getByText('Active')).toBeInTheDocument()
     expect(screen.getByText('Deploy service')).toBeInTheDocument()
     expect(screen.getByText('alice')).toBeInTheDocument()
     expect(mockedListTickets).not.toHaveBeenCalled()
@@ -95,6 +95,30 @@ describe('TicketsPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Submitter'), { target: { value: 'alice' } })
     selectOption('Plan status', 'Failed')
     await waitFor(() => expect(mockedListChangePlans).toHaveBeenLastCalledWith(expect.objectContaining({ planNo: 'CP-2026', title: 'Release', submitter: 'alice', status: 'failed', limit: 20, offset: 0 })))
+  })
+
+  it('繁中 Change Plan 篩選仍送出原始狀態，且保留動態內容', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListChangePlans.mockResolvedValue({
+      items: [{ id: 4, plan_no: 'CP-RAW-001', title: 'Release API v3', description: 'Keep this description', submitter_id: 1, submitter_name: 'alice', status: 'active', current_stage_position: 2, created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z', stages: [] }],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    })
+
+    try {
+      render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+      expect(await screen.findByText('Release API v3')).toBeInTheDocument()
+      expect(screen.getByText('CP-RAW-001')).toBeInTheDocument()
+      expect(screen.getByText('Keep this description')).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('計畫編號')).toBeInTheDocument()
+      expect(screen.getByText('階段 2')).toBeInTheDocument()
+
+      selectOption('計畫狀態', '失敗')
+      await waitFor(() => expect(mockedListChangePlans).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed' })))
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 
   it('redirects the legacy change plan query view to the dedicated route', async () => {
