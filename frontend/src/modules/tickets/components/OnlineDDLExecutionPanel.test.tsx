@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OnlineDDLExecutionPanel } from './OnlineDDLExecutionPanel'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 import type { OnlineDDLRun, TicketExecution } from '@/shared/types/ticket'
 
 vi.mock('@/modules/tickets/api', () => ({
@@ -25,7 +26,10 @@ function renderNativeOnlyPanel() {
 }
 
 describe('OnlineDDLExecutionPanel', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
+    vi.clearAllMocks()
+  })
 
   it('defaults to Native and explains disabled external modes', () => {
     renderPanel()
@@ -50,6 +54,37 @@ describe('OnlineDDLExecutionPanel', () => {
 	fireEvent.click(screen.getByRole('button', { name: 'Close' }))
 	fireEvent.click(screen.getByRole('button', { name: 'Execute' }))
 	await waitFor(() => expect(callbacks.onExecute).toHaveBeenCalledWith('gh-ost', expect.objectContaining({ ghost: expect.any(Object) })))
+  })
+
+  it('keeps gh-ost parameters unchanged through Traditional Chinese dry run and execution', async () => {
+    await i18n.changeLanguage('zh-TW')
+    vi.mocked(dryRunOnlineDDL).mockResolvedValue({ success: true, stdout: 'tool output', output_truncated: false })
+    renderPanel()
+
+    fireEvent.change(screen.getByRole('combobox', { name: '語句 1 執行方式' }), { target: { value: 'gh-ost' } })
+    expect(screen.getByRole('dialog', { name: '語句 1 · gh-ost' })).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('spinbutton', { name: '最大負載（Threads_running）' }), { target: { value: '13' } })
+    fireEvent.click(screen.getByRole('button', { name: '模擬執行' }))
+
+    const expectedParameters = {
+      schema_version: 'v1',
+      ghost: {
+        max_load_threads_running: 13,
+        critical_load_threads_running: 20,
+        chunk_size: 1000,
+        dml_batch_size: 50,
+        nice_ratio: 0.2,
+        max_lag_millis: 1500,
+        cut_over_lock_timeout_seconds: 3,
+      },
+    }
+    await waitFor(() => expect(dryRunOnlineDDL).toHaveBeenCalledWith('TK-3', 7, 'gh-ost', expectedParameters))
+    expect(screen.getByText('模擬執行成功')).toBeInTheDocument()
+    expect(screen.getByText('tool output')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '關閉' }))
+    fireEvent.click(screen.getByRole('button', { name: '執行' }))
+    await waitFor(() => expect(callbacks.onExecute).toHaveBeenCalledWith('gh-ost', expectedParameters))
   })
 
   it('uses the latest OCC version for pause and exposes persisted progress', async () => {
