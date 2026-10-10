@@ -19,6 +19,13 @@ export const zhTW = {
     setup: { firstTime: '第一次使用？', prefix: '平台尚未初始化，請先完成', wizard: '設定精靈', suffix: '。' },
     errors: { mfaUnavailable: 'MFA 驗證目前無法使用', loginFailed: '登入失敗，請稍後再試。', larkUnavailable: 'Lark 登入目前無法使用。', larkStartFailed: '無法啟動 Lark 登入。', larkCancelled: 'Lark 授權已取消。', larkUserDisabled: '此 Lark 帳號綁定的使用者已停用。', larkFailed: 'Lark 登入失敗，請稍後再試。', ssoUnavailable: 'SSO 登入目前無法使用。', ssoCancelled: 'SSO 授權已取消。', ssoUserDisabled: '此 SSO 帳號綁定的使用者已停用。', ssoFailed: 'SSO 登入失敗，請稍後再試。', setupRequired: '請先完成設定精靈再登入。' },
   },
+  dashboard: {
+    title: '儀表板', subtitle: '掌握工單負載、存取邊界與平台營運狀態。', loading: '正在載入儀表板...', unavailable: '儀表板目前無法使用。', loadFailed: '無法載入儀表板。', newTicket: '新增工單', viewAll: '查看全部', unknown: '未知', userNumber: '使用者 #{{id}}', noTicketData: '目前沒有工單資料。', noTicketHistory: '目前沒有工單紀錄。', myPendingTickets: '我的待處理工單', myRecentTickets: '我的近期工單', myTicketTypes: '我的工單類型',
+    ticketTypes: { ddl: 'DDL', dml: 'DML', redis: 'Redis', queryAccess: '查詢權限', sqlExport: 'SQL 匯出', sensitiveAccess: '敏感資料存取' },
+    table: { ticket: '工單', type: '類型', status: '狀態', updated: '更新時間' },
+    kpi: { myTickets: '我的工單', myTicketsHelp: '你所提交的全部工單', active: '進行中', activeHelp: '等待審批、等待執行或執行中', completed: '已完成', completedHelp: '已成功完成', failed: '失敗／已拒絕', failedHelp: '需要檢查或重新提交' },
+    access: { description: '存取範圍包含個人授權與群組授權。', submissionScope: '提單資料庫範圍', noDBScope: '尚未指派資料庫連線範圍。', expiring: '即將到期的查詢權限', viewAll: '查看所有權限', empty: '目前沒有有效的查詢權限範圍。', connection: '連線', scope: '範圍', effect: '效果', expires: '到期', action: '操作', never: '永不到期', today: '今天', days: '{{count}} 天', renew: '續期', denyRule: '拒絕規則', adminManaged: '管理員管理' },
+  },
   navigation: {
     groups: { workbench: '工作區', dbaTools: 'DBA 工具', governance: '治理管理' },
     dashboard: '儀表板', tickets: '工單', allTickets: '所有工單', newSingleTicket: '新增單一工單', allChangePlans: '所有變更計畫', newChangePlan: '新增變更計畫',

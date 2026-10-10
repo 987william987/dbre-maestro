@@ -19,6 +19,13 @@ export const zhCN = {
     setup: { firstTime: '第一次使用？', prefix: '平台尚未初始化，请先完成', wizard: '设置向导', suffix: '。' },
     errors: { mfaUnavailable: 'MFA 验证当前不可用', loginFailed: '登录失败，请稍后重试。', larkUnavailable: 'Lark 登录当前不可用。', larkStartFailed: '无法启动 Lark 登录。', larkCancelled: 'Lark 授权已取消。', larkUserDisabled: '此 Lark 账号绑定的用户已停用。', larkFailed: 'Lark 登录失败，请稍后重试。', ssoUnavailable: 'SSO 登录当前不可用。', ssoCancelled: 'SSO 授权已取消。', ssoUserDisabled: '此 SSO 账号绑定的用户已停用。', ssoFailed: 'SSO 登录失败，请稍后重试。', setupRequired: '请先完成设置向导再登录。' },
   },
+  dashboard: {
+    title: '仪表盘', subtitle: '掌握工单负载、访问边界与平台运行状态。', loading: '正在加载仪表盘...', unavailable: '仪表盘当前不可用。', loadFailed: '无法加载仪表盘。', newTicket: '新建工单', viewAll: '查看全部', unknown: '未知', userNumber: '用户 #{{id}}', noTicketData: '暂无工单数据。', noTicketHistory: '暂无工单记录。', myPendingTickets: '我的待处理工单', myRecentTickets: '我的近期工单', myTicketTypes: '我的工单类型',
+    ticketTypes: { ddl: 'DDL', dml: 'DML', redis: 'Redis', queryAccess: '查询权限', sqlExport: 'SQL 导出', sensitiveAccess: '敏感数据访问' },
+    table: { ticket: '工单', type: '类型', status: '状态', updated: '更新时间' },
+    kpi: { myTickets: '我的工单', myTicketsHelp: '你提交的全部工单', active: '进行中', activeHelp: '等待审批、等待执行或执行中', completed: '已完成', completedHelp: '已成功完成', failed: '失败／已拒绝', failedHelp: '需要检查或重新提交' },
+    access: { description: '访问范围包含个人授权和权限组授权。', submissionScope: '提单数据库范围', noDBScope: '尚未分配数据库连接范围。', expiring: '即将到期的查询权限', viewAll: '查看所有权限', empty: '暂无有效的查询权限范围。', connection: '连接', scope: '范围', effect: '效果', expires: '到期', action: '操作', never: '永不过期', today: '今天', days: '{{count}} 天', renew: '续期', denyRule: '拒绝规则', adminManaged: '管理员管理' },
+  },
   navigation: {
     groups: { workbench: '工作区', dbaTools: 'DBA 工具', governance: '治理管理' },
     dashboard: '仪表盘', tickets: '工单', allTickets: '所有工单', newSingleTicket: '新建单一工单', allChangePlans: '所有变更计划', newChangePlan: '新建变更计划',
