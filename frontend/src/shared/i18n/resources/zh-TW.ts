@@ -16,6 +16,10 @@ export const zhTW = {
     operationsControlPlane: '資料庫維運控制平台', expandSidebar: '展開側邊欄', collapseSidebar: '收合側邊欄', readOnlyMode: '唯讀模式',
     signOut: '登出', noGroup: '無群組', account: '帳號', signedInVia: '登入方式', authGroups: '權限群組', accessScopes: '存取範圍', sessions: '登入階段', backToRules: '返回規則',
     notifications: '通知', pendingActions: '{{count}} 個待處理項目', markAllRead: '全部標示為已讀', pending: '待處理', review: '審批', execute: '執行', noNotifications: '目前沒有通知。', markReadFailed: '無法將通知標示為已讀。',
+    authMethod: { password: '密碼', unknown: '未知' },
+    notificationToast: { pendingReview: '工單等待審批：{{title}}', pendingExecution: '工單等待執行：{{title}}' },
+    notificationType: { submitted: '已提交', pendingReview: '等待審批', autoApproved: '自動核准', pendingExecution: '等待執行', approved: '已核准', rejected: '已拒絕', completed: '已完成', executionFailed: '執行失敗', needsAdminAttention: '需要管理員介入', revoked: '已撤銷', withdrawn: '已撤回', exportApproved: '匯出已核准', exportRejected: '匯出已拒絕' },
+    relativeTime: { justNow: '剛剛', minutesAgo: '{{count}} 分鐘前', hoursAgo: '{{count}} 小時前', yesterday: '昨天', daysAgo: '{{count}} 天前' },
     theme: '顯示模式', colorTheme: '色彩主題', light: '淺色', dark: '深色', system: '跟隨系統', default: '預設', ocean: '海洋', forest: '森林', amber: '琥珀', amethyst: '紫晶',
   },
 } as const

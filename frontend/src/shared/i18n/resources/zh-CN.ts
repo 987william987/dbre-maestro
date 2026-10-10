@@ -16,6 +16,10 @@ export const zhCN = {
     operationsControlPlane: '数据库运维控制平台', expandSidebar: '展开侧边栏', collapseSidebar: '收起侧边栏', readOnlyMode: '只读模式',
     signOut: '退出登录', noGroup: '无权限组', account: '账号', signedInVia: '登录方式', authGroups: '权限组', accessScopes: '访问范围', sessions: '登录会话', backToRules: '返回规则',
     notifications: '通知', pendingActions: '{{count}} 个待处理项目', markAllRead: '全部标为已读', pending: '待处理', review: '审批', execute: '执行', noNotifications: '暂无通知。', markReadFailed: '无法将通知标为已读。',
+    authMethod: { password: '密码', unknown: '未知' },
+    notificationToast: { pendingReview: '工单等待审批：{{title}}', pendingExecution: '工单等待执行：{{title}}' },
+    notificationType: { submitted: '已提交', pendingReview: '等待审批', autoApproved: '自动批准', pendingExecution: '等待执行', approved: '已批准', rejected: '已拒绝', completed: '已完成', executionFailed: '执行失败', needsAdminAttention: '需要管理员介入', revoked: '已撤销', withdrawn: '已撤回', exportApproved: '导出已批准', exportRejected: '导出已拒绝' },
+    relativeTime: { justNow: '刚刚', minutesAgo: '{{count}} 分钟前', hoursAgo: '{{count}} 小时前', yesterday: '昨天', daysAgo: '{{count}} 天前' },
     theme: '显示模式', colorTheme: '颜色主题', light: '浅色', dark: '深色', system: '跟随系统', default: '默认', ocean: '海洋', forest: '森林', amber: '琥珀', amethyst: '紫晶',
   },
 } as const

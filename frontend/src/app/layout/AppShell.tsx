@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertTriangle, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { cn } from '@/lib/utils'
 import { listNotifications, listNotificationSummary, markAllNotificationsRead, markNotificationRead } from '@/modules/notifications/api'
 import { openEventStream } from '@/shared/api/client'
@@ -204,7 +205,7 @@ function getReadOnlyHeaderNotice(pathname: string, permissions: string[]) {
 const SIDEBAR_COLLAPSE_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 12 9 7v10Z' fill='%2318171b'/%3E%3Cpath d='m21 12-6-5v10Z' fill='%23c7c7cc'/%3E%3C/svg%3E") 12 12, pointer`
 const SIDEBAR_EXPAND_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 12 9 7v10Z' fill='%23c7c7cc'/%3E%3Cpath d='m21 12-6-5v10Z' fill='%2318171b'/%3E%3C/svg%3E") 12 12, pointer`
 
-function formatAuthMethod(method: string | undefined, provider: string | undefined) {
+function formatAuthMethod(method: string | undefined, provider: string | undefined, t: TFunction) {
   const normalizedMethod = (method ?? '').trim().toLowerCase()
   const normalizedProvider = (provider ?? '').trim()
   if (normalizedMethod === 'sso') {
@@ -214,9 +215,9 @@ function formatAuthMethod(method: string | undefined, provider: string | undefin
     return 'Lark'
   }
   if (normalizedMethod === 'password') {
-    return 'Password'
+    return t('shell.authMethod.password')
   }
-  return normalizedMethod || 'Unknown'
+  return normalizedMethod || t('shell.authMethod.unknown')
 }
 
 const PAGE_HELP = [
@@ -514,6 +515,11 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const languageRef = useRef<HTMLDivElement | null>(null)
   const bootstrappedNotificationsRef = useRef(false)
   const seenNotificationIDsRef = useRef<Set<number>>(new Set())
+  const translationRef = useRef(t)
+
+  useEffect(() => {
+    translationRef.current = t
+  }, [t])
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -588,10 +594,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
         for (const notification of newNotifications) {
           if (notification.type === 'ticket_pending_review') {
-            pushToast(`Ticket pending review: ${notification.title}`, 'info', { placement: 'center', durationMs: 3200 })
+            pushToast(translationRef.current('shell.notificationToast.pendingReview', { title: notification.title }), 'info', { placement: 'center', durationMs: 3200 })
           }
           if (notification.type === 'ticket_pending_execution') {
-            pushToast(`Ticket pending execution: ${notification.title}`, 'info', { placement: 'center', durationMs: 3200 })
+            pushToast(translationRef.current('shell.notificationToast.pendingExecution', { title: notification.title }), 'info', { placement: 'center', durationMs: 3200 })
           }
         }
       } catch {
@@ -634,7 +640,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
       setNotifications((current) => current.map((item) => ({ ...item, is_read: true })))
       setUnreadCount(0)
     } catch {
-      pushToast('Failed to mark notifications as read.', 'error')
+      pushToast(t('shell.markReadFailed'), 'error')
     }
   }
 
@@ -647,7 +653,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
         )
         setUnreadCount((current) => Math.max(0, current - 1))
       } catch {
-        pushToast('Failed to mark notifications as read.', 'error')
+        pushToast(t('shell.markReadFailed'), 'error')
         return
       }
     }
@@ -710,7 +716,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const headerNotice = useMemo(() => {
     return getReadOnlyHeaderNotice(location.pathname, user.permissions)
   }, [location.pathname, user.permissions])
-  const authMethodLabel = useMemo(() => formatAuthMethod(user.authMethod, user.authProvider), [user.authMethod, user.authProvider])
+  const authMethodLabel = useMemo(() => formatAuthMethod(user.authMethod, user.authProvider, t), [t, user.authMethod, user.authProvider])
 
   useEffect(() => {
     setExpandedNavKeys((current) => {
@@ -1024,8 +1030,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                         >
                           <span className={cn('h-2.5 w-2.5 shrink-0 rounded-full', notification.is_read ? 'bg-border' : 'bg-brand')} />
                           <span className="whitespace-nowrap text-[12px] leading-5 text-ink">{formatNotificationResource(notification)}</span>
-                          <span className="whitespace-nowrap text-[12px] leading-5 text-ink">{formatNotificationType(notification)}</span>
-                          <span className="whitespace-nowrap text-[11px] text-muted">{formatRelativeTime(notification.created_at)}</span>
+                          <span className="whitespace-nowrap text-[12px] leading-5 text-ink">{formatNotificationType(notification, t)}</span>
+                          <span className="whitespace-nowrap text-[11px] text-muted">{formatRelativeTime(notification.created_at, t)}</span>
                         </button>
                       ))}
                     </div>
@@ -1402,38 +1408,38 @@ function formatNotificationResource(notification: NotificationItem) {
   return notification.resource_ref || notification.title || notification.body.split('\n').find((line) => line.trim() !== '')?.trim() || notification.type
 }
 
-function formatNotificationType(notification: NotificationItem) {
+function formatNotificationType(notification: NotificationItem, t: TFunction) {
   if (notification.type === 'ticket_executed' && notification.title.includes('失敗')) {
-    return 'Execution failed'
+    return t('shell.notificationType.executionFailed')
   }
 
   switch (notification.type) {
     case 'ticket_submitted':
-      return 'Submitted'
+      return t('shell.notificationType.submitted')
     case 'ticket_pending_review':
-      return 'Pending review'
+      return t('shell.notificationType.pendingReview')
     case 'ticket_auto_approved':
-      return 'Auto approved'
+      return t('shell.notificationType.autoApproved')
     case 'ticket_pending_execution':
-      return 'Pending execution'
+      return t('shell.notificationType.pendingExecution')
     case 'ticket_approved':
-      return 'Approved'
+      return t('shell.notificationType.approved')
     case 'ticket_rejected':
-      return 'Rejected'
+      return t('shell.notificationType.rejected')
     case 'ticket_executed':
-      return 'Completed'
+      return t('shell.notificationType.completed')
     case 'ticket_execution_failed':
-      return 'Execution failed'
+      return t('shell.notificationType.executionFailed')
     case 'ticket_needs_admin_attention':
-      return 'Needs admin attention'
+      return t('shell.notificationType.needsAdminAttention')
     case 'ticket_revoked':
-      return 'Revoked'
+      return t('shell.notificationType.revoked')
     case 'ticket_withdrawn':
-      return 'Withdrawn'
+      return t('shell.notificationType.withdrawn')
     case 'export_approved':
-      return 'Export approved'
+      return t('shell.notificationType.exportApproved')
     case 'export_rejected':
-      return 'Export rejected'
+      return t('shell.notificationType.exportRejected')
     default:
       return notification.type.replace(/_/g, ' ')
   }
@@ -1446,29 +1452,29 @@ function isPathActive(pathname: string, target: string) {
   return pathname === target || pathname.startsWith(`${target}/`)
 }
 
-function formatRelativeTime(value: string) {
+function formatRelativeTime(value: string, t: TFunction) {
   const target = new Date(value)
   const diffMs = Date.now() - target.getTime()
   if (!Number.isFinite(diffMs)) {
-    return 'Just now'
+    return t('shell.relativeTime.justNow')
   }
 
   const diffMinutes = Math.floor(diffMs / 60000)
   if (diffMinutes < 1) {
-    return 'Just now'
+    return t('shell.relativeTime.justNow')
   }
   if (diffMinutes < 60) {
-    return `${diffMinutes}m ago`
+    return t('shell.relativeTime.minutesAgo', { count: diffMinutes })
   }
 
   const diffHours = Math.floor(diffMinutes / 60)
   if (diffHours < 24) {
-    return `${diffHours}h ago`
+    return t('shell.relativeTime.hoursAgo', { count: diffHours })
   }
 
   const diffDays = Math.floor(diffHours / 24)
   if (diffDays === 1) {
-    return 'Yesterday'
+    return t('shell.relativeTime.yesterday')
   }
-  return `${diffDays}d ago`
+  return t('shell.relativeTime.daysAgo', { count: diffDays })
 }
