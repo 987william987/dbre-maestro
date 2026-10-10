@@ -135,6 +135,7 @@ Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 
 - I5-B1（已完成）：MySQL Binlog Export 的 Time／Position 範圍、timezone、DB／table／DML filters、unfiltered acknowledgment、binlog inventory／timestamp probe、job list／pagination、status／phase、cancel／retry、artifact preview／download 與 validation 已三語化；binlog filename／position／timestamp／timezone、DB／table、SQL、DML code、job status code、backend error 與 API payload 保持原值。繁中 Position mode 案例確認完整範圍與 filter payload 未被翻譯或改寫；42 files／407 tests、lint 與 build 已通過。
 - I5-B2a（已完成）：Session Management 的 connection／target 選擇、AWS topology、手動節點、session 讀取／篩選／分頁、單筆 Cancel Query／Terminate／Redis Disconnect 與確認回饋已三語化；connection、cluster、endpoint、host、session ID、SQL、client、engine、identity snapshot 與 API payload 保持原值。
 - I5-B2b（已完成）：SQL prefix preview／一次性取消、loop-kill 建立／列表／停止、限制欄位、loading／empty／errors 已三語化；database、SQL prefix／shape、preview token、job status code、數值限制與 mutation payload 保持原值。繁中單筆 Cancel Query 案例確認 target 與 session identity payload 未被翻譯或改寫；42 files／408 tests、lint 與 build 已通過。
+- I5-B3（已完成）：Table Schema Management 的 Export／Sync、source／target metadata、transformation、preview／download、同步確認與 job lifecycle 已三語化；DDL、connection／database／table identifiers、engine／charset／collation／row format、preview token、job status／error code 與 API payload 保持原值。繁中 Sync 案例確認完整 preview-to-job payload 未被翻譯或改寫；42 files／409 tests、lint 與 build 已通過。
 
 Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
 
