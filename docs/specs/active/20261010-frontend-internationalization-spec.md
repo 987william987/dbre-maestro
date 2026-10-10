@@ -76,7 +76,8 @@ Gate：既有 UI 預設仍為英文；完整 lint、test、build 通過。2026-1
 #### I2-B：Shell 說明與通知動態文案（進行中）
 
 - I2-B1（已完成）：搬移通知類型、相對時間、通知 Toast 與登入方式 label。
-- I2-B2（待完成）：搬移 Page Help title/items 與相關 aria-label。
+- I2-B2a（已完成）：搬移全部 Page Help title、摘要與相關 aria-label；route matching 只保存 stable translation key。
+- I2-B2b（待完成）：搬移全部 Page Help items 長文。
 - notification subscription 不依賴翻譯函式，避免語言切換造成 SSE 重連或 API 重讀。
 
 Gate：三種語言可即時切換且不 reload；導航與 route 行為不變。

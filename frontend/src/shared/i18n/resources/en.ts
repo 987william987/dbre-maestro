@@ -12,6 +12,10 @@ export const en = {
     users: 'Users', authGroups: 'Auth Groups', resources: 'Resources', queryAccess: 'Query Access', dbConnections: 'DB Connections', dbMetadata: 'DB Metadata', inventory: 'Inventory', objects: 'Objects',
     maskingRules: 'Masking Rules', sqlReview: 'SQL Review', mysql: 'MySQL', postgresql: 'PostgreSQL', redis: 'Redis', auditLogs: 'Audit Logs', settings: 'Settings', workflow: 'Workflow', scans: 'Scans', queryExecution: 'Query & Execution', integrations: 'Integrations',
   },
+  pageHelp: {
+    show: 'Show {{title}}', summary: 'Quick notes for this workspace.',
+    allTickets: { title: 'All Tickets Guide' }, newTicket: { title: 'New Single Ticket Guide' }, allChangePlans: { title: 'All Change Plans Guide' }, newChangePlan: { title: 'New Change Plan Guide' }, changePlanDetail: { title: 'Change Plan Detail Guide' }, ticketDetail: { title: 'Ticket Detail Guide' }, sqlEditor: { title: 'SQL Editor Guide' }, scheduledReports: { title: 'Scheduled SQL Reports Guide' }, binlogExport: { title: 'Binlog Export Guide' }, sessionManagement: { title: 'Session Management Guide' }, userManagement: { title: 'User Management Guide' }, dbConnections: { title: 'DB Connections Guide' }, inventory: { title: 'Inventory Guide' }, objects: { title: 'Objects Guide' }, maskDsl: { title: 'Mask DSL Guide' }, sqlReviewRules: { title: 'SQL Review Rules Guide' }, auditLogs: { title: 'Audit Logs Guide' }, platformSettings: { title: 'Platform Settings Guide' }, accountSessions: { title: 'Account Sessions Guide' }, accessScopes: { title: 'Access Scopes Guide' },
+  },
   shell: {
     operationsControlPlane: 'Operations Control Plane', expandSidebar: 'Expand sidebar', collapseSidebar: 'Collapse sidebar', readOnlyMode: 'Read-only mode',
     signOut: 'Sign out', noGroup: 'No group', account: 'Account', signedInVia: 'Signed in via', authGroups: 'Auth Groups', accessScopes: 'Access Scopes', sessions: 'Sessions', backToRules: 'Back To Rules',

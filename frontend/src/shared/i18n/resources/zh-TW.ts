@@ -12,6 +12,10 @@ export const zhTW = {
     users: '使用者', authGroups: '權限群組', resources: '資源', queryAccess: '查詢權限', dbConnections: '資料庫連線', dbMetadata: '資料庫 Metadata', inventory: '資源清單', objects: '資料庫物件',
     maskingRules: '遮罩規則', sqlReview: 'SQL 審查', mysql: 'MySQL', postgresql: 'PostgreSQL', redis: 'Redis', auditLogs: '稽核日誌', settings: '設定', workflow: '工作流程', scans: '掃描', queryExecution: '查詢與執行', integrations: '整合',
   },
+  pageHelp: {
+    show: '顯示{{title}}', summary: '此工作區的快速說明。',
+    allTickets: { title: '所有工單說明' }, newTicket: { title: '新增單一工單說明' }, allChangePlans: { title: '所有變更計畫說明' }, newChangePlan: { title: '新增變更計畫說明' }, changePlanDetail: { title: '變更計畫詳情說明' }, ticketDetail: { title: '工單詳情說明' }, sqlEditor: { title: 'SQL 編輯器說明' }, scheduledReports: { title: '排程 SQL 報表說明' }, binlogExport: { title: 'Binlog 匯出說明' }, sessionManagement: { title: '連線階段管理說明' }, userManagement: { title: '使用者管理說明' }, dbConnections: { title: '資料庫連線說明' }, inventory: { title: '資源清單說明' }, objects: { title: '資料庫物件說明' }, maskDsl: { title: '遮罩 DSL 說明' }, sqlReviewRules: { title: 'SQL 審查規則說明' }, auditLogs: { title: '稽核日誌說明' }, platformSettings: { title: '平台設定說明' }, accountSessions: { title: '帳號登入階段說明' }, accessScopes: { title: '存取範圍說明' },
+  },
   shell: {
     operationsControlPlane: '資料庫維運控制平台', expandSidebar: '展開側邊欄', collapseSidebar: '收合側邊欄', readOnlyMode: '唯讀模式',
     signOut: '登出', noGroup: '無群組', account: '帳號', signedInVia: '登入方式', authGroups: '權限群組', accessScopes: '存取範圍', sessions: '登入階段', backToRules: '返回規則',
