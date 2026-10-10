@@ -5,7 +5,7 @@ import { format as formatSQL } from 'sql-formatter'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { ApiError } from '@/shared/api/client'
-import { formatDateTime } from '@/shared/lib/format'
+import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace } from '@/shared/types/ticket'
 import type { TicketStatus } from '@/shared/types/ticket'
@@ -586,7 +586,7 @@ function formatReviewRows(rows: number | null) {
   if (rows == null || !Number.isFinite(rows)) {
     return '—'
   }
-  return Math.round(rows).toLocaleString()
+  return formatNumber(Math.round(rows))
 }
 
 function formatReviewBytes(bytes: number | null) {
@@ -597,7 +597,7 @@ function formatReviewBytes(bytes: number | null) {
     return '0.00 GB'
   }
   const gb = bytes / 1024 / 1024 / 1024
-  return `${gb.toLocaleString(undefined, {
+  return `${formatNumber(gb, {
     minimumFractionDigits: gb < 10 ? 2 : 1,
     maximumFractionDigits: gb < 10 ? 2 : 1,
   })} GB`

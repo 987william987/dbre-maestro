@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, FilePlus2, KeyRound, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { ApiError } from '@/shared/api/client'
-import { formatDateTime } from '@/shared/lib/format'
+import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import type { Ticket, TicketType } from '@/shared/types/ticket'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -22,10 +22,6 @@ const TICKET_TYPE_LABELS: Record<TicketType, string> = {
 }
 
 const ACTIVE_TICKET_STATUSES = new Set(['pending_review', 'pending_execution', 'executing', 'needs_admin_attention'])
-
-function formatCount(value: number) {
-  return new Intl.NumberFormat('en-US').format(value)
-}
 
 function formatTicketType(type: string) {
   return TICKET_TYPE_LABELS[type as TicketType] ?? type
@@ -91,7 +87,7 @@ function KpiCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[12px] font-semibold text-muted">{title}</p>
-          <p className="mt-2 text-[28px] font-semibold tracking-normal text-ink">{formatCount(value)}</p>
+          <p className="mt-2 text-[28px] font-semibold tracking-normal text-ink">{formatNumber(value)}</p>
           <p className="mt-1 text-[12px] text-muted">{helper}</p>
         </div>
         <span className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${toneClass}`}>
@@ -114,7 +110,7 @@ function MetricGrid({ items }: { items: Array<{ label: string; value: string | n
       {items.map((item) => (
         <div key={item.label} className={`rounded-lg border border-border px-3 py-2 ${toneClass[item.tone ?? 'neutral']}`}>
           <p className="text-[11px] font-medium text-muted">{item.label}</p>
-          <p className="mt-1 text-[20px] font-semibold tracking-normal">{typeof item.value === 'number' ? formatCount(item.value) : item.value}</p>
+          <p className="mt-1 text-[20px] font-semibold tracking-normal">{typeof item.value === 'number' ? formatNumber(item.value) : item.value}</p>
         </div>
       ))}
     </div>
@@ -147,7 +143,7 @@ function DistributionBar({ item, total }: { item: DashboardCount; total: number 
     <div className="grid gap-1">
       <div className="flex items-center justify-between gap-3 text-[12px]">
         <span className="truncate font-medium text-ink">{formatTicketType(item.key)}</span>
-        <span className="text-muted">{formatCount(item.count)}</span>
+        <span className="text-muted">{formatNumber(item.count)}</span>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-panel-soft">
         <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
@@ -177,7 +173,7 @@ function UserCountList({ items, empty = 'No data.' }: { items: DashboardUserCoun
       {items.map((item, index) => (
         <div key={`${item.user_id ?? item.username ?? index}`} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2 text-[12px]">
           <span className="truncate font-medium text-ink">{item.username || (item.user_id ? `User #${item.user_id}` : 'Unknown')}</span>
-          <span className="text-muted">{formatCount(item.count)}</span>
+          <span className="text-muted">{formatNumber(item.count)}</span>
         </div>
       ))}
     </div>

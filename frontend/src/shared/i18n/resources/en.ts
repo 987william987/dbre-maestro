@@ -1,8 +1,9 @@
 export const en = {
   common: {
     actions: { confirm: 'Confirm', cancel: 'Cancel', processing: 'Processing…' },
+    loading: 'Loading...',
     pagination: { range: 'Showing {{from}}–{{to}}', rangeWithTotal: 'Showing {{from}}–{{to}} of {{total}}', previous: 'Previous', next: 'Next' },
-    search: { placeholder: 'Search...', noResults: 'No results' },
+    search: { label: 'Search', placeholder: 'Search...', noResults: 'No results' },
     select: { placeholder: 'Select', searchLabel: '{{label}} search', optionsLabel: '{{label}} options' },
     ticketStatus: { pendingReview: 'Pending Review', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn', pendingExecution: 'Pending Execution', executing: 'Executing', completed: 'Completed', failed: 'Failed', stopped: 'Stopped', needsAdminAttention: 'Needs Admin Attention' },
   },

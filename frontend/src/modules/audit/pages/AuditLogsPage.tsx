@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
-import { getBrowserTimeZone } from '@/shared/lib/format'
+import { formatDateTime } from '@/shared/lib/format'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import type { AuditLog } from '@/shared/types/audit'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
@@ -960,23 +960,7 @@ function DateTimeField({
 }
 
 function formatAuditDateTime(value?: string | null, withSeconds = false) {
-  if (!value) {
-    return '—'
-  }
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return value
-  }
-  return new Intl.DateTimeFormat('en-CA', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: withSeconds ? '2-digit' : undefined,
-    hour12: false,
-    timeZone: getBrowserTimeZone(),
-  }).format(date).replace(',', '')
+  return formatDateTime(value, withSeconds)
 }
 
 function parseLocalDateTime(value: string) {

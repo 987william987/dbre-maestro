@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Activity } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { formatNumber, formatUTCDate } from '@/shared/lib/format'
 import type { DashboardOperationTrend, DashboardOperationTrendPoint } from '@/modules/dashboard/api'
 
 type TrendMode = 'all' | 'tickets' | 'queries'
@@ -22,10 +23,6 @@ const MODES: Array<{ key: TrendMode; label: string }> = [
   { key: 'queries', label: 'Queries' },
 ]
 
-function formatCount(value: number) {
-  return new Intl.NumberFormat('en-US').format(value)
-}
-
 function formatAxisDate(value: string) {
   const [, month, day] = value.split('-')
   return `${month}/${day}`
@@ -35,7 +32,7 @@ function formatRangeDate(value: string) {
   if (!value) {
     return '—'
   }
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`))
+  return formatUTCDate(value, { month: 'short', day: 'numeric' })
 }
 
 export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend }) {
@@ -84,7 +81,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
         <div className="flex flex-col justify-between gap-5">
           <div>
             <p className="text-[11px] font-medium uppercase text-muted">30-day total</p>
-            <p className="mt-1 text-[30px] font-semibold tracking-normal text-ink">{formatCount(total)}</p>
+            <p className="mt-1 text-[30px] font-semibold tracking-normal text-ink">{formatNumber(total)}</p>
             <p className="mt-1 text-[11px] text-muted">{formatRangeDate(trend.start_date)} – {formatRangeDate(trend.end_date)}</p>
           </div>
           <div className="flex flex-wrap gap-x-3 gap-y-2 lg:grid">
@@ -112,7 +109,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
               <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={42} tick={{ fill: 'rgb(var(--text-muted))', fontSize: 11 }} />
               <Tooltip
                 labelFormatter={(label) => String(label)}
-                formatter={(value, name) => [formatCount(Number(value ?? 0)), SERIES.find((series) => series.key === name)?.label ?? String(name)]}
+                formatter={(value, name) => [formatNumber(Number(value ?? 0)), SERIES.find((series) => series.key === name)?.label ?? String(name)]}
                 contentStyle={{
                   backgroundColor: 'rgb(var(--panel))',
                   border: '1px solid rgb(var(--border))',

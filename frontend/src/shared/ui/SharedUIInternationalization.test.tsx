@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { zhTW } from '@/shared/i18n/resources/zh-TW'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
+import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { Pagination } from '@/shared/ui/Pagination'
+import { SearchInput } from '@/shared/ui/SearchInput'
 
 const testI18n = i18next.createInstance()
 void testI18n.init({
@@ -70,5 +72,25 @@ describe('shared UI internationalization', () => {
     expect(search).toHaveAttribute('placeholder', '搜尋...')
     fireEvent.change(search, { target: { value: 'missing' } })
     expect(screen.getByText('沒有符合的結果')).toBeInTheDocument()
+  })
+
+  it('translates loading and search fallbacks while preserving caller text', () => {
+    const view = render(
+      <TestProvider>
+        <LoadingBlock />
+        <SearchInput />
+      </TestProvider>,
+    )
+    expect(screen.getByText('載入中...')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '搜尋' })).toHaveAttribute('placeholder', '搜尋...')
+
+    view.rerender(
+      <TestProvider>
+        <LoadingBlock message="Loading raw records..." />
+        <SearchInput aria-label="Raw search" placeholder="Search raw values" />
+      </TestProvider>,
+    )
+    expect(screen.getByText('Loading raw records...')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Raw search' })).toHaveAttribute('placeholder', 'Search raw values')
   })
 })

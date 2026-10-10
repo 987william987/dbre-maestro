@@ -319,7 +319,7 @@ describe('UsersPage', () => {
     renderPage()
 
     expect(await screen.findByText('online_user')).toBeInTheDocument()
-    expect(screen.getByText(/2026\/07\/22/)).toBeInTheDocument()
+    expect(screen.getByText(/07\/22\/2026/)).toBeInTheDocument()
     expect(screen.getByText('online')).toBeInTheDocument()
     expect(screen.getByText('offline')).toBeInTheDocument()
 
