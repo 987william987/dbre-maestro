@@ -179,6 +179,7 @@ describe('SettingsPage', () => {
   })
 
   it('query execution 顯示 Online DDL binary readiness 並可更新 enablement', async () => {
+    await i18n.changeLanguage('zh-TW')
     const settings = makeSettings({
       ddl_ghost_enabled: false,
       online_ddl_tools: { 'gh-ost': { available: true, version: '1.1.6' }, 'pt-osc': { available: false } },
@@ -187,12 +188,28 @@ describe('SettingsPage', () => {
     mockedPatchSettings.mockResolvedValue({ ...settings, ddl_ghost_enabled: true })
     mockSettingsDependencies()
     renderSettingsPageSection('query-execution')
-    expect(await screen.findByText('Ready · 1.1.6')).toBeInTheDocument()
-    expect(screen.getByText('Binary unavailable in this image')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('switch', { name: 'Enable gh-ost DDL execution' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
-    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({ ddl_ghost_enabled: true })))
-    expect(screen.getByText('Ready · 1.1.6')).toBeInTheDocument()
+    expect(await screen.findByText('可用 · 1.1.6')).toBeInTheDocument()
+    expect(screen.getByText('此 image 未提供 binary')).toBeInTheDocument()
+    expect(screen.getByText('Hybrid：prior backup + my2sql fallback')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: '啟用 gh-ost DDL 執行' }))
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      sql_editor_app_timeout_seconds: 30,
+      sql_editor_admin_app_timeout_seconds: 300,
+      sql_editor_mysql_max_execution_time_ms: 25000,
+      sql_editor_postgres_statement_timeout_ms: 25000,
+      sql_export_app_timeout_seconds: 120,
+      sql_export_mysql_max_execution_time_ms: 90000,
+      sql_export_postgres_statement_timeout_ms: 90000,
+      mysql_rollback_enabled: false,
+      mysql_rollback_engine: 'hybrid',
+      mysql_rollback_my2sql_path: 'my2sql',
+      mysql_rollback_generation_timeout_seconds: 30,
+      mysql_rollback_max_sql_bytes: 5 * 1024 * 1024,
+      ddl_ghost_enabled: true,
+      ddl_ptosc_enabled: false,
+    })))
+    expect(screen.getByText('可用 · 1.1.6')).toBeInTheDocument()
   })
 
   it('共用 save handler 失敗時在 integrations route 顯示錯誤', async () => {
@@ -202,6 +219,52 @@ describe('SettingsPage', () => {
     renderSettingsPageSection('integrations')
     fireEvent.click(await screen.findByRole('button', { name: 'Save Settings' }))
     expect(await screen.findByText('Failed to update platform settings.')).toBeInTheDocument()
+  })
+
+  it('繁中 Integrations 保留 enum、URL、scope 與既有 secret 契約', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings({
+      lark_app_id: 'cli_raw',
+      lark_app_secret_configured: true,
+      lark_card_verification_token_configured: true,
+      lark_oauth_redirect_url: 'https://maestro.example.com/api/auth/lark/login/callback',
+      sso_oidc_client_secret_configured: true,
+      sso_oidc_issuer_url: 'https://auth.example.com/application/o/dbre-maestro',
+      sso_oidc_client_id: 'dbre-client',
+      sso_oidc_redirect_url: 'https://dbre.example.com/api/auth/sso/callback',
+    })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue({ ...settings, lark_interactive_cards_enabled: true, sso_oidc_enabled: true })
+    mockSettingsDependencies()
+
+    renderSettingsPageSection('integrations')
+
+    expect(await screen.findByText('Lark 通知')).toBeInTheDocument()
+    expect(screen.getByText('OIDC SSO')).toBeInTheDocument()
+    expect(screen.getByText('Lark App Secret（已設定）')).toBeInTheDocument()
+    expect(screen.getByText('Client Secret（已設定）')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: '啟用互動式工單卡片' }))
+    fireEvent.click(screen.getByRole('switch', { name: '啟用 OIDC SSO 登入' }))
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      lark_app_id: 'cli_raw',
+      lark_app_secret: '',
+      lark_app_secret_configured: true,
+      lark_interactive_cards_enabled: true,
+      lark_card_callback_mode: 'http',
+      lark_card_verification_token: '',
+      lark_card_verification_token_configured: true,
+      lark_oauth_site: 'lark',
+      lark_oauth_redirect_url: 'https://maestro.example.com/api/auth/lark/login/callback',
+      sso_oidc_enabled: true,
+      sso_oidc_client_id: 'dbre-client',
+      sso_oidc_client_secret: '',
+      sso_oidc_client_secret_configured: true,
+      sso_oidc_issuer_url: 'https://auth.example.com/application/o/dbre-maestro',
+      sso_oidc_redirect_url: 'https://dbre.example.com/api/auth/sso/callback',
+      sso_oidc_scopes: ['openid', 'profile', 'email', 'dbre'],
+    })))
   })
 
   it('loads the settings page without depending on the users API', async () => {
@@ -331,6 +394,42 @@ describe('SettingsPage', () => {
     const scanSection = (await screen.findByText('Inventory Scan')).closest('section')
     expect(scanSection).not.toHaveClass('hidden')
     expect(screen.getByText('Workflow Rules').closest('section')).toHaveClass('hidden')
+  })
+
+  it('繁中 Scans 顯示不改寫排程、引擎與連線 payload', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings({
+      db_metadata_account_enabled: true,
+      db_metadata_account_enabled_connection_ids: [12],
+    })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue(settings)
+    mockSettingsDependencies()
+
+    renderSettingsPageSection('scans')
+
+    expect(await screen.findByText('資料庫帳號掃描')).toBeInTheDocument()
+    expect(screen.getByText('Inventory 掃描')).toBeInTheDocument()
+    expect(screen.getByText('物件掃描')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('ap-northeast-1')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('aurora-mysql, aurora-postgresql, redis')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Asia/Taipei')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: '將 analytics-ro 納入帳號掃描' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      db_metadata_inventory_enabled: true,
+      db_metadata_inventory_regions: ['ap-northeast-1'],
+      db_metadata_inventory_engines: ['aurora-mysql', 'aurora-postgresql', 'redis'],
+      db_metadata_inventory_cron: '0 9 * * *',
+      db_metadata_object_enabled: true,
+      db_metadata_object_enabled_connection_ids: [12, 18],
+      db_metadata_object_cron: '0 10 * * *',
+      db_metadata_account_enabled: true,
+      db_metadata_account_enabled_connection_ids: [12],
+      db_metadata_account_cron: '0 11 * * *',
+      db_metadata_cron_timezone: 'Asia/Taipei',
+    })))
   })
 
   it('locks production workflow execution switches to approval required and manual execution', async () => {

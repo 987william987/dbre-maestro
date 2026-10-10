@@ -126,7 +126,13 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-A2c 已完成：Query Access 規則、Sessions，以及 MFA／帳號控制的固定文案與 mutation feedback 已三語化；subject type、effect、status、session ID、scope pattern、duration value、permission key、API payload 與 backend `ApiError.message` 均維持原值。繁中 Query Access 建立失敗案例確認表單保留且 mutation payload 未被翻譯或改寫；I5-A2 Users 管理頁範圍至此完成。`npm test` 42 files／398 tests、lint 與 build 均已通過。
 
-前端多語系 I5-A3a 已完成：Settings 共用 tabs、載入／儲存 feedback，以及 Workflow Safety Exceptions／Rules／validation／effective preview 已三語化；rule、enum、permission、auth group、connection identifiers 與完整設定 payload 保持原值，語言切換不會重新載入 Settings APIs。I5-A3 後續依序處理 Scans、Query & Execution、Integrations；`npm test` 42 files／398 tests、lint 與 build 均已通過。
+前端多語系 I5-A3a 已完成：Settings 共用 tabs、載入／儲存 feedback，以及 Workflow Safety Exceptions／Rules／validation／effective preview 已三語化；rule、enum、permission、auth group、connection identifiers 與完整設定 payload 保持原值，語言切換不會重新載入 Settings APIs。當時拆出的 Scans 已由 I5-A3b 完成，Query & Execution 已由 I5-A3c 完成；`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A3b 已完成：Settings 的 Database Account、AWS Inventory 與 Object Metadata scan 介面已三語化；connection／DB type、region、engine、cron、timezone 與設定 payload 保持原值。繁中儲存案例覆蓋三類 scan enablement、connection IDs 與 schedule；當時尚未涵蓋的 Query & Execution 已由 I5-A3c 完成。`npm test` 42 files／399 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A3c 已完成：Settings Query & Execution 的 SQL Editor／Admin Console／Export timeout、Online DDL readiness 與 MySQL rollback 介面已三語化；數值、tool mode/version、rollback engine/path/limits 與設定 payload 保持原值。繁中 mutation 案例覆蓋 gh-ost／pt-osc、timeout 與 rollback contract；當時尚未涵蓋的 Integrations 已由 I5-A3d 完成。`npm test` 42 files／399 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A3d 已完成：Settings Integrations 的 Lark 通知、互動式工單卡片、callback mode、Lark OAuth 與 OIDC SSO 介面已三語化；callback／site enum、App／Client ID、URL、scope、secret 空值與 configured flags，以及完整設定 payload 保持原值。繁中 mutation 案例覆蓋既有 secret 留空保留契約；I5-A3 Settings 四個 route 至此全部完成。`npm test` 42 files／400 tests、lint 與 build 均已通過。
 
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。

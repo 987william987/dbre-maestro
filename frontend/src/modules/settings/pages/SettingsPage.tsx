@@ -92,11 +92,7 @@ const WORKFLOW_REVIEW_PERMISSIONS: Record<WorkflowRule['ticket_type'], string[]>
   sensitive_query_access: ['sql_editor.sensitive_review'],
 }
 
-const MYSQL_ROLLBACK_ENGINE_OPTIONS: Array<{ value: PlatformSettings['mysql_rollback_engine']; label: string }> = [
-  { value: 'hybrid', label: 'Hybrid: prior backup + my2sql fallback' },
-  { value: 'prior_backup', label: 'Prior backup parser only' },
-  { value: 'my2sql', label: 'my2sql only' },
-]
+const MYSQL_ROLLBACK_ENGINES: PlatformSettings['mysql_rollback_engine'][] = ['hybrid', 'prior_backup', 'my2sql']
 
 export function SettingsPage({ section = 'workflow' }: { section?: SettingsSection }) {
   const { t } = useTranslation()
@@ -293,69 +289,69 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'integrations' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Lark Notifications</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Configure Lark app credentials for ticket notifications and Lark OAuth login. Directed delivery uses each user&apos;s configured Lark recipient. Leave App Secret blank to keep the existing secret.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.integrations.larkTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.integrations.larkHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <Field
-                label="Lark App ID"
+                label={t('settingsPage.integrations.larkAppID')}
                 value={form.larkAppID}
                 onChange={(value) => setForm((current) => current ? { ...current, larkAppID: value } : current)}
                 placeholder="cli_xxxxxxxxxxxxx"
               />
               <Field
-                label={`Lark App Secret${form.larkAppSecretConfigured ? ' (Configured)' : ''}`}
+                label={t('settingsPage.integrations.secretLabel', { label: 'Lark App Secret', configured: form.larkAppSecretConfigured ? t('settingsPage.integrations.configured') : '' })}
                 value={form.larkAppSecret}
                 onChange={(value) => setForm((current) => current ? { ...current, larkAppSecret: value } : current)}
-                placeholder={form.larkAppSecretConfigured ? 'Leave blank to keep existing secret' : 'Enter app secret'}
+                placeholder={form.larkAppSecretConfigured ? t('settingsPage.integrations.keepSecret') : t('settingsPage.integrations.enterAppSecret')}
                 type="password"
               />
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable Lark interactive ticket cards"
+                  ariaLabel={t('settingsPage.integrations.cardsEnabled')}
                   checked={form.larkInteractiveCardsEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, larkInteractiveCardsEnabled: checked } : current)}
                 />
-                Enable interactive ticket cards
+                {t('settingsPage.integrations.cardsEnabled')}
               </label>
               <label className="grid gap-1.5">
-                <span className="text-[12px] font-semibold text-muted">Card Callback Mode</span>
+                <span className="text-[12px] font-semibold text-muted">{t('settingsPage.integrations.callbackMode')}</span>
                 <DropdownSelect
-                  ariaLabel="Lark card callback mode"
+                  ariaLabel={t('settingsPage.integrations.callbackMode')}
                   value={form.larkCardCallbackMode}
                   onChange={(value) => setForm((current) => current ? { ...current, larkCardCallbackMode: value === 'long_connection' ? 'long_connection' : 'http' } : current)}
                   options={[
-                    { value: 'long_connection', label: 'Long connection' },
-                    { value: 'http', label: 'HTTP callback' },
+                    { value: 'long_connection', label: t('settingsPage.integrations.longConnection') },
+                    { value: 'http', label: t('settingsPage.integrations.httpCallback') },
                   ]}
                 />
                 <span className="text-[12px] leading-5 text-muted">
                   {form.larkCardCallbackMode === 'long_connection'
-                    ? 'Use Lark long connection. No public callback URL or encrypt key is required.'
-                    : 'Use the public /api/lark/cards/callback endpoint. Verification token is required.'}
+                    ? t('settingsPage.integrations.longConnectionHelp')
+                    : t('settingsPage.integrations.httpCallbackHelp')}
                 </span>
               </label>
               {form.larkCardCallbackMode === 'http' ? (
                 <Field
-                  label={`Card Verification Token${form.larkCardVerificationTokenConfigured ? ' (Configured)' : ''}`}
+                  label={t('settingsPage.integrations.secretLabel', { label: t('settingsPage.integrations.verificationToken'), configured: form.larkCardVerificationTokenConfigured ? t('settingsPage.integrations.configured') : '' })}
                   value={form.larkCardVerificationToken}
                   onChange={(value) => setForm((current) => current ? { ...current, larkCardVerificationToken: value } : current)}
-                  placeholder={form.larkCardVerificationTokenConfigured ? 'Leave blank to keep existing token' : 'Enter Lark card callback token'}
+                  placeholder={form.larkCardVerificationTokenConfigured ? t('settingsPage.integrations.keepToken') : t('settingsPage.integrations.enterToken')}
                   type="password"
                 />
               ) : null}
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable Lark OAuth login"
+                  ariaLabel={t('settingsPage.integrations.larkOAuthEnabled')}
                   checked={form.larkOAuthEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, larkOAuthEnabled: checked } : current)}
                 />
-                Enable Lark OAuth login
+                {t('settingsPage.integrations.larkOAuthEnabled')}
               </label>
               <label className="grid gap-1.5">
-                <span className="text-[12px] font-semibold text-muted">Lark Site</span>
+                <span className="text-[12px] font-semibold text-muted">{t('settingsPage.integrations.larkSite')}</span>
                 <DropdownSelect
-                  ariaLabel="Lark site"
+                  ariaLabel={t('settingsPage.integrations.larkSite')}
                   value={form.larkOAuthSite}
                   onChange={(value) => setForm((current) => current ? { ...current, larkOAuthSite: value === 'feishu' ? 'feishu' : 'lark' } : current)}
                   options={[
@@ -366,7 +362,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               </label>
               <div className="md:col-span-2">
                 <Field
-                  label="OAuth Redirect URL"
+                  label={t('settingsPage.integrations.oauthRedirectURL')}
                   value={form.larkOAuthRedirectURL}
                   onChange={(value) => setForm((current) => current ? { ...current, larkOAuthRedirectURL: value } : current)}
                   placeholder="https://maestro.example.com/api/auth/lark/login/callback"
@@ -377,53 +373,53 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'integrations' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">OIDC SSO</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Configure a standard OIDC provider such as Authentik. Userinfo must include email and should include lark_union_id for directed Lark notifications.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.integrations.oidcTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.integrations.oidcHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable OIDC SSO login"
+                  ariaLabel={t('settingsPage.integrations.oidcEnabled')}
                   checked={form.ssoOIDCEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, ssoOIDCEnabled: checked } : current)}
                 />
-                Enable OIDC SSO login
+                {t('settingsPage.integrations.oidcEnabled')}
               </label>
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Trust OIDC MFA"
+                  ariaLabel={t('settingsPage.integrations.trustMFA')}
                   checked={form.ssoOIDCTrustMFA}
                   onChange={(checked) => setForm((current) => current ? { ...current, ssoOIDCTrustMFA: checked } : current)}
                 />
-                Trust provider MFA
+                {t('settingsPage.integrations.trustMFA')}
               </label>
               <Field
-                label="Display Name"
+                label={t('settingsPage.integrations.displayName')}
                 value={form.ssoOIDCDisplayName}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCDisplayName: value } : current)}
                 placeholder="Authentik"
               />
               <Field
-                label="Client ID"
+                label={t('settingsPage.integrations.clientID')}
                 value={form.ssoOIDCClientID}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCClientID: value } : current)}
               />
               <Field
-                label={`Client Secret${form.ssoOIDCClientSecretConfigured ? ' (Configured)' : ''}`}
+                label={t('settingsPage.integrations.secretLabel', { label: t('settingsPage.integrations.clientSecret'), configured: form.ssoOIDCClientSecretConfigured ? t('settingsPage.integrations.configured') : '' })}
                 value={form.ssoOIDCClientSecret}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCClientSecret: value } : current)}
-                placeholder={form.ssoOIDCClientSecretConfigured ? 'Leave blank to keep existing secret' : 'Enter client secret'}
+                placeholder={form.ssoOIDCClientSecretConfigured ? t('settingsPage.integrations.keepSecret') : t('settingsPage.integrations.enterClientSecret')}
                 type="password"
               />
               <Field
-                label="Scopes"
+                label={t('settingsPage.integrations.scopes')}
                 value={form.ssoOIDCScopes}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCScopes: value } : current)}
                 placeholder="openid, profile, email, dbre"
               />
               <div className="md:col-span-2">
                 <Field
-                  label="Issuer URL"
+                  label={t('settingsPage.integrations.issuerURL')}
                   value={form.ssoOIDCIssuerURL}
                   onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCIssuerURL: value } : current)}
                   placeholder="https://auth.example.com/application/o/dbre-maestro"
@@ -431,7 +427,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               </div>
               <div className="md:col-span-2">
                 <Field
-                  label="Redirect URL"
+                  label={t('settingsPage.integrations.redirectURL')}
                   value={form.ssoOIDCRedirectURL}
                   onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCRedirectURL: value } : current)}
                   placeholder="https://dbre.example.com/api/auth/sso/callback"
@@ -442,22 +438,22 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">SQL Editor Timeout</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">These values apply only to SQL Editor `/api/query`. The app timeout caps the request lifetime, while MySQL and PostgreSQL values are applied at the session level before each query.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.editorTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.editorHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
               <Field
-                label="App timeout (seconds)"
+                label={t('settingsPage.queryExecution.appTimeout')}
                 value={form.sqlEditorAppTimeoutSeconds}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlEditorAppTimeoutSeconds: value } : current)}
               />
               <Field
-                label="MySQL max_execution_time (ms)"
+                label={t('settingsPage.queryExecution.mysqlTimeout')}
                 value={form.sqlEditorMySQLMaxExecutionTimeMs}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlEditorMySQLMaxExecutionTimeMs: value } : current)}
               />
               <Field
-                label="PostgreSQL statement_timeout (ms)"
+                label={t('settingsPage.queryExecution.postgresTimeout')}
                 value={form.sqlEditorPostgresStatementTimeoutMs}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlEditorPostgresStatementTimeoutMs: value } : current)}
               />
@@ -466,15 +462,16 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Online DDL Tools</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Disabling a mode blocks new plans and runs. It does not stop work already queued or running.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.onlineDDLTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.onlineDDLHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               {([
-                ['gh-ost', 'Enable gh-ost DDL execution', form.ddlGhostEnabled] as const,
-                ['pt-osc', 'Enable pt-osc DDL execution', form.ddlPTOSCEnabled] as const,
-              ]).map(([mode, label, checked]) => {
+                ['gh-ost', form.ddlGhostEnabled] as const,
+                ['pt-osc', form.ddlPTOSCEnabled] as const,
+              ]).map(([mode, checked]) => {
                 const readiness = settings?.online_ddl_tools?.[mode]
+                const label = t('settingsPage.queryExecution.enableOnlineDDL', { mode })
                 return (
                   <div key={mode} className="rounded-lg border border-border bg-panel-soft px-4 py-3">
                     <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
@@ -489,7 +486,9 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                       {label}
                     </label>
                     <p className={`mt-2 text-[12px] ${readiness?.available ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>
-                      {readiness?.available ? `Ready${readiness.version ? ` · ${readiness.version}` : ''}` : 'Binary unavailable in this image'}
+                      {readiness?.available
+                        ? t('settingsPage.queryExecution.ready', { version: readiness.version ? ` · ${readiness.version}` : '' })
+                        : t('settingsPage.queryExecution.binaryUnavailable')}
                     </p>
                   </div>
                 )
@@ -499,12 +498,12 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">SQL Editor Admin Console Timeout</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Applies only to Administrator console (`/api/query/admin/execute`), separately from the regular SQL Editor timeout above, so long DBA operations (e.g. OPTIMIZE TABLE, VACUUM) aren&apos;t cut off by the shorter Editor default.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.adminTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.adminHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
               <Field
-                label="Admin app timeout (seconds)"
+                label={t('settingsPage.queryExecution.adminTimeout')}
                 value={form.sqlEditorAdminAppTimeoutSeconds}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlEditorAdminAppTimeoutSeconds: value } : current)}
               />
@@ -513,22 +512,22 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">SQL Export Timeout</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">These values apply to export download queries. The app timeout caps query execution, while MySQL and PostgreSQL values are applied as session-level circuit breakers.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.exportTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.exportHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
               <Field
-                label="App timeout (seconds)"
+                label={t('settingsPage.queryExecution.appTimeout')}
                 value={form.sqlExportAppTimeoutSeconds}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlExportAppTimeoutSeconds: value } : current)}
               />
               <Field
-                label="MySQL max_execution_time (ms)"
+                label={t('settingsPage.queryExecution.mysqlTimeout')}
                 value={form.sqlExportMySQLMaxExecutionTimeMs}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlExportMySQLMaxExecutionTimeMs: value } : current)}
               />
               <Field
-                label="PostgreSQL statement_timeout (ms)"
+                label={t('settingsPage.queryExecution.postgresTimeout')}
                 value={form.sqlExportPostgresStatementTimeoutMs}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlExportPostgresStatementTimeoutMs: value } : current)}
               />
@@ -537,23 +536,23 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">MySQL Rollback</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.rollbackTitle')}</p>
               <p className="mt-1 text-[12px] leading-5 text-muted">
-                Beta. Choose the rollback engine for MySQL DML. Hybrid uses prior backup parser first and falls back to my2sql when needed.
+                {t('settingsPage.queryExecution.rollbackHelp')}
               </p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable MySQL rollback generation"
+                  ariaLabel={t('settingsPage.queryExecution.rollbackEnabled')}
                   checked={form.mysqlRollbackEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, mysqlRollbackEnabled: checked } : current)}
                 />
-                Enable MySQL rollback generation
+                {t('settingsPage.queryExecution.rollbackEnabled')}
               </label>
               <div className="min-w-0">
                 <DropdownSelect
-                  ariaLabel="Select MySQL rollback engine"
+                  ariaLabel={t('settingsPage.queryExecution.rollbackEngine')}
                   value={form.mysqlRollbackEngine}
                   onChange={(value) =>
                     setForm((current) =>
@@ -566,23 +565,23 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                         : current,
                     )
                   }
-                  options={MYSQL_ROLLBACK_ENGINE_OPTIONS}
-                  placeholder="Select rollback engine"
+                  options={MYSQL_ROLLBACK_ENGINES.map((value) => ({ value, label: t(`settingsPage.queryExecution.rollbackEngines.${value}`) }))}
+                  placeholder={t('settingsPage.queryExecution.rollbackEnginePlaceholder')}
                 />
               </div>
               <Field
-                label="my2sql path"
+                label={t('settingsPage.queryExecution.my2sqlPath')}
                 value={form.mysqlRollbackMy2SQLPath}
                 onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackMy2SQLPath: value } : current)}
                 placeholder="my2sql"
               />
               <Field
-                label="Generation timeout (seconds)"
+                label={t('settingsPage.queryExecution.generationTimeout')}
                 value={form.mysqlRollbackGenerationTimeoutSeconds}
                 onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackGenerationTimeoutSeconds: value } : current)}
               />
               <Field
-                label="Max rollback SQL bytes"
+                label={t('settingsPage.queryExecution.maxRollbackBytes')}
                 value={form.mysqlRollbackMaxSQLBytes}
                 onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackMaxSQLBytes: value } : current)}
               />
@@ -591,23 +590,23 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'scans' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Database Account Scan</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Capture MySQL and PostgreSQL account, role, and grant snapshots on a cron schedule.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.scans.accountTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.accountHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
-                <Switch ariaLabel="Enable database account scanning" checked={form.accountEnabled} onChange={(checked) => setForm((current) => current ? { ...current, accountEnabled: checked } : current)} />
-                Enable database account scan
+                <Switch ariaLabel={t('settingsPage.scans.accountEnabledAria')} checked={form.accountEnabled} onChange={(checked) => setForm((current) => current ? { ...current, accountEnabled: checked } : current)} />
+                {t('settingsPage.scans.accountEnabled')}
               </label>
-              <Field label="Account cron" value={form.accountCron} onChange={(value) => setForm((current) => current ? { ...current, accountCron: value } : current)} placeholder="0 11 * * *" />
+              <Field label={t('settingsPage.scans.accountCron')} value={form.accountCron} onChange={(value) => setForm((current) => current ? { ...current, accountCron: value } : current)} placeholder="0 11 * * *" />
             </div>
             <div className="border-t border-border/80 px-4 py-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[13px] font-semibold text-ink">Included DB Connections</p>
-                  <p className="mt-1 text-[12px] leading-5 text-muted">Choose MySQL and PostgreSQL connections whose native accounts and grants should be scanned.</p>
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.scans.includedConnections')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.accountConnectionsHelp')}</p>
                 </div>
-                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-semibold text-muted">{form.accountConnectionIDs.length} selected</div>
+                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-semibold text-muted">{t('settingsPage.scans.selected', { count: form.accountConnectionIDs.length })}</div>
               </div>
               <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {connections.filter((connection) => connection.db_type === 'mysql' || connection.db_type === 'postgres').map((connection) => {
@@ -615,7 +614,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                   return (
                     <label key={connection.id} className={`flex cursor-pointer items-start gap-4 rounded-xl border px-4 py-4 transition ${checked ? 'border-border-strong bg-panel-soft' : 'border-border bg-panel hover:bg-panel-soft'}`}>
                       <div className="pt-1">
-                        <Switch ariaLabel={`${connection.name} selected for account scan`} checked={checked} onChange={() => setForm((current) => current ? { ...current, accountConnectionIDs: checked ? current.accountConnectionIDs.filter((id) => id !== connection.id) : [...current.accountConnectionIDs, connection.id].sort((left, right) => left - right) } : current)} />
+                        <Switch ariaLabel={t('settingsPage.scans.accountConnectionAria', { name: connection.name })} checked={checked} onChange={() => setForm((current) => current ? { ...current, accountConnectionIDs: checked ? current.accountConnectionIDs.filter((id) => id !== connection.id) : [...current.accountConnectionIDs, connection.id].sort((left, right) => left - right) } : current)} />
                       </div>
                       <div className="min-w-0">
                         <p className="text-[13px] font-semibold leading-6 text-ink">{connection.name}</p>
@@ -630,32 +629,32 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'scans' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Inventory Scan</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Pull a cloud inventory snapshot from AWS APIs on a cron schedule. Use 5-field cron syntax, for example 0 9 * * *.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.scans.inventoryTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.inventoryHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable inventory scanning"
+                  ariaLabel={t('settingsPage.scans.inventoryEnabledAria')}
                   checked={form.inventoryEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, inventoryEnabled: checked } : current)}
                 />
-                Enable inventory scan
+                {t('settingsPage.scans.inventoryEnabled')}
               </label>
               <Field
-                label="Inventory cron"
+                label={t('settingsPage.scans.inventoryCron')}
                 value={form.inventoryCron}
                 onChange={(value) => setForm((current) => current ? { ...current, inventoryCron: value } : current)}
                 placeholder="0 9 * * *"
               />
               <Field
-                label="Regions"
+                label={t('settingsPage.scans.regions')}
                 value={form.inventoryRegions}
                 onChange={(value) => setForm((current) => current ? { ...current, inventoryRegions: value } : current)}
                 placeholder="ap-northeast-1, ap-southeast-1"
               />
               <Field
-                label="Engines"
+                label={t('settingsPage.scans.engines')}
                 value={form.inventoryEngines}
                 onChange={(value) => setForm((current) => current ? { ...current, inventoryEngines: value } : current)}
                 placeholder="aurora-mysql, aurora-postgresql, redis"
@@ -665,26 +664,26 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'scans' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Object Scan</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Capture object snapshots on a cron schedule for the selected DB connections.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.scans.objectTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.objectHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable object scanning"
+                  ariaLabel={t('settingsPage.scans.objectEnabledAria')}
                   checked={form.objectEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, objectEnabled: checked } : current)}
                 />
-                Enable object scan
+                {t('settingsPage.scans.objectEnabled')}
               </label>
               <Field
-                label="Object cron"
+                label={t('settingsPage.scans.objectCron')}
                 value={form.objectCron}
                 onChange={(value) => setForm((current) => current ? { ...current, objectCron: value } : current)}
                 placeholder="0 10 * * *"
               />
               <Field
-                label="Cron timezone"
+                label={t('settingsPage.scans.cronTimezone')}
                 value={form.cronTimezone}
                 onChange={(value) => setForm((current) => current ? { ...current, cronTimezone: value } : current)}
                 placeholder="Asia/Taipei"
@@ -693,17 +692,17 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             <div className="border-t border-border/80 px-4 py-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[13px] font-semibold text-ink">Included DB Connections</p>
-                  <p className="mt-1 text-[12px] leading-5 text-muted">Choose which connections should be included in object snapshots.</p>
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.scans.includedConnections')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.objectConnectionsHelp')}</p>
                 </div>
                 <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-semibold text-muted">
-                  {form.objectConnectionIDs.length} selected
+                  {t('settingsPage.scans.selected', { count: form.objectConnectionIDs.length })}
                 </div>
               </div>
 
               {connections.length === 0 ? (
                 <div className="mt-4 rounded-lg border border-dashed border-border bg-panel-soft px-4 py-4 text-[12px] text-muted">
-                  No DB connections are available for selection.
+                  {t('settingsPage.scans.noConnections')}
                 </div>
               ) : (
                 <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -718,7 +717,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                       >
                         <div className="pt-1">
                           <Switch
-                            ariaLabel={`${connection.name} selected for object scan`}
+                            ariaLabel={t('settingsPage.scans.objectConnectionAria', { name: connection.name })}
                             checked={checked}
                             onChange={() =>
                               setForm((current) =>
