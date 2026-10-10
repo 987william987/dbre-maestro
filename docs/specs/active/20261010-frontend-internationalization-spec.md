@@ -96,7 +96,8 @@ Gate：共用元件三語測試通過；raw value 與 API 格式不變。
 - I4-A（已完成）：Login 的帳密表單、密碼可見性、MFA、Setup guard、SSO／Lark 登入與 callback fallback 文案已三語化；AuthContext／backend 回傳的原始錯誤維持原文。繁中測試驗證語言切換不改變帳密 payload 與登入導頁。
 - I4-B1（已完成）：Dashboard 個人工作台、工單表格與 Query Access 表格固定文案已三語化；connection／ticket 等 API 原始內容維持原值。繁中切換測試確認不會重新讀取 Dashboard API。高權限平台營運 metrics 與趨勢圖留待 I4-B2。
 - I4-B2（已完成）：Dashboard 高權限平台營運 metrics、empty states、metadata job status 與 Operations Trend 的 mode／legend／tooltip 已三語化；timezone、DB error、connection name 與 backend aggregation key 保持原值。繁中測試確認 mode 切換仍使用相同 series。
-- 待完成：All Tickets、Single Ticket、Change Plan、SQL Editor。
+- I4-C（已完成）：All Tickets 的搜尋、enum filters、欄位選擇、表頭、日期選擇器與 empty states 已三語化；filter query value、ticket／Change Plan identifier 與其他 API 動態內容保持原值。繁中案例驗證 `pending_review` payload 不變。All Change Plans 專屬清單文案留待 Change Plan 階段。
+- 待完成：Single Ticket、Change Plan、SQL Editor。
 - 每個 routed page 同步更新既有測試，並增加至少一個非英文關鍵流程案例。
 
 Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 行為不變。

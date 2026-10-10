@@ -38,6 +38,13 @@ export const zhTW = {
     },
     trend: { title: '營運趨勢', dailyActivity: '每日活動', modeLabel: '營運趨勢模式', total30d: '30 天總計', chartLabel: '每日平台操作數量', empty: '此期間沒有操作紀錄。', modes: { all: '全部', tickets: '工單', queries: '查詢' }, series: { ddl: 'DDL', dml: 'DML', redis: 'Redis', sqlExport: 'SQL 匯出', queryAccess: '查詢權限', sensitiveAccess: '敏感資料存取', queries: '查詢' } },
   },
+  tickets: {
+    ticketNoPlaceholder: '工單編號',
+    types: { ddl: 'DDL', dml: 'DML', redis: 'Redis', queryAccess: '查詢權限', sqlExport: 'SQL 匯出', sensitiveQueryAccess: '敏感查詢權限' },
+    list: { loadFailed: '無法載入工單，請再試一次。', loading: '正在載入工單...', allStatuses: '所有狀態', allTypes: '所有類型', interrupted: '已中斷', startDate: '開始日期與時間', endDate: '結束日期與時間', visibleColumns: '顯示欄位', visibleColumnsMenu: '顯示欄位選單', tableFields: '表格欄位', columnFilter: '欄位篩選', openChangePlan: '開啟 Change Plan {{planNo}}', columns: { ticketNo: '工單編號', title: '標題', description: '描述', type: '類型', status: '狀態', submitter: '提交者', dbConnection: '資料庫連線', database: '資料庫', created: '建立時間' }, hints: { ticketNo: '依工單編號搜尋。', title: '依工單標題搜尋。', submitter: '依提交者使用者名稱搜尋。', type: '依工單類型篩選。', status: '依工單狀態篩選。', from: '顯示此日期時間之後建立的工單。', to: '顯示此日期時間之前建立的工單。' } },
+    empty: { queue: { heading: '所有工單皆已處理', body: 'DBA 佇列目前是空的，請繼續保持。', action: '查看歷史' }, history: { heading: '目前沒有工單紀錄', body: '已完成或已關閉的工單會顯示在這裡。' }, search: { heading: '沒有符合的工單', body: '請調整篩選條件或清除搜尋關鍵字。' } },
+    date: { previousMonth: '上個月', nextMonth: '下個月', today: '今天', yesterday: '昨天', last7Days: '最近 7 天', thisMonth: '本月', now: '現在', endToday: '今天結束', endYesterday: '昨天結束', endMonth: '本月結束', clear: '清除' },
+  },
   navigation: {
     groups: { workbench: '工作區', dbaTools: 'DBA 工具', governance: '治理管理' },
     dashboard: '儀表板', tickets: '工單', allTickets: '所有工單', newSingleTicket: '新增單一工單', allChangePlans: '所有變更計畫', newChangePlan: '新增變更計畫',

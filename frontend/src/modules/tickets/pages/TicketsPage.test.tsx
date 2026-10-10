@@ -15,6 +15,7 @@ vi.mock('@/modules/tickets/api', () => ({
 
 import { useAuth } from '@/shared/auth/AuthContext'
 import { getChangePlan, listChangePlans, listTickets } from '@/modules/tickets/api'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 const mockedUseAuth = vi.mocked(useAuth)
 const mockedListTickets = vi.mocked(listTickets)
@@ -441,5 +442,25 @@ describe('TicketsPage', () => {
       limit: 20,
       offset: 0,
     }))
+  })
+
+  it('繁中篩選仍送出原始 enum，且保留工單動態內容', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListTickets.mockResolvedValue({
+      tickets: [{ id: 1, ticket_no: 'TK-RAW', title: 'Release API v2', description: null, sql_content: 'SELECT 1', ticket_type: 'ddl', status: 'pending_review', submitter_id: 1, submitter_name: 'alice', created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }],
+      total: 1, limit: 20, offset: 0,
+    })
+
+    try {
+      render(<MemoryRouter><TicketsPage /></MemoryRouter>)
+      expect(await screen.findByText('Release API v2')).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('工單編號')).toBeInTheDocument()
+
+      selectOption('狀態', '等待審批')
+      await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'pending_review' })))
+      expect(screen.getByText('TK-RAW')).toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 })
