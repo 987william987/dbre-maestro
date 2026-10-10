@@ -148,6 +148,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-B3 已完成：Table Schema Management 的 Export／Sync、metadata 選擇、transformation、preview／download、同步確認與 job lifecycle 固定文案已三語化；DDL、DB identifiers、capability values、preview token、job status／error code、backend error 與 API payload 保持原值。繁中 Sync 案例確認 preview-to-job payload 不受語系影響；`npm test` 42 files／409 tests、lint 與 build 均已通過。
 
+前端多語系 I5-B4 已完成：Ticket Detail 的 Online DDL execution panel 已將 execution mode、gh-ost／pt-osc 設定、dry-run、執行控制、progress metrics 與 runtime tuning 固定文案三語化；SQL、tool output、mode／status／phase／error code、artifact JSON、parameter key/value、OCC version 與 API payload 保持原值。語言切換不會重建 polling；繁中 gh-ost 案例確認 dry-run 與 execute parameters 不受翻譯影響。`npm test` 42 files／410 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
