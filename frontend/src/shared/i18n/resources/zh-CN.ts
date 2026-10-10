@@ -7,6 +7,26 @@ export const zhCN = {
     select: { placeholder: '请选择', searchLabel: '搜索{{label}}', optionsLabel: '{{label}}选项' },
     ticketStatus: { pendingReview: '等待审批', approved: '已批准', rejected: '已拒绝', withdrawn: '已撤回', pendingExecution: '等待执行', executing: '执行中', completed: '已完成', failed: '失败', stopped: '已停止', needsAdminAttention: '需要管理员介入' },
   },
+  dbConnections: {
+    title: '数据库连接',
+    list: {
+      loading: '正在加载连接...', loadingDetails: '正在加载详情...', empty: '目前没有数据库连接。', noMatches: '没有数据库连接符合当前筛选条件。', sslHint: '服务器支持时使用 SSL，否则改用未加密连接。',
+      search: { nameAria: '搜索连接名称', typeAria: '搜索连接类型', endpointAria: '搜索连接 Endpoint', endpoint: 'Endpoint' }, columns: { name: '名称', type: '类型', readonlyEndpoint: '只读 Endpoint', readwriteEndpoint: '读写 Endpoint', created: '创建时间', updated: '更新时间', actions: '操作' },
+      actions: { new: '新增连接', test: '测试', testRollback: '测试回滚', edit: '编辑', view: '查看', delete: '删除', editConnection: '编辑连接', viewConnection: '查看连接', close: '关闭', create: '创建连接', save: '保存更改' },
+      form: { profile: '连接设置', name: '名称', dbType: '数据库类型', sslMode: 'SSL 模式', readonlyHost: '只读 Host', readonlyPort: '只读 Port', readwriteHost: '读写 Host', readwritePort: '读写 Port', readonlyUsername: '只读用户名', readonlyPassword: '只读密码', readwriteUsername: '读写用户名', readwritePassword: '读写密码', rollbackUsername: '回滚用户名', rollbackPassword: '回滚密码', operationsUsername: '运维用户名', operationsPassword: '运维密码', readonlyPasswordChanged: '更改只读 Endpoint 时必须重新输入密码', readwritePasswordChanged: '更改读写 Endpoint 时必须重新输入密码', keepRollbackPassword: '留空以保留现有回滚密码', keepOperationsPassword: '留空以保留现有运维密码', credentialPolicy: '凭据策略', credentialPolicyDescription: 'SQL Editor 与 DB Metadata 使用 `readonly`；工单执行使用 `readwrite`；MySQL 回滚生成使用 `rollback`；Session Management 使用 `operations`。编辑时，只有对应 Endpoint 未更改，密码留空才会保留当前密码。', sslNotes: 'SSL 模式说明', sslDescriptions: { prefer: '服务器支持时使用 SSL，否则改用未加密连接。', disable: '不使用 SSL，通常只适用于私有网络或本地开发。', require: '强制使用 SSL；目标不支持时连接会失败。' } },
+      messages: { created: '已创建数据库连接', updated: '已更新数据库连接', deleted: '已删除数据库连接', testSucceeded: '{{name}} 连接测试成功：{{roles}}', testFailed: '{{name}} 连接测试失败：{{error}}', rollbackPassed: '{{name}} 回滚能力测试通过{{binlog}}', rollbackFailed: '{{name}} 回滚能力测试失败：{{error}}', twoRoles: '{{first}} 与 {{second}}', manyRoles: '{{roles}} 与 {{last}}', configuredCredentials: '已设置的凭据' },
+      errors: { load: '无法加载数据库连接。', create: '无法创建数据库连接。', update: '无法更新数据库连接。', delete: '无法删除数据库连接。', test: '连接测试失败', rollbackTest: '回滚能力测试失败', readonlyPassword: '只读 Endpoint 已更改，保存前请重新输入只读密码。', readwritePassword: '读写 Endpoint 已更改，保存前请重新输入读写密码。', connectionPassword: '读写 Endpoint 已更改，保存前请重新输入连接密码。' },
+      deleteDialog: { title: '删除数据库连接', confirm: '确认删除', description: '确定删除此数据库连接？新工单、SQL Editor、导出、Metadata 扫描、掩码、查询权限、计划报表与回滚生成将无法再使用它。', cleaned: '将清除的依赖数据', cleanedDescription: '凭据、用户与群组 DB Scope、Metadata 快照、回滚产物、掩码设置、查询权限规则、计划报表与 Metadata 扫描设置。', retained: '保留的历史', retainedDescription: '工单、审计日志、SQL Editor 历史与已保存查询仍会保留以供追溯。' },
+    },
+    detail: {
+      title: '连接详情', loading: '正在加载连接详情...', tabs: { overview: '概览', databases: '数据库', accounts: '账号' },
+      notConfigured: '尚未设置', notTested: '尚未测试', never: '从未', infinity: '永久有效', yes: '是', no: '否',
+      errors: { invalid: '数据库连接无效。', load: '无法加载数据库连接详情。' },
+      overview: { engine: '引擎', readonlyEndpoint: '只读 Endpoint', readwriteEndpoint: '读写 Endpoint', sslMode: 'SSL 模式', credentialRoles: '凭据角色', lastTest: '最近测试', lastTestedAt: '最近测试时间' },
+      databases: { empty: '此连接目前没有数据库快照。', database: '数据库', tables: '数据表', dataSize: '数据大小', indexSize: '索引大小', characterSet: '字符集', collation: '排序规则', snapshot: '快照时间' },
+      accounts: { scanFailed: '最近一次账号扫描失败：', insufficientPrivileges: 'Catalog 权限不足。', empty: '此连接目前没有账号快照。', account: '账号', type: '类型', superuser: '超级用户', attributes: '属性', validUntil: '有效期限', grants: '权限', noInheritance: '不继承角色', createRole: '可创建角色', createDB: '可创建数据库', replication: '可复制', bypassRLS: '可绕过 RLS', noGrants: '没有可见权限', awaitingGrants: '等待原生 Grant 快照' },
+    },
+  },
   sqlEditorPage: {
     queryTab: '查询 {{number}}', rowCount_one: '{{count}} 行', rowCount_other: '{{count}} 行', page: '第 {{current}} / {{total}} 页',
     newTab: '新建标签页', closeTab: '关闭 {{title}}', assetSelector: '资产选择器', selectAssets: '选择资产', assetPickerSearch: '搜索资产选择器', searchAssets: '搜索资产', reloadInstances: '重新加载数据库实例', noMatchingAssets: '没有匹配的资产。', explorerSearch: '对象搜索', searchObjects: '搜索对象', reloadAssets: '重新加载资产', loadingConnections: '正在加载连接...', loadingAssets: '正在加载资产...', loading: '加载中...', loadingEditor: '正在加载编辑器...', searchMinimum: '至少输入 {{count}} 个字符以搜索对象。', metadataTooLarge: 'Metadata 过大，请展开数据库以缩小搜索范围。', selectConnectionToBrowse: '请选择连接以浏览对象。', limit: '上限 {{value}}', timeout: '超时 {{value}} 秒', adminMode: '管理员模式', exitAdminMode: '退出管理员模式', format: '格式化', explain: 'Explain', run: '执行', running: '执行中...', stop: '停止', stopTitle: '停止正在执行的查询', sensitiveOverrideTitle: '敏感数据豁免已启用。', sensitiveOverrideDescription: '此账号的查询和导出将直接显示未脱敏数据。', saved: '已保存', save: '保存', submitting: '提交中...', sensitiveAccess: '敏感数据访问', queryAccess: '查询权限', filterColumns: '筛选字段', visibleColumns: '显示字段', reset: '重置', exporting: '导出中...', export: '导出', executedIn: '执行耗时 {{seconds}} 秒', copied: '已复制', delete: '删除', deleteSavedAria: '删除已保存查询 {{label}}', none: '（无）', emptyValue: '（空值）', notSelected: '尚未选择', sensitiveColumn: '敏感字段',
