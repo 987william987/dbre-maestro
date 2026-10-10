@@ -38,6 +38,13 @@ export const zhCN = {
     },
     trend: { title: '运行趋势', dailyActivity: '每日活动', modeLabel: '运行趋势模式', total30d: '30 天总计', chartLabel: '每日平台操作数量', empty: '此期间没有操作记录。', modes: { all: '全部', tickets: '工单', queries: '查询' }, series: { ddl: 'DDL', dml: 'DML', redis: 'Redis', sqlExport: 'SQL 导出', queryAccess: '查询权限', sensitiveAccess: '敏感数据访问', queries: '查询' } },
   },
+  tickets: {
+    ticketNoPlaceholder: '工单编号',
+    types: { ddl: 'DDL', dml: 'DML', redis: 'Redis', queryAccess: '查询权限', sqlExport: 'SQL 导出', sensitiveQueryAccess: '敏感查询权限' },
+    list: { loadFailed: '无法加载工单，请重试。', loading: '正在加载工单...', allStatuses: '所有状态', allTypes: '所有类型', interrupted: '已中断', startDate: '开始日期和时间', endDate: '结束日期和时间', visibleColumns: '显示字段', visibleColumnsMenu: '显示字段菜单', tableFields: '表格字段', columnFilter: '字段筛选', openChangePlan: '打开 Change Plan {{planNo}}', columns: { ticketNo: '工单编号', title: '标题', description: '描述', type: '类型', status: '状态', submitter: '提交人', dbConnection: '数据库连接', database: '数据库', created: '创建时间' }, hints: { ticketNo: '按工单编号搜索。', title: '按工单标题搜索。', submitter: '按提交人用户名搜索。', type: '按工单类型筛选。', status: '按工单状态筛选。', from: '显示此日期时间之后创建的工单。', to: '显示此日期时间之前创建的工单。' } },
+    empty: { queue: { heading: '所有工单均已处理', body: 'DBA 队列当前为空，请继续保持。', action: '查看历史' }, history: { heading: '暂无工单记录', body: '已完成或已关闭的工单会显示在这里。' }, search: { heading: '没有匹配的工单', body: '请调整筛选条件或清除搜索关键词。' } },
+    date: { previousMonth: '上个月', nextMonth: '下个月', today: '今天', yesterday: '昨天', last7Days: '最近 7 天', thisMonth: '本月', now: '现在', endToday: '今天结束', endYesterday: '昨天结束', endMonth: '本月结束', clear: '清除' },
+  },
   navigation: {
     groups: { workbench: '工作区', dbaTools: 'DBA 工具', governance: '治理管理' },
     dashboard: '仪表盘', tickets: '工单', allTickets: '所有工单', newSingleTicket: '新建单一工单', allChangePlans: '所有变更计划', newChangePlan: '新建变更计划',

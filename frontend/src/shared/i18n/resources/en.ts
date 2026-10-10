@@ -38,6 +38,13 @@ export const en = {
     },
     trend: { title: 'Operations Trend', dailyActivity: 'Daily activity', modeLabel: 'Operation trend mode', total30d: '30-day total', chartLabel: 'Daily platform operation counts', empty: 'No operations recorded in this period.', modes: { all: 'All', tickets: 'Tickets', queries: 'Queries' }, series: { ddl: 'DDL', dml: 'DML', redis: 'Redis', sqlExport: 'SQL Export', queryAccess: 'Query Access', sensitiveAccess: 'Sensitive Access', queries: 'Queries' } },
   },
+  tickets: {
+    ticketNoPlaceholder: 'Ticket no.',
+    types: { ddl: 'DDL', dml: 'DML', redis: 'Redis', queryAccess: 'Query Access', sqlExport: 'SQL Export', sensitiveQueryAccess: 'Sensitive Query Access' },
+    list: { loadFailed: 'Failed to load tickets. Please try again.', loading: 'Loading tickets...', allStatuses: 'All Status', allTypes: 'All Types', interrupted: 'Interrupted', startDate: 'Start date and time', endDate: 'End date and time', visibleColumns: 'Visible Columns', visibleColumnsMenu: 'Visible columns menu', tableFields: 'Table fields', columnFilter: 'Column Filter', openChangePlan: 'Open Change Plan {{planNo}}', columns: { ticketNo: 'Ticket No.', title: 'Title', description: 'Description', type: 'Type', status: 'Status', submitter: 'Submitter', dbConnection: 'DB Connection', database: 'Database', created: 'Created' }, hints: { ticketNo: 'Search by ticket number.', title: 'Search by ticket title.', submitter: 'Search by submitter username.', type: 'Filter by ticket type.', status: 'Filter by ticket status.', from: 'Show tickets created after this date and time.', to: 'Show tickets created before this date and time.' } },
+    empty: { queue: { heading: 'All tickets are cleared', body: 'The DBA queue is empty. Keep it that way.', action: 'View History' }, history: { heading: 'No ticket history yet', body: 'Completed or closed tickets will appear here.' }, search: { heading: 'No matching tickets', body: 'Try adjusting the filters or clearing the search keyword.' } },
+    date: { previousMonth: 'Previous month', nextMonth: 'Next month', today: 'Today', yesterday: 'Yesterday', last7Days: 'Last 7 Days', thisMonth: 'This Month', now: 'Now', endToday: 'End of Today', endYesterday: 'End of Yesterday', endMonth: 'End of This Month', clear: 'Clear' },
+  },
   navigation: {
     groups: { workbench: 'Workbench', dbaTools: 'DBA Tools', governance: 'Governance' },
     dashboard: 'Dashboard', tickets: 'Tickets', allTickets: 'All Tickets', newSingleTicket: 'New Single Ticket', allChangePlans: 'All Change Plans', newChangePlan: 'New Change Plan',

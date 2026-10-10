@@ -2,10 +2,12 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { EmptyState } from '@/components/tickets/EmptyState'
 import { ApiError } from '@/shared/api/client'
 import { cn } from '@/lib/utils'
-import { formatDateTime } from '@/shared/lib/format'
+import { formatDateTime, getDisplayLocale } from '@/shared/lib/format'
+import { i18n } from '@/shared/i18n/i18n'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import type { Ticket, TicketStatus, TicketType } from '@/shared/types/ticket'
@@ -90,6 +92,21 @@ function formatTicketTypeLabel(ticketType: TicketType) {
   }
 }
 
+function typeTranslationKey(ticketType: TicketType) {
+  return {
+    ddl: 'ddl', dml: 'dml', redis_command: 'redis', query_access: 'queryAccess',
+    sql_export: 'sqlExport', sensitive_query_access: 'sensitiveQueryAccess',
+  }[ticketType]
+}
+
+function statusTranslationKey(status: Exclude<TicketStatus, 'interrupted'>) {
+  return {
+    pending_review: 'pendingReview', approved: 'approved', rejected: 'rejected', withdrawn: 'withdrawn',
+    pending_execution: 'pendingExecution', executing: 'executing', completed: 'completed', failed: 'failed',
+    stopped: 'stopped', needs_admin_attention: 'needsAdminAttention',
+  }[status]
+}
+
 type TicketFilters = {
   ticketNo: string
   title: string
@@ -121,6 +138,7 @@ export function TicketsPage() {
 export function ChangePlansPage() { return <ChangePlanList /> }
 
 function TicketList() {
+  const { t } = useTranslation()
   const [tickets, setTickets] = useState<Ticket[]>([])
   const [total, setTotal] = useState(0)
   const [filters, setFilters] = useState<TicketFilters>(EMPTY_FILTERS)
@@ -152,7 +170,7 @@ function TicketList() {
       setTickets(Array.isArray(response.tickets) ? response.tickets : [])
       setTotal(response.total)
     } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load tickets. Please try again.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.list.loadFailed'))
     } finally {
       setLoading(false)
     }
@@ -203,6 +221,11 @@ function TicketList() {
     () => Boolean(filters.ticketNo.trim() || filters.title.trim() || filters.submitter.trim() || filters.type || filters.status || filters.from || filters.to),
     [filters],
   )
+  const statusOptions = STATUS_OPTIONS.map((option) => ({
+    ...option,
+    label: option.value === '' ? t('tickets.list.allStatuses') : option.value === 'interrupted' ? t('tickets.list.interrupted') : t(`common.ticketStatus.${statusTranslationKey(option.value)}`),
+  }))
+  const typeOptions = TYPE_OPTIONS.map((option) => ({ ...option, label: option.value === '' ? t('tickets.list.allTypes') : t(`tickets.types.${typeTranslationKey(option.value)}`) }))
 
   function updateFilters(patch: Partial<TicketFilters>) {
     setFilters((current) => ({ ...current, ...patch }))
@@ -224,76 +247,76 @@ function TicketList() {
         <div className="py-1">
           <div className="flex w-full flex-nowrap items-end gap-2.5">
             <FilterHint
-              hint="Search by ticket number."
+              hint={t('tickets.list.hints.ticketNo')}
               className="w-[170px] shrink-0"
             >
               <SearchInput
                 value={filters.ticketNo}
                 onChange={(event) => updateFilters({ ticketNo: event.target.value })}
-                placeholder="Ticket no."
+                placeholder={t('tickets.ticketNoPlaceholder')}
               />
             </FilterHint>
             <FilterHint
-              hint="Search by ticket title."
+              hint={t('tickets.list.hints.title')}
               className="w-[170px] shrink-0"
             >
               <SearchInput
                 value={filters.title}
                 onChange={(event) => updateFilters({ title: event.target.value })}
-                placeholder="Title"
+                placeholder={t('tickets.list.columns.title')}
               />
             </FilterHint>
             <FilterHint
-              hint="Search by submitter username."
+              hint={t('tickets.list.hints.submitter')}
               className="w-[160px] shrink-0"
             >
               <SearchInput
                 value={filters.submitter}
                 onChange={(event) => updateFilters({ submitter: event.target.value })}
-                placeholder="Submitter"
+                placeholder={t('tickets.list.columns.submitter')}
               />
             </FilterHint>
             <FilterHint
-              hint="Filter by ticket type."
+              hint={t('tickets.list.hints.type')}
               className="w-[160px] shrink-0"
             >
               <SelectField
-                ariaLabel="Type"
+                ariaLabel={t('tickets.list.columns.type')}
                 value={filters.type}
                 onChange={(value) => updateFilters({ type: value as '' | TicketType })}
-                options={TYPE_OPTIONS}
+                options={typeOptions}
               />
             </FilterHint>
             <FilterHint
-              hint="Filter by ticket status."
+              hint={t('tickets.list.hints.status')}
               className="w-[160px] shrink-0"
             >
               <SelectField
-                ariaLabel="Status"
+                ariaLabel={t('tickets.list.columns.status')}
                 value={filters.status}
                 onChange={(value) => updateFilters({ status: value as '' | TicketStatus })}
-                options={STATUS_OPTIONS}
+                options={statusOptions}
               />
             </FilterHint>
             <FilterHint
-              hint="Show tickets created after this date and time."
+              hint={t('tickets.list.hints.from')}
               className="w-[180px] shrink-0"
             >
               <DateTimeField
                 value={filters.from}
                 onChange={(value) => updateFilters({ from: value })}
-                placeholder="Start date and time"
+                placeholder={t('tickets.list.startDate')}
                 presets={FROM_DATE_PRESETS}
               />
             </FilterHint>
             <FilterHint
-              hint="Show tickets created before this date and time."
+              hint={t('tickets.list.hints.to')}
               className="w-[180px] shrink-0"
             >
               <DateTimeField
                 value={filters.to}
                 onChange={(value) => updateFilters({ to: value })}
-                placeholder="End date and time"
+                placeholder={t('tickets.list.endDate')}
                 presets={TO_DATE_PRESETS}
               />
             </FilterHint>
@@ -302,8 +325,8 @@ function TicketList() {
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={columnMenuOpen}
-                aria-label="Visible Columns"
-                title="Visible Columns"
+                aria-label={t('tickets.list.visibleColumns')}
+                title={t('tickets.list.visibleColumns')}
                 onClick={() => setColumnMenuOpen((current) => !current)}
                 className={cn(
                   'inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel text-ink shadow-soft transition',
@@ -315,10 +338,10 @@ function TicketList() {
               {columnMenuOpen ? (
                 <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[260px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
                   <div className="px-3 py-2">
-                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">Table fields</p>
-                    <p className="mt-1 text-[14px] font-semibold text-ink">Column Filter</p>
+                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">{t('tickets.list.tableFields')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-ink">{t('tickets.list.columnFilter')}</p>
                   </div>
-                  <div role="menu" aria-label="Visible columns menu" className="grid gap-1">
+                  <div role="menu" aria-label={t('tickets.list.visibleColumnsMenu')} className="grid gap-1">
                     {TICKET_COLUMNS.map((column) => {
                       const selected = visibleColumns.includes(column.key)
                       return (
@@ -336,7 +359,7 @@ function TicketList() {
                           <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                             {selected ? <Check className="h-4 w-4" /> : null}
                           </span>
-                          <span>{column.label}</span>
+                          <span>{t(`tickets.list.columns.${column.key}`)}</span>
                         </button>
                       )
                     })}
@@ -352,7 +375,7 @@ function TicketList() {
 
       <DataTableSurface>
         {loading ? (
-          <LoadingBlock message="Loading tickets..." className="h-[320px] rounded-none border-0 bg-transparent" />
+          <LoadingBlock message={t('tickets.list.loading')} className="h-[320px] rounded-none border-0 bg-transparent" />
         ) : tickets.length === 0 ? (
           <div className="bg-panel">
             <EmptyState variant={hasActiveFilters ? 'search' : 'history'} />
@@ -373,15 +396,7 @@ function TicketList() {
               </colgroup>
               <DataTableHead>
                 <tr>
-                  {visibleColumns.includes('ticketNo') ? <DataTableHeaderCell>Ticket No.</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('title') ? <DataTableHeaderCell>Title</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('description') ? <DataTableHeaderCell>Description</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('type') ? <DataTableHeaderCell>Type</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('status') ? <DataTableHeaderCell>Status</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('submitter') ? <DataTableHeaderCell>Submitter</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('dbConnection') ? <DataTableHeaderCell>DB Connection</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('database') ? <DataTableHeaderCell>Database</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('created') ? <DataTableHeaderCell>Created</DataTableHeaderCell> : null}
+                  {visibleColumns.map((column) => <DataTableHeaderCell key={column}>{t(`tickets.list.columns.${column}`)}</DataTableHeaderCell>)}
                 </tr>
               </DataTableHead>
               <DataTableBody>
@@ -404,7 +419,7 @@ function TicketList() {
                           {ticket.source_change_plan_id && ticket.source_change_plan_no ? (
                             <Link
                               to={`/tickets/change-plans/${ticket.source_change_plan_id}`}
-                              aria-label={`Open Change Plan ${ticket.source_change_plan_no}`}
+                              aria-label={t('tickets.list.openChangePlan', { planNo: ticket.source_change_plan_no })}
                               title={ticket.source_change_plan_no}
                               className="shrink-0 font-mono text-[11px] font-semibold text-accent hover:underline"
                             >
@@ -423,7 +438,7 @@ function TicketList() {
                     {visibleColumns.includes('type') ? (
                       <DataTableCell className="whitespace-nowrap">
                         <span className="inline-flex items-center text-[10px] font-semibold uppercase leading-none tracking-[0.12em] text-muted">
-                          {formatTicketTypeLabel(ticket.ticket_type)}
+                          {t(`tickets.types.${typeTranslationKey(ticket.ticket_type)}`, { defaultValue: formatTicketTypeLabel(ticket.ticket_type) })}
                         </span>
                       </DataTableCell>
                     ) : null}
@@ -598,23 +613,20 @@ function toRFC3339(value: string) {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] as const
-const WEEKDAY_NAMES = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] as const
-
 const FROM_DATE_PRESETS = [
-  { label: 'Today', getValue: () => toLocalInputValue(startOfDay(new Date())) },
-  { label: 'Yesterday', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -1))) },
-  { label: 'Last 7 Days', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -6))) },
-  { label: 'This Month', getValue: () => toLocalInputValue(startOfMonth(new Date())) },
-  { label: 'Clear', getValue: () => '' },
+  { labelKey: 'today', getValue: () => toLocalInputValue(startOfDay(new Date())) },
+  { labelKey: 'yesterday', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -1))) },
+  { labelKey: 'last7Days', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -6))) },
+  { labelKey: 'thisMonth', getValue: () => toLocalInputValue(startOfMonth(new Date())) },
+  { labelKey: 'clear', getValue: () => '' },
 ] as const
 
 const TO_DATE_PRESETS = [
-  { label: 'Now', getValue: () => toLocalInputValue(new Date()) },
-  { label: 'End of Today', getValue: () => toLocalInputValue(endOfDay(new Date())) },
-  { label: 'End of Yesterday', getValue: () => toLocalInputValue(endOfDay(addDays(new Date(), -1))) },
-  { label: 'End of This Month', getValue: () => toLocalInputValue(endOfMonth(new Date())) },
-  { label: 'Clear', getValue: () => '' },
+  { labelKey: 'now', getValue: () => toLocalInputValue(new Date()) },
+  { labelKey: 'endToday', getValue: () => toLocalInputValue(endOfDay(new Date())) },
+  { labelKey: 'endYesterday', getValue: () => toLocalInputValue(endOfDay(addDays(new Date(), -1))) },
+  { labelKey: 'endMonth', getValue: () => toLocalInputValue(endOfMonth(new Date())) },
+  { labelKey: 'clear', getValue: () => '' },
 ] as const
 
 function DateTimeField({
@@ -626,8 +638,9 @@ function DateTimeField({
   value: string
   onChange: (value: string) => void
   placeholder: string
-  presets: ReadonlyArray<{ label: string; getValue: () => string }>
+  presets: ReadonlyArray<{ labelKey: string; getValue: () => string }>
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [viewDate, setViewDate] = useState(() => parseLocalDateTime(value) ?? new Date())
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -663,7 +676,8 @@ function DateTimeField({
     }
   }, [open])
 
-  const monthLabel = `${MONTH_NAMES[viewDate.getMonth()]} ${viewDate.getFullYear()}`
+  const monthLabel = new Intl.DateTimeFormat(getDisplayLocale(), { month: 'long', year: 'numeric' }).format(viewDate)
+  const weekdayNames = Array.from({ length: 7 }, (_, index) => new Intl.DateTimeFormat(getDisplayLocale(), { weekday: 'short' }).format(new Date(2026, 0, 4 + index)))
   const cells = buildCalendarCells(viewDate)
 
   function applyDate(nextDate: Date) {
@@ -710,7 +724,7 @@ function DateTimeField({
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, -1))}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-              aria-label="Previous month"
+              aria-label={t('tickets.date.previousMonth')}
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -719,15 +733,15 @@ function DateTimeField({
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, 1))}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-              aria-label="Next month"
+              aria-label={t('tickets.date.nextMonth')}
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-faint">
-            {WEEKDAY_NAMES.map((name) => (
-              <span key={name} className="py-1">{name}</span>
+            {weekdayNames.map((name, index) => (
+              <span key={index} className="py-1">{name}</span>
             ))}
           </div>
 
@@ -767,7 +781,7 @@ function DateTimeField({
                 onClick={clearValue}
                 className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-muted transition hover:bg-page hover:text-ink"
               >
-                Clear
+                {t('tickets.date.clear')}
               </button>
             ) : null}
           </div>
@@ -775,7 +789,7 @@ function DateTimeField({
           <div className="mt-3 flex flex-wrap gap-2">
             {presets.map((preset) => (
               <button
-                key={preset.label}
+                key={preset.labelKey}
                 type="button"
                 onClick={() => {
                   onChange(preset.getValue())
@@ -783,7 +797,7 @@ function DateTimeField({
                 }}
                 className="inline-flex h-8 items-center justify-center rounded-full border border-border bg-panel-soft px-3 text-[11px] font-semibold text-muted transition hover:bg-page hover:text-ink"
               >
-                {preset.label}
+                {t(`tickets.date.${preset.labelKey}`)}
               </button>
             ))}
           </div>
