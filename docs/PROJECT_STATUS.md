@@ -88,6 +88,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I1-I2 已完成：導入 `i18next`／`react-i18next`，建立 `en`／`zh-TW`／`zh-CN` bundled resources、英文 fallback、localStorage preference、`html lang` 同步與 locale key parity 測試；AppShell 語言選單、導航、breadcrumb、sidebar、通知 header／類型／相對時間／Toast、登入方式、Theme／Color Theme、user menu，以及 21 個 Page Help route 的標題／摘要／aria-label／items 均已三語化。切換語言不會清除 Outlet 狀態、重讀通知 API或重建 SSE，通知 resource/title 等原始內容不翻譯；後續從 I3 共用 UI 與格式化開始，詳見 [前端多語系規格](specs/active/20261010-frontend-internationalization-spec.md)。
 
+前端多語系 I3-A 共用控制項已完成：Pagination 範圍與上下頁、ConfirmDialog 預設確認／取消／處理中，以及 DropdownSelect 預設選擇、搜尋、選項 aria 與空結果已三語化。caller 明確傳入的 title、message、label 與 option 不會被共用元件改寫；測試環境會在每個案例前恢復英文預設，避免跨測試 locale 污染。`npm test` 41 files／380 tests、lint 與 build 均已通過；StatusBadge 與 locale-aware date／number formatter 留待後續 I3 批次。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
