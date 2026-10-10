@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Plus, Save, Trash2 } from 'lucide-react'
 import { listAuthGroups } from '@/modules/auth-groups/api'
 import { SettingsSectionTabs } from '@/modules/settings/components/SettingsSectionTabs'
@@ -7,6 +9,7 @@ import type { SettingsSection } from '@/modules/settings/components/SettingsSect
 import { getSettings, listSettingsDBConnections, listSettingsUsers, patchSettings, previewWorkflowRules } from '@/modules/settings/api'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { i18n } from '@/shared/i18n/i18n'
 import type { AuthGroupSummary } from '@/shared/types/authGroup'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import type { ApprovalPolicy, PlatformSettings, WorkflowRule, WorkflowRulePreview } from '@/shared/types/settings'
@@ -71,15 +74,6 @@ type SettingsForm = {
   selfExecuteBypassAuthGroups: string[]
 }
 
-const WORKFLOW_TICKET_TYPE_LABELS: Record<WorkflowRule['ticket_type'], string> = {
-  ddl: 'DDL',
-  dml: 'DML',
-  redis_command: 'Redis Command',
-  query_access: 'Query Access',
-  sql_export: 'SQL Export',
-  sensitive_query_access: 'Sensitive Query Access',
-}
-
 const WORKFLOW_TICKET_TYPES: Array<WorkflowRule['ticket_type']> = [
   'ddl',
   'dml',
@@ -105,6 +99,7 @@ const MYSQL_ROLLBACK_ENGINE_OPTIONS: Array<{ value: PlatformSettings['mysql_roll
 ]
 
 export function SettingsPage({ section = 'workflow' }: { section?: SettingsSection }) {
+  const { t } = useTranslation()
   const { user } = useAuth()
   const { pushToast } = useToast()
   const canWrite = user?.permissions.includes('settings.write') ?? false
@@ -119,7 +114,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
   const [workflowPreviews, setWorkflowPreviews] = useState<WorkflowRulePreview[]>([])
   const isProduction = settings?.app_env === 'production'
   const workflowIssues = form
-    ? findWorkflowRuleIssues(toPayload(settings, form, connections).workflow_rules, authGroups, settings?.app_env === 'production', connections)
+    ? findWorkflowRuleIssues(toPayload(settings, form, connections).workflow_rules, authGroups, settings?.app_env === 'production', connections, t)
     : []
 
   useEffect(() => {
@@ -144,7 +139,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
         }
       } catch (loadError) {
         if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : 'Failed to load platform settings.')
+          setError(loadError instanceof ApiError ? loadError.message : i18n.t('settingsPage.errors.load'))
         }
       } finally {
         if (active) {
@@ -200,17 +195,17 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
     setError('')
     try {
       const payload = toPayload(settings, form, connections)
-      const issues = findWorkflowRuleIssues(payload.workflow_rules, authGroups, settings?.app_env === 'production', connections)
+      const issues = findWorkflowRuleIssues(payload.workflow_rules, authGroups, settings?.app_env === 'production', connections, t)
       if (issues.length > 0) {
-        setError(`Workflow rules are incomplete: ${issues.join(', ')}`)
+        setError(t('settingsPage.workflow.incomplete', { issues: issues.join(', ') }))
         return
       }
       const saved = await patchSettings(payload)
       setSettings(saved)
       setForm(toForm(saved))
-      pushToast('Platform settings updated.', 'success')
+      pushToast(t('settingsPage.messages.updated'), 'success')
     } catch (saveError) {
-      setError(saveError instanceof ApiError ? saveError.message : 'Failed to update platform settings.')
+      setError(saveError instanceof ApiError ? saveError.message : t('settingsPage.errors.update'))
     } finally {
       setSaving(false)
     }
@@ -263,7 +258,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
       <SettingsSectionTabs />
 
       {loading || !form ? (
-        <LoadingBlock message="Loading platform settings..." className="min-h-[320px] rounded-xl border-border bg-panel" />
+        <LoadingBlock message={t('settingsPage.loading')} className="min-h-[320px] rounded-xl border-border bg-panel" />
       ) : (
         <form
           onSubmit={(event) => {
@@ -274,24 +269,24 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
           <fieldset disabled={!canWrite || saving} className="grid gap-3 disabled:opacity-100">
           <section className={`${section === 'workflow' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Workflow Safety Exceptions</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Explicitly allow trusted groups or users to bypass selected separation-of-duties checks. Empty lists preserve the default restrictions.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.workflow.safetyTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.workflow.safetyHelp')}</p>
             </div>
             <div className="grid gap-5 px-4 py-4 xl:grid-cols-3">
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">Review and execute the same ticket</p>
-                <Checklist title="Bypass groups" emptyMessage="No auth groups available." items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.multiStepBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassAuthGroups: ids } : current)} />
-                <Checklist title="Bypass users" emptyMessage="No active users available." items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.multiStepBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassUserIDs: ids } : current)} />
+                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.sameReviewExecute')}</p>
+                <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.multiStepBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassAuthGroups: ids } : current)} />
+                <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.multiStepBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassUserIDs: ids } : current)} />
               </div>
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">Review own submitted ticket</p>
-                <Checklist title="Bypass groups" emptyMessage="No auth groups available." items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfReviewBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassAuthGroups: ids } : current)} />
-                <Checklist title="Bypass users" emptyMessage="No active users available." items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfReviewBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassUserIDs: ids } : current)} />
+                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.reviewOwn')}</p>
+                <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfReviewBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassAuthGroups: ids } : current)} />
+                <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfReviewBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassUserIDs: ids } : current)} />
               </div>
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">Execute own submitted ticket</p>
-                <Checklist title="Bypass groups" emptyMessage="No auth groups available." items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfExecuteBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassAuthGroups: ids } : current)} />
-                <Checklist title="Bypass users" emptyMessage="No active users available." items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfExecuteBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassUserIDs: ids } : current)} />
+                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.executeOwn')}</p>
+                <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfExecuteBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassAuthGroups: ids } : current)} />
+                <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfExecuteBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassUserIDs: ids } : current)} />
               </div>
             </div>
           </section>
@@ -757,8 +752,8 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'workflow' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Workflow Rules</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Route ticket approval, export approval, and execution responsibility by ticket type and DB connection.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.workflow.rulesTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.workflow.rulesHelp')}</p>
             </div>
             {workflowIssues.length > 0 ? (
               <div className="border-b border-danger/20 bg-red-50 px-4 py-3 text-[12px] font-medium leading-5 text-danger dark:bg-red-950/40">
@@ -767,7 +762,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             ) : null}
             <div className="divide-y divide-border/80">
               {form.workflowRules.length === 0 ? (
-                <div className="px-4 py-6 text-[13px] text-muted">No workflow rules configured.</div>
+                <div className="px-4 py-6 text-[13px] text-muted">{t('settingsPage.workflow.noRules')}</div>
               ) : form.workflowRules.map((rule, index) => (
                 <WorkflowRuleEditor
                   key={`${rule.id ?? 'new'}-${index}`}
@@ -791,7 +786,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
               >
                 <Plus className="h-4 w-4" />
-                Add Rule
+                {t('settingsPage.workflow.addRule')}
               </button>
             </div>
             ) : null}
@@ -806,7 +801,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Save className="h-4 w-4" />
-              {saving ? 'Saving...' : 'Save Settings'}
+              {saving ? t('settingsPage.saving') : t('settingsPage.save')}
             </button>
           </div>
           ) : null}
@@ -837,9 +832,10 @@ function WorkflowRuleEditor({
   onChange: (patch: Partial<WorkflowRule>) => void
   onRemove: () => void
 }) {
+  const { t } = useTranslation()
   const isExecutable = isExecutableTicketType(rule.ticket_type)
-  const approvalGroupItems = workflowAuthGroupItems(authGroups, rule.approval_auth_groups)
-  const executorGroupItems = workflowAuthGroupItems(authGroups, rule.executor_auth_groups)
+  const approvalGroupItems = workflowAuthGroupItems(authGroups, rule.approval_auth_groups, t)
+  const executorGroupItems = workflowAuthGroupItems(authGroups, rule.executor_auth_groups, t)
   const requiredReviewPermissions = WORKFLOW_REVIEW_PERMISSIONS[rule.ticket_type] ?? []
   const hasDeprecatedReviewer = [...rule.approval_auth_groups, ...rule.executor_auth_groups].includes('reviewer')
   const supportsAutoExecution = rule.ticket_type === 'ddl' || rule.ticket_type === 'dml' || rule.ticket_type === 'redis_command'
@@ -852,45 +848,45 @@ function WorkflowRuleEditor({
     <div className="grid gap-4 px-4 py-4">
       <div className="grid gap-3 lg:grid-cols-[220px_minmax(260px,1fr)_minmax(260px,1fr)_120px_40px]">
         <Field
-          label="Rule name"
+          label={t('settingsPage.workflow.ruleName')}
           value={rule.rule_name}
           onChange={(value) => onChange({ rule_name: value })}
         />
         <label className="grid gap-2 text-[12px] font-semibold text-muted">
-          <span>Ticket type</span>
+          <span>{t('settingsPage.workflow.ticketType')}</span>
           <DropdownSelect
-            ariaLabel={`Workflow rule ${index + 1} ticket type`}
+            ariaLabel={t('settingsPage.workflow.ticketTypeAria', { number: index + 1 })}
             value={rule.ticket_type}
             onChange={(value) => onChange({ ticket_type: value as WorkflowRule['ticket_type'], db_connection_id: null })}
             options={WORKFLOW_TICKET_TYPES.map((ticketType) => ({
               value: ticketType,
-              label: WORKFLOW_TICKET_TYPE_LABELS[ticketType],
+              label: workflowTicketTypeLabel(ticketType, t),
             }))}
           />
         </label>
         <div className={`grid gap-3 ${rule.ticket_type === 'sql_export' ? 'sm:grid-cols-[150px_minmax(0,1fr)]' : ''}`}>
           {rule.ticket_type === 'sql_export' ? (
             <label className="grid gap-2 text-[12px] font-semibold text-muted">
-              <span>Export sensitivity</span>
+              <span>{t('settingsPage.workflow.exportSensitivity')}</span>
               <DropdownSelect
-                ariaLabel={`Workflow rule ${index + 1} export sensitivity`}
+                ariaLabel={t('settingsPage.workflow.exportSensitivityAria', { number: index + 1 })}
                 value={rule.export_sensitivity ?? 'normal'}
                 onChange={(value) => onChange({ export_sensitivity: value as 'normal' | 'sensitive' })}
                 options={[
-                  { value: 'normal', label: 'Normal' },
-                  { value: 'sensitive', label: 'Sensitive' },
+                  { value: 'normal', label: t('settingsPage.workflow.normal') },
+                  { value: 'sensitive', label: t('settingsPage.workflow.sensitive') },
                 ]}
               />
             </label>
           ) : null}
           <label className="grid gap-2 text-[12px] font-semibold text-muted">
-            <span>DB connection</span>
+            <span>{t('settingsPage.workflow.dbConnection')}</span>
             <DropdownSelect
-              ariaLabel={`Workflow rule ${index + 1} DB connection`}
+              ariaLabel={t('settingsPage.workflow.dbConnectionAria', { number: index + 1 })}
               value={selectedConnectionCompatible && rule.db_connection_id != null ? String(rule.db_connection_id) : ''}
               onChange={(value) => onChange({ db_connection_id: value === '' ? null : Number(value) })}
               options={[
-                { value: '', label: 'All connections' },
+                { value: '', label: t('settingsPage.workflow.allConnections') },
                 ...compatibleConnections.map((connection) => ({ value: String(connection.id), label: connection.name })),
               ]}
               menuClassName="max-h-[360px] overflow-y-auto"
@@ -898,7 +894,7 @@ function WorkflowRuleEditor({
           </label>
         </div>
         <Field
-          label="Priority"
+          label={t('settingsPage.workflow.priority')}
           value={String(rule.priority)}
           onChange={(value) => onChange({ priority: parsePositiveInt(value, 100) })}
         />
@@ -908,7 +904,7 @@ function WorkflowRuleEditor({
             type="button"
             onClick={onRemove}
             className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-danger/20 bg-red-50 text-danger transition hover:bg-red-100 dark:bg-red-950/40 dark:hover:bg-red-950/60"
-            aria-label={`Remove workflow rule ${index + 1}`}
+            aria-label={t('settingsPage.workflow.removeRuleAria', { number: index + 1 })}
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -920,43 +916,43 @@ function WorkflowRuleEditor({
         <div className="grid content-start gap-3">
           <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
             <Switch
-              ariaLabel={`${rule.rule_name} enabled`}
+              ariaLabel={t('settingsPage.workflowEnabledAria', { name: rule.rule_name })}
               checked={rule.enabled}
               onChange={(checked) => onChange({ enabled: checked })}
             />
-            Enabled
+            {t('settingsPage.workflow.enabled')}
           </label>
           <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
             <Switch
-              ariaLabel={`${rule.rule_name} approval enabled`}
+              ariaLabel={t('settingsPage.workflowApprovalAria', { name: rule.rule_name })}
               checked={approvalRequired}
               disabled={isProduction}
               onChange={(checked) => onChange({ approval_enabled: checked })}
             />
-            Approval required
+            {t('settingsPage.workflow.approvalRequired')}
           </label>
           {supportsAutoExecution ? (
             <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
               <Switch
-                ariaLabel={`${rule.rule_name} auto execute after approval`}
+                ariaLabel={t('settingsPage.workflowAutoExecuteAria', { name: rule.rule_name })}
                 checked={autoExecution}
                 disabled={isProduction}
                 onChange={(checked) => onChange({ execution_mode: checked ? 'auto_after_approval' : 'manual' })}
               />
-              Auto execute after approval
+              {t('settingsPage.workflow.autoExecute')}
             </label>
           ) : null}
           {supportsAutoExecution && isProduction ? (
-            <span className="text-[11px] font-medium leading-4 text-muted">Auto execution is disabled in production.</span>
+            <span className="text-[11px] font-medium leading-4 text-muted">{t('settingsPage.workflow.productionManual')}</span>
           ) : null}
           <div className="rounded-lg border border-border bg-panel-soft px-3 py-2 text-[11px] leading-5 text-muted">
-            Review permission: {requiredReviewPermissions.join(' or ') || 'None'}
-            {isExecutable && !autoExecution ? <><br />Execution permission: tickets.execute</> : null}
+            {t('settingsPage.workflow.reviewPermission', { value: requiredReviewPermissions.join(t('settingsPage.workflowOrSeparator')) || t('settingsPage.workflow.none') })}
+            {isExecutable && !autoExecution ? <><br />{t('settingsPage.workflow.executionPermission', { value: 'tickets.execute' })}</> : null}
           </div>
         </div>
         <Checklist
-          title="Approval auth groups"
-          emptyMessage="No auth groups available."
+          title={t('settingsPage.workflow.approvalGroups')}
+          emptyMessage={t('settingsPage.workflow.noGroups')}
           items={approvalGroupItems}
           selectedIDs={rule.approval_auth_groups}
           onChange={(selectedIDs) => onChange({ approval_auth_groups: selectedIDs })}
@@ -964,17 +960,17 @@ function WorkflowRuleEditor({
         <div className="grid gap-3">
           {isExecutable && !autoExecution ? (
             <Checklist
-              title="Executor auth groups"
-              emptyMessage="No auth groups available."
+              title={t('settingsPage.workflow.executorGroups')}
+              emptyMessage={t('settingsPage.workflow.noGroups')}
               items={executorGroupItems}
               selectedIDs={rule.executor_auth_groups}
               onChange={(selectedIDs) => onChange({ executor_auth_groups: selectedIDs })}
             />
           ) : (
             <div className="grid content-start gap-2">
-              <p className="text-[12px] font-semibold text-muted">Executor auth groups</p>
+              <p className="text-[12px] font-semibold text-muted">{t('settingsPage.workflow.executorGroups')}</p>
               <div className="min-h-[56px] rounded-lg border border-dashed border-border bg-panel-soft px-3 py-3 text-[12px] leading-5 text-muted">
-                Executor auth groups are not required for this execution mode.
+                {t('settingsPage.workflow.executorNotRequired')}
               </div>
             </div>
           )}
@@ -984,7 +980,7 @@ function WorkflowRuleEditor({
       </div>
       {hasDeprecatedReviewer ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] leading-5 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-          The Reviewer auth group is deprecated. Move this rule to Data Owner or Security before the legacy group is removed.
+          {t('settingsPage.workflow.reviewerDeprecated')}
         </div>
       ) : null}
       <WorkflowRulePreviewSummary preview={preview} />
@@ -993,54 +989,63 @@ function WorkflowRuleEditor({
 }
 
 function WorkflowRulePreviewSummary({ preview }: { preview?: WorkflowRulePreview }) {
+  const { t } = useTranslation()
   if (!preview) {
     return (
       <div className="rounded-lg border border-border bg-panel-soft px-3 py-2 text-[12px] leading-5 text-muted">
-        Resolving effective workflow preview...
+        {t('settingsPage.workflow.resolvingPreview')}
       </div>
     )
   }
-  const reviewerNames = preview.approval_users.map((user) => user.username).join(', ') || 'None'
-  const executorNames = preview.executor_users.map((user) => user.username).join(', ') || 'None'
+  const reviewerNames = preview.approval_users.map((user) => user.username).join(', ') || t('settingsPage.workflow.none')
+  const executorNames = preview.executor_users.map((user) => user.username).join(', ') || t('settingsPage.workflow.none')
   const conflictNames = preview.conflict_rule_names.join(', ')
   const hasIssue = Boolean(preview.resolution.error_code || preview.shadowed_by_rule_id || preview.conflict_rule_ids.length > 0)
 
   return (
     <div className={`rounded-lg border px-3 py-2 text-[12px] leading-5 ${hasIssue ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'}`}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="font-semibold">{preview.effective ? 'Effective' : 'Not effective'}</span>
-        <span>Reviewers: {reviewerNames}</span>
+        <span className="font-semibold">{preview.effective ? t('settingsPage.workflow.effective') : t('settingsPage.workflow.notEffective')}</span>
+        <span>{t('settingsPage.workflow.reviewers', { value: reviewerNames })}</span>
         {preview.rule.ticket_type === 'ddl' || preview.rule.ticket_type === 'dml' || preview.rule.ticket_type === 'redis_command' ? (
-          <span>Executors: {executorNames}</span>
+          <span>{t('settingsPage.workflow.executors', { value: executorNames })}</span>
         ) : null}
       </div>
       {preview.resolution.error_message ? (
         <p className="mt-1">{preview.resolution.error_message}</p>
       ) : null}
       {preview.shadowed_by_rule_name ? (
-        <p className="mt-1">Shadowed by: {preview.shadowed_by_rule_name}</p>
+        <p className="mt-1">{t('settingsPage.workflow.shadowedBy', { value: preview.shadowed_by_rule_name })}</p>
       ) : null}
       {conflictNames ? (
-        <p className="mt-1">Conflict: {conflictNames}</p>
+        <p className="mt-1">{t('settingsPage.workflow.conflict', { value: conflictNames })}</p>
       ) : null}
     </div>
   )
 }
 
-function workflowAuthGroupItems(authGroups: AuthGroupSummary[], selectedGroups: string[]) {
+function workflowAuthGroupItems(authGroups: AuthGroupSummary[], selectedGroups: string[], t: TFunction) {
   return authGroups
     .filter((group) => group.name !== 'reviewer' || selectedGroups.includes(group.name))
     .map((group) => ({
       id: group.name,
-      label: group.name === 'reviewer' ? `${group.label} (Deprecated)` : group.label,
+      label: group.name === 'reviewer' ? t('settingsPage.workflowDeprecatedLabel', { label: group.label }) : group.label,
     }))
+}
+
+function workflowTicketTypeLabel(ticketType: WorkflowRule['ticket_type'], t: TFunction) {
+  if (ticketType === 'ddl' || ticketType === 'dml') {
+    return ticketType.toUpperCase()
+  }
+  return t(`settingsPage.workflow.ticketTypes.${ticketType}`)
 }
 
 function findWorkflowRuleIssues(
   rules: WorkflowRule[],
   authGroups: AuthGroupSummary[],
-  isProduction = false,
-  connections: Array<Pick<DBConnection, 'id' | 'db_type'>> = [],
+  isProduction: boolean,
+  connections: Array<Pick<DBConnection, 'id' | 'db_type'>>,
+  t: TFunction,
 ) {
   const availableGroups = new Set(authGroups.map((group) => group.name))
   const connectionDBTypes = new Map(connections.map((connection) => [connection.id, connection.db_type]))
@@ -1049,31 +1054,31 @@ function findWorkflowRuleIssues(
     if (!rule.enabled) {
       continue
     }
-    const label = rule.rule_name.trim() || `Rule ${index + 1}`
+    const label = rule.rule_name.trim() || t('settingsPage.workflow.ruleNumber', { number: index + 1 })
     if (!rule.rule_name.trim()) {
-      issues.push(`${label}: rule name is required.`)
+      issues.push(t('settingsPage.workflow.issues.name', { label }))
     }
     if (rule.ticket_type === 'sql_export' && rule.export_sensitivity !== 'normal' && rule.export_sensitivity !== 'sensitive') {
-      issues.push(`${label}: SQL Export requires export sensitivity.`)
+      issues.push(t('settingsPage.workflow.issues.sensitivity', { label }))
     }
     if (rule.db_connection_id != null) {
       const dbType = connectionDBTypes.get(rule.db_connection_id)
       if (dbType && !workflowRuleSupportsDBType(rule.ticket_type, dbType)) {
-        issues.push(`${label}: selected DB connection is not supported by this ticket type.`)
+        issues.push(t('settingsPage.workflow.issues.connection', { label }))
       }
     }
     if (rule.approval_enabled && rule.approval_auth_groups.length === 0) {
-      issues.push(`${label}: approval auth groups are required when approval is enabled.`)
+      issues.push(t('settingsPage.workflow.issues.approvalGroups', { label }))
     }
     if (isProduction && !rule.approval_enabled) {
-      issues.push(`${label}: approval is required in production.`)
+      issues.push(t('settingsPage.workflow.issues.productionApproval', { label }))
     }
     if (isExecutableTicketType(rule.ticket_type) && rule.execution_mode !== 'auto_after_approval' && rule.executor_auth_groups.length === 0) {
-      issues.push(`${label}: executor auth groups are required for executable tickets.`)
+      issues.push(t('settingsPage.workflow.issues.executorGroups', { label }))
     }
     for (const group of [...rule.approval_auth_groups, ...rule.executor_auth_groups]) {
       if (!availableGroups.has(group)) {
-        issues.push(`${label}: auth group ${group} does not exist.`)
+        issues.push(t('settingsPage.workflow.issues.missingGroup', { label, group }))
       }
     }
   }
