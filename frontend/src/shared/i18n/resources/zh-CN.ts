@@ -13,6 +13,12 @@ export const zhCN = {
     traditionalChinese: '繁体中文',
     simplifiedChinese: '简体中文',
   },
+  login: {
+    title: '登录', subtitle: '输入用户名和密码以登录', username: '用户名', usernamePlaceholder: '例如 admin', password: '密码', passwordPlaceholder: '输入密码', showPassword: '显示密码', hidePassword: '隐藏密码', signIn: '登录', signingIn: '登录中…', verifyAndSignIn: '验证并登录', redirecting: '正在跳转…', signInWith: '使用 {{provider}} 登录',
+    mfa: { setupTitle: '设置 MFA', enterTitle: '输入 MFA 验证码', setupDescription: '使用 Google Authenticator 扫描二维码，或手动输入设置密钥，再输入 6 位验证码。', enterDescription: '输入验证器应用生成的 6 位验证码。', qrAlt: 'MFA 设置二维码', setupKey: '设置密钥', code: '验证器代码', useAnotherAccount: '使用其他账号' },
+    setup: { firstTime: '第一次使用？', prefix: '平台尚未初始化，请先完成', wizard: '设置向导', suffix: '。' },
+    errors: { mfaUnavailable: 'MFA 验证当前不可用', loginFailed: '登录失败，请稍后重试。', larkUnavailable: 'Lark 登录当前不可用。', larkStartFailed: '无法启动 Lark 登录。', larkCancelled: 'Lark 授权已取消。', larkUserDisabled: '此 Lark 账号绑定的用户已停用。', larkFailed: 'Lark 登录失败，请稍后重试。', ssoUnavailable: 'SSO 登录当前不可用。', ssoCancelled: 'SSO 授权已取消。', ssoUserDisabled: '此 SSO 账号绑定的用户已停用。', ssoFailed: 'SSO 登录失败，请稍后重试。', setupRequired: '请先完成设置向导再登录。' },
+  },
   navigation: {
     groups: { workbench: '工作区', dbaTools: 'DBA 工具', governance: '治理管理' },
     dashboard: '仪表盘', tickets: '工单', allTickets: '所有工单', newSingleTicket: '新建单一工单', allChangePlans: '所有变更计划', newChangePlan: '新建变更计划',

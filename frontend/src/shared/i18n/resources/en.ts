@@ -13,6 +13,12 @@ export const en = {
     traditionalChinese: '繁體中文',
     simplifiedChinese: '简体中文',
   },
+  login: {
+    title: 'Sign in', subtitle: 'Enter your username and password to log in', username: 'Username', usernamePlaceholder: 'e.g. admin', password: 'Password', passwordPlaceholder: 'Enter your password', showPassword: 'Show password', hidePassword: 'Hide password', signIn: 'Sign in', signingIn: 'Signing in…', verifyAndSignIn: 'Verify and Sign in', redirecting: 'Redirecting…', signInWith: 'Sign in with {{provider}}',
+    mfa: { setupTitle: 'Set up MFA', enterTitle: 'Enter MFA code', setupDescription: 'Scan the QR code with Google Authenticator or enter the setup key manually, then enter the 6-digit code.', enterDescription: 'Enter the 6-digit code from your authenticator app.', qrAlt: 'MFA setup QR code', setupKey: 'Setup Key', code: 'Authenticator Code', useAnotherAccount: 'Use another account' },
+    setup: { firstTime: 'First time?', prefix: 'The platform has not been initialized yet. Please complete the', wizard: 'Setup Wizard', suffix: 'first.' },
+    errors: { mfaUnavailable: 'MFA verification is unavailable', loginFailed: 'Login failed. Please try again later.', larkUnavailable: 'Lark login is unavailable.', larkStartFailed: 'Failed to start Lark login.', larkCancelled: 'Lark authorization was cancelled.', larkUserDisabled: 'The Lark account is linked to a disabled user.', larkFailed: 'Lark login failed. Please try again later.', ssoUnavailable: 'SSO login is unavailable.', ssoCancelled: 'SSO authorization was cancelled.', ssoUserDisabled: 'The SSO account is linked to a disabled user.', ssoFailed: 'SSO login failed. Please try again later.', setupRequired: 'Please complete the Setup Wizard before signing in.' },
+  },
   navigation: {
     groups: { workbench: 'Workbench', dbaTools: 'DBA Tools', governance: 'Governance' },
     dashboard: 'Dashboard', tickets: 'Tickets', allTickets: 'All Tickets', newSingleTicket: 'New Single Ticket', allChangePlans: 'All Change Plans', newChangePlan: 'New Change Plan',
