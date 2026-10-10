@@ -147,6 +147,7 @@ Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內�
 - 更新 UI、前端維護與 routed-page 測試文件。
 - 執行完整 `npm run lint`、`npm test`、`npm run build`，並做桌面／行動版手動 QA。
 - I6-A（已完成）：沿用 I2 已建立的遞迴 locale key parity／missing-key gate，完成 routed UI 殘留 literal 複掃，並補齊 Access Scopes、Account Sessions、SQL Review Rules、Setup Wizard 與 App Error Boundary 三語介面。Rule／scope／session stable code、帳號建立與規則更新 payload、backend error、原始 runtime error／stack 與 reload telemetry 保持原值；Global Error Boundary 位於 LanguageProvider 外層，因此直接使用已初始化 i18n instance，確保 provider 建立失敗時仍能顯示正確語系。刻意保留項目為品牌名、ID／SQL／IP／SSL、DB／tool／parameter identifiers 與技術 placeholder；無 caller 的 `FeaturePlaceholder` 不建立無 consumer 翻譯。繁中案例覆蓋 Setup payload、SQL Review mutation 與原始 runtime error；42 files／413 tests、lint 與 build 已通過。
+- I6-B（已完成）：canonical 文件已同步現行三語架構與維護契約。[前端維護參考](../../reference/frontend-maintenance.md) 定義 resource、provider、翻譯邊界與新增頁面流程；[UI 設計規範](../../explanation/ui-design-guidelines.md) 定義語言入口、長文字響應式與三語視覺驗收；[前端 Routed Page 測試覆蓋](../../reference/frontend-routed-page-test-coverage.md) 定義 locale isolation、key parity、非英文 mutation payload 與語言切換不觸發副作用的測試要求。I6-C 保留桌面／行動版三語手動 QA 與最終收尾。
 
 Gate：三份 locale key 一致、無已知 missing key、所有前端 gate 通過。
 

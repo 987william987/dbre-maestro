@@ -152,6 +152,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I6-A 已完成：沿用既有 locale key parity／missing-key gate，完成 routed UI 殘留文案盤點，並補齊 Access Scopes、Account Sessions、SQL Review Rules、Setup Wizard 與 App Error Boundary 三語介面。Rule／scope／session code、setup／rule mutation payload、backend error、runtime error／stack 與 reload telemetry 均保持原值；品牌名、ID／SQL／IP／SSL、DB／tool／parameter identifiers 與技術 placeholder 刻意不翻譯。繁中案例覆蓋 Setup payload、SQL Review mutation 與 Error Boundary 原始錯誤；`npm test` 42 files／413 tests、lint 與 build 均已通過。I6-B 將同步 UI／維護／routed-page reference 文件，I6-C 再做桌面與行動版三語 QA。
 
+前端多語系 I6-B 已完成：前端維護參考已加入 locale resource、provider、資料／錯誤／stable code 翻譯邊界與新增頁面檢查；UI 設計規範已加入語言入口、長文案響應式與三語視覺要求；routed-page 測試文件已加入 locale isolation、key parity、非英文 mutation payload 與切換語言不得產生副作用的契約。程式與測試基線未變，I6-C 尚需完成桌面／行動版三語手動 QA 與最終 gate。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
