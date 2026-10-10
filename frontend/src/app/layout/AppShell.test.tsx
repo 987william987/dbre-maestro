@@ -528,6 +528,40 @@ describe('AppShell notifications', () => {
 
     expect(screen.getByText('Binlog Export Guide')).toBeInTheDocument()
     expect(screen.getByText(/Limit the export to a database and tables/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Language: en' }))
+    fireEvent.click(screen.getByRole('button', { name: '繁體中文' }))
+    expect(screen.getByText(/請盡可能限制匯出的資料庫及資料表/)).toBeInTheDocument()
+  })
+
+  it('db connections 頁面說明可切換繁體中文內容', async () => {
+    const auth = mockedUseAuth()
+    mockedUseAuth.mockReturnValue({
+      ...auth,
+      user: { ...auth.user!, permissions: ['db_connections.read'] },
+    })
+    renderShell('/db-connections')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show DB Connections Guide' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Language: en' }))
+    fireEvent.click(screen.getByRole('button', { name: '繁體中文' }))
+
+    expect(screen.getByText(/SQL Editor 與 metadata 瀏覽使用 readonly credential/)).toBeInTheDocument()
+  })
+
+  it('platform settings 頁面說明可切換繁體中文內容', async () => {
+    const auth = mockedUseAuth()
+    mockedUseAuth.mockReturnValue({
+      ...auth,
+      user: { ...auth.user!, permissions: ['settings.read'] },
+    })
+    renderShell('/settings/workflow')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show Platform Settings Guide' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Language: en' }))
+    fireEvent.click(screen.getByRole('button', { name: '繁體中文' }))
+
+    expect(screen.getByText(/AWS 存取仍依賴 runtime IAM role/)).toBeInTheDocument()
   })
 
   it('桌面側欄可以收合成 icon rail 並再展開', async () => {
