@@ -223,7 +223,7 @@ function formatAuthMethod(method: string | undefined, provider: string | undefin
 const PAGE_HELP = [
   {
     match: (pathname: string) => pathname === '/tickets',
-    title: 'All Tickets Guide',
+    titleKey: 'pageHelp.allTickets.title',
     items: [
       'Pending Review, Pending Execution, and Needs Admin Attention tickets are pinned above completed history.',
       'Use column filters to choose visible fields; Description is hidden by default to keep the table compact.',
@@ -233,7 +233,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/tickets/new',
-    title: 'New Single Ticket Guide',
+    titleKey: 'pageHelp.newTicket.title',
     items: [
       'Select the ticket type first; the form adapts required fields and workflow behavior by type.',
       'DML, DDL, Redis, query access, sensitive query access, and SQL export requests all enter workflow resolution after submission.',
@@ -244,7 +244,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/tickets/change-plans',
-    title: 'All Change Plans Guide',
+    titleKey: 'pageHelp.allChangePlans.title',
     badge: 'Beta',
     items: [
       'Change Plans may still encounter unknown Review or execution errors. Verify targets, SQL order, and Review results before submitting.',
@@ -255,7 +255,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/tickets/change-plans/new',
-    title: 'New Change Plan Guide',
+    titleKey: 'pageHelp.newChangePlan.title',
     badge: 'Beta',
     items: [
       'Change Plans may still encounter unknown Review or execution errors. Verify targets, SQL order, and Review results before submitting.',
@@ -266,7 +266,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname.startsWith('/tickets/change-plans/'),
-    title: 'Change Plan Detail Guide',
+    titleKey: 'pageHelp.changePlanDetail.title',
     items: [
       'Stages show the ordered release progress and the current review or execution boundary.',
       'Open a materialized child ticket to review or execute it through the existing ticket workflow.',
@@ -275,7 +275,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname.startsWith('/tickets/') && pathname !== '/tickets/new',
-    title: 'Ticket Detail Guide',
+    titleKey: 'pageHelp.ticketDetail.title',
     items: [
       'The timeline shows current workflow stage, review status, execution status, and terminal result.',
       'Available actions depend on your role, workflow assignment, and the current ticket status.',
@@ -286,7 +286,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/sql-editor',
-    title: 'SQL Editor Guide',
+    titleKey: 'pageHelp.sqlEditor.title',
     items: [
       'Select a DB connection and database first; object browsing and query execution are based on the active workspace context.',
       'You can open multiple sub-workspaces to work with different connections or databases without losing the current editor state.',
@@ -302,7 +302,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/scheduled-sql-reports',
-    title: 'Scheduled SQL Reports Guide',
+    titleKey: 'pageHelp.scheduledReports.title',
     items: [
       'Scheduled reports run approved read-only SQL on a cron schedule and deliver CSV files to selected Lark users.',
       'Only SELECT, WITH, and SHOW statements are accepted when saving a report.',
@@ -312,7 +312,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/binlog-export',
-    title: 'Binlog Export Guide',
+    titleKey: 'pageHelp.binlogExport.title',
     items: [
       'Choose a time range or exact binlog positions.',
       'Limit the export to a database and tables whenever possible to reduce load.',
@@ -322,7 +322,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/sessions-management',
-    title: 'Session Management Guide',
+    titleKey: 'pageHelp.sessionManagement.title',
     items: [
       'Select a DB connection with an operations credential, then choose a live AWS physical node or enter a manual target.',
       'AWS topology is loaded directly from AWS and only clusters owned by the selected DB connection are available.',
@@ -332,7 +332,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname.startsWith('/users'),
-    title: 'User Management Guide',
+    titleKey: 'pageHelp.userManagement.title',
     items: [
       'Manage users, auth groups, direct permissions, database scopes, resources, and query access rules.',
       'Permission changes take effect only after saving and confirming the summary.',
@@ -342,7 +342,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/db-connections',
-    title: 'DB Connections Guide',
+    titleKey: 'pageHelp.dbConnections.title',
     items: [
       'DB connections support MySQL, PostgreSQL, and Redis endpoints.',
       'Readonly credentials are used by SQL Editor and metadata browsing; readwrite credentials are used for ticket execution and validation that requires writes.',
@@ -352,7 +352,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/db-metadata/inventory',
-    title: 'Inventory Guide',
+    titleKey: 'pageHelp.inventory.title',
     items: [
       'Inventory shows AWS inventory snapshots rather than real-time live status.',
       'Mapping is based on exact matches between discovered endpoints and DB Connection host values.',
@@ -362,7 +362,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/db-metadata/objects',
-    title: 'Objects Guide',
+    titleKey: 'pageHelp.objects.title',
     items: [
       'Objects shows scheduled metadata snapshots for MySQL and PostgreSQL databases.',
       'The page does not query live object metadata on demand; results depend on the latest sync job.',
@@ -372,13 +372,13 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/masking-rules',
-    title: 'Mask DSL Guide',
+    titleKey: 'pageHelp.maskDsl.title',
     href: '/masking-rules/dsl-guide',
     items: [],
   },
   {
     match: (pathname: string) => pathname === '/masking-rules/dsl-guide',
-    title: 'Mask DSL Guide',
+    titleKey: 'pageHelp.maskDsl.title',
     items: [
       'Use column_name, match_type, mask_mode, and mask_config to define a masking rule payload.',
       'Use exact match for one known column name, and regex when one rule should match multiple related columns.',
@@ -388,7 +388,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname.startsWith('/sql-review-rules'),
-    title: 'SQL Review Rules Guide',
+    titleKey: 'pageHelp.sqlReviewRules.title',
     items: [
       'SQL review rules control parser and validation checks by engine.',
       'MySQL review rules are implemented; PostgreSQL and Redis tabs are reserved for follow-up rule expansion.',
@@ -398,7 +398,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/audit-logs',
-    title: 'Audit Logs Guide',
+    titleKey: 'pageHelp.auditLogs.title',
     items: [
       'Audit logs record logins, tickets, exports, query attempts, permission changes, and platform configuration changes.',
       'Use common filters for action type, actor, resource, status, and date ranges.',
@@ -408,7 +408,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname.startsWith('/settings'),
-    title: 'Platform Settings Guide',
+    titleKey: 'pageHelp.platformSettings.title',
     items: [
       'Settings control SQL Editor timeout policy, workflow behavior, Lark integration, and DB metadata scan settings.',
       'AWS access still relies on the runtime IAM role; database credentials are managed in DB Connections.',
@@ -418,7 +418,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/account/sessions',
-    title: 'Account Sessions Guide',
+    titleKey: 'pageHelp.accountSessions.title',
     items: [
       'Review active refresh sessions for your account.',
       'Revoke sessions you no longer recognize or no longer use.',
@@ -428,7 +428,7 @@ const PAGE_HELP = [
   },
   {
     match: (pathname: string) => pathname === '/account/access-scopes',
-    title: 'Access Scopes Guide',
+    titleKey: 'pageHelp.accessScopes.title',
     items: [
       'Submission DB Scope lists the database connections where you can submit workflow tickets.',
       'Query Access Scope lists your active query permissions, including permissions inherited from auth groups.',
@@ -1295,7 +1295,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   {'badge' in pageHelp && pageHelp.badge ? <span className="rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">{pageHelp.badge}</span> : null}
                   <button
                     type="button"
-                    aria-label={`Show ${pageHelp.title}`}
+                    aria-label={t('pageHelp.show', { title: t(pageHelp.titleKey) })}
                     aria-expanded={pageHelp.href ? undefined : pageHelpOpen}
                     onClick={() => {
                       if (pageHelp.href) {
@@ -1315,8 +1315,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     <div className="absolute left-0 top-[calc(100%+8px)] z-30 max-h-[min(640px,calc(100vh-9rem))] w-[780px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-panel p-4 text-left shadow-card">
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="text-[13px] font-semibold text-ink">{pageHelp.title}</p>
-                          <p className="mt-1 text-[12px] leading-5 text-muted">Quick notes for this workspace.</p>
+                          <p className="text-[13px] font-semibold text-ink">{t(pageHelp.titleKey)}</p>
+                          <p className="mt-1 text-[12px] leading-5 text-muted">{t('pageHelp.summary')}</p>
                         </div>
                       </div>
                       <ul className="mt-3 grid gap-2 text-[12px] leading-5 text-muted">

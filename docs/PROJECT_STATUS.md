@@ -86,7 +86,7 @@ Change Plan Lifecycle L1-L7 已完成本機實作與 gate：repository 具備原
 
 Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`、`New Change Plan` 四個獨立入口；清單與建立頁不再使用頁內模式切換。舊 `/tickets?view=change-plans` 會相容導向 `/tickets/change-plans`。
 
-前端多語系 I1 基礎層、I2-A Shell 導航與 I2-B1 通知文案已完成：導入 `i18next`／`react-i18next`，建立 `en`／`zh-TW`／`zh-CN` bundled resources、英文 fallback、localStorage preference、`html lang` 同步與 locale key parity 測試；AppShell 已加入語言選單，並完成導航、breadcrumb、sidebar、通知 header／類型／相對時間／Toast、登入方式、Theme／Color Theme 與 user menu 固定文字。切換語言不會清除 Outlet 狀態、重讀通知 API或重建 SSE，通知 resource/title 等原始內容不翻譯。Page Help title/items 與相關 aria-label 留待 I2-B2；後續階段見 [前端多語系規格](specs/active/20261010-frontend-internationalization-spec.md)。
+前端多語系 I1 基礎層、I2-A Shell 導航、I2-B1 通知文案與 I2-B2a Page Help 標題已完成：導入 `i18next`／`react-i18next`，建立 `en`／`zh-TW`／`zh-CN` bundled resources、英文 fallback、localStorage preference、`html lang` 同步與 locale key parity 測試；AppShell 已加入語言選單，並完成導航、breadcrumb、sidebar、通知 header／類型／相對時間／Toast、登入方式、Theme／Color Theme、user menu，以及全部 Page Help 標題／摘要／aria-label。切換語言不會清除 Outlet 狀態、重讀通知 API或重建 SSE，通知 resource/title 等原始內容不翻譯。Page Help items 長文留待 I2-B2b；後續階段見 [前端多語系規格](specs/active/20261010-frontend-internationalization-spec.md)。
 
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。

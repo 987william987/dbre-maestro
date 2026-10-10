@@ -441,6 +441,13 @@ describe('AppShell notifications', () => {
 
     expect(screen.getByText('All Tickets Guide')).toBeInTheDocument()
     expect(screen.getByText(/Description is hidden by default/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Language: en' }))
+    fireEvent.click(screen.getByRole('button', { name: '繁體中文' }))
+
+    expect(screen.getByRole('button', { name: '顯示所有工單說明' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('所有工單說明')).toBeInTheDocument()
+    expect(screen.getByText('此工作區的快速說明。')).toBeInTheDocument()
   })
 
   it('sql editor breadcrumb 會顯示頁面說明 popover', async () => {
