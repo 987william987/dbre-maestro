@@ -104,6 +104,10 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I4-C 已完成：All Tickets 的搜尋、狀態／類型 filters、欄位選擇、表頭、日期選擇器與 empty states 已三語化；API filter enum、工單內容與 Change Plan identifier 均保持原值。繁中測試確認 `pending_review` payload 不變；All Change Plans 專屬文案留待後續 Change Plan 階段。
 
+前端多語系 I4-D1-A 已完成：New Single Ticket 的基本欄位、target 選擇、Query Access controls、SQL／Redis editor label、主要操作與提交狀態已三語化；ticket type、target identifiers、SQL 原文與 Query Access rule value 均保持原值。繁中案例確認 SQL Review 與 create payload 不變；Review 結果與 fallback errors 留待 I4-D1-B，Ticket Detail 留待 I4-D2。`npm test` 42 files／389 tests、lint 與 build 均已通過。
+
+前端多語系 I4-D1-B 已完成：New Single Ticket 的 Review summary、parser／validation tables、展開控制、review status 顯示與 fallback errors 已三語化；review enum、SQL、API／DB／formatter 原始錯誤維持原值。測試確認 runtime 語言切換不會重新載入 connection API；Ticket Detail 留待 I4-D2。`npm test` 42 files／390 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
