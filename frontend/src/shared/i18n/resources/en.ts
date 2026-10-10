@@ -1,4 +1,10 @@
 export const en = {
+  common: {
+    actions: { confirm: 'Confirm', cancel: 'Cancel', processing: 'Processing…' },
+    pagination: { range: 'Showing {{from}}–{{to}}', rangeWithTotal: 'Showing {{from}}–{{to}} of {{total}}', previous: 'Previous', next: 'Next' },
+    search: { placeholder: 'Search...', noResults: 'No results' },
+    select: { placeholder: 'Select', searchLabel: '{{label}} search', optionsLabel: '{{label}} options' },
+  },
   language: {
     selector: 'Language',
     english: 'English',

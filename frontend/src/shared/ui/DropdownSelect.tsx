@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Search } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 
 export type DropdownOption = {
@@ -72,6 +73,7 @@ export function DropdownSelect({
   optionClassName?: string
   searchable?: boolean
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -148,7 +150,7 @@ export function DropdownSelect({
           triggerClassName,
         )}
       >
-        <span title={selectedOption?.label} className={cn('min-w-0 flex-1 truncate pr-3', displayAsPlaceholder ? 'text-muted' : 'text-ink')}>{selectedOption?.label ?? placeholder ?? 'Select'}</span>
+        <span title={selectedOption?.label} className={cn('min-w-0 flex-1 truncate pr-3', displayAsPlaceholder ? 'text-muted' : 'text-ink')}>{selectedOption?.label ?? placeholder ?? t('common.select.placeholder')}</span>
         <ChevronDown className={cn('h-4 w-4 shrink-0 text-faint transition-transform', open && 'rotate-180')} />
       </button>
 
@@ -167,15 +169,15 @@ export function DropdownSelect({
                 ref={searchInputRef}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                aria-label={`${ariaLabel} search`}
+                aria-label={t('common.select.searchLabel', { label: ariaLabel })}
                 className="h-full w-full rounded-lg border-0 bg-transparent pl-8 pr-3 text-[12px] font-medium text-ink outline-none placeholder:text-muted"
-                placeholder="Search..."
+                placeholder={t('common.search.placeholder')}
               />
             </div>
           ) : null}
-          <div role="listbox" aria-label={`${ariaLabel} options`} className="grid max-h-[360px] gap-0.5 overflow-y-auto">
+          <div role="listbox" aria-label={t('common.select.optionsLabel', { label: ariaLabel })} className="grid max-h-[360px] gap-0.5 overflow-y-auto">
             {filteredOptions.length === 0 ? (
-              <p className="px-3 py-2 text-[12px] font-medium text-muted">No results</p>
+              <p className="px-3 py-2 text-[12px] font-medium text-muted">{t('common.search.noResults')}</p>
             ) : null}
             {filteredOptions.map((item) => {
               if (isOptionGroup(item)) {

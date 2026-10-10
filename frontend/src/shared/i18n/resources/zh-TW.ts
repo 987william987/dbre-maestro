@@ -1,4 +1,10 @@
 export const zhTW = {
+  common: {
+    actions: { confirm: '確認', cancel: '取消', processing: '處理中…' },
+    pagination: { range: '顯示第 {{from}}–{{to}} 筆', rangeWithTotal: '顯示第 {{from}}–{{to}} 筆，共 {{total}} 筆', previous: '上一頁', next: '下一頁' },
+    search: { placeholder: '搜尋...', noResults: '沒有符合的結果' },
+    select: { placeholder: '請選擇', searchLabel: '搜尋{{label}}', optionsLabel: '{{label}}選項' },
+  },
   language: {
     selector: '語言',
     english: 'English',
