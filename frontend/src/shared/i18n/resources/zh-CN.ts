@@ -4,6 +4,7 @@ export const zhCN = {
     pagination: { range: '显示第 {{from}}–{{to}} 条', rangeWithTotal: '显示第 {{from}}–{{to}} 条，共 {{total}} 条', previous: '上一页', next: '下一页' },
     search: { placeholder: '搜索...', noResults: '没有匹配结果' },
     select: { placeholder: '请选择', searchLabel: '搜索{{label}}', optionsLabel: '{{label}}选项' },
+    ticketStatus: { pendingReview: '等待审批', approved: '已批准', rejected: '已拒绝', withdrawn: '已撤回', pendingExecution: '等待执行', executing: '执行中', completed: '已完成', failed: '失败', stopped: '已停止', needsAdminAttention: '需要管理员介入' },
   },
   language: {
     selector: '语言',
