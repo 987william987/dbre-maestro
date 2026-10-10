@@ -100,6 +100,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I4-B1 已完成：Dashboard 個人工作台、工單與 Query Access 表格固定文案已三語化；語言切換不會重新載入 Dashboard API，connection／ticket 等動態內容保持原值。高權限平台營運區塊與趨勢圖將於 I4-B2 處理。
 
+前端多語系 I4-B2 已完成：Dashboard 高權限平台營運 metrics、empty states、metadata job status 與 Operations Trend 固定文案已三語化；timezone、資料庫錯誤、連線名稱與 backend aggregation key 維持原值。繁中 mode 測試確認圖表仍使用相同 series。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
