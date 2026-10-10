@@ -224,65 +224,34 @@ const PAGE_HELP = [
   {
     match: (pathname: string) => pathname === '/tickets',
     titleKey: 'pageHelp.allTickets.title',
-    items: [
-      'Pending Review, Pending Execution, and Needs Admin Attention tickets are pinned above completed history.',
-      'Use column filters to choose visible fields; Description is hidden by default to keep the table compact.',
-      'Visibility is scoped by permissions and workflow participation. For example, regular users only see their own tickets, while reviewers and executors can see tickets assigned by workflow scope.',
-      'DB Connection and Database identify the target instance and database for SQL-related tickets.',
-    ],
+    itemsKey: 'pageHelp.allTickets.items',
   },
   {
     match: (pathname: string) => pathname === '/tickets/new',
     titleKey: 'pageHelp.newTicket.title',
-    items: [
-      'Select the ticket type first; the form adapts required fields and workflow behavior by type.',
-      'DML, DDL, Redis, query access, sensitive query access, and SQL export requests all enter workflow resolution after submission.',
-      'SQL review and validation run before submission where applicable, including sensitive field and Redis sensitive prefix checks.',
-      'Workflow rules determine reviewers, executors, approval requirement, and whether non-production tickets can auto-execute after approval.',
-      'Use the ticket list for broad multi-database or multi-table permission requests instead of SQL Editor quick requests.',
-    ],
+    itemsKey: 'pageHelp.newTicket.items',
   },
   {
     match: (pathname: string) => pathname === '/tickets/change-plans',
     titleKey: 'pageHelp.allChangePlans.title',
     badge: 'Beta',
-    items: [
-      'Change Plans may still encounter unknown Review or execution errors. Verify targets, SQL order, and Review results before submitting.',
-      'Each Change Plan groups ordered DDL and DML stages for one coordinated release.',
-      'Expand a row to inspect its stages and materialized child tickets without leaving the list.',
-      'Regular users see their own Plans, while Admin and DBA users can see all Plans.',
-    ],
+    itemsKey: 'pageHelp.allChangePlans.items',
   },
   {
     match: (pathname: string) => pathname === '/tickets/change-plans/new',
     titleKey: 'pageHelp.newChangePlan.title',
     badge: 'Beta',
-    items: [
-      'Change Plans may still encounter unknown Review or execution errors. Verify targets, SQL order, and Review results before submitting.',
-      'SQL blocks execute from top to bottom. Confirm the order before preview; the generated Stage Plan is read-only.',
-      'Assign every SQL block to its target instance and database.',
-      'Database-dependent SQL review runs when each stage is ready to materialize its child ticket.',
-    ],
+    itemsKey: 'pageHelp.newChangePlan.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/tickets/change-plans/'),
     titleKey: 'pageHelp.changePlanDetail.title',
-    items: [
-      'Stages show the ordered release progress and the current review or execution boundary.',
-      'Open a materialized child ticket to review or execute it through the existing ticket workflow.',
-      'Blocked Plans preserve their audit history; continuation creates a new linked Plan for remaining work.',
-    ],
+    itemsKey: 'pageHelp.changePlanDetail.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/tickets/') && pathname !== '/tickets/new',
     titleKey: 'pageHelp.ticketDetail.title',
-    items: [
-      'The timeline shows current workflow stage, review status, execution status, and terminal result.',
-      'Available actions depend on your role, workflow assignment, and the current ticket status.',
-      'Review, reject, withdraw, execute, and retry actions are recorded in audit logs.',
-      'Statement results are compact by default; expand SQL only when you need to inspect full statements.',
-      'Debug / Resolution Trace is only shown to admin users when the ticket needs admin attention.',
-    ],
+    itemsKey: 'pageHelp.ticketDetail.items',
   },
   {
     match: (pathname: string) => pathname === '/sql-editor',
@@ -703,6 +672,9 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     () => PAGE_HELP.find((help) => help.match(location.pathname)) ?? null,
     [location.pathname],
   )
+  const pageHelpItems = pageHelp && 'itemsKey' in pageHelp && pageHelp.itemsKey
+    ? t(pageHelp.itemsKey, { returnObjects: true }) as unknown as string[]
+    : pageHelp?.items ?? []
   const breadcrumbItems = useMemo(() => {
     const items = ['DBRE Maestro']
     if (activeNavItem?.labelKey) {
@@ -1320,7 +1292,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                         </div>
                       </div>
                       <ul className="mt-3 grid gap-2 text-[12px] leading-5 text-muted">
-                        {pageHelp.items.map((item) => (
+                        {pageHelpItems.map((item) => (
                           <li key={item} className="flex gap-2">
                             <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-faint" />
                             <span>{item}</span>
