@@ -1,6 +1,6 @@
 # 專案目前狀態
 
-> 最後更新：2026-10-10
+> 最後更新：2026-10-11
 > 本文件提供新 session 的快速上下文，不取代程式碼、reference 文件或 Git history。
 
 ## 專案目的
@@ -11,13 +11,13 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 前端 ESLint 已導入 type-aware 設定，涵蓋 `tsconfig.app.json` 與 `tsconfig.node.json`。
 - `npm run lint`：0 errors、0 warnings。
-- `npm test`：40 test files、374 tests 全部通過。
+- `npm test`：42 test files、414 tests 全部通過。
 - `npm run build`：通過；Vite 仍有既有的單一 chunk 超過 500 kB warning。
 - 所有 30 個 render routes 已達到目前功能階段對應的 routed page 最低整合測試標準。
 - `/`、`/settings`、`/sql-review-rules` 與 catch-all redirect 已有 route coverage。
 - `AppErrorBoundary` 測試會刻意將 `NotFoundError` stack trace 寫到 stderr；suite 通過時不是測試失敗。
 
-上述數字是 2026-10-08 在 Change Plan Hybrid Review H8 本機 gate 完成時驗證的基線。新增或刪除測試後必須更新，不應永久假設數字不變。
+上述數字是 2026-10-11 在前端多語系 I6-C 本機 gate 完成時驗證的基線。新增或刪除測試後必須更新，不應永久假設數字不變。
 
 ## 最近完成
 
@@ -152,7 +152,9 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I6-A 已完成：沿用既有 locale key parity／missing-key gate，完成 routed UI 殘留文案盤點，並補齊 Access Scopes、Account Sessions、SQL Review Rules、Setup Wizard 與 App Error Boundary 三語介面。Rule／scope／session code、setup／rule mutation payload、backend error、runtime error／stack 與 reload telemetry 均保持原值；品牌名、ID／SQL／IP／SSL、DB／tool／parameter identifiers 與技術 placeholder 刻意不翻譯。繁中案例覆蓋 Setup payload、SQL Review mutation 與 Error Boundary 原始錯誤；`npm test` 42 files／413 tests、lint 與 build 均已通過。I6-B 將同步 UI／維護／routed-page reference 文件，I6-C 再做桌面與行動版三語 QA。
 
-前端多語系 I6-B 已完成：前端維護參考已加入 locale resource、provider、資料／錯誤／stable code 翻譯邊界與新增頁面檢查；UI 設計規範已加入語言入口、長文案響應式與三語視覺要求；routed-page 測試文件已加入 locale isolation、key parity、非英文 mutation payload 與切換語言不得產生副作用的契約。程式與測試基線未變，I6-C 尚需完成桌面／行動版三語手動 QA 與最終 gate。
+前端多語系 I6-B 已完成：前端維護參考已加入 locale resource、provider、資料／錯誤／stable code 翻譯邊界與新增頁面檢查；UI 設計規範已加入語言入口、長文案響應式與三語視覺要求；routed-page 測試文件已加入 locale isolation、key parity、非英文 mutation payload 與切換語言不得產生副作用的契約。桌面／行動版三語手動 QA 與最終 gate 已由 I6-C 完成。
+
+前端多語系 I6-C 已完成：以 English／繁體中文／簡體中文在 1280×720 與 375×812 實際驗證登入、Dashboard、Tickets／Change Plans、SQL Editor、Settings、Users、三個 DBA Tools、Account 與 SQL Review Rules 等高風險 routes；語言切換保持 route 與未提交表單值，且未重新請求應用 API。行動版 QA 發現 SQL Review Rules 六欄表格被壓縮後裁切控制項，已改為受控水平捲動並補回歸測試。`npm run lint`、42 files／414 tests、`npm run build` 均通過；I1-I6 至此完成。
 
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。

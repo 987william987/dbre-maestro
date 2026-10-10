@@ -240,7 +240,7 @@ export function SQLReviewRulesPage() {
             <div className="flex h-[220px] items-center justify-center text-[12px] text-muted">{t('sqlReviewRulesPage.empty')}</div>
           ) : (
             <DataTableScroll>
-            <DataTable>
+            <DataTable className="min-w-[920px]">
               <DataTableHead>
                 <tr>
                   <DataTableHeaderCell>{t('sqlReviewRulesPage.columns.rule')}</DataTableHeaderCell>
