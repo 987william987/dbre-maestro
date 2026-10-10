@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DBConnectionsPage } from '@/modules/db-connections/pages/DBConnectionsPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import { ToastProvider } from '@/shared/ui/ToastContext'
 
@@ -66,9 +67,30 @@ function renderPage() {
 }
 
 describe('DBConnectionsPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.restoreAllMocks()
+    vi.clearAllMocks()
     mockedListDBConnections.mockResolvedValue({ connections: [connection] })
+  })
+
+  it('繁中編輯介面保持 connection 欄位與 API payload 原值', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedPatchDBConnection.mockResolvedValue(connection)
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('analytics')).toBeInTheDocument())
+    expect(screen.getAllByText('db.internal:3306')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: '編輯' }))
+    fireEvent.change(screen.getByLabelText('名稱'), { target: { value: 'analytics-raw' } })
+    fireEvent.click(screen.getByRole('button', { name: '儲存變更' }))
+
+    await waitFor(() => expect(mockedPatchDBConnection).toHaveBeenCalledWith(5, expect.objectContaining({
+      name: 'analytics-raw',
+      host: 'db.internal',
+      readonly_host: 'db.internal',
+      ssl_mode: 'prefer',
+    })))
   })
 
   it('creates a connection from the new connection drawer and reloads the list', async () => {

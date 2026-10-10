@@ -7,6 +7,26 @@ export const zhTW = {
     select: { placeholder: '請選擇', searchLabel: '搜尋{{label}}', optionsLabel: '{{label}}選項' },
     ticketStatus: { pendingReview: '等待審批', approved: '已核准', rejected: '已拒絕', withdrawn: '已撤回', pendingExecution: '等待執行', executing: '執行中', completed: '已完成', failed: '失敗', stopped: '已停止', needsAdminAttention: '需要管理員介入' },
   },
+  dbConnections: {
+    title: '資料庫連線',
+    list: {
+      loading: '正在載入連線...', loadingDetails: '正在載入詳情...', empty: '目前沒有資料庫連線。', noMatches: '沒有資料庫連線符合目前篩選條件。', sslHint: '伺服器支援時使用 SSL，否則改用未加密連線。',
+      search: { nameAria: '搜尋連線名稱', typeAria: '搜尋連線類型', endpointAria: '搜尋連線 Endpoint', endpoint: 'Endpoint' }, columns: { name: '名稱', type: '類型', readonlyEndpoint: '唯讀 Endpoint', readwriteEndpoint: '讀寫 Endpoint', created: '建立時間', updated: '更新時間', actions: '操作' },
+      actions: { new: '新增連線', test: '測試', testRollback: '測試回滾', edit: '編輯', view: '查看', delete: '刪除', editConnection: '編輯連線', viewConnection: '查看連線', close: '關閉', create: '建立連線', save: '儲存變更' },
+      form: { profile: '連線設定', name: '名稱', dbType: '資料庫類型', sslMode: 'SSL 模式', readonlyHost: '唯讀 Host', readonlyPort: '唯讀 Port', readwriteHost: '讀寫 Host', readwritePort: '讀寫 Port', readonlyUsername: '唯讀使用者名稱', readonlyPassword: '唯讀密碼', readwriteUsername: '讀寫使用者名稱', readwritePassword: '讀寫密碼', rollbackUsername: '回滾使用者名稱', rollbackPassword: '回滾密碼', operationsUsername: '維運使用者名稱', operationsPassword: '維運密碼', readonlyPasswordChanged: '變更唯讀 Endpoint 時必須重新輸入密碼', readwritePasswordChanged: '變更讀寫 Endpoint 時必須重新輸入密碼', keepRollbackPassword: '留空以保留既有回滾密碼', keepOperationsPassword: '留空以保留既有維運密碼', credentialPolicy: '憑證政策', credentialPolicyDescription: 'SQL Editor 與 DB Metadata 使用 `readonly`；工單執行使用 `readwrite`；MySQL 回滾產生使用 `rollback`；Session Management 使用 `operations`。編輯時，只有對應 Endpoint 未變更，密碼留空才會保留目前密碼。', sslNotes: 'SSL 模式說明', sslDescriptions: { prefer: '伺服器支援時使用 SSL，否則改用未加密連線。', disable: '不使用 SSL，通常只適用於私有網路或本機開發。', require: '強制使用 SSL；目標不支援時連線會失敗。' } },
+      messages: { created: '已建立資料庫連線', updated: '已更新資料庫連線', deleted: '已刪除資料庫連線', testSucceeded: '{{name}} 連線測試成功：{{roles}}', testFailed: '{{name}} 連線測試失敗：{{error}}', rollbackPassed: '{{name}} 回滾能力測試通過{{binlog}}', rollbackFailed: '{{name}} 回滾能力測試失敗：{{error}}', twoRoles: '{{first}} 與 {{second}}', manyRoles: '{{roles}} 與 {{last}}', configuredCredentials: '已設定的憑證' },
+      errors: { load: '無法載入資料庫連線。', create: '無法建立資料庫連線。', update: '無法更新資料庫連線。', delete: '無法刪除資料庫連線。', test: '連線測試失敗', rollbackTest: '回滾能力測試失敗', readonlyPassword: '唯讀 Endpoint 已變更，儲存前請重新輸入唯讀密碼。', readwritePassword: '讀寫 Endpoint 已變更，儲存前請重新輸入讀寫密碼。', connectionPassword: '讀寫 Endpoint 已變更，儲存前請重新輸入連線密碼。' },
+      deleteDialog: { title: '刪除資料庫連線', confirm: '確認刪除', description: '確定刪除此資料庫連線？新工單、SQL Editor、匯出、Metadata 掃描、遮罩、查詢權限、排程報表與回滾產生將無法再使用它。', cleaned: '將清除的相依資料', cleanedDescription: '憑證、使用者與群組 DB Scope、Metadata 快照、回滾產物、遮罩設定、查詢權限規則、排程報表與 Metadata 掃描設定。', retained: '保留的歷史', retainedDescription: '工單、稽核日誌、SQL Editor 歷史與已儲存查詢仍會保留以供追溯。' },
+    },
+    detail: {
+      title: '連線詳情', loading: '正在載入連線詳情...', tabs: { overview: '概覽', databases: '資料庫', accounts: '帳號' },
+      notConfigured: '尚未設定', notTested: '尚未測試', never: '從未', infinity: '永久有效', yes: '是', no: '否',
+      errors: { invalid: '資料庫連線無效。', load: '無法載入資料庫連線詳情。' },
+      overview: { engine: '引擎', readonlyEndpoint: '唯讀 Endpoint', readwriteEndpoint: '讀寫 Endpoint', sslMode: 'SSL 模式', credentialRoles: '憑證角色', lastTest: '最近測試', lastTestedAt: '最近測試時間' },
+      databases: { empty: '此連線目前沒有資料庫快照。', database: '資料庫', tables: '資料表', dataSize: '資料大小', indexSize: '索引大小', characterSet: '字元集', collation: '定序', snapshot: '快照時間' },
+      accounts: { scanFailed: '最近一次帳號掃描失敗：', insufficientPrivileges: 'Catalog 權限不足。', empty: '此連線目前沒有帳號快照。', account: '帳號', type: '類型', superuser: '超級使用者', attributes: '屬性', validUntil: '有效期限', grants: '權限', noInheritance: '不繼承角色', createRole: '可建立角色', createDB: '可建立資料庫', replication: '可複寫', bypassRLS: '可略過 RLS', noGrants: '沒有可見權限', awaitingGrants: '等待原生 Grant 快照' },
+    },
+  },
   sqlEditorPage: {
     queryTab: '查詢 {{number}}', rowCount_one: '{{count}} 列', rowCount_other: '{{count}} 列', page: '第 {{current}} / {{total}} 頁',
     newTab: '新增分頁', closeTab: '關閉 {{title}}', assetSelector: '資產選擇器', selectAssets: '選擇資產', assetPickerSearch: '搜尋資產選擇器', searchAssets: '搜尋資產', reloadInstances: '重新載入資料庫實例', noMatchingAssets: '沒有符合的資產。', explorerSearch: '物件搜尋', searchObjects: '搜尋物件', reloadAssets: '重新載入資產', loadingConnections: '正在載入連線...', loadingAssets: '正在載入資產...', loading: '載入中...', loadingEditor: '正在載入編輯器...', searchMinimum: '至少輸入 {{count}} 個字元以搜尋物件。', metadataTooLarge: 'Metadata 過大，請展開資料庫以縮小搜尋範圍。', selectConnectionToBrowse: '請選擇連線以瀏覽物件。', limit: '上限 {{value}}', timeout: '逾時 {{value}} 秒', adminMode: '管理員模式', exitAdminMode: '離開管理員模式', format: '格式化', explain: 'Explain', run: '執行', running: '執行中...', stop: '停止', stopTitle: '停止正在執行的查詢', sensitiveOverrideTitle: '敏感資料豁免已啟用。', sensitiveOverrideDescription: '此帳號的查詢與匯出將直接顯示未遮罩資料。', saved: '已儲存', save: '儲存', submitting: '提交中...', sensitiveAccess: '敏感資料存取', queryAccess: '查詢權限', filterColumns: '篩選欄位', visibleColumns: '顯示欄位', reset: '重設', exporting: '匯出中...', export: '匯出', executedIn: '執行耗時 {{seconds}} 秒', copied: '已複製', delete: '刪除', deleteSavedAria: '刪除已儲存查詢 {{label}}', none: '（無）', emptyValue: '（空值）', notSelected: '尚未選擇', sensitiveColumn: '敏感欄位',

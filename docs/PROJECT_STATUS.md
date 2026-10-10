@@ -118,6 +118,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I4 已完成：最後的 I4-E 已將 SQL Editor 一般 workspace 與 Admin Console 固定文案三語化，涵蓋資產瀏覽、查詢／停止、結果、History、Saved、Object Meta、匯出、Query Access 與 Sensitive Access。SQL／Redis command、所有 DB 識別值、query result、backend error、ticket number 與 API payload 保持原值；預設 `Query N` 只翻譯顯示值，workspace snapshot 不變。繁中案例確認 query payload 與 target ID 不變；`npm test` 42 files／395 tests、lint 與 build 均已通過。後續從 I5 管理頁面與 DBA Tools 開始。
 
+前端多語系 I5-A1 已完成：DB Connections 清單、搜尋、建立／編輯 drawer、測試／刪除操作，以及 Detail 的 overview、database/account snapshot 固定文案已三語化；connection、endpoint、database、account、grant、credential role、API／DB error 與 mutation payload 保持原值。語言切換不會重新讀取 connection API；`npm test` 42 files／397 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。

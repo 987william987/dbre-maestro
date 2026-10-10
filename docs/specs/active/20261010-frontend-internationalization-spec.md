@@ -113,6 +113,8 @@ Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 
 
 - 處理 DB Connections、Users、Settings、Audit、Metadata、Masking、Scheduled Reports。
 - 處理 Binlog Export、Session Management、Table Schema Management 與 Online DDL panel。
+- I5-A1a（已完成）：DB Connection Detail 的 tabs、overview、database/account snapshot 欄位、empty state 與前端 fallback errors 已三語化；connection／endpoint／database／account／grant、API error 與原始狀態值保持原文。繁中案例驗證 connection、database 與 collation 原始值不變；42 files／396 tests、lint 與 build 已通過。
+- I5-A1b（已完成）：DB Connections 清單、搜尋、建立／編輯 drawer、connection／rollback 測試、刪除確認與 frontend fallback 已三語化；篩選、排序、權限、API payload 與 connection／endpoint／credential role／DB error 原始值維持不變。mount/load fallback 使用非 reactive i18n instance，切換語言不會重新讀取 connection API；繁中編輯案例驗證 payload 原值不變。42 files／397 tests、lint 與 build 已通過。
 
 Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
 
