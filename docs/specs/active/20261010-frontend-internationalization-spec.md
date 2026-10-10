@@ -85,7 +85,8 @@ Gate：三種語言可即時切換且不 reload；導航與 route 行為不變�
 ### I3：共用 UI 與格式化（進行中）
 
 - I3-A（已完成）：搬移 Pagination、ConfirmDialog 與 DropdownSelect 的內建 fallback 文案；caller 明確傳入的業務文案維持原值，留待對應頁面階段搬移。測試以隔離的繁中 instance 驗證翻譯，並在每個既有測試前恢復英文預設；41 files／380 tests、lint 與 build 已通過。
-- 待完成：StatusBadge、Loading、搜尋、空狀態及共用 validation。
+- I3-B（已完成）：共用 Ticket `StatusBadge` 依 stable `TicketStatus` enum 取得三語 label，狀態判斷、色彩與動畫仍只使用 enum；legacy `interrupted` 維持對外顯示為 Failed／失敗。Change Plan 與各 job 的獨立狀態集合留待對應領域階段處理。41 files／381 tests、lint 與 build 已通過。
+- 待完成：Loading、搜尋、空狀態及共用 validation。
 - 建立 locale-aware date／number formatter，移除散落的固定 `zh-TW`／`en-US` 顯示 locale。
 
 Gate：共用元件三語測試通過；raw value 與 API 格式不變。
