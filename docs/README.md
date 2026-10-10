@@ -75,6 +75,7 @@
 - [Table Schema Management 規格](specs/active/20261002-table-schema-management-spec.md)
 - [DDL Online Execution 規格](specs/active/20261005-online-ddl-execution-spec.md)
 - [Change Plan 規格](specs/active/20261006-change-plan-spec.md)
+- [前端多語系規格](specs/active/20261010-frontend-internationalization-spec.md)
 - [使用 Table Schema Management](how-to/use-table-schema-management.md)
 - [20260611 SQL Editor / Export / Sensitive Access / Settings / Notifications](specs/archive/20260611-160346-sql-editor-export-sensitive-access-settings-notifications.md)
 - [20260611 API Namespace Consolidation](specs/archive/20260611-api-namespace-consolidation.md)

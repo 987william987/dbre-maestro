@@ -1,0 +1,118 @@
+# 前端多語系規格
+
+> 狀態：Active
+> 目標語言：English（`en`）、繁體中文（`zh-TW`）、簡體中文（`zh-CN`）
+
+## 1. 目標與邊界
+
+DBRE Maestro 的所有前端展示介面必須能切換三種語言，且不得改變既有路由、權限、API payload、表單狀態或業務流程。第一版只處理前端 UI，不翻譯或改寫使用者、資料庫、後端與外部工具產生的內容。
+
+### 需要翻譯
+
+- 導航、頁面標題、欄位名稱、按鈕、placeholder、tooltip 與說明文字
+- Confirm dialog、Toast、Loading、空狀態及前端驗證訊息
+- UI 定義的狀態、類型與操作名稱
+- `aria-label` 等無障礙文字
+- 由前端控制的日期與數字顯示格式
+
+### 維持原始文字
+
+- 工單號、工單 title／description、SQL、Redis command
+- username、connection、database、schema、table、column 與其他識別字
+- Audit payload、後端原始錯誤、執行結果及 gh-ost／pt-osc／my2sql 等工具輸出
+- URL path、permission key、API enum 與 request／response contract
+
+UI 可以翻譯原始結果外層的固定 label，例如 `Execution failed`，但內部 message 必須原樣呈現。
+
+## 2. 語言入口與持久化
+
+- AppShell 右上角使用 `Globe2` 圖示，互動方式與 Theme 選單一致。
+- 選單顯示 `English`、`繁體中文`、`简体中文`，目前語言顯示 check。
+- 選單必須支援 Escape、點擊外部關閉、行動版及與其他 header popover 互斥。
+- 第一版偏好保存於 `localStorage`；不新增後端欄位或 user profile API。
+- 沒有合法偏好時預設 `en`，避免既有使用者介面在發佈後無預警改變。
+- 切換時同步更新 `<html lang>`，不 reload、不改變 route 或未提交表單。
+- 未來若要跨裝置同步，可新增 user profile preference；本規格不預作該資料模型。
+
+## 3. 技術設計
+
+- 使用 `i18next` 與 `react-i18next`，不自建 translation engine。
+- `en` 是 fallback language，也是測試預設語言。
+- 使用語意穩定的 key，例如 `tickets.actions.submit`，不以完整英文句子作為 key。
+- 依領域拆 namespace／resource，避免單一巨型檔案：`common`、`navigation`、`auth`、`tickets`、`sqlEditor`、`dbaTools`、`settings` 等。
+- 繁體與簡體是獨立、可人工校訂的 resource，不在 runtime 自動繁簡轉換。
+- interpolation、plural 與日期／數字格式交由 i18next／`Intl` 處理；動態識別字只作參數插入，不作翻譯。
+- raw backend message 不作 key lookup，避免誤把業務資料當成翻譯字串。
+
+## 4. 相容性與安全邊界
+
+- 語言切換只影響 presentation，不可參與 permission、routing、status transition 或 API branching。
+- 程式判斷持續使用既有 enum／stable code，不得以翻譯後 label 比較狀態。
+- SQL、identifier、log、audit 與下載 artifact 不得經過翻譯或 locale transform。
+- 日期輸入與 API 時間格式維持既有 contract；locale 只影響畫面顯示。
+- translation missing 時顯示英文 fallback，不顯示空白，也不阻斷使用者操作。
+- locale resource 不允許插入未受控 HTML；React interpolation 維持 escaping。
+
+## 5. 實作階段與 Gate
+
+### I1：i18n 基礎層（已完成）
+
+- 安裝並初始化 i18next／react-i18next。
+- 建立三種 locale、英文 fallback、合法值正規化、本機保存與 `<html lang>` 同步。
+- 接入 application provider，但不批量搬移頁面文字。
+- 加入 provider、切換、非法值 fallback、key parity 測試。
+
+Gate：既有 UI 預設仍為英文；完整 lint、test、build 通過。2026-10-10 已完成，語言選單與頁面文字搬移從 I2 開始。
+
+### I2：AppShell 與語言選單
+
+- 新增右上角語言切換器。
+- 搬移導航、header、通知、使用者選單、Theme 選單與 Page Help 文字。
+- 驗證所有 header popover 互斥及 responsive layout。
+
+Gate：三種語言可即時切換且不 reload；導航與 route 行為不變。
+
+### I3：共用 UI 與格式化
+
+- 搬移 StatusBadge、Pagination、ConfirmDialog、Loading、搜尋、空狀態及共用 validation。
+- 建立 locale-aware date／number formatter，移除散落的固定 `zh-TW`／`en-US` 顯示 locale。
+
+Gate：共用元件三語測試通過；raw value 與 API 格式不變。
+
+### I4：核心工作流程
+
+- 依序處理 Login、Dashboard、All Tickets、Single Ticket、Change Plan、SQL Editor。
+- 每個 routed page 同步更新既有測試，並增加至少一個非英文關鍵流程案例。
+
+Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 行為不變。
+
+### I5：管理頁面與 DBA Tools
+
+- 處理 DB Connections、Users、Settings、Audit、Metadata、Masking、Scheduled Reports。
+- 處理 Binlog Export、Session Management、Table Schema Management 與 Online DDL panel。
+
+Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
+
+### I6：完整性與收尾
+
+- 加入 locale key parity gate 與 missing-key 測試。
+- 搜尋殘留 UI literal，逐項分類為應翻譯或刻意保留。
+- 更新 UI、前端維護與 routed-page 測試文件。
+- 執行完整 `npm run lint`、`npm test`、`npm run build`，並做桌面／行動版手動 QA。
+
+Gate：三份 locale key 一致、無已知 missing key、所有前端 gate 通過。
+
+## 6. 測試策略
+
+- 測試環境固定預設 `en`，既有英文 assertion 可逐頁平滑遷移。
+- 基礎層測試 locale normalization、storage failure、非法值 fallback、`html lang` 與 runtime switch。
+- resource 測試遞迴比較三種 locale 的完整 key set。
+- routed-page 測試確保切換語言不清除表單、不改 route、不改 dynamic content。
+- 針對中英文長度差異檢查 header、button、table、dialog 與 dropdown，不允許文字重疊或不可讀截斷。
+
+## 7. 已知取捨
+
+- 第一版 localStorage 無法跨瀏覽器或裝置同步，但不需要擴充帳號 API，影響面最小。
+- 分階段遷移期間會暫時存在部分頁面英文、部分共用介面可切換的狀態；每階段必須在文件標明實際覆蓋範圍。
+- 不採 runtime 繁簡轉換，翻譯維護量較高，但能保留兩地術語與文案差異。
+- 不將 locale 放入 URL；本系統不是公開 SEO 網站，穩定既有 route 與書籤優先。

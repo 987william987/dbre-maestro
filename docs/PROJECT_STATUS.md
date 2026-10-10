@@ -1,6 +1,6 @@
 # 專案目前狀態
 
-> 最後更新：2026-10-08
+> 最後更新：2026-10-10
 > 本文件提供新 session 的快速上下文，不取代程式碼、reference 文件或 Git history。
 
 ## 專案目的
@@ -11,7 +11,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 前端 ESLint 已導入 type-aware 設定，涵蓋 `tsconfig.app.json` 與 `tsconfig.node.json`。
 - `npm run lint`：0 errors、0 warnings。
-- `npm test`：39 test files、369 tests 全部通過。
+- `npm test`：40 test files、374 tests 全部通過。
 - `npm run build`：通過；Vite 仍有既有的單一 chunk 超過 500 kB warning。
 - 所有 30 個 render routes 已達到目前功能階段對應的 routed page 最低整合測試標準。
 - `/`、`/settings`、`/sql-review-rules` 與 catch-all redirect 已有 route coverage。
@@ -85,6 +85,8 @@ Change Plan 清單已對齊普通工單的完整佇列可見性：一般使用�
 Change Plan Lifecycle L1-L7 已完成本機實作與 gate：repository 具備原子 Plan terminalization、child ownership 防護、child ticket 狀態收尾與 system audit。Coordinator 與 execution precheck 依 stable error code 將不可恢復錯誤收斂為 `failed`，將可恢復／未知錯誤收斂為 `needs_admin_attention`；commit 後才 best-effort 同步受影響 child ticket 的 Lark 卡片與 SSE。API 已提供 owner Withdraw、Admin／DBA Retry 與 failed-only Continuation，舊 `/cancel` 保留為 Withdraw alias。migration 099 已在確認無 legacy rows 後移除 `blocked/cancelled` constraint 值；真實 MySQL fixture 已覆蓋 failure 收斂、剩餘 child 收尾、Retry、executing conflict、continuation 與 concurrent coordinator。普通工單 production state machine、API 與 UI 未修改；Testnet rollout 尚未執行。
 
 Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`、`New Change Plan` 四個獨立入口；清單與建立頁不再使用頁內模式切換。舊 `/tickets?view=change-plans` 會相容導向 `/tickets/change-plans`。
+
+前端多語系 I1 基礎層已完成：導入 `i18next`／`react-i18next`，建立 `en`／`zh-TW`／`zh-CN` bundled resources、英文 fallback、localStorage preference、`html lang` 同步與 locale key parity 測試。現有 UI 仍維持英文，尚未加入 AppShell 語言選單或批量搬移頁面文字；後續階段見 [前端多語系規格](specs/active/20261010-frontend-internationalization-spec.md)。
 
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
