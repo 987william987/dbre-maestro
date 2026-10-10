@@ -13,6 +13,12 @@ export const zhTW = {
     traditionalChinese: '繁體中文',
     simplifiedChinese: '簡體中文',
   },
+  login: {
+    title: '登入', subtitle: '輸入使用者名稱及密碼以登入', username: '使用者名稱', usernamePlaceholder: '例如 admin', password: '密碼', passwordPlaceholder: '輸入密碼', showPassword: '顯示密碼', hidePassword: '隱藏密碼', signIn: '登入', signingIn: '登入中…', verifyAndSignIn: '驗證並登入', redirecting: '重新導向中…', signInWith: '使用 {{provider}} 登入',
+    mfa: { setupTitle: '設定 MFA', enterTitle: '輸入 MFA 驗證碼', setupDescription: '使用 Google Authenticator 掃描 QR code，或手動輸入設定金鑰，再輸入 6 位數驗證碼。', enterDescription: '輸入驗證器應用程式產生的 6 位數驗證碼。', qrAlt: 'MFA 設定 QR code', setupKey: '設定金鑰', code: '驗證器代碼', useAnotherAccount: '使用其他帳號' },
+    setup: { firstTime: '第一次使用？', prefix: '平台尚未初始化，請先完成', wizard: '設定精靈', suffix: '。' },
+    errors: { mfaUnavailable: 'MFA 驗證目前無法使用', loginFailed: '登入失敗，請稍後再試。', larkUnavailable: 'Lark 登入目前無法使用。', larkStartFailed: '無法啟動 Lark 登入。', larkCancelled: 'Lark 授權已取消。', larkUserDisabled: '此 Lark 帳號綁定的使用者已停用。', larkFailed: 'Lark 登入失敗，請稍後再試。', ssoUnavailable: 'SSO 登入目前無法使用。', ssoCancelled: 'SSO 授權已取消。', ssoUserDisabled: '此 SSO 帳號綁定的使用者已停用。', ssoFailed: 'SSO 登入失敗，請稍後再試。', setupRequired: '請先完成設定精靈再登入。' },
+  },
   navigation: {
     groups: { workbench: '工作區', dbaTools: 'DBA 工具', governance: '治理管理' },
     dashboard: '儀表板', tickets: '工單', allTickets: '所有工單', newSingleTicket: '新增單一工單', allChangePlans: '所有變更計畫', newChangePlan: '新增變更計畫',
