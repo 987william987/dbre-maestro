@@ -78,6 +78,17 @@ export const zhTW = {
     whitelist: { title: '遮罩規則與取消遮罩白名單如何配合', description: '`Masking Rules` 先做廣泛比對，`Unmask Whitelist` 再對特定 `connection / database / table / column` 做精準豁免。', step1Title: '步驟 1：建立廣泛規則', step1Description: '若要遮罩所有 `email` 類欄位，可以用一條 regex 規則比對多個欄位名稱：', step1Result: '這條規則會比對 MySQL / PostgreSQL 查詢結果中名為 `email`、`contact_email`、`backup_email` 的欄位。', step2Title: '步驟 2：豁免特定資料表', step2Description: '若 `analytics.crm_contacts.email` 是誤判而不應遮罩，請在 `Unmask Whitelist` 新增一條精準豁免：', step3Title: '步驟 3：最終效果', result1: '`analytics.users.email`：符合 regex 且沒有 whitelist，因此結果會被遮罩。', result2: '`analytics.crm_contacts.email`：同時符合 regex 與 whitelist，因此結果不會被遮罩。', result3: '`analytics.orders.owner_email`：欄位名稱不符合 `^(email|contact_email|backup_email)$`，因此不套用此規則。' },
     workflow: { title: '建議流程', step1Title: '1. 先定義廣泛規則', step1Line1: '先從欄位命名規則出發，例如 `email`、`phone`、`wallet_address`。', step1Line2: '欄位很多時優先使用 `regex`，不要逐條建立。', step2Title: '2. 再選擇 mode', step2Line1: '需要可讀性時使用 `partial` / `email`。', step2Line2: '需要完全不可逆時使用 `hash` 或 `fixed`。', step3Title: '3. 最後補 whitelist', step3Line1: '若少數資料表不該遮罩，不要拆散廣泛規則。', step3Line2: '保留廣泛規則，再用 whitelist 精準豁免特定欄位。' },
   },
+  scheduledReportsPage: {
+    active: '啟用', reports: '報表', runHistory: '執行紀錄', next: '下次執行', rows: '列數', deleteConfirm: '確定刪除排程 SQL 報表「{{name}}」？',
+    loading: { reports: '正在載入排程 SQL 報表...', databases: '正在載入資料庫...', schemas: '正在載入 Schema...' },
+    select: { connection: '選擇連線', database: '選擇資料庫', schema: '選擇 Schema', schemaNotRequired: 'MySQL 不需要 Schema' },
+    form: { create: '建立報表', edit: '編輯報表', view: '查看報表', description: '只接受 SELECT、WITH 與 SHOW。儲存時會拒絕敏感欄位。' },
+    fields: { name: '名稱', connection: '資料庫連線', database: '資料庫', schema: 'Schema', cron: 'Cron', timezone: '時區', sql: 'SQL', recipients: 'Lark 收件者', description: '描述' },
+    actions: { new: '新增報表', cancel: '取消', save: '儲存報表', saving: '儲存中...', edit: '編輯', view: '查看', delete: '刪除' },
+    empty: { recipients: '沒有使用者設定 Lark 收件資訊。', reports: '尚無排程 SQL 報表。', selectReport: '請選擇報表以查看執行紀錄。', runs: '尚無執行紀錄。' },
+    messages: { saved: '已儲存排程 SQL 報表。', deleted: '已刪除排程 SQL 報表。' },
+    errors: { load: '無法載入排程 SQL 報表。', databases: '無法載入資料庫。', schemas: '無法載入 Schema。', runs: '無法載入執行紀錄。', save: '無法儲存排程 SQL 報表。', delete: '無法刪除排程 SQL 報表。' },
+  },
   settingsPage: {
     tabs: { workflow: '工作流程', scans: '掃描', queryExecution: '查詢與執行', integrations: '整合' },
     loading: '正在載入平台設定...', saving: '儲存中...', save: '儲存設定',

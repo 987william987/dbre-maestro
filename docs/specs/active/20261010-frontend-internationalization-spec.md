@@ -131,6 +131,7 @@ Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 
 - I5-A6a（已完成）：Global Masking Rules、Unmask Whitelist 與 Redis Sensitive Key Prefixes 的清單、drawer、metadata selection、狀態、確認視窗、mutation feedback 與 frontend fallback 已三語化；`exact`／`regex`、mask mode code、`mask_config` JSON、connection／database／schema／table／column、Redis DB index、key prefix、reason 與 API payload 保持原值。繁中建立規則案例確認 stable mutation contract 未被翻譯或改寫。Mask DSL Guide 留待 I5-A6b；42 files／404 tests、lint 與 build 已通過。
 - I5-A6b（已完成）：Mask DSL Guide 的基本結構、mode 說明、常用範例、Whitelist 配合方式與建議流程已三語化；JSON payload、regex、mode／config key、DB identifier 與其他 DSL 技術範例保持原值。繁中案例確認原始 regex 與 payload 仍完整顯示；42 files／405 tests、lint 與 build 已通過。
 - I5-A6 已完成；Masking Rules 管理與 DSL Guide 均已納入三語介面。
+- I5-A7（已完成）：Scheduled SQL Reports 的建立／編輯／唯讀表單、connection／database／schema 選擇、收件人、報表清單、執行紀錄、empty state 與 mutation feedback 已三語化；SQL、cron、timezone、connection／database／schema、recipient identity、run status code、backend error 與 API payload 保持原值。繁中建立案例確認完整排程、查詢與 recipient IDs payload 未被翻譯或改寫；42 files／406 tests、lint 與 build 已通過。
 
 Gate：所有 routed page 靜態文字完成三語覆蓋，DB／tool 原始內容保持不變。
 
