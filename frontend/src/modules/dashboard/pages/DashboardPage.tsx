@@ -216,15 +216,16 @@ function TicketTable({ tickets, empty }: { tickets: Ticket[]; empty: string }) {
 }
 
 function MetadataJobRow({ label, status, updatedAt }: { label: string; status?: string; updatedAt?: string | null }) {
+  const { t } = useTranslation()
   const normalizedStatus = status || 'idle'
   const statusClass = normalizedStatus === 'failed' ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300' : normalizedStatus === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-border bg-panel text-muted'
   return (
     <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2 text-[12px]">
       <div className="min-w-0">
         <p className="font-medium text-ink">{label}</p>
-        <p className="truncate text-[11px] text-muted">{updatedAt ? formatDateTime(updatedAt) : 'No run recorded'}</p>
+        <p className="truncate text-[11px] text-muted">{updatedAt ? formatDateTime(updatedAt) : t('dashboard.platform.noRun')}</p>
       </div>
-      <span className={`inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-semibold ${statusClass}`}>{normalizedStatus}</span>
+      <span className={`inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-semibold ${statusClass}`}>{t(`dashboard.platform.jobStatus.${normalizedStatus}`, { defaultValue: normalizedStatus })}</span>
     </div>
   )
 }
@@ -420,93 +421,93 @@ export function DashboardPage() {
         <div className="grid gap-4">
           <div className="flex items-center gap-2 pt-2">
             <ShieldCheck className="h-4 w-4 text-muted" />
-            <h2 className="text-[15px] font-semibold text-ink">Platform Operations</h2>
+            <h2 className="text-[15px] font-semibold text-ink">{t('dashboard.platform.title')}</h2>
           </div>
           <OperationsTrendChart trend={platform.operations_trend} />
           <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2 xl:grid-cols-4">
-            <KpiCard title="Platform Tickets" value={platform.ticket_summary.total} helper="All visible workflow tickets" icon={TicketIcon} />
-            <KpiCard title="Platform Active" value={platform.ticket_summary.active} helper="Queue and executing workload" icon={Clock3} tone="warning" />
-            <KpiCard title="Platform Failed" value={platform.ticket_summary.failed} helper="Failed, stopped, or rejected" icon={AlertTriangle} tone="danger" />
-            <KpiCard title="DB Health Issues" value={platform.db_connection_failures.length} helper="Connections with failed test status" icon={Database} tone={platform.db_connection_failures.length > 0 ? 'danger' : 'success'} />
+            <KpiCard title={t('dashboard.platform.tickets')} value={platform.ticket_summary.total} helper={t('dashboard.platform.ticketsHelp')} icon={TicketIcon} />
+            <KpiCard title={t('dashboard.platform.active')} value={platform.ticket_summary.active} helper={t('dashboard.platform.activeHelp')} icon={Clock3} tone="warning" />
+            <KpiCard title={t('dashboard.platform.failed')} value={platform.ticket_summary.failed} helper={t('dashboard.platform.failedHelp')} icon={AlertTriangle} tone="danger" />
+            <KpiCard title={t('dashboard.platform.dbHealthIssues')} value={platform.db_connection_failures.length} helper={t('dashboard.platform.dbHealthIssuesHelp')} icon={Database} tone={platform.db_connection_failures.length > 0 ? 'danger' : 'success'} />
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-            <DashboardPanel title="Platform Queue">
+            <DashboardPanel title={t('dashboard.platform.queue.title')}>
               <MetricGrid
                 items={[
-                  { label: 'Pending Review', value: platform.queue.pending_review, tone: platform.queue.pending_review > 0 ? 'warning' : 'neutral' },
-                  { label: 'Pending Execution', value: platform.queue.pending_execution, tone: platform.queue.pending_execution > 0 ? 'warning' : 'neutral' },
-                  { label: 'Executing', value: platform.queue.executing, tone: platform.queue.executing > 0 ? 'warning' : 'neutral' },
-                  { label: 'Needs Admin Attention', value: platform.queue.needs_admin_attention, tone: platform.queue.needs_admin_attention > 0 ? 'danger' : 'neutral' },
-                  { label: 'Failed Today', value: platform.queue.failed_today, tone: platform.queue.failed_today > 0 ? 'danger' : 'neutral' },
-                  { label: 'Failed 7d', value: platform.queue.failed_7d, tone: platform.queue.failed_7d > 0 ? 'danger' : 'neutral' },
-                  { label: 'Long Pending >1h', value: platform.queue.long_pending, tone: platform.queue.long_pending > 0 ? 'warning' : 'neutral' },
+                  { label: t('dashboard.platform.queue.pendingReview'), value: platform.queue.pending_review, tone: platform.queue.pending_review > 0 ? 'warning' : 'neutral' },
+                  { label: t('dashboard.platform.queue.pendingExecution'), value: platform.queue.pending_execution, tone: platform.queue.pending_execution > 0 ? 'warning' : 'neutral' },
+                  { label: t('dashboard.platform.queue.executing'), value: platform.queue.executing, tone: platform.queue.executing > 0 ? 'warning' : 'neutral' },
+                  { label: t('dashboard.platform.queue.needsAdmin'), value: platform.queue.needs_admin_attention, tone: platform.queue.needs_admin_attention > 0 ? 'danger' : 'neutral' },
+                  { label: t('dashboard.platform.queue.failedToday'), value: platform.queue.failed_today, tone: platform.queue.failed_today > 0 ? 'danger' : 'neutral' },
+                  { label: t('dashboard.platform.queue.failed7d'), value: platform.queue.failed_7d, tone: platform.queue.failed_7d > 0 ? 'danger' : 'neutral' },
+                  { label: t('dashboard.platform.queue.longPending'), value: platform.queue.long_pending, tone: platform.queue.long_pending > 0 ? 'warning' : 'neutral' },
                 ]}
               />
             </DashboardPanel>
-            <DashboardPanel title="SLA / Aging">
+            <DashboardPanel title={t('dashboard.platform.aging.title')}>
               <MetricGrid
                 items={[
-                  { label: 'Avg Review Age', value: formatMinutes(platform.aging.avg_review_age_minutes) },
-                  { label: 'Max Review Age', value: formatMinutes(platform.aging.max_review_age_minutes) },
-                  { label: 'Avg Execution Wait', value: formatMinutes(platform.aging.avg_execution_wait_age_minutes) },
-                  { label: 'Max Execution Wait', value: formatMinutes(platform.aging.max_execution_wait_age_minutes) },
-                  { label: 'Avg Execution Duration 7d', value: formatDurationMs(platform.aging.avg_execution_duration_ms) },
-                  { label: 'Avg Review Duration 7d', value: formatMinutes(platform.aging.avg_review_duration_7d_minutes) },
-                  { label: 'Avg Execution Wait 7d', value: formatMinutes(platform.aging.avg_execution_wait_7d_minutes) },
-                  { label: 'Avg Completion Time 7d', value: formatMinutes(platform.aging.avg_completion_time_7d_minutes) },
+                  { label: t('dashboard.platform.aging.avgReviewAge'), value: formatMinutes(platform.aging.avg_review_age_minutes) },
+                  { label: t('dashboard.platform.aging.maxReviewAge'), value: formatMinutes(platform.aging.max_review_age_minutes) },
+                  { label: t('dashboard.platform.aging.avgExecutionWait'), value: formatMinutes(platform.aging.avg_execution_wait_age_minutes) },
+                  { label: t('dashboard.platform.aging.maxExecutionWait'), value: formatMinutes(platform.aging.max_execution_wait_age_minutes) },
+                  { label: t('dashboard.platform.aging.avgExecutionDuration'), value: formatDurationMs(platform.aging.avg_execution_duration_ms) },
+                  { label: t('dashboard.platform.aging.avgReviewDuration'), value: formatMinutes(platform.aging.avg_review_duration_7d_minutes) },
+                  { label: t('dashboard.platform.aging.avgExecutionWait7d'), value: formatMinutes(platform.aging.avg_execution_wait_7d_minutes) },
+                  { label: t('dashboard.platform.aging.avgCompletionTime'), value: formatMinutes(platform.aging.avg_completion_time_7d_minutes) },
                 ]}
               />
             </DashboardPanel>
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-            <DashboardPanel title="Recent Platform Attention">
-              <TicketTable tickets={platform.recent_attention} empty="No active platform attention items." />
+            <DashboardPanel title={t('dashboard.platform.recentAttention')}>
+              <TicketTable tickets={platform.recent_attention} empty={t('dashboard.platform.noAttention')} />
             </DashboardPanel>
-            <DashboardPanel title="Long Pending Tickets">
-              <TicketTable tickets={platform.long_pending_tickets} empty="No tickets pending longer than 1 hour." />
+            <DashboardPanel title={t('dashboard.platform.longPendingTickets')}>
+              <TicketTable tickets={platform.long_pending_tickets} empty={t('dashboard.platform.noLongPending')} />
             </DashboardPanel>
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
-            <DashboardPanel title="Execution Risk / Failure">
+            <DashboardPanel title={t('dashboard.platform.risk.title')}>
               <div className="grid gap-4">
                 <MetricGrid
                   items={[
-                    { label: 'Recent Failed 7d', value: platform.execution_risk.recent_failed, tone: platform.execution_risk.recent_failed > 0 ? 'danger' : 'neutral' },
-                    { label: 'Manual Stop', value: platform.execution_risk.manually_stopped, tone: platform.execution_risk.manually_stopped > 0 ? 'warning' : 'neutral' },
-                    { label: 'Service Shutdown', value: platform.execution_risk.service_shutdown, tone: platform.execution_risk.service_shutdown > 0 ? 'danger' : 'neutral' },
-                    { label: 'Outcome Unknown', value: platform.execution_risk.outcome_unknown, tone: platform.execution_risk.outcome_unknown > 0 ? 'danger' : 'neutral' },
-                    { label: 'Not Sent', value: platform.execution_risk.not_sent },
-                    { label: 'DB Explicit Error', value: platform.execution_risk.db_explicit_error, tone: platform.execution_risk.db_explicit_error > 0 ? 'warning' : 'neutral' },
+                    { label: t('dashboard.platform.risk.recentFailed'), value: platform.execution_risk.recent_failed, tone: platform.execution_risk.recent_failed > 0 ? 'danger' : 'neutral' },
+                    { label: t('dashboard.platform.risk.manualStop'), value: platform.execution_risk.manually_stopped, tone: platform.execution_risk.manually_stopped > 0 ? 'warning' : 'neutral' },
+                    { label: t('dashboard.platform.risk.serviceShutdown'), value: platform.execution_risk.service_shutdown, tone: platform.execution_risk.service_shutdown > 0 ? 'danger' : 'neutral' },
+                    { label: t('dashboard.platform.risk.outcomeUnknown'), value: platform.execution_risk.outcome_unknown, tone: platform.execution_risk.outcome_unknown > 0 ? 'danger' : 'neutral' },
+                    { label: t('dashboard.platform.risk.notSent'), value: platform.execution_risk.not_sent },
+                    { label: t('dashboard.platform.risk.dbError'), value: platform.execution_risk.db_explicit_error, tone: platform.execution_risk.db_explicit_error > 0 ? 'warning' : 'neutral' },
                   ]}
                 />
-                <CountList items={platform.execution_risk.by_outcome} empty="No failed execution outcomes in the last 7 days." />
+                <CountList items={platform.execution_risk.by_outcome} empty={t('dashboard.platform.risk.empty')} />
               </div>
             </DashboardPanel>
-            <DashboardPanel title="Recent Failed Tickets">
-              <TicketTable tickets={platform.recent_failed_tickets} empty="No recent failed execution tickets." />
+            <DashboardPanel title={t('dashboard.platform.recentFailedTickets')}>
+              <TicketTable tickets={platform.recent_failed_tickets} empty={t('dashboard.platform.noRecentFailed')} />
             </DashboardPanel>
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
-            <DashboardPanel title="Access Governance">
+            <DashboardPanel title={t('dashboard.platform.governance.title')}>
               <MetricGrid
                 items={[
-                  { label: 'Active Query Rules', value: platform.access_governance.active_rules },
-                  { label: 'Expiring in 7d', value: platform.access_governance.expiring_soon, tone: platform.access_governance.expiring_soon > 0 ? 'warning' : 'neutral' },
-                  { label: 'Long-lived >90d', value: platform.access_governance.long_lived, tone: platform.access_governance.long_lived > 0 ? 'warning' : 'neutral' },
-                  { label: 'Never Expires', value: platform.access_governance.never_expires, tone: platform.access_governance.never_expires > 0 ? 'danger' : 'neutral' },
-                  { label: 'Recently Revoked 7d', value: platform.access_governance.recently_revoked },
-                  { label: 'Sensitive Access 7d', value: platform.access_governance.sensitive_requests_7d },
-                  { label: 'SQL Export 7d', value: platform.access_governance.sql_export_requests_7d },
+                  { label: t('dashboard.platform.governance.activeRules'), value: platform.access_governance.active_rules },
+                  { label: t('dashboard.platform.governance.expiring'), value: platform.access_governance.expiring_soon, tone: platform.access_governance.expiring_soon > 0 ? 'warning' : 'neutral' },
+                  { label: t('dashboard.platform.governance.longLived'), value: platform.access_governance.long_lived, tone: platform.access_governance.long_lived > 0 ? 'warning' : 'neutral' },
+                  { label: t('dashboard.platform.governance.neverExpires'), value: platform.access_governance.never_expires, tone: platform.access_governance.never_expires > 0 ? 'danger' : 'neutral' },
+                  { label: t('dashboard.platform.governance.revoked'), value: platform.access_governance.recently_revoked },
+                  { label: t('dashboard.platform.governance.sensitive'), value: platform.access_governance.sensitive_requests_7d },
+                  { label: t('dashboard.platform.governance.exports'), value: platform.access_governance.sql_export_requests_7d },
                 ]}
               />
             </DashboardPanel>
-            <DashboardPanel title="DB Connection Health">
+            <DashboardPanel title={t('dashboard.platform.connectionHealth')}>
               {platform.db_connection_failures.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border bg-panel-soft p-5 text-center text-[12px] text-muted">No failed connection checks.</div>
+                <div className="rounded-lg border border-dashed border-border bg-panel-soft p-5 text-center text-[12px] text-muted">{t('dashboard.platform.noConnectionFailures')}</div>
               ) : (
                 <div className="grid gap-2">
                   {platform.db_connection_failures.slice(0, 8).map((conn) => (
@@ -514,7 +515,7 @@ export function DashboardPage() {
                       <AlertTriangle className="mt-0.5 h-4 w-4 text-danger" />
                       <span className="min-w-0">
                         <span className="block truncate text-[12px] font-semibold text-ink">{conn.name}</span>
-                        <span className="block truncate text-[11px] text-muted">{conn.last_test_error || 'Connection test failed'}</span>
+                        <span className="block truncate text-[11px] text-muted">{conn.last_test_error || t('dashboard.platform.connectionTestFailed')}</span>
                       </span>
                     </Link>
                   ))}
@@ -524,51 +525,51 @@ export function DashboardPage() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
-            <DashboardPanel title="DB Metadata Health">
+            <DashboardPanel title={t('dashboard.platform.metadata.title')}>
               <div className="grid gap-4">
                 <MetricGrid
                   items={[
-                    { label: 'Metadata Enabled Connections', value: platform.db_metadata_health.enabled_metadata_connection_count },
-                    { label: 'Snapshot Connections', value: platform.db_metadata_health.object_snapshot_connection_count },
-                    { label: 'Stale Snapshot Connections', value: platform.db_metadata_health.stale_object_connection_count, tone: platform.db_metadata_health.stale_object_connection_count > 0 ? 'warning' : 'neutral' },
-                    { label: 'Metadata Objects', value: platform.db_metadata_health.object_count },
+                    { label: t('dashboard.platform.metadata.enabled'), value: platform.db_metadata_health.enabled_metadata_connection_count },
+                    { label: t('dashboard.platform.metadata.snapshots'), value: platform.db_metadata_health.object_snapshot_connection_count },
+                    { label: t('dashboard.platform.metadata.stale'), value: platform.db_metadata_health.stale_object_connection_count, tone: platform.db_metadata_health.stale_object_connection_count > 0 ? 'warning' : 'neutral' },
+                    { label: t('dashboard.platform.metadata.objects'), value: platform.db_metadata_health.object_count },
                   ]}
                 />
                 <div className="grid gap-2 sm:grid-cols-3">
-                  <MetadataJobRow label="Inventory Sync" status={platform.db_metadata_health.inventory_job?.status} updatedAt={platform.db_metadata_health.inventory_job?.updated_at} />
-                  <MetadataJobRow label="Object Sync" status={platform.db_metadata_health.object_job?.status} updatedAt={platform.db_metadata_health.object_job?.updated_at} />
-                  <MetadataJobRow label="Account Sync" status={platform.db_metadata_health.account_job?.status} updatedAt={platform.db_metadata_health.account_job?.updated_at} />
+                  <MetadataJobRow label={t('dashboard.platform.metadata.inventorySync')} status={platform.db_metadata_health.inventory_job?.status} updatedAt={platform.db_metadata_health.inventory_job?.updated_at} />
+                  <MetadataJobRow label={t('dashboard.platform.metadata.objectSync')} status={platform.db_metadata_health.object_job?.status} updatedAt={platform.db_metadata_health.object_job?.updated_at} />
+                  <MetadataJobRow label={t('dashboard.platform.metadata.accountSync')} status={platform.db_metadata_health.account_job?.status} updatedAt={platform.db_metadata_health.account_job?.updated_at} />
                 </div>
-                <CountList items={platform.db_metadata_health.db_type_counts} empty="No DB connections configured." />
+                <CountList items={platform.db_metadata_health.db_type_counts} empty={t('dashboard.platform.metadata.empty')} />
               </div>
             </DashboardPanel>
-            <DashboardPanel title="Notification Health">
+            <DashboardPanel title={t('dashboard.platform.notification.title')}>
               <div className="grid gap-4">
                 <MetricGrid
                   items={[
-                    { label: 'Lark Failed 7d', value: platform.notification_health.lark_failed_7d, tone: platform.notification_health.lark_failed_7d > 0 ? 'danger' : 'neutral' },
-                    { label: 'Card Callback Failed 7d', value: platform.notification_health.interactive_callback_failed_7d, tone: platform.notification_health.interactive_callback_failed_7d > 0 ? 'danger' : 'neutral' },
-                    { label: 'Retry / Failure 7d', value: platform.notification_health.retry_or_failure_7d, tone: platform.notification_health.retry_or_failure_7d > 0 ? 'warning' : 'neutral' },
-                    { label: 'Missing Lark Recipient', value: platform.notification_health.missing_lark_recipient_7d, tone: platform.notification_health.missing_lark_recipient_7d > 0 ? 'warning' : 'neutral' },
-                    { label: 'Recipient Conflict', value: platform.notification_health.recipient_conflict_7d, tone: platform.notification_health.recipient_conflict_7d > 0 ? 'warning' : 'neutral' },
+                    { label: t('dashboard.platform.notification.larkFailed'), value: platform.notification_health.lark_failed_7d, tone: platform.notification_health.lark_failed_7d > 0 ? 'danger' : 'neutral' },
+                    { label: t('dashboard.platform.notification.callbackFailed'), value: platform.notification_health.interactive_callback_failed_7d, tone: platform.notification_health.interactive_callback_failed_7d > 0 ? 'danger' : 'neutral' },
+                    { label: t('dashboard.platform.notification.retryFailure'), value: platform.notification_health.retry_or_failure_7d, tone: platform.notification_health.retry_or_failure_7d > 0 ? 'warning' : 'neutral' },
+                    { label: t('dashboard.platform.notification.missingRecipient'), value: platform.notification_health.missing_lark_recipient_7d, tone: platform.notification_health.missing_lark_recipient_7d > 0 ? 'warning' : 'neutral' },
+                    { label: t('dashboard.platform.notification.recipientConflict'), value: platform.notification_health.recipient_conflict_7d, tone: platform.notification_health.recipient_conflict_7d > 0 ? 'warning' : 'neutral' },
                   ]}
                 />
-                <CountList items={platform.notification_health.by_type} empty="No notification delivery failures in the last 7 days." />
+                <CountList items={platform.notification_health.by_type} empty={t('dashboard.platform.notification.empty')} />
               </div>
             </DashboardPanel>
           </div>
 
           <div className="grid gap-4 xl:grid-cols-4">
-            <DashboardPanel title="Top Submitters 30d">
+            <DashboardPanel title={t('dashboard.platform.top.submitters')}>
               <UserCountList items={platform.top_usage.submitters} />
             </DashboardPanel>
-            <DashboardPanel title="Top DB Connections 30d">
+            <DashboardPanel title={t('dashboard.platform.top.connections')}>
               <CountList items={platform.top_usage.db_connections_by_tickets} />
             </DashboardPanel>
-            <DashboardPanel title="Top Failed DB 30d">
+            <DashboardPanel title={t('dashboard.platform.top.failedDB')}>
               <CountList items={platform.top_usage.failed_db_connections} />
             </DashboardPanel>
-            <DashboardPanel title="SQL Export Users 30d">
+            <DashboardPanel title={t('dashboard.platform.top.exportUsers')}>
               <UserCountList items={platform.top_usage.sql_exports_by_user} />
             </DashboardPanel>
           </div>

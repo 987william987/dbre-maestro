@@ -1,27 +1,24 @@
 import { useMemo, useState } from 'react'
 import { Activity } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { useTranslation } from 'react-i18next'
 import { formatNumber, formatUTCDate } from '@/shared/lib/format'
 import type { DashboardOperationTrend, DashboardOperationTrendPoint } from '@/modules/dashboard/api'
 
 type TrendMode = 'all' | 'tickets' | 'queries'
 type OperationKey = Exclude<keyof DashboardOperationTrendPoint, 'date'>
 
-const SERIES: Array<{ key: OperationKey; label: string; color: string; group: Exclude<TrendMode, 'all'> }> = [
-  { key: 'ddl', label: 'DDL', color: 'rgb(var(--chart-ddl))', group: 'tickets' },
-  { key: 'dml', label: 'DML', color: 'rgb(var(--chart-dml))', group: 'tickets' },
-  { key: 'redis', label: 'Redis', color: 'rgb(var(--chart-redis))', group: 'tickets' },
-  { key: 'sql_export', label: 'SQL Export', color: 'rgb(var(--chart-export))', group: 'tickets' },
-  { key: 'query_access', label: 'Query Access', color: 'rgb(var(--chart-access))', group: 'tickets' },
-  { key: 'sensitive_query_access', label: 'Sensitive Access', color: 'rgb(var(--chart-sensitive))', group: 'tickets' },
-  { key: 'query', label: 'Queries', color: 'rgb(var(--chart-query))', group: 'queries' },
+const SERIES: Array<{ key: OperationKey; labelKey: string; color: string; group: Exclude<TrendMode, 'all'> }> = [
+  { key: 'ddl', labelKey: 'ddl', color: 'rgb(var(--chart-ddl))', group: 'tickets' },
+  { key: 'dml', labelKey: 'dml', color: 'rgb(var(--chart-dml))', group: 'tickets' },
+  { key: 'redis', labelKey: 'redis', color: 'rgb(var(--chart-redis))', group: 'tickets' },
+  { key: 'sql_export', labelKey: 'sqlExport', color: 'rgb(var(--chart-export))', group: 'tickets' },
+  { key: 'query_access', labelKey: 'queryAccess', color: 'rgb(var(--chart-access))', group: 'tickets' },
+  { key: 'sensitive_query_access', labelKey: 'sensitiveAccess', color: 'rgb(var(--chart-sensitive))', group: 'tickets' },
+  { key: 'query', labelKey: 'queries', color: 'rgb(var(--chart-query))', group: 'queries' },
 ]
 
-const MODES: Array<{ key: TrendMode; label: string }> = [
-  { key: 'all', label: 'All' },
-  { key: 'tickets', label: 'Tickets' },
-  { key: 'queries', label: 'Queries' },
-]
+const MODES: TrendMode[] = ['all', 'tickets', 'queries']
 
 function formatAxisDate(value: string) {
   const [, month, day] = value.split('-')
@@ -36,6 +33,7 @@ function formatRangeDate(value: string) {
 }
 
 export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend }) {
+  const { t } = useTranslation()
   const [mode, setMode] = useState<TrendMode>('all')
   const visibleSeries = useMemo(
     () => SERIES.filter((series) => mode === 'all' || series.group === mode),
@@ -58,20 +56,20 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
             <Activity className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="text-[13px] font-semibold text-ink">Operations Trend</h3>
-            <p className="text-[11px] text-muted">Daily activity · {trend.timezone || 'UTC'}</p>
+            <h3 className="text-[13px] font-semibold text-ink">{t('dashboard.trend.title')}</h3>
+            <p className="text-[11px] text-muted">{t('dashboard.trend.dailyActivity')} · {trend.timezone || 'UTC'}</p>
           </div>
         </div>
-        <div className="inline-flex h-8 w-fit items-center rounded-lg border border-border bg-panel-soft p-0.5" aria-label="Operation trend mode">
+        <div className="inline-flex h-8 w-fit items-center rounded-lg border border-border bg-panel-soft p-0.5" aria-label={t('dashboard.trend.modeLabel')}>
           {MODES.map((item) => (
             <button
-              key={item.key}
+              key={item}
               type="button"
-              aria-pressed={mode === item.key}
-              onClick={() => setMode(item.key)}
-              className={`h-7 rounded-md px-3 text-[11px] font-semibold transition ${mode === item.key ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
+              aria-pressed={mode === item}
+              onClick={() => setMode(item)}
+              className={`h-7 rounded-md px-3 text-[11px] font-semibold transition ${mode === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
             >
-              {item.label}
+              {t(`dashboard.trend.modes.${item}`)}
             </button>
           ))}
         </div>
@@ -80,7 +78,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
       <div className="grid gap-5 p-4 lg:grid-cols-[180px_minmax(0,1fr)]">
         <div className="flex flex-col justify-between gap-5">
           <div>
-            <p className="text-[11px] font-medium uppercase text-muted">30-day total</p>
+            <p className="text-[11px] font-medium uppercase text-muted">{t('dashboard.trend.total30d')}</p>
             <p className="mt-1 text-[30px] font-semibold tracking-normal text-ink">{formatNumber(total)}</p>
             <p className="mt-1 text-[11px] text-muted">{formatRangeDate(trend.start_date)} – {formatRangeDate(trend.end_date)}</p>
           </div>
@@ -88,13 +86,13 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
             {visibleSeries.map((series) => (
               <div key={series.key} className="flex items-center gap-2 text-[11px] text-muted">
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: series.color }} />
-                <span>{series.label}</span>
+                <span>{t(`dashboard.trend.series.${series.labelKey}`)}</span>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="relative h-[300px] min-w-0" aria-label="Daily platform operation counts">
+        <div className="relative h-[300px] min-w-0" aria-label={t('dashboard.trend.chartLabel')}>
           <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
             <LineChart data={trend.points} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
               <CartesianGrid vertical={false} stroke="rgb(var(--border))" strokeDasharray="3 3" />
@@ -109,7 +107,10 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
               <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={42} tick={{ fill: 'rgb(var(--text-muted))', fontSize: 11 }} />
               <Tooltip
                 labelFormatter={(label) => String(label)}
-                formatter={(value, name) => [formatNumber(Number(value ?? 0)), SERIES.find((series) => series.key === name)?.label ?? String(name)]}
+                formatter={(value, name) => {
+                  const series = SERIES.find((item) => item.key === name)
+                  return [formatNumber(Number(value ?? 0)), series ? t(`dashboard.trend.series.${series.labelKey}`) : String(name)]
+                }}
                 contentStyle={{
                   backgroundColor: 'rgb(var(--panel))',
                   border: '1px solid rgb(var(--border))',
@@ -136,7 +137,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
           </ResponsiveContainer>
           {!hasData ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <span className="rounded-md border border-border bg-panel/90 px-3 py-2 text-[11px] text-muted">No operations recorded in this period.</span>
+              <span className="rounded-md border border-border bg-panel/90 px-3 py-2 text-[11px] text-muted">{t('dashboard.trend.empty')}</span>
             </div>
           ) : null}
         </div>

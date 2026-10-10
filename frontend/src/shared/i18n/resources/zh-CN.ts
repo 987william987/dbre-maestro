@@ -25,6 +25,18 @@ export const zhCN = {
     table: { ticket: '工单', type: '类型', status: '状态', updated: '更新时间' },
     kpi: { myTickets: '我的工单', myTicketsHelp: '你提交的全部工单', active: '进行中', activeHelp: '等待审批、等待执行或执行中', completed: '已完成', completedHelp: '已成功完成', failed: '失败／已拒绝', failedHelp: '需要检查或重新提交' },
     access: { description: '访问范围包含个人授权和权限组授权。', submissionScope: '提单数据库范围', noDBScope: '尚未分配数据库连接范围。', expiring: '即将到期的查询权限', viewAll: '查看所有权限', empty: '暂无有效的查询权限范围。', connection: '连接', scope: '范围', effect: '效果', expires: '到期', action: '操作', never: '永不过期', today: '今天', days: '{{count}} 天', renew: '续期', denyRule: '拒绝规则', adminManaged: '管理员管理' },
+    platform: {
+      title: '平台运行', tickets: '平台工单', ticketsHelp: '所有可见的工作流工单', active: '平台进行中', activeHelp: '队列和执行中的工作负载', failed: '平台失败工单', failedHelp: '失败、停止或拒绝的工单', dbHealthIssues: '数据库健康问题', dbHealthIssuesHelp: '连接测试失败的数据库', recentAttention: '近期需关注项目', noAttention: '暂无需要平台关注的项目。', longPendingTickets: '长时间等待工单', noLongPending: '没有等待超过 1 小时的工单。', recentFailedTickets: '近期失败工单', noRecentFailed: '近期没有执行失败的工单。', connectionHealth: '数据库连接健康', noConnectionFailures: '没有连接检查失败。', connectionTestFailed: '连接测试失败', noRun: '暂无运行记录',
+      jobStatus: { idle: '空闲', success: '成功', failed: '失败', running: '运行中' },
+      queue: { title: '平台队列', pendingReview: '等待审批', pendingExecution: '等待执行', executing: '执行中', needsAdmin: '需要管理员介入', failedToday: '今日失败', failed7d: '7 天内失败', longPending: '等待超过 1 小时' },
+      aging: { title: 'SLA／等待时间', avgReviewAge: '平均审批等待', maxReviewAge: '最长审批等待', avgExecutionWait: '平均执行等待', maxExecutionWait: '最长执行等待', avgExecutionDuration: '7 天平均执行时间', avgReviewDuration: '7 天平均审批时间', avgExecutionWait7d: '7 天平均执行等待', avgCompletionTime: '7 天平均完成时间' },
+      risk: { title: '执行风险／失败', recentFailed: '7 天内失败', manualStop: '人工停止', serviceShutdown: '服务关闭', outcomeUnknown: '结果未知', notSent: '未发送', dbError: '数据库明确错误', empty: '最近 7 天没有执行失败结果。' },
+      governance: { title: '访问治理', activeRules: '有效查询规则', expiring: '7 天内到期', longLived: '有效期超过 90 天', neverExpires: '永不过期', revoked: '7 天内撤销', sensitive: '7 天内敏感访问', exports: '7 天内 SQL 导出' },
+      metadata: { title: '数据库 Metadata 健康', enabled: '已启用 Metadata 的连接', snapshots: '有 Snapshot 的连接', stale: 'Snapshot 过期的连接', objects: 'Metadata 对象', inventorySync: 'Inventory 同步', objectSync: '对象同步', accountSync: '账号同步', empty: '尚未配置数据库连接。' },
+      notification: { title: '通知健康', larkFailed: '7 天内 Lark 失败', callbackFailed: '7 天内卡片回调失败', retryFailure: '7 天内重试／失败', missingRecipient: '缺少 Lark 收件人', recipientConflict: '收件人冲突', empty: '最近 7 天没有通知投递失败。' },
+      top: { submitters: '30 天提单者排行', connections: '30 天数据库连接排行', failedDB: '30 天失败数据库排行', exportUsers: '30 天 SQL 导出用户' },
+    },
+    trend: { title: '运行趋势', dailyActivity: '每日活动', modeLabel: '运行趋势模式', total30d: '30 天总计', chartLabel: '每日平台操作数量', empty: '此期间没有操作记录。', modes: { all: '全部', tickets: '工单', queries: '查询' }, series: { ddl: 'DDL', dml: 'DML', redis: 'Redis', sqlExport: 'SQL 导出', queryAccess: '查询权限', sensitiveAccess: '敏感数据访问', queries: '查询' } },
   },
   navigation: {
     groups: { workbench: '工作区', dbaTools: 'DBA 工具', governance: '治理管理' },

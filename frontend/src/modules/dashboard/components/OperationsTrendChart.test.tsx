@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { OperationsTrendChart } from '@/modules/dashboard/components/OperationsTrendChart'
 import type { DashboardOperationTrend } from '@/modules/dashboard/api'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 const { rechartsProps } = vi.hoisted(() => ({
   rechartsProps: {
@@ -56,6 +57,21 @@ describe('OperationsTrendChart', () => {
   it('shows an explicit empty state', () => {
     render(<OperationsTrendChart trend={{ ...trend, points: [] }} />)
     expect(screen.getByText('No operations recorded in this period.')).toBeInTheDocument()
+  })
+
+  it('繁中模式切換仍使用相同的原始 series', async () => {
+    await i18n.changeLanguage('zh-TW')
+    try {
+      render(<OperationsTrendChart trend={trend} />)
+      expect(screen.getByText('營運趨勢')).toBeInTheDocument()
+      expect(screen.getByText(/UTC/)).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: '工單' }))
+      expect(screen.getByTestId('line-ddl')).toBeInTheDocument()
+      expect(screen.queryByTestId('line-query')).not.toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 
   it('uses theme tokens for chart series, axes, grid, and tooltip surfaces', () => {

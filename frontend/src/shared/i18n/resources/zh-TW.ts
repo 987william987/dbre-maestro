@@ -25,6 +25,18 @@ export const zhTW = {
     table: { ticket: '工單', type: '類型', status: '狀態', updated: '更新時間' },
     kpi: { myTickets: '我的工單', myTicketsHelp: '你所提交的全部工單', active: '進行中', activeHelp: '等待審批、等待執行或執行中', completed: '已完成', completedHelp: '已成功完成', failed: '失敗／已拒絕', failedHelp: '需要檢查或重新提交' },
     access: { description: '存取範圍包含個人授權與群組授權。', submissionScope: '提單資料庫範圍', noDBScope: '尚未指派資料庫連線範圍。', expiring: '即將到期的查詢權限', viewAll: '查看所有權限', empty: '目前沒有有效的查詢權限範圍。', connection: '連線', scope: '範圍', effect: '效果', expires: '到期', action: '操作', never: '永不到期', today: '今天', days: '{{count}} 天', renew: '續期', denyRule: '拒絕規則', adminManaged: '管理員管理' },
+    platform: {
+      title: '平台營運', tickets: '平台工單', ticketsHelp: '所有可見的工作流程工單', active: '平台進行中', activeHelp: '佇列與執行中的工作負載', failed: '平台失敗工單', failedHelp: '失敗、停止或拒絕的工單', dbHealthIssues: '資料庫健康問題', dbHealthIssuesHelp: '連線測試失敗的資料庫', recentAttention: '近期需關注項目', noAttention: '目前沒有需要平台關注的項目。', longPendingTickets: '長時間等待工單', noLongPending: '沒有等待超過 1 小時的工單。', recentFailedTickets: '近期失敗工單', noRecentFailed: '近期沒有執行失敗的工單。', connectionHealth: '資料庫連線健康', noConnectionFailures: '沒有連線檢查失敗。', connectionTestFailed: '連線測試失敗', noRun: '尚無執行紀錄',
+      jobStatus: { idle: '閒置', success: '成功', failed: '失敗', running: '執行中' },
+      queue: { title: '平台佇列', pendingReview: '等待審批', pendingExecution: '等待執行', executing: '執行中', needsAdmin: '需要管理員介入', failedToday: '今日失敗', failed7d: '7 天內失敗', longPending: '等待超過 1 小時' },
+      aging: { title: 'SLA／等待時間', avgReviewAge: '平均審批等待', maxReviewAge: '最長審批等待', avgExecutionWait: '平均執行等待', maxExecutionWait: '最長執行等待', avgExecutionDuration: '7 天平均執行時間', avgReviewDuration: '7 天平均審批時間', avgExecutionWait7d: '7 天平均執行等待', avgCompletionTime: '7 天平均完成時間' },
+      risk: { title: '執行風險／失敗', recentFailed: '7 天內失敗', manualStop: '人工停止', serviceShutdown: '服務關閉', outcomeUnknown: '結果未知', notSent: '未送出', dbError: '資料庫明確錯誤', empty: '最近 7 天沒有執行失敗結果。' },
+      governance: { title: '存取治理', activeRules: '有效查詢規則', expiring: '7 天內到期', longLived: '有效期超過 90 天', neverExpires: '永不到期', revoked: '7 天內撤銷', sensitive: '7 天內敏感存取', exports: '7 天內 SQL 匯出' },
+      metadata: { title: '資料庫 Metadata 健康', enabled: '已啟用 Metadata 的連線', snapshots: '具 Snapshot 的連線', stale: 'Snapshot 過期的連線', objects: 'Metadata 物件', inventorySync: 'Inventory 同步', objectSync: '物件同步', accountSync: '帳號同步', empty: '尚未設定資料庫連線。' },
+      notification: { title: '通知健康', larkFailed: '7 天內 Lark 失敗', callbackFailed: '7 天內卡片回呼失敗', retryFailure: '7 天內重試／失敗', missingRecipient: '缺少 Lark 收件者', recipientConflict: '收件者衝突', empty: '最近 7 天沒有通知投遞失敗。' },
+      top: { submitters: '30 天提單者排行', connections: '30 天資料庫連線排行', failedDB: '30 天失敗資料庫排行', exportUsers: '30 天 SQL 匯出使用者' },
+    },
+    trend: { title: '營運趨勢', dailyActivity: '每日活動', modeLabel: '營運趨勢模式', total30d: '30 天總計', chartLabel: '每日平台操作數量', empty: '此期間沒有操作紀錄。', modes: { all: '全部', tickets: '工單', queries: '查詢' }, series: { ddl: 'DDL', dml: 'DML', redis: 'Redis', sqlExport: 'SQL 匯出', queryAccess: '查詢權限', sensitiveAccess: '敏感資料存取', queries: '查詢' } },
   },
   navigation: {
     groups: { workbench: '工作區', dbaTools: 'DBA 工具', governance: '治理管理' },
