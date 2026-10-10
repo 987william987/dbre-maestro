@@ -14,7 +14,13 @@ export const zhCN = {
   },
   pageHelp: {
     show: '显示{{title}}', summary: '此工作区的快速说明。',
-    allTickets: { title: '所有工单说明' }, newTicket: { title: '新建单一工单说明' }, allChangePlans: { title: '所有变更计划说明' }, newChangePlan: { title: '新建变更计划说明' }, changePlanDetail: { title: '变更计划详情说明' }, ticketDetail: { title: '工单详情说明' }, sqlEditor: { title: 'SQL 编辑器说明' }, scheduledReports: { title: '定时 SQL 报表说明' }, binlogExport: { title: 'Binlog 导出说明' }, sessionManagement: { title: '会话管理说明' }, userManagement: { title: '用户管理说明' }, dbConnections: { title: '数据库连接说明' }, inventory: { title: '资源清单说明' }, objects: { title: '数据库对象说明' }, maskDsl: { title: '脱敏 DSL 说明' }, sqlReviewRules: { title: 'SQL 审核规则说明' }, auditLogs: { title: '审计日志说明' }, platformSettings: { title: '平台设置说明' }, accountSessions: { title: '账号登录会话说明' }, accessScopes: { title: '访问范围说明' },
+    allTickets: { title: '所有工单说明', items: ['等待审批、等待执行及需要管理员介入的工单会固定显示在已完成记录上方。', '可用字段筛选选择显示字段；描述默认隐藏，以保持表格简洁。', '可见范围由权限及工作流参与情况决定；普通用户只能查看自己的工单，审批者和执行者则可查看工作流分配的工单。', '数据库连接和数据库字段表示 SQL 类工单的目标实例及数据库。'] },
+    newTicket: { title: '新建单一工单说明', items: ['请先选择工单类型；表单会按类型调整必填字段及工作流行为。', 'DML、DDL、Redis、查询权限、敏感查询权限和 SQL 导出请求提交后都会进入工作流判定。', '适用时会在提交前执行 SQL 审核与验证，包括敏感字段及 Redis 敏感 prefix 检查。', '工作流规则会决定审批者、执行者、是否需要审批，以及非生产环境工单批准后能否自动执行。', '需要申请多个数据库或表的权限时，请使用工单列表，不要使用 SQL Editor 的快速申请。'] },
+    allChangePlans: { title: '所有变更计划说明', items: ['变更计划仍可能遇到未知的审核或执行错误；提交前请确认目标、SQL 顺序及审核结果。', '每个变更计划会将有序的 DDL 与 DML Stage 组成一次协调发布。', '展开数据行即可查看 Stage 和已创建的子工单，无需离开列表。', '普通用户只能查看自己的计划，Admin 和 DBA 可查看全部计划。'] },
+    newChangePlan: { title: '新建变更计划说明', items: ['变更计划仍可能遇到未知的审核或执行错误；提交前请确认目标、SQL 顺序及审核结果。', 'SQL 区块会从上到下执行；预览前请确认顺序，生成的 Stage Plan 为只读。', '请为每个 SQL 区块指定目标实例及数据库。', '依赖数据库状态的 SQL 审核，会在各 Stage 准备创建子工单时执行。'] },
+    changePlanDetail: { title: '变更计划详情说明', items: ['Stage 会显示发布顺序、当前审核或执行边界。', '可打开已创建的子工单，通过现有工单流程进行审批或执行。', '受阻的计划会保留审计历史；继续执行会为剩余工作创建新的关联计划。'] },
+    ticketDetail: { title: '工单详情说明', items: ['时间轴会显示当前工作流阶段、审核状态、执行状态及最终结果。', '可用操作取决于用户角色、工作流分配及当前工单状态。', '审批、拒绝、撤回、执行及重试都会记录在审计日志中。', '语句结果默认以精简方式显示；需要检查完整内容时再展开 SQL。', '只有工单需要管理员介入时，管理员才会看到 Debug / Resolution Trace。'] },
+    sqlEditor: { title: 'SQL 编辑器说明' }, scheduledReports: { title: '定时 SQL 报表说明' }, binlogExport: { title: 'Binlog 导出说明' }, sessionManagement: { title: '会话管理说明' }, userManagement: { title: '用户管理说明' }, dbConnections: { title: '数据库连接说明' }, inventory: { title: '资源清单说明' }, objects: { title: '数据库对象说明' }, maskDsl: { title: '脱敏 DSL 说明' }, sqlReviewRules: { title: 'SQL 审核规则说明' }, auditLogs: { title: '审计日志说明' }, platformSettings: { title: '平台设置说明' }, accountSessions: { title: '账号登录会话说明' }, accessScopes: { title: '访问范围说明' },
   },
   shell: {
     operationsControlPlane: '数据库运维控制平台', expandSidebar: '展开侧边栏', collapseSidebar: '收起侧边栏', readOnlyMode: '只读模式',

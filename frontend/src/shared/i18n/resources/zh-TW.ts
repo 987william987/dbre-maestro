@@ -14,7 +14,13 @@ export const zhTW = {
   },
   pageHelp: {
     show: '顯示{{title}}', summary: '此工作區的快速說明。',
-    allTickets: { title: '所有工單說明' }, newTicket: { title: '新增單一工單說明' }, allChangePlans: { title: '所有變更計畫說明' }, newChangePlan: { title: '新增變更計畫說明' }, changePlanDetail: { title: '變更計畫詳情說明' }, ticketDetail: { title: '工單詳情說明' }, sqlEditor: { title: 'SQL 編輯器說明' }, scheduledReports: { title: '排程 SQL 報表說明' }, binlogExport: { title: 'Binlog 匯出說明' }, sessionManagement: { title: '連線階段管理說明' }, userManagement: { title: '使用者管理說明' }, dbConnections: { title: '資料庫連線說明' }, inventory: { title: '資源清單說明' }, objects: { title: '資料庫物件說明' }, maskDsl: { title: '遮罩 DSL 說明' }, sqlReviewRules: { title: 'SQL 審查規則說明' }, auditLogs: { title: '稽核日誌說明' }, platformSettings: { title: '平台設定說明' }, accountSessions: { title: '帳號登入階段說明' }, accessScopes: { title: '存取範圍說明' },
+    allTickets: { title: '所有工單說明', items: ['等待審批、等待執行及需要管理員介入的工單會固定顯示在已完成紀錄上方。', '可用欄位篩選選擇顯示欄位；描述預設隱藏，以維持表格精簡。', '可見範圍由權限及工作流程參與情況決定；一般使用者只能查看自己的工單，審批者與執行者則可查看工作流程指派的工單。', '資料庫連線與資料庫欄位表示 SQL 類工單的目標實例及資料庫。'] },
+    newTicket: { title: '新增單一工單說明', items: ['請先選擇工單類型；表單會依類型調整必填欄位及工作流程行為。', 'DML、DDL、Redis、查詢權限、敏感查詢權限與 SQL 匯出請求提交後都會進入工作流程判定。', '適用時會在提交前執行 SQL 審查與驗證，包括敏感欄位及 Redis 敏感 prefix 檢查。', '工作流程規則會決定審批者、執行者、是否需要審批，以及非生產環境工單核准後能否自動執行。', '需要申請多個資料庫或資料表的權限時，請使用工單清單，不要使用 SQL Editor 的快速申請。'] },
+    allChangePlans: { title: '所有變更計畫說明', items: ['變更計畫仍可能遇到未知的審查或執行錯誤；提交前請確認目標、SQL 順序及審查結果。', '每個變更計畫會將具順序的 DDL 與 DML Stage 組成一次協調發佈。', '展開資料列即可查看 Stage 與已建立的子工單，不必離開清單。', '一般使用者只能查看自己的計畫，Admin 與 DBA 可查看全部計畫。'] },
+    newChangePlan: { title: '新增變更計畫說明', items: ['變更計畫仍可能遇到未知的審查或執行錯誤；提交前請確認目標、SQL 順序及審查結果。', 'SQL 區塊會由上而下執行；預覽前請確認順序，產生的 Stage Plan 為唯讀。', '請為每個 SQL 區塊指定目標實例及資料庫。', '依賴資料庫狀態的 SQL 審查，會在各 Stage 準備建立子工單時執行。'] },
+    changePlanDetail: { title: '變更計畫詳情說明', items: ['Stage 會顯示發佈順序、目前審查或執行邊界。', '可開啟已建立的子工單，透過既有工單流程進行審批或執行。', '受阻的計畫會保留稽核歷史；接續執行會為剩餘工作建立新的關聯計畫。'] },
+    ticketDetail: { title: '工單詳情說明', items: ['時間軸會顯示目前工作流程階段、審查狀態、執行狀態及最終結果。', '可用操作取決於使用者角色、工作流程指派及目前工單狀態。', '審批、拒絕、撤回、執行及重試都會記錄於稽核日誌。', '語句結果預設以精簡方式顯示；需要檢查完整內容時再展開 SQL。', '只有工單需要管理員介入時，管理員才會看到 Debug / Resolution Trace。'] },
+    sqlEditor: { title: 'SQL 編輯器說明' }, scheduledReports: { title: '排程 SQL 報表說明' }, binlogExport: { title: 'Binlog 匯出說明' }, sessionManagement: { title: '連線階段管理說明' }, userManagement: { title: '使用者管理說明' }, dbConnections: { title: '資料庫連線說明' }, inventory: { title: '資源清單說明' }, objects: { title: '資料庫物件說明' }, maskDsl: { title: '遮罩 DSL 說明' }, sqlReviewRules: { title: 'SQL 審查規則說明' }, auditLogs: { title: '稽核日誌說明' }, platformSettings: { title: '平台設定說明' }, accountSessions: { title: '帳號登入階段說明' }, accessScopes: { title: '存取範圍說明' },
   },
   shell: {
     operationsControlPlane: '資料庫維運控制平台', expandSidebar: '展開側邊欄', collapseSidebar: '收合側邊欄', readOnlyMode: '唯讀模式',
