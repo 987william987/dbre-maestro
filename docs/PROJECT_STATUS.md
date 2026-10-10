@@ -144,6 +144,8 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I5-B1 已完成：MySQL Binlog Export 的範圍與 filters、inventory／timestamp probe、job lifecycle、status／phase、artifact preview／download 與 validation 已三語化；binlog filename／position／timestamp／timezone、DB／table、SQL、DML／job stable code、backend error 與 API payload 保持原值。繁中 Position mode 案例確認完整建立 payload 不受語系影響；`npm test` 42 files／407 tests、lint 與 build 均已通過。
 
+前端多語系 I5-B2 已完成：Session Management 的 target／topology、session read／filter、單筆 destructive action、SQL prefix preview／batch cancel 與 loop-kill lifecycle 固定文案已三語化；connection／cluster／host、session identity、SQL／prefix、engine／job status code、preview token、backend error 與 API payload 保持原值。繁中 Cancel Query 案例確認完整 target 與 identity payload 不受語系影響；`npm test` 42 files／408 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
