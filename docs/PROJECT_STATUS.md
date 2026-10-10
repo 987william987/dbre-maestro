@@ -108,6 +108,10 @@ Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`
 
 前端多語系 I4-D1-B 已完成：New Single Ticket 的 Review summary、parser／validation tables、展開控制、review status 顯示與 fallback errors 已三語化；review enum、SQL、API／DB／formatter 原始錯誤維持原值。測試確認 runtime 語言切換不會重新載入 connection API；Ticket Detail 留待 I4-D2。`npm test` 42 files／390 tests、lint 與 build 均已通過。
 
+前端多語系 I4-D2-A 已完成：Ticket Detail 的 Approval Flow、Overview、Query Access details、SQL／statement results、Scopes、runtime／activity headers 與 debug trace 固定文案已三語化；ticket title／description、SQL、connection／database、review message 與 trace payload 保持原值。Mutation controls、rollback／Online DDL dialogs、activity detail 與 execution outcome 文案留待 I4-D2-B。`npm test` 42 files／391 tests、lint 與 build 均已通過。
+
+前端多語系 I4-D2-B 已完成：Ticket Detail 的 mutation controls、確認視窗、rollback、activity detail、execution outcome 與 fallback errors 已三語化；API payload、capability、confirm 流程及 SQL／DB／tool／backend 原始錯誤維持不變。繁中撤回案例確認 reason payload 未被翻譯或改寫；Online DDL panel 本體留待 I5。`npm test` 42 files／391 tests、lint 與 build 均已通過。
+
 1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
 2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
 3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。

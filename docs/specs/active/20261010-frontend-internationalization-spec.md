@@ -99,7 +99,9 @@ Gate：共用元件三語測試通過；raw value 與 API 格式不變。
 - I4-C（已完成）：All Tickets 的搜尋、enum filters、欄位選擇、表頭、日期選擇器與 empty states 已三語化；filter query value、ticket／Change Plan identifier 與其他 API 動態內容保持原值。繁中案例驗證 `pending_review` payload 不變。All Change Plans 專屬清單文案留待 Change Plan 階段。
 - I4-D1-A（已完成）：New Single Ticket 的基本欄位、target 選擇、Query Access controls、SQL／Redis editor label、主要操作與提交狀態已三語化；ticket type、connection／database／table identifier、SQL 原文與 Query Access rule value 保持原值。繁中案例驗證 SQL Review 與 create payload 不變。Review summary／parser／validation tables 與 fallback errors 留待 I4-D1-B，Ticket Detail 審批／執行流程留待 I4-D2。
 - I4-D1-B（已完成）：New Single Ticket 的 Review summary、parser／validation tables、展開控制、review status 顯示與頁面 fallback errors 已三語化；review enum 仍控制判斷與色彩，API／DB／formatter 原始錯誤保持原文。runtime 語言切換不會重新載入 connection API。Ticket Detail 審批／執行流程留待 I4-D2。
-- 待完成：Single Ticket Detail、Change Plan、SQL Editor。
+- I4-D2-A（已完成）：Ticket Detail 的 Approval Flow、Overview、Query Access details、SQL／statement result headers、Review status 顯示、Scopes、runtime／activity table headers 與 debug trace 固定文案已三語化；ticket title／description、SQL、connection／database、review message 與 trace payload 保持原值。Mutation controls、rollback／Online DDL dialogs、activity detail 與 execution outcome 文案留待 I4-D2-B。
+- I4-D2-B（已完成）：Ticket Detail 的審批、拒絕、撤回、執行、停止、撤銷、匯出下載與重新提交入口，以及確認視窗、rollback、activity detail、execution outcome 與 fallback errors 已三語化；API payload、capability、confirm 流程及 SQL／DB／tool／backend 原始錯誤維持不變。Online DDL panel 本體留待 I5。
+- 待完成：Change Plan、SQL Editor。
 - 每個 routed page 同步更新既有測試，並增加至少一個非英文關鍵流程案例。
 
 Gate：提單、Review、審批、執行、查詢、export 與 sensitive access 行為不變。
