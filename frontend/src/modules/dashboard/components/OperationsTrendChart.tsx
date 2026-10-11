@@ -94,7 +94,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
 
         <div className="relative h-[300px] min-w-0" aria-label={t('dashboard.trend.chartLabel')}>
           <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
-            <LineChart data={trend.points} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+            <LineChart data={trend.points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
               <CartesianGrid vertical={false} stroke="rgb(var(--border))" strokeDasharray="3 3" />
               <XAxis
                 dataKey="date"
@@ -104,7 +104,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
                 tick={{ fill: 'rgb(var(--text-muted))', fontSize: 11 }}
                 tickFormatter={formatAxisDate}
               />
-              <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={42} tick={{ fill: 'rgb(var(--text-muted))', fontSize: 11 }} />
+              <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={56} tick={{ fill: 'rgb(var(--text-muted))', fontSize: 11 }} />
               <Tooltip
                 labelFormatter={(label) => String(label)}
                 formatter={(value, name) => {

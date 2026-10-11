@@ -1374,43 +1374,48 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 		filter.VisibleToUserID = &userID
 	}
 
-	tickets, _, err := h.tickets.List(r.Context(), filter, 100, 0)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "list tickets failed")
-		return
-	}
-	if tickets == nil {
-		tickets = []model.Ticket{}
-	}
-
-	visibleTickets := make([]model.Ticket, 0, len(tickets))
-	for _, ticket := range tickets {
-		if fullQueueVisible {
-			visibleTickets = append(visibleTickets, ticket)
-			continue
-		}
-		t := ticket
-		canView, err := h.canViewTicket(r.Context(), &t, userID)
+	var visibleTickets []model.Ticket
+	var total int64
+	if fullQueueVisible {
+		visibleTickets, total, err = h.tickets.List(r.Context(), filter, limit, offset)
 		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
+			jsonErr(w, http.StatusInternalServerError, "list tickets failed")
 			return
 		}
-		if canView {
-			visibleTickets = append(visibleTickets, ticket)
+	} else {
+		const candidateBatchSize = 100
+		candidateOffset := 0
+		for {
+			candidates, candidateTotal, listErr := h.tickets.List(r.Context(), filter, candidateBatchSize, candidateOffset)
+			if listErr != nil {
+				jsonErr(w, http.StatusInternalServerError, "list tickets failed")
+				return
+			}
+			for index := range candidates {
+				canView, viewErr := h.canViewTicket(r.Context(), &candidates[index], userID)
+				if viewErr != nil {
+					jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
+					return
+				}
+				if !canView {
+					continue
+				}
+				if total >= int64(offset) && len(visibleTickets) < limit {
+					visibleTickets = append(visibleTickets, candidates[index])
+				}
+				total++
+			}
+			candidateOffset += len(candidates)
+			if len(candidates) == 0 || int64(candidateOffset) >= candidateTotal {
+				break
+			}
 		}
 	}
-	total := int64(len(visibleTickets))
-	if offset > len(visibleTickets) {
+	if visibleTickets == nil {
 		visibleTickets = []model.Ticket{}
-	} else {
-		end := offset + limit
-		if end > len(visibleTickets) {
-			end = len(visibleTickets)
-		}
-		visibleTickets = visibleTickets[offset:end]
 	}
 
-	responseTickets := make([]ticketResponse, 0, len(tickets))
+	responseTickets := make([]ticketResponse, 0, len(visibleTickets))
 	for _, ticket := range visibleTickets {
 		enriched, enrichErr := h.buildTicketResponse(r.Context(), &ticket)
 		if enrichErr != nil {
