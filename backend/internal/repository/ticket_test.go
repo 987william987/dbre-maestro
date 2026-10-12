@@ -601,6 +601,37 @@ func TestPlatformExecutionRiskStatsScansSnakeCaseColumns(t *testing.T) {
 	}
 }
 
+func TestTicketDashboardSummaryAggregatesOneGroupedQuery(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+	mock.ExpectQuery(`SELECT ticket_type, status, COUNT\(\*\) AS count FROM tickets WHERE submitter_id = \? GROUP BY ticket_type, status`).
+		WithArgs(uint64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"ticket_type", "status", "count"}).
+			AddRow("ddl", "completed", 3).
+			AddRow("ddl", "failed", 1).
+			AddRow("dml", "completed", 2))
+
+	summary, err := repo.TicketDashboardSummary(context.Background(), ptrUint64(7))
+	if err != nil {
+		t.Fatalf("TicketDashboardSummary() error = %v", err)
+	}
+	if summary.Total != 6 || len(summary.ByType) != 2 || summary.ByType[0] != (WorkflowDashboardCount{Key: "ddl", Count: 4}) {
+		t.Fatalf("summary = %#v, want total 6 and ddl count 4", summary)
+	}
+	if len(summary.ByStatus) != 2 || summary.ByStatus[0] != (WorkflowDashboardCount{Key: "completed", Count: 5}) {
+		t.Fatalf("ByStatus = %#v, want completed count 5", summary.ByStatus)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+func ptrUint64(value uint64) *uint64 { return &value }
+
 func TestAggregateTicketStatusFromCountsRespectsExecutionRunMode(t *testing.T) {
 	t.Parallel()
 

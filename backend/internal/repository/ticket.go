@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -739,16 +740,38 @@ func (r *TicketRepo) TicketDashboardSummary(ctx context.Context, submitterID *ui
 		where = " WHERE submitter_id = ?"
 		args = append(args, *submitterID)
 	}
-	if err := r.db.GetContext(ctx, &summary.Total, `SELECT COUNT(*) FROM tickets`+where, args...); err != nil {
+	var rows []struct {
+		TicketType string `db:"ticket_type"`
+		Status     string `db:"status"`
+		Count      int64  `db:"count"`
+	}
+	if err := r.db.SelectContext(ctx, &rows, `SELECT ticket_type, status, COUNT(*) AS count FROM tickets`+where+` GROUP BY ticket_type, status`, args...); err != nil {
 		return nil, fmt.Errorf("count dashboard tickets: %w", err)
 	}
-	if err := r.db.SelectContext(ctx, &summary.ByType, `SELECT ticket_type AS key_name, COUNT(*) AS count FROM tickets`+where+` GROUP BY ticket_type ORDER BY count DESC`, args...); err != nil {
-		return nil, fmt.Errorf("count dashboard tickets by type: %w", err)
+	byType := map[string]int64{}
+	byStatus := map[string]int64{}
+	for _, row := range rows {
+		summary.Total += row.Count
+		byType[row.TicketType] += row.Count
+		byStatus[row.Status] += row.Count
 	}
-	if err := r.db.SelectContext(ctx, &summary.ByStatus, `SELECT status AS key_name, COUNT(*) AS count FROM tickets`+where+` GROUP BY status ORDER BY count DESC`, args...); err != nil {
-		return nil, fmt.Errorf("count dashboard tickets by status: %w", err)
-	}
+	summary.ByType = sortedDashboardCounts(byType)
+	summary.ByStatus = sortedDashboardCounts(byStatus)
 	return summary, nil
+}
+
+func sortedDashboardCounts(counts map[string]int64) []WorkflowDashboardCount {
+	result := make([]WorkflowDashboardCount, 0, len(counts))
+	for key, count := range counts {
+		result = append(result, WorkflowDashboardCount{Key: key, Count: count})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Count == result[j].Count {
+			return result[i].Key < result[j].Key
+		}
+		return result[i].Count > result[j].Count
+	})
+	return result
 }
 
 func (r *TicketRepo) PlatformOperationDailyCounts(ctx context.Context, start, end time.Time) ([]PlatformOperationDailyCount, error) {
