@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import type { TFunction } from 'i18next'
 import { Loader2, Pencil, Plus, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import {
   createMaskingRule,
   listMaskingConnections,
@@ -21,6 +23,7 @@ import {
 } from '@/modules/masking-rules/api'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { ApiError } from '@/shared/api/client'
+import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import type { MaskingRule, MaskingWhitelist, RedisSensitiveKeyPrefix } from '@/shared/types/maskingRule'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
@@ -136,6 +139,7 @@ const MASK_MODE_EXAMPLES: Record<RuleForm['maskMode'], string> = {
 const PAGE_SIZE = 20
 
 export function MaskingRulesPage() {
+  const { t } = useTranslation()
   const { user } = useAuth()
   const { pushToast } = useToast()
   const canWrite = Boolean(user?.permissions.includes('masking_rules.write'))
@@ -310,7 +314,7 @@ export function MaskingRulesPage() {
         connectionsResponse.connections.map((connection) => ({ id: connection.id, name: connection.name, dbType: connection.db_type })),
       )
     } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load masking settings.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('maskingRulesPage.errors.load'))
     } finally {
       setLoading(false)
     }
@@ -445,7 +449,7 @@ export function MaskingRulesPage() {
     setRuleSubmitting(true)
     setRuleDrawerError('')
     try {
-      const parsedMaskConfig = parseMaskConfig(ruleForm.maskConfig)
+      const parsedMaskConfig = parseMaskConfig(ruleForm.maskConfig, t('maskingRulesPage.errors.configObject'))
       const payload = {
         column_name: ruleForm.columnName.trim(),
         match_type: ruleForm.matchType,
@@ -454,15 +458,15 @@ export function MaskingRulesPage() {
       }
       if (ruleDrawer.mode === 'create') {
         await createMaskingRule(payload)
-        pushToast(`Global masking rule created: ${payload.column_name}`, 'success')
+        pushToast(t('maskingRulesPage.messages.ruleCreated', { name: payload.column_name }), 'success')
       } else {
         await patchMaskingRule(ruleDrawer.rule.id, payload)
-        pushToast(`Global masking rule updated: ${payload.column_name}`, 'success')
+        pushToast(t('maskingRulesPage.messages.ruleUpdated', { name: payload.column_name }), 'success')
       }
       await loadPage()
       closeRuleDrawer()
     } catch (submitError) {
-      setRuleDrawerError(submitError instanceof ApiError ? submitError.message : submitError instanceof Error ? submitError.message : 'Failed to save the global masking rule.')
+      setRuleDrawerError(submitError instanceof ApiError ? submitError.message : submitError instanceof Error ? submitError.message : t('maskingRulesPage.errors.saveRule'))
     } finally {
       setRuleSubmitting(false)
     }
@@ -474,9 +478,9 @@ export function MaskingRulesPage() {
     try {
       const updated = await patchMaskingRule(rule.id, { enabled })
       setRules((current) => current.map((item) => (item.id === rule.id ? { ...item, enabled: updated.enabled } : item)))
-      pushToast(`Global masking rule ${enabled ? 'enabled' : 'disabled'}.`, 'success')
+      pushToast(t(enabled ? 'maskingRulesPage.messages.ruleEnabled' : 'maskingRulesPage.messages.ruleDisabled'), 'success')
     } catch (toggleError) {
-      setError(toggleError instanceof ApiError ? toggleError.message : 'Failed to update the global masking rule.')
+      setError(toggleError instanceof ApiError ? toggleError.message : t('maskingRulesPage.errors.updateRule'))
     } finally {
       setTogglingRuleID(null)
     }
@@ -488,9 +492,9 @@ export function MaskingRulesPage() {
     try {
       const updated = await patchMaskingWhitelist(entry.id, { enabled })
       setWhitelist((current) => current.map((item) => (item.id === entry.id ? { ...item, enabled: updated.enabled } : item)))
-      pushToast(`Whitelist ${enabled ? 'enabled' : 'disabled'}.`, 'success')
+      pushToast(t(enabled ? 'maskingRulesPage.messages.whitelistEnabled' : 'maskingRulesPage.messages.whitelistDisabled'), 'success')
     } catch (toggleError) {
-      setError(toggleError instanceof ApiError ? toggleError.message : 'Failed to update the whitelist entry.')
+      setError(toggleError instanceof ApiError ? toggleError.message : t('maskingRulesPage.errors.updateWhitelist'))
     } finally {
       setTogglingWhitelistID(null)
     }
@@ -508,9 +512,9 @@ export function MaskingRulesPage() {
         is_active: enabled,
       })
       setRedisPrefixes((current) => current.map((item) => (item.id === prefix.id ? { ...item, is_active: updated.is_active } : item)))
-      pushToast(`Redis sensitive prefix ${enabled ? 'enabled' : 'disabled'}.`, 'success')
+      pushToast(t(enabled ? 'maskingRulesPage.messages.prefixEnabled' : 'maskingRulesPage.messages.prefixDisabled'), 'success')
     } catch (toggleError) {
-      setError(toggleError instanceof ApiError ? toggleError.message : 'Failed to update the Redis sensitive key prefix.')
+      setError(toggleError instanceof ApiError ? toggleError.message : t('maskingRulesPage.errors.updatePrefix'))
     } finally {
       setTogglingRedisPrefixID(null)
     }
@@ -534,15 +538,15 @@ export function MaskingRulesPage() {
       }
       if (whitelistDrawer.mode === 'create') {
         await createMaskingWhitelist(payload)
-        pushToast(`Whitelist created: ${formatWhitelistTarget(payload)}`, 'success')
+        pushToast(t('maskingRulesPage.messages.whitelistCreated', { target: formatWhitelistTarget(payload) }), 'success')
       } else {
         await patchMaskingWhitelist(whitelistDrawer.entry.id, payload)
-        pushToast(`Whitelist updated: ${formatWhitelistTarget(payload)}`, 'success')
+        pushToast(t('maskingRulesPage.messages.whitelistUpdated', { target: formatWhitelistTarget(payload) }), 'success')
       }
       await loadPage()
       closeWhitelistDrawer()
     } catch (submitError) {
-      setWhitelistDrawerError(submitError instanceof ApiError ? submitError.message : 'Failed to save the whitelist entry.')
+      setWhitelistDrawerError(submitError instanceof ApiError ? submitError.message : t('maskingRulesPage.errors.saveWhitelist'))
     } finally {
       setWhitelistSubmitting(false)
     }
@@ -566,15 +570,15 @@ export function MaskingRulesPage() {
       }
       if (redisPrefixDrawer.mode === 'create') {
         await createRedisSensitiveKeyPrefix(payload)
-        pushToast(`Redis sensitive prefix created: ${payload.key_prefix}`, 'success')
+        pushToast(t('maskingRulesPage.messages.prefixCreated', { prefix: payload.key_prefix }), 'success')
       } else {
         await patchRedisSensitiveKeyPrefix(redisPrefixDrawer.prefix.id, payload)
-        pushToast(`Redis sensitive prefix updated: ${payload.key_prefix}`, 'success')
+        pushToast(t('maskingRulesPage.messages.prefixUpdated', { prefix: payload.key_prefix }), 'success')
       }
       await loadPage()
       closeRedisPrefixDrawer()
     } catch (submitError) {
-      setRedisPrefixDrawerError(submitError instanceof ApiError ? submitError.message : 'Failed to save the Redis sensitive key prefix.')
+      setRedisPrefixDrawerError(submitError instanceof ApiError ? submitError.message : t('maskingRulesPage.errors.savePrefix'))
     } finally {
       setRedisPrefixSubmitting(false)
     }
@@ -594,18 +598,18 @@ export function MaskingRulesPage() {
     try {
       if (pendingDelete.kind === 'rule') {
         await deleteMaskingRule(pendingDelete.id)
-        pushToast('Global masking rule deleted', 'success')
+        pushToast(t('maskingRulesPage.messages.ruleDeleted'), 'success')
       } else if (pendingDelete.kind === 'whitelist') {
         await deleteMaskingWhitelist(pendingDelete.id)
-        pushToast('Whitelist deleted', 'success')
+        pushToast(t('maskingRulesPage.messages.whitelistDeleted'), 'success')
       } else {
         await deleteRedisSensitiveKeyPrefix(pendingDelete.id)
-        pushToast('Redis sensitive prefix deleted', 'success')
+        pushToast(t('maskingRulesPage.messages.prefixDeleted'), 'success')
       }
       await loadPage()
       setPendingDelete(null)
     } catch (deleteError) {
-      setError(deleteError instanceof ApiError ? deleteError.message : 'Delete failed.')
+      setError(deleteError instanceof ApiError ? deleteError.message : t('maskingRulesPage.errors.delete'))
     } finally {
       setDeletingKey(null)
     }
@@ -616,25 +620,25 @@ export function MaskingRulesPage() {
       {error ? <InlineAlert>{error}</InlineAlert> : null}
 
           <SectionCard
-            title="Global Masking Rules"
-            description="SQL column masking for MySQL and PostgreSQL. Each rule stores `column pattern`, `match_type`, `mask_mode`, and JSON `mask_config`, so DBA can map field patterns to masking behavior without code changes."
+            title={t('maskingRulesPage.rules.title')}
+            description={t('maskingRulesPage.rules.description')}
             icon={<ShieldAlert className="h-4 w-4 text-accent" />}
             action={
               canWrite ? (
                 <ActionButton onClick={() => openRuleDrawer({ mode: 'create' })}>
                   <Plus className="h-4 w-4" />
-                  New Rule
+                  {t('maskingRulesPage.actions.newRule')}
                 </ActionButton>
               ) : null
             }
           >
             {loading ? (
-              <LoadingBlock message="Loading global masking rules..." className="m-4 min-h-[180px] rounded-xl border-border bg-panel" />
+              <LoadingBlock message={t('maskingRulesPage.rules.loading')} className="m-4 min-h-[180px] rounded-xl border-border bg-panel" />
             ) : sortedRules.length === 0 ? (
-              <EmptyState message="No global masking rules yet." />
+              <EmptyState message={t('maskingRulesPage.rules.empty')} />
             ) : (
               <CompactTable
-                headers={canWrite ? ['Pattern', 'Match', 'Mode', 'Config', 'Created', 'Status', 'Actions'] : ['Pattern', 'Match', 'Mode', 'Config', 'Created', 'Status']}
+                headers={tableHeaders(t, ['pattern', 'match', 'mode', 'config', 'created', 'status'], canWrite)}
                 rows={pagedRules.map((rule) => ({
                   key: `rule-${rule.id}`,
                   cells: [
@@ -647,12 +651,12 @@ export function MaskingRulesPage() {
                     <span key="created" className="whitespace-nowrap text-muted">{formatDateTime(rule.created_at)}</span>,
                     <div key="enabled" className="inline-flex items-center gap-3">
                       <Switch
-                        ariaLabel={`${rule.column_name} enabled`}
+                        ariaLabel={t('maskingRulesPage.enabledLabel', { name: rule.column_name })}
                         checked={rule.enabled}
                         disabled={!canWrite || togglingRuleID === rule.id}
                         onChange={(checked) => void handleRuleEnabledChange(rule, checked)}
                       />
-                      <span className="text-[12px] text-muted">{rule.enabled ? 'Enabled' : 'Disabled'}</span>
+                      <span className="text-[12px] text-muted">{t(rule.enabled ? 'maskingRulesPage.enabled' : 'maskingRulesPage.disabled')}</span>
                     </div>,
                     ...(canWrite ? [
                       <ActionCell
@@ -677,39 +681,39 @@ export function MaskingRulesPage() {
           </SectionCard>
 
           <SectionCard
-            title="Unmask Whitelist"
-            description="MySQL and PostgreSQL. Each whitelist entry is bound to a concrete database / schema / table / column target so you can precisely exempt false positives from global SQL masking."
+            title={t('maskingRulesPage.whitelist.title')}
+            description={t('maskingRulesPage.whitelist.description')}
             icon={<ShieldCheck className="h-4 w-4 text-accent" />}
             action={
               canWrite ? (
                 <ActionButton onClick={() => openWhitelistDrawer({ mode: 'create' })}>
                   <Plus className="h-4 w-4" />
-                  New Whitelist
+                  {t('maskingRulesPage.actions.newWhitelist')}
                 </ActionButton>
               ) : null
             }
           >
             {loading ? (
-              <LoadingBlock message="Loading whitelist..." className="m-4 min-h-[180px] rounded-xl border-border bg-panel" />
+              <LoadingBlock message={t('maskingRulesPage.whitelist.loading')} className="m-4 min-h-[180px] rounded-xl border-border bg-panel" />
             ) : sortedWhitelist.length === 0 ? (
-              <EmptyState message="No whitelist entries yet." />
+              <EmptyState message={t('maskingRulesPage.whitelist.empty')} />
             ) : (
               <CompactTable
-                headers={canWrite ? ['Connection', 'Target', 'Created', 'Status', 'Actions'] : ['Connection', 'Target', 'Created', 'Status']}
+                headers={tableHeaders(t, ['connection', 'target', 'created', 'status'], canWrite)}
                 rows={pagedWhitelist.map((entry) => ({
                   key: `whitelist-${entry.id}`,
                   cells: [
-                    <span key="connection" className="text-ink">{formatConnectionName(entry.db_connection_id, connections)}</span>,
+                    <span key="connection" className="text-ink">{formatConnectionName(entry.db_connection_id, connections, t)}</span>,
                     <span key="target" className="font-semibold text-ink">{formatWhitelistTarget(entry)}</span>,
                     <span key="created" className="whitespace-nowrap text-muted">{formatDateTime(entry.created_at)}</span>,
                     <div key="enabled" className="inline-flex items-center gap-3">
                       <Switch
-                        ariaLabel={`${formatWhitelistTarget(entry)} enabled`}
+                        ariaLabel={t('maskingRulesPage.enabledLabel', { name: formatWhitelistTarget(entry) })}
                         checked={entry.enabled}
                         disabled={!canWrite || togglingWhitelistID === entry.id}
                         onChange={(checked) => void handleWhitelistEnabledChange(entry, checked)}
                       />
-                      <span className="text-[12px] text-muted">{entry.enabled ? 'Enabled' : 'Disabled'}</span>
+                      <span className="text-[12px] text-muted">{t(entry.enabled ? 'maskingRulesPage.enabled' : 'maskingRulesPage.disabled')}</span>
                     </div>,
                     ...(canWrite ? [
                       <ActionCell
@@ -734,41 +738,41 @@ export function MaskingRulesPage() {
           </SectionCard>
 
           <SectionCard
-            title="Redis Sensitive Key Prefixes"
-            description="Redis policy is managed by key prefix. Matching key names and metadata remain visible, while value/content commands are blocked before execution."
+            title={t('maskingRulesPage.redis.title')}
+            description={t('maskingRulesPage.redis.description')}
             icon={<ShieldAlert className="h-4 w-4 text-accent" />}
             action={
               canWrite ? (
                 <ActionButton onClick={() => openRedisPrefixDrawer({ mode: 'create' })}>
                   <Plus className="h-4 w-4" />
-                  New Prefix
+                  {t('maskingRulesPage.actions.newPrefix')}
                 </ActionButton>
               ) : null
             }
           >
             {loading ? (
-              <LoadingBlock message="Loading Redis sensitive prefixes..." className="m-4 min-h-[180px] rounded-xl border-border bg-panel" />
+              <LoadingBlock message={t('maskingRulesPage.redis.loading')} className="m-4 min-h-[180px] rounded-xl border-border bg-panel" />
             ) : sortedRedisPrefixes.length === 0 ? (
-              <EmptyState message="No Redis sensitive key prefixes yet." />
+              <EmptyState message={t('maskingRulesPage.redis.empty')} />
             ) : (
               <CompactTable
-                headers={canWrite ? ['Connection', 'DB', 'Prefix', 'Reason', 'Created', 'Status', 'Actions'] : ['Connection', 'DB', 'Prefix', 'Reason', 'Created', 'Status']}
+                headers={tableHeaders(t, ['connection', 'db', 'prefix', 'reason', 'created', 'status'], canWrite)}
                 rows={pagedRedisPrefixes.map((prefix) => ({
                   key: `redis-prefix-${prefix.id}`,
                   cells: [
-                    <span key="connection" className="text-ink">{formatConnectionName(prefix.db_connection_id, connections)}</span>,
-                    <Badge key="db">{prefix.redis_db_index === null || prefix.redis_db_index === undefined ? 'All' : prefix.redis_db_index}</Badge>,
+                    <span key="connection" className="text-ink">{formatConnectionName(prefix.db_connection_id, connections, t)}</span>,
+                    <Badge key="db">{prefix.redis_db_index === null || prefix.redis_db_index === undefined ? t('maskingRulesPage.all') : prefix.redis_db_index}</Badge>,
                     <span key="prefix" className="font-mono text-[12px] font-semibold text-ink">{prefix.key_prefix}</span>,
                     <span key="reason" className="max-w-[320px] truncate text-muted">{prefix.reason || '-'}</span>,
                     <span key="created" className="whitespace-nowrap text-muted">{formatDateTime(prefix.created_at)}</span>,
                     <div key="enabled" className="inline-flex items-center gap-3">
                       <Switch
-                        ariaLabel={`${prefix.key_prefix} enabled`}
+                        ariaLabel={t('maskingRulesPage.enabledLabel', { name: prefix.key_prefix })}
                         checked={prefix.is_active}
                         disabled={!canWrite || togglingRedisPrefixID === prefix.id}
                         onChange={(checked) => void handleRedisPrefixEnabledChange(prefix, checked)}
                       />
-                      <span className="text-[12px] text-muted">{prefix.is_active ? 'Enabled' : 'Disabled'}</span>
+                      <span className="text-[12px] text-muted">{t(prefix.is_active ? 'maskingRulesPage.enabled' : 'maskingRulesPage.disabled')}</span>
                     </div>,
                     ...(canWrite ? [
                       <ActionCell
@@ -794,8 +798,8 @@ export function MaskingRulesPage() {
 
       {ruleDrawer ? createPortal(
         <DrawerLayout
-          eyebrow="Global Masking Rule"
-          title={ruleDrawer.mode === 'create' ? 'New Rule' : `Edit ${ruleDrawer.rule.column_name}`}
+          eyebrow={t('maskingRulesPage.rules.singular')}
+          title={ruleDrawer.mode === 'create' ? t('maskingRulesPage.actions.newRule') : t('maskingRulesPage.actions.editItem', { name: ruleDrawer.rule.column_name })}
           onClose={closeRuleDrawer}
         >
           <form
@@ -804,7 +808,7 @@ export function MaskingRulesPage() {
               void handleRuleSubmit(event)
             }}
           >
-            <Field label="Column Pattern">
+            <Field label={t('maskingRulesPage.fields.columnPattern')}>
               <input
                 value={ruleForm.columnName}
                 onChange={(event) => setRuleForm((current) => ({ ...current, columnName: event.target.value }))}
@@ -812,18 +816,18 @@ export function MaskingRulesPage() {
                 disabled={ruleSubmitting}
               />
             </Field>
-            <Field label="Match Type">
+            <Field label={t('maskingRulesPage.fields.matchType')}>
               <DropdownSelect
-                ariaLabel="Match Type"
+                ariaLabel={t('maskingRulesPage.fields.matchType')}
                 value={ruleForm.matchType}
                 onChange={(value) => setRuleForm((current) => ({ ...current, matchType: normalizeMatchType(value) }))}
                 disabled={ruleSubmitting}
                 options={MATCH_TYPE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
               />
             </Field>
-            <Field label="Mask Mode">
+            <Field label={t('maskingRulesPage.fields.maskMode')}>
               <DropdownSelect
-                ariaLabel="Mask Mode"
+                ariaLabel={t('maskingRulesPage.fields.maskMode')}
                 value={ruleForm.maskMode}
                 onChange={(value) =>
                   setRuleForm((current) => ({
@@ -837,7 +841,7 @@ export function MaskingRulesPage() {
                 options={MASK_MODE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
               />
             </Field>
-            <Field label="Mask Config JSON">
+            <Field label={t('maskingRulesPage.fields.maskConfig')}>
               <textarea
                 value={ruleForm.maskConfig}
                 onChange={(event) => setRuleForm((current) => ({ ...current, maskConfig: event.target.value }))}
@@ -853,7 +857,7 @@ export function MaskingRulesPage() {
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {ruleSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : ruleDrawer.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
-              {ruleDrawer.mode === 'create' ? 'Create Rule' : 'Save Changes'}
+              {ruleDrawer.mode === 'create' ? t('maskingRulesPage.actions.createRule') : t('maskingRulesPage.actions.saveChanges')}
             </button>
           </form>
         </DrawerLayout>,
@@ -862,11 +866,11 @@ export function MaskingRulesPage() {
 
       {whitelistDrawer ? createPortal(
         <DrawerLayout
-          eyebrow="Unmask Whitelist"
+          eyebrow={t('maskingRulesPage.whitelist.title')}
           title={
             whitelistDrawer.mode === 'create'
-              ? 'New Whitelist'
-              : `Edit ${formatWhitelistTarget(whitelistDrawer.entry)}`
+              ? t('maskingRulesPage.actions.newWhitelist')
+              : t('maskingRulesPage.actions.editItem', { name: formatWhitelistTarget(whitelistDrawer.entry) })
           }
           onClose={closeWhitelistDrawer}
         >
@@ -876,9 +880,9 @@ export function MaskingRulesPage() {
               void handleWhitelistSubmit(event)
             }}
           >
-            <Field label="Connection">
+            <Field label={t('maskingRulesPage.fields.connection')}>
               <DropdownSelect
-                ariaLabel="Connection"
+                ariaLabel={t('maskingRulesPage.fields.connection')}
                 value={whitelistForm.dbConnectionId}
                 onChange={(value) =>
                   setWhitelistForm({
@@ -891,7 +895,7 @@ export function MaskingRulesPage() {
                 }
                 disabled={whitelistSubmitting}
                 options={[
-                  { value: '', label: 'Select SQL connection' },
+                  { value: '', label: t('maskingRulesPage.select.sqlConnection') },
                   ...sqlConnections.map((connection) => ({ value: String(connection.id), label: connection.name })),
                 ]}
               />
@@ -900,13 +904,13 @@ export function MaskingRulesPage() {
             {whitelistForm.dbConnectionId ? (
               <div className="grid gap-3 rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-[12px] font-semibold text-ink">Metadata Selection</p>
+                  <p className="text-[12px] font-semibold text-ink">{t('maskingRulesPage.metadataSelection')}</p>
                   {targetLoading ? <Loader2 className="h-4 w-4 animate-spin text-muted" /> : null}
                 </div>
 
-                <Field label="Database">
+                <Field label={t('maskingRulesPage.fields.database')}>
                   <DropdownSelect
-                    ariaLabel="Database"
+                    ariaLabel={t('maskingRulesPage.fields.database')}
                     value={whitelistForm.databaseName}
                     onChange={(value) =>
                       setWhitelistForm((current) => ({
@@ -919,16 +923,16 @@ export function MaskingRulesPage() {
                     }
                     disabled={whitelistSubmitting}
                     options={[
-                      { value: '', label: 'Select database' },
+                      { value: '', label: t('maskingRulesPage.select.database') },
                       ...databaseOptions.map((option) => ({ value: option, label: option })),
                     ]}
                   />
                 </Field>
 
                 {whitelistForm.databaseName && (selectedWhitelistConnection?.dbType === 'postgres' || selectedWhitelistConnection?.dbType === 'postgresql') ? (
-                  <Field label="Schema">
+                  <Field label={t('maskingRulesPage.fields.schema')}>
                     <DropdownSelect
-                      ariaLabel="Schema"
+                      ariaLabel={t('maskingRulesPage.fields.schema')}
                       value={whitelistForm.schemaName}
                       onChange={(value) =>
                         setWhitelistForm((current) => ({
@@ -940,7 +944,7 @@ export function MaskingRulesPage() {
                       }
                       disabled={whitelistSubmitting}
                       options={[
-                        { value: '', label: 'Select schema' },
+                        { value: '', label: t('maskingRulesPage.select.schema') },
                         ...schemaOptions.map((option) => ({ value: option, label: option })),
                       ]}
                     />
@@ -948,9 +952,9 @@ export function MaskingRulesPage() {
                 ) : null}
 
                 {whitelistForm.databaseName && (!(selectedWhitelistConnection?.dbType === 'postgres' || selectedWhitelistConnection?.dbType === 'postgresql') || whitelistForm.schemaName) ? (
-                  <Field label="Table">
+                  <Field label={t('maskingRulesPage.fields.table')}>
                     <DropdownSelect
-                      ariaLabel="Table"
+                      ariaLabel={t('maskingRulesPage.fields.table')}
                       value={whitelistForm.tableName}
                       onChange={(value) =>
                         setWhitelistForm((current) => ({
@@ -961,7 +965,7 @@ export function MaskingRulesPage() {
                       }
                       disabled={whitelistSubmitting}
                       options={[
-                        { value: '', label: 'Select table' },
+                        { value: '', label: t('maskingRulesPage.select.table') },
                         ...tableOptions.map((option) => ({ value: option, label: option })),
                       ]}
                     />
@@ -969,14 +973,14 @@ export function MaskingRulesPage() {
                 ) : null}
 
                 {whitelistForm.tableName ? (
-                  <Field label="Column">
+                  <Field label={t('maskingRulesPage.fields.column')}>
                     <DropdownSelect
-                      ariaLabel="Column"
+                      ariaLabel={t('maskingRulesPage.fields.column')}
                       value={whitelistForm.columnName}
                       onChange={(value) => setWhitelistForm((current) => ({ ...current, columnName: value }))}
                       disabled={whitelistSubmitting}
                       options={[
-                        { value: '', label: 'Select column' },
+                        { value: '', label: t('maskingRulesPage.select.column') },
                         ...columnOptions.map((option) => ({ value: option, label: option })),
                       ]}
                     />
@@ -985,7 +989,7 @@ export function MaskingRulesPage() {
               </div>
             ) : null}
 
-            <Field label="Database Name">
+            <Field label={t('maskingRulesPage.fields.databaseName')}>
               <input
                 value={whitelistForm.databaseName}
                 onChange={(event) => setWhitelistForm((current) => ({ ...current, databaseName: event.target.value }))}
@@ -994,7 +998,7 @@ export function MaskingRulesPage() {
               />
             </Field>
             {(selectedWhitelistConnection?.dbType === 'postgres' || selectedWhitelistConnection?.dbType === 'postgresql') ? (
-              <Field label="Schema Name">
+              <Field label={t('maskingRulesPage.fields.schemaName')}>
                 <input
                   value={whitelistForm.schemaName}
                   onChange={(event) => setWhitelistForm((current) => ({ ...current, schemaName: event.target.value }))}
@@ -1003,7 +1007,7 @@ export function MaskingRulesPage() {
                 />
               </Field>
             ) : null}
-            <Field label="Table Name">
+            <Field label={t('maskingRulesPage.fields.tableName')}>
               <input
                 value={whitelistForm.tableName}
                 onChange={(event) => setWhitelistForm((current) => ({ ...current, tableName: event.target.value }))}
@@ -1011,7 +1015,7 @@ export function MaskingRulesPage() {
                 disabled={whitelistSubmitting}
               />
             </Field>
-            <Field label="Column Name">
+            <Field label={t('maskingRulesPage.fields.columnName')}>
               <input
                 value={whitelistForm.columnName}
                 onChange={(event) => setWhitelistForm((current) => ({ ...current, columnName: event.target.value }))}
@@ -1026,7 +1030,7 @@ export function MaskingRulesPage() {
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {whitelistSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : whitelistDrawer.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
-              {whitelistDrawer.mode === 'create' ? 'Create Whitelist' : 'Save Changes'}
+              {whitelistDrawer.mode === 'create' ? t('maskingRulesPage.actions.createWhitelist') : t('maskingRulesPage.actions.saveChanges')}
             </button>
           </form>
         </DrawerLayout>,
@@ -1035,8 +1039,8 @@ export function MaskingRulesPage() {
 
       {redisPrefixDrawer ? createPortal(
         <DrawerLayout
-          eyebrow="Redis Sensitive Prefix"
-          title={redisPrefixDrawer.mode === 'create' ? 'New Redis Prefix' : `Edit ${redisPrefixDrawer.prefix.key_prefix}`}
+          eyebrow={t('maskingRulesPage.redis.singular')}
+          title={redisPrefixDrawer.mode === 'create' ? t('maskingRulesPage.actions.newRedisPrefix') : t('maskingRulesPage.actions.editItem', { name: redisPrefixDrawer.prefix.key_prefix })}
           onClose={closeRedisPrefixDrawer}
         >
           <form
@@ -1045,29 +1049,29 @@ export function MaskingRulesPage() {
               void handleRedisPrefixSubmit(event)
             }}
           >
-            <Field label="Redis Connection">
+            <Field label={t('maskingRulesPage.fields.redisConnection')}>
               <DropdownSelect
-                ariaLabel="Redis Connection"
+                ariaLabel={t('maskingRulesPage.fields.redisConnection')}
                 value={redisPrefixForm.dbConnectionId}
                 onChange={(value) => setRedisPrefixForm((current) => ({ ...current, dbConnectionId: value }))}
                 disabled={redisPrefixSubmitting}
                 options={[
-                  { value: '', label: 'Select Redis connection' },
+                  { value: '', label: t('maskingRulesPage.select.redisConnection') },
                   ...redisConnections.map((connection) => ({ value: String(connection.id), label: connection.name })),
                 ]}
               />
             </Field>
-            <Field label="Redis DB Index">
+            <Field label={t('maskingRulesPage.fields.redisDBIndex')}>
               <input
                 value={redisPrefixForm.redisDBIndex}
                 onChange={(event) => setRedisPrefixForm((current) => ({ ...current, redisDBIndex: event.target.value }))}
                 className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                 disabled={redisPrefixSubmitting}
                 inputMode="numeric"
-                placeholder="Blank = all DB indexes"
+                placeholder={t('maskingRulesPage.redisDBPlaceholder')}
               />
             </Field>
-            <Field label="Key Prefix">
+            <Field label={t('maskingRulesPage.fields.keyPrefix')}>
               <input
                 value={redisPrefixForm.keyPrefix}
                 onChange={(event) => setRedisPrefixForm((current) => ({ ...current, keyPrefix: event.target.value }))}
@@ -1076,7 +1080,7 @@ export function MaskingRulesPage() {
                 placeholder="session:"
               />
             </Field>
-            <Field label="Reason">
+            <Field label={t('maskingRulesPage.fields.reason')}>
               <input
                 value={redisPrefixForm.reason}
                 onChange={(event) => setRedisPrefixForm((current) => ({ ...current, reason: event.target.value }))}
@@ -1092,7 +1096,7 @@ export function MaskingRulesPage() {
                 disabled={redisPrefixSubmitting}
                 className="h-4 w-4 rounded border-border text-brand focus:ring-accent"
               />
-              Active
+              {t('maskingRulesPage.active')}
             </label>
             {redisPrefixDrawerError ? <InlineAlert>{redisPrefixDrawerError}</InlineAlert> : null}
             <button
@@ -1101,7 +1105,7 @@ export function MaskingRulesPage() {
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {redisPrefixSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : redisPrefixDrawer.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
-              {redisPrefixDrawer.mode === 'create' ? 'Create Prefix' : 'Save Changes'}
+              {redisPrefixDrawer.mode === 'create' ? t('maskingRulesPage.actions.createPrefix') : t('maskingRulesPage.actions.saveChanges')}
             </button>
           </form>
         </DrawerLayout>,
@@ -1110,9 +1114,9 @@ export function MaskingRulesPage() {
 
       <ConfirmDialog
         open={pendingDelete !== null}
-        title={deleteDialogTitle(pendingDelete?.kind)}
-        description={deleteDialogDescription(pendingDelete?.kind)}
-        confirmLabel="Confirm Delete"
+        title={deleteDialogTitle(pendingDelete?.kind, t)}
+        description={deleteDialogDescription(pendingDelete?.kind, t)}
+        confirmLabel={t('maskingRulesPage.actions.confirmDelete')}
         tone="danger"
         loading={pendingDelete !== null && deletingKey === `${pendingDelete.kind}:${pendingDelete.id}`}
         onCancel={() => setPendingDelete(null)}
@@ -1133,7 +1137,7 @@ function normalizeMatchType(value: string): RuleForm['matchType'] {
   return value === 'regex' ? 'regex' : 'exact'
 }
 
-function parseMaskConfig(value: string) {
+function parseMaskConfig(value: string, invalidObjectMessage: string) {
   const trimmed = value.trim()
   if (trimmed === '') {
     return {}
@@ -1141,7 +1145,7 @@ function parseMaskConfig(value: string) {
 
   const parsed = JSON.parse(trimmed) as unknown
   if (parsed === null || Array.isArray(parsed) || typeof parsed !== 'object') {
-    throw new Error('Mask Config JSON must be an object.')
+    throw new Error(invalidObjectMessage)
   }
   return parsed as Record<string, unknown>
 }
@@ -1168,8 +1172,8 @@ function isRedisPrefixFormSubmittable(form: RedisPrefixForm) {
   return Number.isInteger(dbIndex) && dbIndex >= 0 && dbIndex <= 15
 }
 
-function formatConnectionName(connectionID: number, connections: ConnectionOption[]) {
-  return connections.find((connection) => connection.id === connectionID)?.name ?? `Connection #${connectionID}`
+function formatConnectionName(connectionID: number, connections: ConnectionOption[], t: TFunction) {
+  return connections.find((connection) => connection.id === connectionID)?.name ?? t('maskingRulesPage.connectionNumber', { id: connectionID })
 }
 
 function formatWhitelistTarget(entry: { database_name: string; schema_name?: string; table_name: string; column_name: string }) {
@@ -1177,29 +1181,29 @@ function formatWhitelistTarget(entry: { database_name: string; schema_name?: str
   return [entry.database_name, schemaName, entry.table_name, entry.column_name].filter(Boolean).join('.')
 }
 
-function deleteDialogTitle(kind?: 'rule' | 'whitelist' | 'redisPrefix') {
+function deleteDialogTitle(kind: 'rule' | 'whitelist' | 'redisPrefix' | undefined, t: TFunction) {
   switch (kind) {
     case 'rule':
-      return 'Delete Global Masking Rule'
+      return t('maskingRulesPage.delete.ruleTitle')
     case 'whitelist':
-      return 'Delete Unmask Whitelist'
+      return t('maskingRulesPage.delete.whitelistTitle')
     case 'redisPrefix':
-      return 'Delete Redis Sensitive Prefix'
+      return t('maskingRulesPage.delete.prefixTitle')
     default:
-      return 'Delete'
+      return t('maskingRulesPage.actions.delete')
   }
 }
 
-function deleteDialogDescription(kind?: 'rule' | 'whitelist' | 'redisPrefix') {
+function deleteDialogDescription(kind: 'rule' | 'whitelist' | 'redisPrefix' | undefined, t: TFunction) {
   switch (kind) {
     case 'rule':
-      return 'Delete this global masking rule?'
+      return t('maskingRulesPage.delete.ruleDescription')
     case 'whitelist':
-      return 'Delete this whitelist entry?'
+      return t('maskingRulesPage.delete.whitelistDescription')
     case 'redisPrefix':
-      return 'Delete this Redis sensitive key prefix?'
+      return t('maskingRulesPage.delete.prefixDescription')
     default:
-      return 'Delete this item?'
+      return t('maskingRulesPage.delete.itemDescription')
   }
 }
 
@@ -1289,8 +1293,9 @@ function ActionCell({
   onDelete: () => void
   deleting: boolean
 }) {
+  const { t } = useTranslation()
   if (!canWrite) {
-    return <span className="text-muted">Read only</span>
+    return <span className="text-muted">{t('maskingRulesPage.readOnly')}</span>
   }
   return (
     <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
@@ -1300,7 +1305,7 @@ function ActionCell({
         className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2.5 text-[12px] font-semibold text-ink transition hover:bg-page"
       >
         <Pencil className="h-3.5 w-3.5" />
-        Edit
+        {t('maskingRulesPage.actions.edit')}
       </button>
       <button
         type="button"
@@ -1309,7 +1314,7 @@ function ActionCell({
         className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-danger/20 bg-red-50 px-2.5 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
       >
         {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-        Delete
+        {t('maskingRulesPage.actions.delete')}
       </button>
     </div>
   )
@@ -1326,6 +1331,7 @@ function DrawerLayout({
   onClose: () => void
   children: ReactNode
 }) {
+  const { t } = useTranslation()
   return (
     <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
       <div
@@ -1342,7 +1348,7 @@ function DrawerLayout({
             type="button"
             onClick={onClose}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-            aria-label="Close"
+            aria-label={t('maskingRulesPage.actions.close')}
           >
             <X className="h-4 w-4" />
           </button>
@@ -1372,4 +1378,9 @@ function Badge({ children }: { children: ReactNode }) {
 
 function EmptyState({ message }: { message: string }) {
   return <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">{message}</div>
+}
+
+function tableHeaders(t: TFunction, keys: string[], includeActions: boolean) {
+  const headers = keys.map((key) => t(`maskingRulesPage.columns.${key}`))
+  return includeActions ? [...headers, t('maskingRulesPage.columns.actions')] : headers
 }

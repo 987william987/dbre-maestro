@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/dbre-maestro/maestro/internal/timeutil"
+	"golang.org/x/sync/errgroup"
 )
 
 type dashboardTicketSummary struct {
@@ -91,6 +93,14 @@ type dashboardPlatform struct {
 	DBConnectionFailures []model.DBConnection                  `json:"db_connection_failures"`
 }
 
+type dashboardPersonal struct {
+	TicketSummary     dashboardTicketSummary
+	ActiveTickets     []ticketResponse
+	RecentTickets     []ticketResponse
+	DBScopes          []dashboardDBScope
+	QueryAccessScopes []dashboardAccessScope
+}
+
 // GET /account/access-scopes
 func (h *TicketHandler) AccountAccessScopes(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromCtx(r.Context())
@@ -114,161 +124,200 @@ func (h *TicketHandler) AccountAccessScopes(w http.ResponseWriter, r *http.Reque
 
 // GET /dashboard
 func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
+	timings := newRequestPhaseTimings()
+	outcome := "failed"
+	fullQueueVisible := false
+	defer func() { timings.log("dashboard load complete", outcome, "full_queue_visible", fullQueueVisible) }()
+
 	userID := middleware.UserIDFromCtx(r.Context())
-	fullQueueVisible, err := h.canViewFullTicketQueue(r.Context(), userID)
+	var err error
+	fullQueueVisible, err = h.canViewFullTicketQueue(r.Context(), userID)
+	timings.mark("access_check")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "dashboard access check failed")
 		return
 	}
 
-	personalSummary, err := h.dashboardTicketSummary(r.Context(), &userID)
+	personal, err := h.loadDashboardPersonal(r.Context(), userID)
+	timings.mark("personal_parallel")
 	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load dashboard ticket summary failed")
-		return
-	}
-	recentTickets, err := h.tickets.RecentTicketsBySubmitter(r.Context(), userID, 5)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load dashboard tickets failed")
-		return
-	}
-	recentTicketResponses, err := h.enrichDashboardTickets(r.Context(), recentTickets)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load dashboard tickets failed")
-		return
-	}
-	activeTickets, err := h.tickets.ActiveTicketsBySubmitter(r.Context(), userID, 5)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load dashboard tickets failed")
-		return
-	}
-	activeTicketResponses, err := h.enrichDashboardTickets(r.Context(), activeTickets)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load dashboard tickets failed")
-		return
-	}
-	dbScopes, err := h.dashboardDBScopes(r.Context(), userID, 8)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load dashboard db scopes failed")
-		return
-	}
-	queryScopes, err := h.dashboardQueryAccessScopes(r.Context(), userID, 20)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load dashboard query access scopes failed")
+		jsonErr(w, http.StatusInternalServerError, "load dashboard personal data failed")
 		return
 	}
 
 	var platform *dashboardPlatform
 	if fullQueueVisible {
-		longPendingBefore := timeutil.NowUTC().Add(-1 * time.Hour)
-		platformSummary, err := h.dashboardTicketSummary(r.Context(), nil)
+		platform, err = h.loadDashboardPlatform(r.Context())
+		timings.mark("platform_parallel")
 		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard platform summary failed")
+			jsonErr(w, http.StatusInternalServerError, "load dashboard platform data failed")
 			return
-		}
-		queueStats, err := h.tickets.PlatformQueueStats(r.Context(), longPendingBefore)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard platform queue failed")
-			return
-		}
-		agingStats, err := h.tickets.PlatformAgingStats(r.Context())
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard platform aging failed")
-			return
-		}
-		executionRisk, err := h.tickets.PlatformExecutionRiskStats(r.Context())
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard execution risk failed")
-			return
-		}
-		accessGovernance, err := h.dashboardAccessGovernance(r.Context())
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard access governance failed")
-			return
-		}
-		notificationHealth, err := h.dashboardNotificationHealth(r.Context())
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard notification health failed")
-			return
-		}
-		topUsage, err := h.tickets.PlatformTopUsageStats(r.Context())
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard top usage failed")
-			return
-		}
-		trendEnd := startOfUTCDay(timeutil.NowUTC()).AddDate(0, 0, 1)
-		trendStart := trendEnd.AddDate(0, 0, -30)
-		operationCounts, err := h.tickets.PlatformOperationDailyCounts(r.Context(), trendStart, trendEnd)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard operations trend failed")
-			return
-		}
-		attentionTickets, err := h.tickets.RecentPlatformAttentionTickets(r.Context(), 8)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard platform tickets failed")
-			return
-		}
-		attentionTicketResponses, err := h.enrichDashboardTickets(r.Context(), attentionTickets)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard platform tickets failed")
-			return
-		}
-		longPendingTickets, err := h.tickets.LongPendingTickets(r.Context(), longPendingBefore, 8)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard long pending tickets failed")
-			return
-		}
-		longPendingResponses, err := h.enrichDashboardTickets(r.Context(), longPendingTickets)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard long pending tickets failed")
-			return
-		}
-		failedTickets, err := h.tickets.RecentFailedExecutionTickets(r.Context(), 8)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard failed tickets failed")
-			return
-		}
-		failedTicketResponses, err := h.enrichDashboardTickets(r.Context(), failedTickets)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard failed tickets failed")
-			return
-		}
-		dbFailures, err := h.dashboardDBConnectionFailures(r.Context())
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard db health failed")
-			return
-		}
-		dbMetadataHealth, err := h.dashboardDBMetadataHealth(r.Context())
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load dashboard metadata health failed")
-			return
-		}
-		platform = &dashboardPlatform{
-			TicketSummary:        platformSummary,
-			Queue:                *queueStats,
-			Aging:                *agingStats,
-			ExecutionRisk:        *executionRisk,
-			AccessGovernance:     *accessGovernance,
-			DBMetadataHealth:     dbMetadataHealth,
-			NotificationHealth:   *notificationHealth,
-			TopUsage:             *topUsage,
-			OperationsTrend:      buildDashboardOperationTrend(trendStart, trendEnd, operationCounts),
-			RecentAttention:      attentionTicketResponses,
-			LongPendingTickets:   longPendingResponses,
-			RecentFailedTickets:  failedTicketResponses,
-			DBConnectionFailures: dbFailures,
 		}
 	}
 
+	outcome = "success"
 	jsonOK(w, map[string]any{
 		"personal": map[string]any{
-			"ticket_summary":      personalSummary,
-			"active_tickets":      activeTicketResponses,
-			"recent_tickets":      recentTicketResponses,
-			"db_scopes":           dbScopes,
-			"query_access_scopes": queryScopes,
+			"ticket_summary":      personal.TicketSummary,
+			"active_tickets":      personal.ActiveTickets,
+			"recent_tickets":      personal.RecentTickets,
+			"db_scopes":           personal.DBScopes,
+			"query_access_scopes": personal.QueryAccessScopes,
 		},
 		"platform": platform,
 	})
+}
+
+func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64) (*dashboardPersonal, error) {
+	result := &dashboardPersonal{}
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	group.Go(func() error {
+		var err error
+		result.TicketSummary, err = h.dashboardTicketSummary(groupCtx, &userID)
+		if err != nil {
+			return fmt.Errorf("ticket summary: %w", err)
+		}
+		return nil
+	})
+	group.Go(func() error {
+		tickets, err := h.tickets.RecentTicketsBySubmitter(groupCtx, userID, 5)
+		if err == nil {
+			result.RecentTickets, err = h.enrichDashboardTickets(groupCtx, tickets)
+		}
+		if err != nil {
+			return fmt.Errorf("recent tickets: %w", err)
+		}
+		return nil
+	})
+	group.Go(func() error {
+		tickets, err := h.tickets.ActiveTicketsBySubmitter(groupCtx, userID, 5)
+		if err == nil {
+			result.ActiveTickets, err = h.enrichDashboardTickets(groupCtx, tickets)
+		}
+		if err != nil {
+			return fmt.Errorf("active tickets: %w", err)
+		}
+		return nil
+	})
+	group.Go(func() error {
+		var err error
+		result.DBScopes, err = h.dashboardDBScopes(groupCtx, userID, 8)
+		if err != nil {
+			return fmt.Errorf("db scopes: %w", err)
+		}
+		return nil
+	})
+	group.Go(func() error {
+		var err error
+		result.QueryAccessScopes, err = h.dashboardQueryAccessScopes(groupCtx, userID, 20)
+		if err != nil {
+			return fmt.Errorf("query access scopes: %w", err)
+		}
+		return nil
+	})
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (h *TicketHandler) loadDashboardPlatform(ctx context.Context) (*dashboardPlatform, error) {
+	result := &dashboardPlatform{}
+	longPendingBefore := timeutil.NowUTC().Add(-1 * time.Hour)
+	trendEnd := startOfUTCDay(timeutil.NowUTC()).AddDate(0, 0, 1)
+	trendStart := trendEnd.AddDate(0, 0, -30)
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	group.Go(func() error {
+		var err error
+		result.TicketSummary, err = h.dashboardTicketSummary(groupCtx, nil)
+		return err
+	})
+	group.Go(func() error {
+		value, err := h.tickets.PlatformQueueStats(groupCtx, longPendingBefore)
+		if err == nil {
+			result.Queue = *value
+		}
+		return err
+	})
+	group.Go(func() error {
+		value, err := h.tickets.PlatformAgingStats(groupCtx)
+		if err == nil {
+			result.Aging = *value
+		}
+		return err
+	})
+	group.Go(func() error {
+		value, err := h.tickets.PlatformExecutionRiskStats(groupCtx)
+		if err == nil {
+			result.ExecutionRisk = *value
+		}
+		return err
+	})
+	group.Go(func() error {
+		value, err := h.dashboardAccessGovernance(groupCtx)
+		if err == nil {
+			result.AccessGovernance = *value
+		}
+		return err
+	})
+	group.Go(func() error {
+		value, err := h.dashboardNotificationHealth(groupCtx)
+		if err == nil {
+			result.NotificationHealth = *value
+		}
+		return err
+	})
+	group.Go(func() error {
+		value, err := h.tickets.PlatformTopUsageStats(groupCtx)
+		if err == nil {
+			result.TopUsage = *value
+		}
+		return err
+	})
+	group.Go(func() error {
+		counts, err := h.tickets.PlatformOperationDailyCounts(groupCtx, trendStart, trendEnd)
+		if err == nil {
+			result.OperationsTrend = buildDashboardOperationTrend(trendStart, trendEnd, counts)
+		}
+		return err
+	})
+	group.Go(func() error {
+		tickets, err := h.tickets.RecentPlatformAttentionTickets(groupCtx, 8)
+		if err == nil {
+			result.RecentAttention, err = h.enrichDashboardTickets(groupCtx, tickets)
+		}
+		return err
+	})
+	group.Go(func() error {
+		tickets, err := h.tickets.LongPendingTickets(groupCtx, longPendingBefore, 8)
+		if err == nil {
+			result.LongPendingTickets, err = h.enrichDashboardTickets(groupCtx, tickets)
+		}
+		return err
+	})
+	group.Go(func() error {
+		tickets, err := h.tickets.RecentFailedExecutionTickets(groupCtx, 8)
+		if err == nil {
+			result.RecentFailedTickets, err = h.enrichDashboardTickets(groupCtx, tickets)
+		}
+		return err
+	})
+	group.Go(func() error {
+		var err error
+		result.DBConnectionFailures, err = h.dashboardDBConnectionFailures(groupCtx)
+		return err
+	})
+	group.Go(func() error {
+		var err error
+		result.DBMetadataHealth, err = h.dashboardDBMetadataHealth(groupCtx)
+		return err
+	})
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func startOfUTCDay(value time.Time) time.Time {
@@ -587,22 +636,14 @@ func (h *TicketHandler) dashboardDBMetadataHealth(ctx context.Context) (dashboar
 	health.ObjectSnapshotConnectionCount = objectStats.SnapshotConnectionCount
 	health.StaleObjectConnectionCount = objectStats.StaleConnectionCount
 	health.ObjectCount = objectStats.ObjectCount
-	inventoryJob, err := h.dbMetadata.GetJobRun(ctx, "db_metadata_inventory")
+	jobRuns, err := h.dbMetadata.GetJobRuns(ctx, []string{"db_metadata_inventory", "db_metadata_object", "db_metadata_account"})
 	if err != nil {
 		return health, err
 	}
-	objectJob, err := h.dbMetadata.GetJobRun(ctx, "db_metadata_object")
-	if err != nil {
-		return health, err
-	}
-	accountJob, err := h.dbMetadata.GetJobRun(ctx, "db_metadata_account")
-	if err != nil {
-		return health, err
-	}
-	health.InventoryJob = inventoryJob
-	health.ObjectJob = objectJob
-	health.AccountJob = accountJob
-	health.ObjectSyncFailed = objectJob != nil && objectJob.Status == "failed"
+	health.InventoryJob = jobRuns["db_metadata_inventory"]
+	health.ObjectJob = jobRuns["db_metadata_object"]
+	health.AccountJob = jobRuns["db_metadata_account"]
+	health.ObjectSyncFailed = health.ObjectJob != nil && health.ObjectJob.Status == "failed"
 	return health, nil
 }
 

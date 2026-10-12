@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 
 type ConfirmDialogProps = {
@@ -20,8 +21,8 @@ export function ConfirmDialog({
   open,
   title,
   description,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
   tone = 'default',
   loading = false,
   confirmDisabled = false,
@@ -29,6 +30,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const { t } = useTranslation()
   if (!open) {
     return null
   }
@@ -45,7 +47,7 @@ export function ConfirmDialog({
             disabled={loading}
             className="inline-flex h-10 items-center justify-center rounded-control border border-border bg-panel px-4 text-sm font-semibold text-ink transition hover:bg-page disabled:opacity-50"
           >
-            {cancelLabel}
+            {cancelLabel ?? t('common.actions.cancel')}
           </button>
           <button
             type="button"
@@ -55,7 +57,7 @@ export function ConfirmDialog({
               tone === 'danger' ? 'bg-danger hover:bg-danger/90' : 'bg-brand hover:bg-brand/90'
             }`}
           >
-            {loading ? 'Processing…' : confirmLabel}
+            {loading ? t('common.actions.processing') : confirmLabel ?? t('common.actions.confirm')}
           </button>
         </div>
       </div>

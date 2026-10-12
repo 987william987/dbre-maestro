@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Loader2, Pencil, Plus, ServerCog, Trash2, X } from 'lucide-react'
@@ -7,6 +9,7 @@ import { createDBConnection, deleteDBConnection, listDBConnections, patchDBConne
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
@@ -75,9 +78,9 @@ const EMPTY_FORM: ConnectionForm = {
 }
 
 const SSL_MODE_OPTIONS = [
-  { value: 'prefer', label: 'prefer', description: 'Use SSL when the server supports it, and fall back to an unencrypted connection when it does not.' },
-  { value: 'disable', label: 'disable', description: 'Do not use SSL. This is usually only appropriate for private networks or local development.' },
-  { value: 'require', label: 'require', description: 'Require SSL. The connection fails if the target does not support it.' },
+  { value: 'prefer', label: 'prefer' },
+  { value: 'disable', label: 'disable' },
+  { value: 'require', label: 'require' },
 ] as const
 
 const DB_TYPE_OPTIONS = [
@@ -89,6 +92,7 @@ const DB_TYPE_OPTIONS = [
 const PAGE_SIZE = 20
 
 export function DBConnectionsPage() {
+  const { t } = useTranslation()
   const { user } = useAuth()
   const { pushToast } = useToast()
   const canWrite = user?.permissions.includes('db_connections.write') ?? false
@@ -115,7 +119,6 @@ export function DBConnectionsPage() {
     void loadConnections()
   }, [])
 
-  const activeSSLMode = SSL_MODE_OPTIONS.find((option) => option.value === form.sslMode)
   const drawerReadOnly = !canWrite
   async function loadConnections() {
     setLoading(true)
@@ -124,7 +127,7 @@ export function DBConnectionsPage() {
       const response = await listDBConnections()
       setConnections(response.connections)
     } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load database connections.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('dbConnections.list.errors.load'))
     } finally {
       setLoading(false)
     }
@@ -186,20 +189,20 @@ export function DBConnectionsPage() {
     try {
       if (drawerState.mode === 'create') {
         await createDBConnection(toPayload(form))
-        pushToast('Database connection created', 'success')
+        pushToast(t('dbConnections.list.messages.created'), 'success')
       } else if (selectedConnection) {
-        const endpointError = getEndpointPasswordError(selectedConnection, form)
+        const endpointError = getEndpointPasswordError(selectedConnection, form, t)
         if (endpointError) {
           setDrawerError(endpointError)
           return
         }
         await patchDBConnection(selectedConnection.id, toPayload(form))
-        pushToast('Database connection updated', 'success')
+        pushToast(t('dbConnections.list.messages.updated'), 'success')
       }
       await loadConnections()
       closeDrawer()
     } catch (submitError) {
-      setDrawerError(submitError instanceof ApiError ? submitError.message : drawerState.mode === 'create' ? 'Failed to create the database connection.' : 'Failed to update the database connection.')
+      setDrawerError(submitError instanceof ApiError ? submitError.message : t(drawerState.mode === 'create' ? 'dbConnections.list.errors.create' : 'dbConnections.list.errors.update'))
     } finally {
       setSubmitting(false)
     }
@@ -226,13 +229,13 @@ export function DBConnectionsPage() {
           : connection
       )))
       if (result.ok) {
-        pushToast(`${connectionName} connection test succeeded for ${formatTestedCredentialRoles(result)}`, 'success', { placement: 'center' })
+        pushToast(t('dbConnections.list.messages.testSucceeded', { name: connectionName, roles: formatTestedCredentialRoles(result, t) }), 'success', { placement: 'center' })
       } else {
-        pushToast(`${connectionName} connection test failed: ${formatConnectionTestFailure(result)}`, 'error', { placement: 'center', durationMs: 4200 })
+        pushToast(t('dbConnections.list.messages.testFailed', { name: connectionName, error: formatConnectionTestFailure(result, t('dbConnections.list.errors.test')) }), 'error', { placement: 'center', durationMs: 4200 })
       }
     } catch (testError) {
-      const message = testError instanceof ApiError ? testError.message : 'Connection test failed'
-      pushToast(`${connectionName} connection test failed: ${message}`, 'error', { placement: 'center', durationMs: 3600 })
+      const message = testError instanceof ApiError ? testError.message : t('dbConnections.list.errors.test')
+      pushToast(t('dbConnections.list.messages.testFailed', { name: connectionName, error: message }), 'error', { placement: 'center', durationMs: 3600 })
     } finally {
       setConnectionTestingId(null)
     }
@@ -250,13 +253,13 @@ export function DBConnectionsPage() {
       const result = await testRollbackCapability(id)
       if (result.ok) {
         const binlog = result.binlog ? ` (${result.binlog.file}:${result.binlog.pos})` : ''
-        pushToast(`${connectionName} rollback capability test passed${binlog}`, 'success', { placement: 'center', durationMs: 4200 })
+        pushToast(t('dbConnections.list.messages.rollbackPassed', { name: connectionName, binlog }), 'success', { placement: 'center', durationMs: 4200 })
       } else {
-        pushToast(`${connectionName} rollback capability test failed: ${result.message}`, 'error', { placement: 'center', durationMs: 5200 })
+        pushToast(t('dbConnections.list.messages.rollbackFailed', { name: connectionName, error: result.message }), 'error', { placement: 'center', durationMs: 5200 })
       }
     } catch (testError) {
-      const message = testError instanceof ApiError ? testError.message : 'Rollback capability test failed'
-      pushToast(`${connectionName} rollback capability test failed: ${message}`, 'error', { placement: 'center', durationMs: 4200 })
+      const message = testError instanceof ApiError ? testError.message : t('dbConnections.list.errors.rollbackTest')
+      pushToast(t('dbConnections.list.messages.rollbackFailed', { name: connectionName, error: message }), 'error', { placement: 'center', durationMs: 4200 })
     } finally {
       setRollbackTestingId(null)
     }
@@ -271,12 +274,12 @@ export function DBConnectionsPage() {
     try {
       await deleteDBConnection(id)
       await loadConnections()
-      pushToast('Database connection deleted', 'success')
+      pushToast(t('dbConnections.list.messages.deleted'), 'success')
       if (drawerState?.mode === 'edit' && drawerState.connectionId === id) {
         closeDrawer()
       }
     } catch (deleteError) {
-      setError(deleteError instanceof ApiError ? deleteError.message : 'Failed to delete the database connection.')
+      setError(deleteError instanceof ApiError ? deleteError.message : t('dbConnections.list.errors.delete'))
     } finally {
       setDeletingId(null)
       setPendingDeleteId(null)
@@ -312,7 +315,7 @@ export function DBConnectionsPage() {
   }, [connections, endpointKeyword, nameKeyword, typeKeyword])
   const pagedConnections = useMemo(() => sortedConnections.slice(offset, offset + PAGE_SIZE), [offset, sortedConnections])
   const endpointPasswordError = drawerState?.mode === 'edit' && selectedConnection
-    ? getEndpointPasswordError(selectedConnection, form)
+    ? getEndpointPasswordError(selectedConnection, form, t)
     : ''
 
   useEffect(() => {
@@ -325,31 +328,31 @@ export function DBConnectionsPage() {
     <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
       <div className="grid gap-3 lg:grid-cols-[minmax(180px,0.85fr)_140px_minmax(260px,1fr)_auto]">
         <SearchInput
-          aria-label="Connection name search"
+          aria-label={t('dbConnections.list.search.nameAria')}
           value={nameKeyword}
           onChange={(event) => {
             setNameKeyword(event.target.value)
             setOffset(0)
           }}
-          placeholder="Name"
+          placeholder={t('dbConnections.list.columns.name')}
         />
         <SearchInput
-          aria-label="Connection type search"
+          aria-label={t('dbConnections.list.search.typeAria')}
           value={typeKeyword}
           onChange={(event) => {
             setTypeKeyword(event.target.value)
             setOffset(0)
           }}
-          placeholder="Type"
+          placeholder={t('dbConnections.list.columns.type')}
         />
         <SearchInput
-          aria-label="Connection endpoint search"
+          aria-label={t('dbConnections.list.search.endpointAria')}
           value={endpointKeyword}
           onChange={(event) => {
             setEndpointKeyword(event.target.value)
             setOffset(0)
           }}
-          placeholder="Endpoint"
+          placeholder={t('dbConnections.list.search.endpoint')}
         />
         {canWrite ? (
         <div className="flex justify-end">
@@ -359,7 +362,7 @@ export function DBConnectionsPage() {
             className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90"
           >
             <Plus className="h-4 w-4" />
-            New Connection
+            {t('dbConnections.list.actions.new')}
           </button>
         </div>
         ) : null}
@@ -367,31 +370,31 @@ export function DBConnectionsPage() {
 
       <DataTableSurface>
             {loading ? (
-              <LoadingBlock message="Loading connections..." className="h-48 rounded-none border-0 bg-transparent" />
+              <LoadingBlock message={t('dbConnections.list.loading')} className="h-48 rounded-none border-0 bg-transparent" />
             ) : sortedConnections.length === 0 ? (
               <div className="m-4 flex h-48 items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
-                {connections.length === 0 ? 'No database connections yet.' : 'No database connections match the current filters.'}
+                {connections.length === 0 ? t('dbConnections.list.empty') : t('dbConnections.list.noMatches')}
               </div>
             ) : (
               <DataTableScroll>
                 <DataTable>
                   <DataTableHead>
                     <tr>
-                      <DataTableHeaderCell>Name</DataTableHeaderCell>
-                      <DataTableHeaderCell>Type</DataTableHeaderCell>
-                      <DataTableHeaderCell>Readonly Endpoint</DataTableHeaderCell>
-                      <DataTableHeaderCell>Readwrite Endpoint</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('dbConnections.list.columns.name')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('dbConnections.list.columns.type')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('dbConnections.list.columns.readonlyEndpoint')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('dbConnections.list.columns.readwriteEndpoint')}</DataTableHeaderCell>
                       <DataTableHeaderCell>
                         <div className="group relative inline-flex">
                           <span>SSL</span>
                           <div className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-10 hidden w-52 rounded-md border border-border bg-panel px-3 py-2 text-[11px] font-medium normal-case tracking-normal text-muted shadow-soft group-hover:block">
-                            Use SSL when supported, otherwise fall back to an unencrypted connection.
+                            {t('dbConnections.list.sslHint')}
                           </div>
                         </div>
                       </DataTableHeaderCell>
-                      <DataTableHeaderCell>Created</DataTableHeaderCell>
-                      <DataTableHeaderCell>Updated</DataTableHeaderCell>
-                      <DataTableHeaderCell>Actions</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('dbConnections.list.columns.created')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('dbConnections.list.columns.updated')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('dbConnections.list.columns.actions')}</DataTableHeaderCell>
                     </tr>
                   </DataTableHead>
                   <DataTableBody>
@@ -431,7 +434,7 @@ export function DBConnectionsPage() {
                                   className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
                                 >
                                   {connectionTestingId === connection.id ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-                                  Test
+                                  {t('dbConnections.list.actions.test')}
                                 </button>
                               ) : null}
                               {canWrite && connection.db_type === 'mysql' ? (
@@ -442,7 +445,7 @@ export function DBConnectionsPage() {
                                   className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
                                 >
                                   {rollbackTestingId === connection.id ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-                                  Test Rollback
+                                  {t('dbConnections.list.actions.testRollback')}
                                 </button>
                               ) : null}
                               <button
@@ -451,7 +454,7 @@ export function DBConnectionsPage() {
                                 className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-semibold text-ink transition hover:bg-page"
                               >
                                 {canWrite ? <Pencil className="h-3 w-3" /> : null}
-                                {canWrite ? 'Edit' : 'View'}
+                                {canWrite ? t('dbConnections.list.actions.edit') : t('dbConnections.list.actions.view')}
                               </button>
                               {canWrite ? (
                                 <button
@@ -461,7 +464,7 @@ export function DBConnectionsPage() {
                                   className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-danger/20 bg-red-50 px-2 text-[11px] font-semibold text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
                                 >
                                   {deletingId === connection.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
-                                  Delete
+                                  {t('dbConnections.list.actions.delete')}
                                 </button>
                               ) : null}
                             </div>
@@ -495,16 +498,16 @@ export function DBConnectionsPage() {
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">Connection Detail</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('dbConnections.detail.title')}</p>
                 <h3 id="db-connections-drawer-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
-                  {drawerState.mode === 'create' ? 'New Connection' : selectedConnection?.name ?? (canWrite ? 'Edit Connection' : 'View Connection')}
+                  {drawerState.mode === 'create' ? t('dbConnections.list.actions.new') : selectedConnection?.name ?? (canWrite ? t('dbConnections.list.actions.editConnection') : t('dbConnections.list.actions.viewConnection'))}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={closeDrawer}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-                aria-label="Close"
+                aria-label={t('dbConnections.list.actions.close')}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -512,10 +515,10 @@ export function DBConnectionsPage() {
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               {drawerLoading ? (
-                <LoadingBlock message="Loading details..." className="min-h-[240px] rounded-xl border-border bg-panel" />
+                <LoadingBlock message={t('dbConnections.list.loadingDetails')} className="min-h-[240px] rounded-xl border-border bg-panel" />
               ) : (
                 <div className="grid gap-4">
-                  <CardSection title="Connection Profile" icon={<ServerCog className="h-4 w-4 text-accent" />}>
+                  <CardSection title={t('dbConnections.list.form.profile')} icon={<ServerCog className="h-4 w-4 text-accent" />}>
                     <form
                       className="grid gap-3"
                       onSubmit={(event) => {
@@ -523,7 +526,7 @@ export function DBConnectionsPage() {
                       }}
                     >
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                        Name
+                        {t('dbConnections.list.form.name')}
                         <input
                           value={form.name}
                           onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
@@ -534,9 +537,9 @@ export function DBConnectionsPage() {
 
                       <div className="grid gap-3 sm:grid-cols-2">
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          DB Type
+                          {t('dbConnections.list.form.dbType')}
                           <DropdownSelect
-                            ariaLabel="DB Type"
+                            ariaLabel={t('dbConnections.list.form.dbType')}
                             value={form.dbType}
                             onChange={(value) => {
                               const nextType = normalizeDBType(value)
@@ -552,9 +555,9 @@ export function DBConnectionsPage() {
                           />
                         </label>
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          SSL Mode
+                          {t('dbConnections.list.form.sslMode')}
                           <DropdownSelect
-                            ariaLabel="SSL Mode"
+                            ariaLabel={t('dbConnections.list.form.sslMode')}
                             value={form.sslMode}
                             onChange={(value) => setForm((current) => ({ ...current, sslMode: normalizeSSLMode(value) }))}
                             disabled={submitting || drawerReadOnly}
@@ -565,7 +568,7 @@ export function DBConnectionsPage() {
 
                       <div className="grid gap-3 sm:grid-cols-2">
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Readonly Host
+                          {t('dbConnections.list.form.readonlyHost')}
                           <input
                             value={form.readonlyHost}
                             onChange={(event) => setForm((current) => ({ ...current, readonlyHost: event.target.value }))}
@@ -574,7 +577,7 @@ export function DBConnectionsPage() {
                           />
                         </label>
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Readonly Port
+                          {t('dbConnections.list.form.readonlyPort')}
                           <input
                             value={form.readonlyPort}
                             onChange={(event) => setForm((current) => ({ ...current, readonlyPort: event.target.value }))}
@@ -586,7 +589,7 @@ export function DBConnectionsPage() {
 
                       <div className="grid gap-3 sm:grid-cols-2">
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Readwrite Host
+                          {t('dbConnections.list.form.readwriteHost')}
                           <input
                             value={form.readwriteHost}
                             onChange={(event) => setForm((current) => ({ ...current, readwriteHost: event.target.value }))}
@@ -595,7 +598,7 @@ export function DBConnectionsPage() {
                           />
                         </label>
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Readwrite Port
+                          {t('dbConnections.list.form.readwritePort')}
                           <input
                             value={form.readwritePort}
                             onChange={(event) => setForm((current) => ({ ...current, readwritePort: event.target.value }))}
@@ -607,7 +610,7 @@ export function DBConnectionsPage() {
 
                       <div className="grid gap-3 sm:grid-cols-2">
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Readonly Username
+                          {t('dbConnections.list.form.readonlyUsername')}
                           <input
                             value={form.readonlyUsername}
                             onChange={(event) => setForm((current) => ({ ...current, readonlyUsername: event.target.value }))}
@@ -616,12 +619,12 @@ export function DBConnectionsPage() {
                           />
                         </label>
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Readonly Password
+                          {t('dbConnections.list.form.readonlyPassword')}
                           <input
                             value={form.readonlyPassword}
                             type="password"
                             onChange={(event) => setForm((current) => ({ ...current, readonlyPassword: event.target.value }))}
-                            placeholder={drawerState.mode === 'edit' ? 'Required when readonly endpoint changes' : ''}
+                            placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.readonlyPasswordChanged') : ''}
                             className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                             disabled={submitting || drawerReadOnly}
                           />
@@ -630,7 +633,7 @@ export function DBConnectionsPage() {
 
                       <div className="grid gap-3 sm:grid-cols-2">
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Readwrite Username
+                          {t('dbConnections.list.form.readwriteUsername')}
                           <input
                             value={form.readwriteUsername}
                             onChange={(event) => setForm((current) => ({ ...current, readwriteUsername: event.target.value }))}
@@ -639,12 +642,12 @@ export function DBConnectionsPage() {
                           />
                         </label>
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Readwrite Password
+                          {t('dbConnections.list.form.readwritePassword')}
                           <input
                             value={form.readwritePassword}
                             type="password"
                             onChange={(event) => setForm((current) => ({ ...current, readwritePassword: event.target.value }))}
-                            placeholder={drawerState.mode === 'edit' ? 'Required when readwrite endpoint changes' : ''}
+                            placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.readwritePasswordChanged') : ''}
                             className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                             disabled={submitting || drawerReadOnly}
                           />
@@ -654,7 +657,7 @@ export function DBConnectionsPage() {
                       {form.dbType === 'mysql' ? (
                         <div className="grid gap-3 sm:grid-cols-2">
                           <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                            Rollback Username
+                            {t('dbConnections.list.form.rollbackUsername')}
                             <input
                               value={form.rollbackUsername}
                               onChange={(event) => setForm((current) => ({ ...current, rollbackUsername: event.target.value }))}
@@ -663,12 +666,12 @@ export function DBConnectionsPage() {
                             />
                           </label>
                           <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                            Rollback Password
+                            {t('dbConnections.list.form.rollbackPassword')}
                             <input
                               value={form.rollbackPassword}
                               type="password"
                               onChange={(event) => setForm((current) => ({ ...current, rollbackPassword: event.target.value }))}
-                              placeholder={drawerState.mode === 'edit' ? 'Leave blank to keep existing rollback password' : ''}
+                              placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.keepRollbackPassword') : ''}
                               className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                               disabled={submitting || drawerReadOnly}
                             />
@@ -678,7 +681,7 @@ export function DBConnectionsPage() {
 
                       <div className="grid gap-3 sm:grid-cols-2">
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Operations Username
+                          {t('dbConnections.list.form.operationsUsername')}
                           <input
                             value={form.operationsUsername}
                             onChange={(event) => setForm((current) => ({ ...current, operationsUsername: event.target.value }))}
@@ -687,12 +690,12 @@ export function DBConnectionsPage() {
                           />
                         </label>
                         <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          Operations Password
+                          {t('dbConnections.list.form.operationsPassword')}
                           <input
                             value={form.operationsPassword}
                             type="password"
                             onChange={(event) => setForm((current) => ({ ...current, operationsPassword: event.target.value }))}
-                            placeholder={drawerState.mode === 'edit' ? 'Leave blank to keep existing operations password' : ''}
+                            placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.keepOperationsPassword') : ''}
                             className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                             disabled={submitting || drawerReadOnly}
                           />
@@ -700,13 +703,13 @@ export function DBConnectionsPage() {
                       </div>
 
                       <div className="rounded-lg border border-border bg-panel-soft px-3 py-3 text-[12px] text-muted">
-                        <p className="font-semibold text-ink">Credential Policy</p>
-                        <p className="mt-1">SQL Editor and DB Metadata use `readonly`; ticket execution uses `readwrite`; MySQL rollback generation uses `rollback`; Session Management uses `operations`. In edit mode, leaving a password blank keeps the current password only when the corresponding endpoint is unchanged.</p>
+                        <p className="font-semibold text-ink">{t('dbConnections.list.form.credentialPolicy')}</p>
+                        <p className="mt-1">{t('dbConnections.list.form.credentialPolicyDescription')}</p>
                       </div>
 
                       <div className="rounded-lg border border-border bg-panel-soft px-3 py-3 text-[12px] text-muted">
-                        <p className="font-semibold text-ink">SSL Mode Notes</p>
-                        <p className="mt-1">{activeSSLMode?.description}</p>
+                        <p className="font-semibold text-ink">{t('dbConnections.list.form.sslNotes')}</p>
+                        <p className="mt-1">{t(`dbConnections.list.form.sslDescriptions.${form.sslMode}`)}</p>
                       </div>
 
                       {endpointPasswordError ? <InlineAlert>{endpointPasswordError}</InlineAlert> : null}
@@ -718,7 +721,7 @@ export function DBConnectionsPage() {
                           className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : drawerState.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
-                          {drawerState.mode === 'create' ? 'Create Connection' : 'Save Changes'}
+                          {drawerState.mode === 'create' ? t('dbConnections.list.actions.create') : t('dbConnections.list.actions.save')}
                         </button>
                       ) : null}
                     </form>
@@ -734,9 +737,9 @@ export function DBConnectionsPage() {
 
       <ConfirmDialog
         open={pendingDeleteId !== null}
-        title="Delete Database Connection"
+        title={t('dbConnections.list.deleteDialog.title')}
         description={<DeleteConnectionDescription />}
-        confirmLabel="Confirm Delete"
+        confirmLabel={t('dbConnections.list.deleteDialog.confirm')}
         tone="danger"
         loading={pendingDeleteId !== null && deletingId === pendingDeleteId}
         onCancel={() => setPendingDeleteId(null)}
@@ -751,29 +754,30 @@ export function DBConnectionsPage() {
 }
 
 function DeleteConnectionDescription() {
+  const { t } = useTranslation()
   return (
     <div className="space-y-3">
-      <p>Delete this database connection? New tickets, SQL Editor, exports, metadata scan, masking, query access, scheduled reports, and rollback generation will no longer be able to use it.</p>
+      <p>{t('dbConnections.list.deleteDialog.description')}</p>
       <div>
-        <p className="font-semibold text-ink">Cleaned dependencies</p>
-        <p className="mt-1">Credentials, user and group DB scope, metadata snapshots, rollback artifacts, masking config, query access rules, scheduled reports, and metadata scan settings.</p>
+        <p className="font-semibold text-ink">{t('dbConnections.list.deleteDialog.cleaned')}</p>
+        <p className="mt-1">{t('dbConnections.list.deleteDialog.cleanedDescription')}</p>
       </div>
       <div>
-        <p className="font-semibold text-ink">Retained history</p>
-        <p className="mt-1">Tickets, audit logs, SQL Editor history, and saved queries remain visible for traceability.</p>
+        <p className="font-semibold text-ink">{t('dbConnections.list.deleteDialog.retained')}</p>
+        <p className="mt-1">{t('dbConnections.list.deleteDialog.retainedDescription')}</p>
       </div>
     </div>
   )
 }
 
-function formatConnectionTestFailure(result: { error?: string; results?: Array<{ credential_role: string; ok: boolean; error?: string }> }) {
+function formatConnectionTestFailure(result: { error?: string; results?: Array<{ credential_role: string; ok: boolean; error?: string }> }, fallback: string) {
   const failures = (result.results ?? [])
     .filter((item) => !item.ok)
-    .map((item) => `${item.credential_role}: ${item.error || 'Connection test failed'}`)
+    .map((item) => `${item.credential_role}: ${item.error || fallback}`)
   if (failures.length > 0) {
     return failures.join('; ')
   }
-  return result.error ?? 'Connection test failed'
+  return result.error ?? fallback
 }
 
 function toPayload(form: ConnectionForm) {
@@ -827,15 +831,15 @@ function isFormSubmittable(form: ConnectionForm, isEdit = false) {
   return Number(form.readonlyPort) > 0 && Number(form.readwritePort || form.readonlyPort) > 0
 }
 
-function getEndpointPasswordError(connection: DBConnection, form: ConnectionForm) {
+function getEndpointPasswordError(connection: DBConnection, form: ConnectionForm, t: TFunction) {
   if (readonlyEndpointChanged(connection, form) && !form.readonlyPassword) {
-    return 'Readonly endpoint changed. Re-enter the readonly password before saving.'
+    return t('dbConnections.list.errors.readonlyPassword')
   }
   if (readwriteEndpointChanged(connection, form) && form.readwriteUsername.trim() && !form.readwritePassword) {
-    return 'Readwrite endpoint changed. Re-enter the readwrite password before saving.'
+    return t('dbConnections.list.errors.readwritePassword')
   }
   if (readwriteEndpointChanged(connection, form) && !form.readwriteUsername.trim() && !form.readonlyPassword) {
-    return 'Readwrite endpoint changed. Re-enter the connection password before saving.'
+    return t('dbConnections.list.errors.connectionPassword')
   }
   return ''
 }
@@ -876,15 +880,15 @@ function findCredentialUsername(connection: DBConnection, role: 'readonly' | 're
   return connection.credentials?.find((item) => item.credential_role === role)?.username
 }
 
-function formatTestedCredentialRoles(result: { results?: Array<{ credential_role: string }> }) {
+function formatTestedCredentialRoles(result: { results?: Array<{ credential_role: string }> }, t: TFunction) {
   const roles = result.results?.map((item) => item.credential_role).filter(Boolean) ?? []
   if (roles.length === 2) {
-    return roles.join(' and ')
+    return t('dbConnections.list.messages.twoRoles', { first: roles[0], second: roles[1] })
   }
   if (roles.length > 2) {
-    return `${roles.slice(0, -1).join(', ')}, and ${roles[roles.length - 1]}`
+    return t('dbConnections.list.messages.manyRoles', { roles: roles.slice(0, -1).join(', '), last: roles[roles.length - 1] })
   }
-  return roles[0] ?? 'configured credentials'
+  return roles[0] ?? t('dbConnections.list.messages.configuredCredentials')
 }
 
 function formatReadonlyConnectionTarget(connection: DBConnection) {

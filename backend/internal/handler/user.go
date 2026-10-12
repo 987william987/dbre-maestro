@@ -78,7 +78,13 @@ func (h *UserHandler) ListDBConnections(w http.ResponseWriter, r *http.Request) 
 
 // GET /users — Admin only
 func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
+	timings := newRequestPhaseTimings()
+	outcome := "failed"
+	userCount := 0
+	defer func() { timings.log("users list complete", outcome, "user_count", userCount) }()
+
 	users, err := h.users.List(r.Context())
+	timings.mark("base_users")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "list users failed")
 		return
@@ -115,37 +121,27 @@ func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	timings.mark("session_summaries")
+	relations, err := h.users.ListUserRelations(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list user relationships failed")
+		return
+	}
 	views := make([]userView, 0, len(users))
 	for _, u := range users {
-		groups, err := h.users.GetAuthGroups(r.Context(), u.ID)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "list user groups failed")
-			return
-		}
+		groups := relations.AuthGroups[u.ID]
 		if groups == nil {
 			groups = []model.AuthGroup{}
 		}
-		permissionKeys, err := h.users.GetEffectivePermissionKeys(r.Context(), u.ID)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "list user permissions failed")
-			return
-		}
+		permissionKeys := relations.Permissions[u.ID]
 		if permissionKeys == nil {
 			permissionKeys = []string{}
 		}
-		directPermissionKeys, err := h.users.ListDirectPermissionKeys(r.Context(), u.ID)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "list user direct permissions failed")
-			return
-		}
+		directPermissionKeys := relations.DirectPermissions[u.ID]
 		if directPermissionKeys == nil {
 			directPermissionKeys = []string{}
 		}
-		dbConnectionIDs, err := h.users.GetEffectiveDBConnectionIDs(r.Context(), u.ID)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "list user db scope failed")
-			return
-		}
+		dbConnectionIDs := relations.DBConnectionIDs[u.ID]
 		if dbConnectionIDs == nil {
 			dbConnectionIDs = []uint64{}
 		}
@@ -176,6 +172,9 @@ func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
 			UpdatedAt:         u.UpdatedAt.Format("2006-01-02T15:04:05Z"),
 		})
 	}
+	timings.mark("user_relationships")
+	userCount = len(views)
+	outcome = "success"
 	jsonOK(w, map[string]any{"users": views})
 }
 

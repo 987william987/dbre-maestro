@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/modules/session-management/api'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 import { SessionManagementPage } from './SessionManagementPage'
 
 vi.mock('@/modules/session-management/api', () => ({
@@ -30,7 +31,8 @@ function choose(label: string, option: string) {
 }
 
 describe('SessionManagementPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.clearAllMocks()
     auth.mockReturnValue({ user: { permissions: ['db_sessions.read', 'db_sessions.kill'] } } as ReturnType<typeof useAuth>)
     listConnections.mockResolvedValue([{ id: 7, name: 'Orders', db_type: 'mysql', operations_configured: true }])
@@ -273,5 +275,27 @@ describe('SessionManagementPage', () => {
     choose('Filter by database', 'orders')
     expect(screen.getByText('app')).toBeInTheDocument()
     expect(screen.queryByText('reporter')).not.toBeInTheDocument()
+  })
+
+  it('繁中模式維持 session identity 與 cancel payload 原值', async () => {
+    await i18n.changeLanguage('zh-TW')
+    readSessions.mockResolvedValue({ items: [{ id: '42', user: 'app_user', database: 'orders_db', client: '10.0.0.8', duration_seconds: 8, query: 'SELECT * FROM orders', query_hash: 'raw-hash', backend_start: '2026-10-02 12:00:00+00', protected: false }], truncated: false })
+    render(<SessionManagementPage />)
+    await screen.findByText('連線階段管理')
+    choose('資料庫連線', 'Orders (mysql)')
+    await waitFor(() => expect(listClusters).toHaveBeenCalled())
+    choose('叢集', 'orders (ap-northeast-1)')
+    await waitFor(() => expect(getTopology).toHaveBeenCalled())
+    choose('實體節點', 'orders-1 · writer')
+    fireEvent.click(screen.getByRole('button', { name: '重新整理連線階段' }))
+    await screen.findByText('SELECT * FROM orders')
+    fireEvent.click(screen.getByRole('button', { name: '取消查詢' }))
+    const cancelButtons = screen.getAllByRole('button', { name: '取消查詢' })
+    fireEvent.click(cancelButtons[cancelButtons.length - 1])
+
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith('42', {
+      connection_id: 7, mode: 'aws', region: 'ap-northeast-1', cluster_id: 'orders', node_id: 'orders-1',
+      expected: { user: 'app_user', database: 'orders_db', client: '10.0.0.8', query_hash: 'raw-hash', backend_start: '2026-10-02 12:00:00+00' },
+    }))
   })
 })

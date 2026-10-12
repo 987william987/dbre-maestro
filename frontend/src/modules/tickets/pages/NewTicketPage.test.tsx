@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { NewTicketPage } from '@/modules/tickets/pages/NewTicketPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 const { captureCodeMirrorProps, mockedNavigate, themeState } = vi.hoisted(() => ({
   captureCodeMirrorProps: vi.fn(),
@@ -20,11 +21,12 @@ vi.mock('@uiw/react-codemirror', () => ({
     placeholder?: string
     extensions?: unknown[]
     theme?: unknown
+    'aria-label'?: string
   }) => {
     captureCodeMirrorProps(props)
     return (
       <textarea
-        aria-label="SQL Content"
+        aria-label={props['aria-label']}
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
         disabled={props.editable === false || props.readOnly === true}
@@ -61,7 +63,8 @@ const mockedListTicketDatabases = vi.mocked(listTicketDatabases)
 const mockedReviewTicketSQL = vi.mocked(reviewTicketSQL)
 
 describe('NewTicketPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     captureCodeMirrorProps.mockClear()
     mockedNavigate.mockReset()
     mockedCreateTicket.mockReset()
@@ -516,5 +519,71 @@ describe('NewTicketPage', () => {
 
     await waitFor(() => expect(mockedListTicketDatabases).toHaveBeenCalledWith(2))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Target Database Index' })).toHaveTextContent('Not Selected'))
+  })
+
+  it('繁中提交流程仍送出原始 ticket enum、SQL 與 target identifiers', async () => {
+    await i18n.changeLanguage('zh-TW')
+
+    try {
+      render(
+        <MemoryRouter>
+          <NewTicketPage />
+        </MemoryRouter>,
+      )
+
+      expect(await screen.findByText('工單資訊')).toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText(/標題/), { target: { value: 'Add raw index' } })
+      fireEvent.change(screen.getByLabelText('SQL 內容'), { target: { value: 'ALTER TABLE orders ADD INDEX idx_raw (status);' } })
+      fireEvent.click(screen.getByRole('button', { name: '目標實例' }))
+      fireEvent.click(await screen.findByRole('option', { name: 'orders-primary' }))
+      await waitFor(() => expect(mockedListTicketDatabases).toHaveBeenCalledWith(1))
+
+      fireEvent.click(screen.getByRole('button', { name: 'SQL 審查' }))
+      await waitFor(() => {
+        expect(mockedReviewTicketSQL).toHaveBeenCalledWith({
+          sql_content: 'ALTER TABLE orders ADD INDEX idx_raw (status);',
+          ticket_type: 'ddl',
+          db_connection_id: 1,
+          database_name: 'orders',
+        })
+      })
+      expect(screen.getByText('審查結果')).toBeInTheDocument()
+      expect(screen.getByText('摘要')).toBeInTheDocument()
+      expect(screen.getAllByText('通過').length).toBeGreaterThan(0)
+      fireEvent.click(screen.getByRole('button', { name: '提交工單' }))
+
+      await waitFor(() => {
+        expect(mockedCreateTicket).toHaveBeenCalledWith({
+          title: 'Add raw index',
+          description: null,
+          sql_content: 'ALTER TABLE orders ADD INDEX idx_raw (status);',
+          ticket_type: 'ddl',
+          db_connection_id: 1,
+          database_name: 'orders',
+        })
+      })
+    } finally {
+      cleanup()
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
+  })
+
+  it('切換語言只更新固定文案，不重新載入資料庫連線', async () => {
+    render(
+      <MemoryRouter>
+        <NewTicketPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Ticket Info')).toBeInTheDocument()
+    await waitFor(() => expect(mockedListConnections).toHaveBeenCalledTimes(1))
+
+    try {
+      await act(() => i18n.changeLanguage('zh-TW'))
+      expect(screen.getByText('工單資訊')).toBeInTheDocument()
+      expect(mockedListConnections).toHaveBeenCalledTimes(1)
+    } finally {
+      cleanup()
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 })

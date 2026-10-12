@@ -4,7 +4,10 @@ import { oneDark } from '@codemirror/theme-one-dark'
 import { sql } from '@codemirror/lang-sql'
 import { ArrowDown, ArrowUp, CheckCircle2, FileText, Loader2, Minus, Plus, ScrollText, Trash2, XCircle } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/shared/api/client'
+import { i18n } from '@/shared/i18n/i18n'
+import { formatNumber } from '@/shared/lib/format'
 import { useTheme } from '@/shared/theme/ThemeContext'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
@@ -49,24 +52,25 @@ function reviewStatusClass(status: ChangePlanStatement['status']) {
 }
 
 function reviewStatusLabel(status: ChangePlanStatement['status']) {
-  if (status === 'pass' || status === 'passed') return 'pass'
-  if (status === 'warn' || status === 'warning') return 'warn'
+  if (status === 'pass' || status === 'passed') return i18n.t('tickets.changePlanCreate.review.pass')
+  if (status === 'warn' || status === 'warning') return i18n.t('tickets.changePlanCreate.review.warn')
+  if (status === 'error') return i18n.t('tickets.changePlanCreate.review.error')
   return status
 }
 
 function reviewNote(statement: ChangePlanStatement) {
   if (statement.scan_rows_confidence === 'untrusted') {
-    return 'Uses an upstream schema change. Scan rows will be checked before execution.'
+    return i18n.t('tickets.changePlanCreate.review.untrusted')
   }
   if (statement.status === 'error' || statement.status === 'warn' || statement.status === 'warning') {
-    return statement.message || statement.reason_code?.replace(/_/g, ' ') || 'Review requires attention.'
+    return statement.message || statement.reason_code?.replace(/_/g, ' ') || i18n.t('tickets.changePlanCreate.review.attention')
   }
   return null
 }
 
 function formatTableRows(statement: ChangePlanStatement) {
   const tables = statement.tables ?? []
-  const value = (rows?: number | null) => rows == null ? '—' : Math.round(rows).toLocaleString()
+  const value = (rows?: number | null) => rows == null ? '—' : formatNumber(Math.round(rows))
   if (tables.length === 0) return '—'
   if (tables.length === 1) return value(tables[0].row_count)
   return tables.map((table) => `${table.table_name}: ${value(table.row_count)}`).join('\n')
@@ -78,7 +82,7 @@ function formatTableSizes(statement: ChangePlanStatement) {
     if (bytes == null) return '—'
     if (bytes <= 0) return '0.00 GB'
     const gb = bytes / 1024 / 1024 / 1024
-    return `${gb.toLocaleString(undefined, { minimumFractionDigits: gb < 10 ? 2 : 1, maximumFractionDigits: gb < 10 ? 2 : 1 })} GB`
+    return `${formatNumber(gb, { minimumFractionDigits: gb < 10 ? 2 : 1, maximumFractionDigits: gb < 10 ? 2 : 1 })} GB`
   }
   if (tables.length === 0) return '—'
   if (tables.length === 1) return value(tables[0].data_size_bytes)
@@ -86,6 +90,7 @@ function formatTableSizes(statement: ChangePlanStatement) {
 }
 
 export function ChangePlanCreatePage() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const continueFrom = searchParams.get('continueFrom')
@@ -111,7 +116,7 @@ export function ChangePlanCreatePage() {
     void listConnections().then((response) => {
       if (active) setConnections(response.connections.filter((item) => item.db_type === 'mysql' || item.db_type === 'postgres'))
     }).catch((loadError) => {
-      if (active) setError(loadError instanceof ApiError ? loadError.message : 'Failed to load connections.')
+      if (active) setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.changePlanCreate.errors.connections'))
     })
     return () => {
       active = false
@@ -130,15 +135,15 @@ export function ChangePlanCreatePage() {
       setSQLBlocks(continuation.sql_blocks.map((block, index) => ({ id: index + 1, connectionID: String(block.db_connection_id), databaseName: block.database_name, sqlContent: block.sql_content, databases: [block.database_name], loadingDatabases: false })))
       nextBlockID.current = continuation.sql_blocks.length + 1
     }).catch((loadError) => {
-      if (active) setError(loadError instanceof ApiError ? loadError.message : 'Failed to prepare continuation plan.')
+      if (active) setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.changePlanCreate.errors.continuation'))
     })
     return () => { active = false }
   }, [continueFrom])
 
   const connectionOptions = useMemo(() => [
-    { value: '', label: 'Select connection' },
+    { value: '', label: t('tickets.changePlanCreate.selectConnection') },
     ...groupConnectionOptions(connections),
-  ], [connections])
+  ], [connections, t])
 
   function updateBlock(id: number, update: (block: SQLBlockDraft) => SQLBlockDraft) {
     setSQLBlocks((current) => current.map((block) => block.id === id ? update(block) : block))
@@ -162,7 +167,7 @@ export function ChangePlanCreatePage() {
         : block)
     } catch (loadError) {
       updateBlock(id, (block) => block.connectionID === connectionID ? { ...block, loadingDatabases: false } : block)
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load databases.')
+      setError(loadError instanceof ApiError ? loadError.message : t('tickets.changePlanCreate.errors.databases'))
     }
   }
 
@@ -180,7 +185,7 @@ export function ChangePlanCreatePage() {
 
   async function continueFromInput() {
     if (!title.trim() || sqlBlocks.some((block) => !block.connectionID || !block.databaseName || !block.sqlContent.trim())) {
-      setError('Plan title and every SQL block target, database, and SQL are required.')
+      setError(t('tickets.changePlanCreate.errors.required'))
       return
     }
     abortRef.current?.abort()
@@ -229,7 +234,7 @@ export function ChangePlanCreatePage() {
         }
         setError(previewError.message)
       } else {
-        setError('Failed to preview change plan.')
+        setError(t('tickets.changePlanCreate.errors.preview'))
       }
     } finally {
       if (requestID === requestRef.current) setLoading(false)
@@ -245,13 +250,13 @@ export function ChangePlanCreatePage() {
       const submitted = await submitChangePlan(created.id, preview.preview_hash)
       navigate(`/tickets/change-plans/${submitted.id}`, { replace: true })
     } catch (submitError) {
-      setError(submitError instanceof ApiError ? submitError.message : 'Failed to submit change plan.')
+      setError(submitError instanceof ApiError ? submitError.message : t('tickets.changePlanCreate.errors.submit'))
     } finally {
       setLoading(false)
     }
   }
 
-  const connectionName = (id: number) => connections.find((connection) => connection.id === id)?.name ?? `Connection ${id}`
+  const connectionName = (id: number) => connections.find((connection) => connection.id === id)?.name ?? t('tickets.changePlanCreate.connectionFallback', { id })
   const reviewStatements = preview?.stages.flatMap((stage) => stage.items.flatMap((item) => item.statements ?? [])) ?? reviewErrorStatements
   const reviewFailed = reviewErrorStatements.length > 0 || preview?.full_review_status === 'failed'
   const reviewDisabled = loading || !title.trim() || sqlBlocks.some((block) => !block.connectionID || !block.databaseName || !block.sqlContent.trim())
@@ -259,89 +264,89 @@ export function ChangePlanCreatePage() {
   return (
     <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
       <div className="flex w-fit max-w-full shrink-0 gap-1 overflow-x-auto rounded-lg border border-border bg-panel-soft p-1">
-        {['SQL Input', 'Stage Preview'].map((label, index) => <span key={label} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-[12px] ${step === index + 1 ? 'bg-panel font-semibold text-ink shadow-sm' : 'text-muted'}`}>{index + 1}. {label}</span>)}
+        {[t('tickets.changePlanCreate.steps.input'), t('tickets.changePlanCreate.steps.preview')].map((label, index) => <span key={label} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-[12px] ${step === index + 1 ? 'bg-panel font-semibold text-ink shadow-sm' : 'text-muted'}`}>{index + 1}. {label}</span>)}
       </div>
 
       {error ? <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div> : null}
-      {sourcePlan ? <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">Continuation of <Link className="font-semibold underline" to={`/tickets/change-plans/${sourcePlan.id}`}>{sourcePlan.planNo}</Link>. Review and edit the remaining SQL before submitting.</div> : null}
+      {sourcePlan ? <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">{t('tickets.changePlanCreate.continuationPrefix')} <Link className="font-semibold underline" to={`/tickets/change-plans/${sourcePlan.id}`}>{sourcePlan.planNo}</Link>. {t('tickets.changePlanCreate.continuationSuffix')}</div> : null}
 
       {step === 1 ? <div className="grid gap-3">
         <section className="rounded-xl border border-border bg-panel shadow-soft">
-          <div className="border-b border-border/80 px-4 py-3"><div className="flex items-center gap-2"><FileText className="h-4 w-4 text-muted" /><p className="text-[13px] font-semibold text-ink">Plan Info</p></div></div>
+          <div className="border-b border-border/80 px-4 py-3"><div className="flex items-center gap-2"><FileText className="h-4 w-4 text-muted" /><p className="text-[13px] font-semibold text-ink">{t('tickets.changePlanCreate.planInfo')}</p></div></div>
           <div className="grid gap-3 px-4 py-4 lg:grid-cols-2">
             <label className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-semibold text-ink">Title <span className="text-danger">*</span></span>
-              <input aria-label="Plan title" className={inputClass} value={title} placeholder="e.g. Add index, backfill order status" onChange={(event) => { setTitle(event.target.value); setPreview(null); setReviewErrorStatements([]) }} />
+              <span className="text-[12px] font-semibold text-ink">{t('tickets.changePlanCreate.title')} <span className="text-danger">*</span></span>
+              <input aria-label={t('tickets.changePlanCreate.planTitleAria')} className={inputClass} value={title} placeholder={t('tickets.changePlanCreate.titlePlaceholder')} onChange={(event) => { setTitle(event.target.value); setPreview(null); setReviewErrorStatements([]) }} />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-semibold text-ink">Description</span>
-              <input aria-label="Description" className={inputClass} value={description} placeholder="Add context, affected scope, rollback plan, and execution considerations." onChange={(event) => { setDescription(event.target.value); setPreview(null); setReviewErrorStatements([]) }} />
+              <span className="text-[12px] font-semibold text-ink">{t('tickets.changePlanCreate.description')}</span>
+              <input aria-label={t('tickets.changePlanCreate.description')} className={inputClass} value={description} placeholder={t('tickets.changePlanCreate.descriptionPlaceholder')} onChange={(event) => { setDescription(event.target.value); setPreview(null); setReviewErrorStatements([]) }} />
             </label>
           </div>
         </section>
         {sqlBlocks.map((block, index) => <section key={block.id} className="rounded-xl border border-border bg-panel shadow-soft">
           <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <div className="flex items-center gap-2"><ScrollText className="h-4 w-4 text-muted" /><p className="text-[13px] font-semibold text-ink">SQL Content {index + 1} <span className="text-danger">*</span></p></div>
+            <div className="flex items-center gap-2"><ScrollText className="h-4 w-4 text-muted" /><p className="text-[13px] font-semibold text-ink">{t('tickets.changePlanCreate.sqlContent', { number: index + 1 })} <span className="text-danger">*</span></p></div>
             <div className="flex items-center gap-1">
-              <button type="button" aria-label={`Move SQL block ${index + 1} up`} disabled={index === 0} onClick={() => moveBlock(index, -1)} className="rounded-md p-2 text-muted hover:bg-panel-soft hover:text-ink disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
-              <button type="button" aria-label={`Move SQL block ${index + 1} down`} disabled={index === sqlBlocks.length - 1} onClick={() => moveBlock(index, 1)} className="rounded-md p-2 text-muted hover:bg-panel-soft hover:text-ink disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
-              <button type="button" aria-label={`Remove SQL block ${index + 1}`} disabled={sqlBlocks.length === 1} onClick={() => { setSQLBlocks((current) => current.filter((item) => item.id !== block.id)); setPreview(null); setReviewErrorStatements([]) }} className="rounded-md p-2 text-danger hover:bg-danger/10 disabled:opacity-30"><Trash2 className="h-4 w-4" /></button>
+              <button type="button" aria-label={t('tickets.changePlanCreate.moveUp', { number: index + 1 })} disabled={index === 0} onClick={() => moveBlock(index, -1)} className="rounded-md p-2 text-muted hover:bg-panel-soft hover:text-ink disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
+              <button type="button" aria-label={t('tickets.changePlanCreate.moveDown', { number: index + 1 })} disabled={index === sqlBlocks.length - 1} onClick={() => moveBlock(index, 1)} className="rounded-md p-2 text-muted hover:bg-panel-soft hover:text-ink disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
+              <button type="button" aria-label={t('tickets.changePlanCreate.remove', { number: index + 1 })} disabled={sqlBlocks.length === 1} onClick={() => { setSQLBlocks((current) => current.filter((item) => item.id !== block.id)); setPreview(null); setReviewErrorStatements([]) }} className="rounded-md p-2 text-danger hover:bg-danger/10 disabled:opacity-30"><Trash2 className="h-4 w-4" /></button>
             </div>
           </div>
           <div className="grid gap-3 p-4">
             {blockErrors[block.id] ? <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{blockErrors[block.id]}</div> : null}
             <div className="grid gap-3 lg:grid-cols-2">
               <label className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-semibold text-ink">Target Instance <span className="text-danger">*</span></span>
-                <DropdownSelect ariaLabel={`SQL block ${index + 1} connection`} value={block.connectionID} onChange={(value) => void selectConnection(block.id, value)} options={connectionOptions} searchable />
+                <span className="text-[12px] font-semibold text-ink">{t('tickets.changePlanCreate.targetInstance')} <span className="text-danger">*</span></span>
+                <DropdownSelect ariaLabel={t('tickets.changePlanCreate.connectionAria', { number: index + 1 })} value={block.connectionID} onChange={(value) => void selectConnection(block.id, value)} options={connectionOptions} searchable />
               </label>
               <label className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-semibold text-ink">Target Database <span className="text-danger">*</span></span>
-                <DropdownSelect ariaLabel={`SQL block ${index + 1} database`} value={block.databaseName} onChange={(value) => updateBlock(block.id, (current) => ({ ...current, databaseName: value }))} options={[{ value: '', label: block.loadingDatabases ? 'Loading databases...' : 'Select database' }, ...block.databases.map((name) => ({ value: name, label: name }))]} searchable disabled={!block.connectionID || block.loadingDatabases} />
+                <span className="text-[12px] font-semibold text-ink">{t('tickets.changePlanCreate.targetDatabase')} <span className="text-danger">*</span></span>
+                <DropdownSelect ariaLabel={t('tickets.changePlanCreate.databaseAria', { number: index + 1 })} value={block.databaseName} onChange={(value) => updateBlock(block.id, (current) => ({ ...current, databaseName: value }))} options={[{ value: '', label: block.loadingDatabases ? t('tickets.changePlanCreate.loadingDatabases') : t('tickets.changePlanCreate.selectDatabase') }, ...block.databases.map((name) => ({ value: name, label: name }))]} searchable disabled={!block.connectionID || block.loadingDatabases} />
               </label>
             </div>
             <label className="grid gap-1.5">
-              <span className="sr-only">SQL Content {index + 1}</span>
-              <CodeMirror aria-label={`SQL block ${index + 1}`} value={block.sqlContent} onChange={(value) => updateBlock(block.id, (current) => ({ ...current, sqlContent: value }))} extensions={editorExtensions} theme={resolvedMode === 'dark' ? oneDark : 'light'} basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: true }} minHeight="220px" className="overflow-hidden rounded-lg border border-border text-[13px]" />
+              <span className="sr-only">{t('tickets.changePlanCreate.sqlContent', { number: index + 1 })}</span>
+              <CodeMirror aria-label={t('tickets.changePlanCreate.sqlAria', { number: index + 1 })} value={block.sqlContent} onChange={(value) => updateBlock(block.id, (current) => ({ ...current, sqlContent: value }))} extensions={editorExtensions} theme={resolvedMode === 'dark' ? oneDark : 'light'} basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: true }} minHeight="220px" className="overflow-hidden rounded-lg border border-border text-[13px]" />
             </label>
           </div>
         </section>)}
-        {reviewFailed ? <div className="rounded-lg border border-danger/20 bg-red-50 px-4 py-3 text-[13px] text-danger dark:bg-red-950/50 dark:text-red-300">SQL review did not pass. Fix the issues before submitting.</div> : null}
+        {reviewFailed ? <div className="rounded-lg border border-danger/20 bg-red-50 px-4 py-3 text-[13px] text-danger dark:bg-red-950/50 dark:text-red-300">{t('tickets.changePlanCreate.review.failedMessage')}</div> : null}
         {reviewStatements.length > 0 ? <section className="overflow-hidden rounded-xl border border-border bg-panel shadow-soft">
-          <div className="flex items-center justify-between border-b border-border px-4 py-3"><p className="text-[13px] font-semibold text-ink">Review Results</p><span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${reviewFailed ? 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'}`}>{reviewFailed ? <XCircle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}{reviewFailed ? 'Failed' : 'Passed'}</span></div>
+          <div className="flex items-center justify-between border-b border-border px-4 py-3"><p className="text-[13px] font-semibold text-ink">{t('tickets.changePlanCreate.review.results')}</p><span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${reviewFailed ? 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'}`}>{reviewFailed ? <XCircle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}{reviewFailed ? t('tickets.changePlanCreate.review.failed') : t('tickets.changePlanCreate.review.passed')}</span></div>
           <div className="overflow-x-auto p-4"><DataTable className="min-w-[980px] w-full table-fixed">
             <colgroup><col className="w-[36px]" /><col className="w-[52px]" /><col className="w-[38%]" /><col className="w-[100px]" /><col className="w-[100px]" /><col className="w-[100px]" /><col className="w-[100px]" /><col /></colgroup>
-            <DataTableHead><tr><DataTableHeaderCell aria-label="Expand SQL" /><DataTableHeaderCell>ID</DataTableHeaderCell><DataTableHeaderCell>SQL</DataTableHeaderCell><DataTableHeaderCell>Table Rows</DataTableHeaderCell><DataTableHeaderCell>Table Size</DataTableHeaderCell><DataTableHeaderCell>Scan Rows</DataTableHeaderCell><DataTableHeaderCell>Result</DataTableHeaderCell><DataTableHeaderCell>Message</DataTableHeaderCell></tr></DataTableHead>
+            <DataTableHead><tr><DataTableHeaderCell aria-label={t('tickets.changePlanCreate.review.expandSQL')} /><DataTableHeaderCell>ID</DataTableHeaderCell><DataTableHeaderCell>SQL</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlanCreate.review.tableRows')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlanCreate.review.tableSize')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlanCreate.review.scanRows')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlanCreate.review.result')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlanCreate.review.message')}</DataTableHeaderCell></tr></DataTableHead>
             <DataTableBody>{reviewStatements.map((statement, index) => {
               const rowKey = `review-${index}`
               const expanded = expandedStatementSQLs.has(rowKey)
               const expandable = isExpandableSql(statement.raw_sql)
               const note = reviewNote(statement)
-              return <DataTableRow key={rowKey}><DataTableCell className="px-2 align-top">{expandable ? <button type="button" onClick={() => setExpandedStatementSQLs((current) => { const next = new Set(current); if (expanded) next.delete(rowKey); else next.add(rowKey); return next })} className="inline-flex h-6 w-5 items-center justify-center rounded-md text-primary hover:bg-panel-soft" aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Show full'} review statement ${index + 1} SQL`}>{expanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}</button> : null}</DataTableCell><DataTableCell className="align-top tabular-nums">{index + 1}</DataTableCell><DataTableCell className="min-w-0 overflow-hidden align-top"><ExpandableSql value={statement.raw_sql} label={`review statement ${index + 1} SQL`} expanded={expanded} showToggle={false} expandedMaxHeight={false} /></DataTableCell><DataTableCell className="whitespace-pre-line align-top tabular-nums">{formatTableRows(statement)}</DataTableCell><DataTableCell className="whitespace-pre-line align-top">{formatTableSizes(statement)}</DataTableCell><DataTableCell className="align-top tabular-nums text-muted">{statement.scan_rows ?? 'Unavailable'}</DataTableCell><DataTableCell className="align-top"><span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewStatusClass(statement.status)}`}>{reviewStatusLabel(statement.status)}</span></DataTableCell><DataTableCell className="align-top">{note ? <ReviewMessages value={note} empty="" /> : <span className="text-muted">—</span>}</DataTableCell></DataTableRow>
+              return <DataTableRow key={rowKey}><DataTableCell className="px-2 align-top">{expandable ? <button type="button" onClick={() => setExpandedStatementSQLs((current) => { const next = new Set(current); if (expanded) next.delete(rowKey); else next.add(rowKey); return next })} className="inline-flex h-6 w-5 items-center justify-center rounded-md text-primary hover:bg-panel-soft" aria-expanded={expanded} aria-label={t(expanded ? 'tickets.changePlanCreate.review.collapseStatement' : 'tickets.changePlanCreate.review.showStatement', { number: index + 1 })}>{expanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}</button> : null}</DataTableCell><DataTableCell className="align-top tabular-nums">{index + 1}</DataTableCell><DataTableCell className="min-w-0 overflow-hidden align-top"><ExpandableSql value={statement.raw_sql} label={t('tickets.changePlanCreate.review.statementSQL', { number: index + 1 })} expanded={expanded} showToggle={false} expandedMaxHeight={false} /></DataTableCell><DataTableCell className="whitespace-pre-line align-top tabular-nums">{formatTableRows(statement)}</DataTableCell><DataTableCell className="whitespace-pre-line align-top">{formatTableSizes(statement)}</DataTableCell><DataTableCell className="align-top tabular-nums text-muted">{statement.scan_rows ?? t('tickets.changePlanCreate.review.unavailable')}</DataTableCell><DataTableCell className="align-top"><span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewStatusClass(statement.status)}`}>{reviewStatusLabel(statement.status)}</span></DataTableCell><DataTableCell className="align-top">{note ? <ReviewMessages value={note} empty="" /> : <span className="text-muted">—</span>}</DataTableCell></DataTableRow>
             })}</DataTableBody>
           </DataTable></div>
         </section> : null}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button type="button" onClick={() => { setSQLBlocks((current) => [...current, createSQLBlock(nextBlockID.current++)]); setPreview(null); setReviewErrorStatements([]) }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-[12px] font-semibold text-ink"><Plus className="h-4 w-4" />Add SQL block</button>
-          <div className="flex items-center gap-2"><button type="button" onClick={() => void continueFromInput()} disabled={reviewDisabled} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}SQL Review</button><button type="button" onClick={() => setStep(2)} disabled={!preview || preview.full_review_status === 'failed'} className="h-10 rounded-lg bg-ink px-4 text-[13px] font-semibold text-panel disabled:cursor-not-allowed disabled:opacity-50">Continue to Stage Preview</button></div>
+          <button type="button" onClick={() => { setSQLBlocks((current) => [...current, createSQLBlock(nextBlockID.current++)]); setPreview(null); setReviewErrorStatements([]) }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-[12px] font-semibold text-ink"><Plus className="h-4 w-4" />{t('tickets.changePlanCreate.addBlock')}</button>
+          <div className="flex items-center gap-2"><button type="button" onClick={() => void continueFromInput()} disabled={reviewDisabled} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{t('tickets.changePlanCreate.sqlReview')}</button><button type="button" onClick={() => setStep(2)} disabled={!preview || preview.full_review_status === 'failed'} className="h-10 rounded-lg bg-ink px-4 text-[13px] font-semibold text-panel disabled:cursor-not-allowed disabled:opacity-50">{t('tickets.changePlanCreate.continuePreview')}</button></div>
         </div>
       </div> : null}
 
       {step === 2 && preview ? <section className="grid gap-3">
         {preview.stages.map((stage) => <div key={stage.position} className="rounded-lg border border-border bg-panel shadow-soft">
-          <div className="border-b border-border px-4 py-3"><p className="text-[13px] font-semibold text-ink">Stage {stage.position}: {stage.name.replace(/^Stage \d+\s*-\s*/i, '')}</p></div>
+          <div className="border-b border-border px-4 py-3"><p className="text-[13px] font-semibold text-ink">{t('tickets.changePlanCreate.stage', { number: stage.position })}: {stage.name.replace(/^Stage \d+\s*-\s*/i, '')}</p></div>
           <div className="divide-y divide-border">{stage.items.map((item) => <div key={item.position} className="grid min-w-0 gap-3 p-4">
             <div className="grid gap-3 sm:grid-cols-[auto_minmax(160px,1fr)_minmax(140px,1fr)] sm:items-center">
               <span className={`h-fit w-fit rounded px-2 py-1 text-[11px] font-semibold ${item.ticket_type === 'ddl' ? 'bg-accent/10 text-accent' : 'bg-warning/10 text-warning'}`}>{item.ticket_type.toUpperCase()}</span>
-              <div className="min-w-0"><p className="text-[11px] font-medium text-muted">Connection</p><p className="mt-1 truncate text-[12px] font-semibold text-ink" title={connectionName(item.db_connection_id)}>{connectionName(item.db_connection_id)}</p></div>
-              <div className="min-w-0"><p className="text-[11px] font-medium text-muted">Database</p><p className="mt-1 truncate text-[12px] font-semibold text-ink" title={item.database_name}>{item.database_name}</p></div>
+              <div className="min-w-0"><p className="text-[11px] font-medium text-muted">{t('tickets.changePlanCreate.connection')}</p><p className="mt-1 truncate text-[12px] font-semibold text-ink" title={connectionName(item.db_connection_id)}>{connectionName(item.db_connection_id)}</p></div>
+              <div className="min-w-0"><p className="text-[11px] font-medium text-muted">{t('tickets.changePlanCreate.database')}</p><p className="mt-1 truncate text-[12px] font-semibold text-ink" title={item.database_name}>{item.database_name}</p></div>
             </div>
-            <div className="rounded-lg border border-border bg-panel p-3"><ExpandableSql value={item.sql_content} label={`Stage ${stage.position} SQL`} /></div>
+            <div className="rounded-lg border border-border bg-panel p-3"><ExpandableSql value={item.sql_content} label={t('tickets.changePlanCreate.stageSQL', { number: stage.position })} /></div>
           </div>)}</div>
         </div>)}
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <button type="button" onClick={() => setStep(1)} className="h-9 rounded-lg border border-border px-4 text-[12px] font-semibold text-ink">Back</button>
-          <button type="button" onClick={() => void handleSubmit()} disabled={loading || preview.full_review_status === 'failed'} className="inline-flex h-9 items-center gap-2 rounded-lg bg-ink px-4 text-[12px] font-semibold text-panel disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Submit change plan</button>
+          <button type="button" onClick={() => setStep(1)} className="h-9 rounded-lg border border-border px-4 text-[12px] font-semibold text-ink">{t('tickets.changePlanCreate.back')}</button>
+          <button type="button" onClick={() => void handleSubmit()} disabled={loading || preview.full_review_status === 'failed'} className="inline-flex h-9 items-center gap-2 rounded-lg bg-ink px-4 text-[12px] font-semibold text-panel disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{t('tickets.changePlanCreate.submit')}</button>
         </div>
       </section> : null}
     </div>

@@ -26,7 +26,7 @@ func TestOnlineDDLToolsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	password := envOnlineDDL("ONLINE_DDL_IT_PASSWORD", "online_ddl_it")
-	db, err := sql.Open("mysql", fmt.Sprintf("root:%s@tcp(%s:%d)/?parseTime=true&multiStatements=true", password, host, portValue))
+	db, err := sql.Open("mysql", fmt.Sprintf("root:%s@tcp(%s:%d)/?charset=utf8mb4&parseTime=true&multiStatements=true", password, host, portValue))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +97,52 @@ func TestOnlineDDLToolsIntegration(t *testing.T) {
 			if artifacts.HasArtifacts() {
 				t.Fatalf("%s successful cut-over left artifacts: %+v", mode, artifacts.Items)
 			}
+		})
+
+		t.Run(mode+" preserves supported utf8mb4 metadata and row data", func(t *testing.T) {
+			table := integrationTableName(mode, "utf8mb4")
+			seedMultilingualOnlineDDLTable(t, db, table)
+			beforeRows := multilingualRows(t, db, table)
+			wantRows := fmt.Sprintf("1:%X:%X|2:%X:%X", []byte("中文"), []byte("測試😀"), []byte("繁體"), []byte("資料🚀"))
+			if beforeRows != wantRows {
+				t.Fatalf("multilingual seed rows=%q want=%q", beforeRows, wantRows)
+			}
+			process := startOnlineDDLTool(t, adapters[mode], onlineDDLRequest(host, uint16(portValue), password, mode, table, "ADD COLUMN status VARCHAR(32) CHARACTER SET utf8mb4 NOT NULL DEFAULT '待處理' COMMENT '處理狀態 Status'"))
+			result, waitErr := waitOnlineDDLProcess(t, process, 2*time.Minute)
+			if waitErr != nil {
+				t.Fatalf("%s multilingual migration failed: %v\nstdout=%s\nstderr=%s", mode, waitErr, result.Stdout, result.Stderr)
+			}
+			if afterRows := multilingualRows(t, db, table); afterRows != beforeRows {
+				t.Fatalf("%s multilingual rows changed: before=%q after=%q", mode, beforeRows, afterRows)
+			}
+			assertTableMetadata(t, db, table, "utf8mb4_0900_ai_ci", "中文 English 資料表")
+			assertColumnMetadata(t, db, table, "display_name", "utf8mb4", "utf8mb4_0900_ai_ci", "中文欄位 Name", "'未設定'")
+			assertColumnMetadata(t, db, table, "status", "utf8mb4", "utf8mb4_0900_ai_ci", "處理狀態 Status", "'待處理'")
+			assertShowCreateContains(t, db, table, "`display_name`", "`status`", "DEFAULT CHARSET=utf8mb4", "COLLATE=utf8mb4_0900_ai_ci", "COMMENT='中文 English 資料表'", "DEFAULT '待處理'", "COMMENT '處理狀態 Status'")
+		})
+
+		t.Run(mode+" preserves latin1 data and UTF-8 metadata", func(t *testing.T) {
+			table := integrationTableName(mode, "latin1")
+			seedLatin1OnlineDDLTable(t, db, table)
+			beforeRows := latin1Rows(t, db, table)
+			if beforeRows != "1:636166E9|2:706C61696E2D6173636969" {
+				t.Fatalf("latin1 seed rows=%q", beforeRows)
+			}
+			process := startOnlineDDLTool(t, adapters[mode], onlineDDLRequest(host, uint16(portValue), password, mode, table, "ADD INDEX idx_payload (payload) COMMENT '中文索引註解'"))
+			result, waitErr := waitOnlineDDLProcess(t, process, 2*time.Minute)
+			if waitErr != nil {
+				t.Fatalf("%s latin1 migration failed: %v\nstdout=%s\nstderr=%s", mode, waitErr, result.Stdout, result.Stderr)
+			}
+			if afterRows := latin1Rows(t, db, table); afterRows != beforeRows {
+				t.Fatalf("%s latin1 rows changed: before=%q after=%q", mode, beforeRows, afterRows)
+			}
+			assertTableMetadata(t, db, table, "latin1_swedish_ci", "latin1 中文表註解")
+			assertColumnMetadata(t, db, table, "payload", "latin1", "latin1_swedish_ci", "原始中文註解", "")
+			var indexComment string
+			if err := db.QueryRow("SELECT INDEX_COMMENT FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='online_ddl_it' AND TABLE_NAME=? AND INDEX_NAME='idx_payload' LIMIT 1", table).Scan(&indexComment); err != nil || indexComment != "中文索引註解" {
+				t.Fatalf("%s latin1 index comment=%q err=%v", mode, indexComment, err)
+			}
+			assertShowCreateContains(t, db, table, "DEFAULT CHARSET=latin1", "COMMENT='latin1 中文表註解'", "COMMENT '原始中文註解'", "COMMENT '中文索引註解'")
 		})
 
 		t.Run(mode+" pause resume with concurrent DML", func(t *testing.T) {
@@ -259,6 +305,93 @@ func seedOnlineDDLTable(t *testing.T, db *sql.DB, table string, doublings int) {
 	for range doublings {
 		if _, err := db.Exec("INSERT INTO " + quoted + " (payload) SELECT payload FROM " + quoted); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func seedMultilingualOnlineDDLTable(t *testing.T, db *sql.DB, table string) {
+	t.Helper()
+	quoted := "online_ddl_it." + quoteIntegration(table)
+	if _, err := db.Exec("DROP TABLE IF EXISTS " + quoted); err != nil {
+		t.Fatal(err)
+	}
+	statement := "CREATE TABLE " + quoted + " (id BIGINT NOT NULL PRIMARY KEY, display_name VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT '未設定' COMMENT '中文欄位 Name', note VARCHAR(64) CHARACTER SET utf8mb4 NOT NULL COMMENT '資料內容 Payload') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='中文 English 資料表'"
+	if _, err := db.Exec(statement); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO " + quoted + " (id, display_name, note) VALUES (1, '中文', '測試😀'), (2, '繁體', '資料🚀')"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedLatin1OnlineDDLTable(t *testing.T, db *sql.DB, table string) {
+	t.Helper()
+	quoted := "online_ddl_it." + quoteIntegration(table)
+	if _, err := db.Exec("DROP TABLE IF EXISTS " + quoted); err != nil {
+		t.Fatal(err)
+	}
+	statement := "CREATE TABLE " + quoted + " (id BIGINT NOT NULL PRIMARY KEY, payload VARCHAR(64) CHARACTER SET latin1 COLLATE latin1_swedish_ci NOT NULL COMMENT '原始中文註解') ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci COMMENT='latin1 中文表註解'"
+	if _, err := db.Exec(statement); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO " + quoted + " (id, payload) VALUES (1, CONVERT(0x636166E9 USING latin1)), (2, 'plain-ascii')"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func multilingualRows(t *testing.T, db *sql.DB, table string) string {
+	t.Helper()
+	var snapshot string
+	query := "SELECT GROUP_CONCAT(CONCAT(id, ':', HEX(display_name), ':', HEX(note)) ORDER BY id SEPARATOR '|') FROM online_ddl_it." + quoteIntegration(table)
+	if err := db.QueryRow(query).Scan(&snapshot); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func latin1Rows(t *testing.T, db *sql.DB, table string) string {
+	t.Helper()
+	var snapshot string
+	query := "SELECT GROUP_CONCAT(CONCAT(id, ':', HEX(payload)) ORDER BY id SEPARATOR '|') FROM online_ddl_it." + quoteIntegration(table)
+	if err := db.QueryRow(query).Scan(&snapshot); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func assertTableMetadata(t *testing.T, db *sql.DB, table, wantCollation, wantComment string) {
+	t.Helper()
+	var collation, comment string
+	if err := db.QueryRow("SELECT TABLE_COLLATION, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA='online_ddl_it' AND TABLE_NAME=?", table).Scan(&collation, &comment); err != nil || collation != wantCollation || comment != wantComment {
+		t.Fatalf("table %s collation=%q comment=%q err=%v", table, collation, comment, err)
+	}
+}
+
+func assertColumnMetadata(t *testing.T, db *sql.DB, table, column, wantCharset, wantCollation, wantComment, wantDefault string) {
+	t.Helper()
+	var charset, collation, comment string
+	var defaultValue sql.NullString
+	if err := db.QueryRow("SELECT CHARACTER_SET_NAME, COLLATION_NAME, COLUMN_COMMENT, COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='online_ddl_it' AND TABLE_NAME=? AND COLUMN_NAME=?", table, column).Scan(&charset, &collation, &comment, &defaultValue); err != nil {
+		t.Fatal(err)
+	}
+	gotDefault := ""
+	if defaultValue.Valid {
+		gotDefault = "'" + defaultValue.String + "'"
+	}
+	if charset != wantCharset || collation != wantCollation || comment != wantComment || gotDefault != wantDefault {
+		t.Fatalf("column %s.%s charset=%q collation=%q comment=%q default=%q", table, column, charset, collation, comment, gotDefault)
+	}
+}
+
+func assertShowCreateContains(t *testing.T, db *sql.DB, table string, expected ...string) {
+	t.Helper()
+	var returnedTable, createSQL string
+	if err := db.QueryRow("SHOW CREATE TABLE online_ddl_it."+quoteIntegration(table)).Scan(&returnedTable, &createSQL); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range expected {
+		if !strings.Contains(createSQL, value) {
+			t.Fatalf("SHOW CREATE TABLE %s missing %q:\n%s", table, value, createSQL)
 		}
 	}
 }

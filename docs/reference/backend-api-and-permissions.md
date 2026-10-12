@@ -260,6 +260,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | API | Gate |
 |---|---|
 | `GET /api/db-connections` | `requireDBConnectionsRead` |
+| `GET /api/db-connections/bindings` | `requireDBConnectionsRead`；批次回傳所有 connection 的 direct users、effective users 與 auth groups，供 Users Resources 清單使用 |
 | `GET /api/db-connections/{id}/bindings` | `requireDBConnectionsRead` |
 | `GET /api/db-connections/{id}/overview` | `db_connections.overview` + DB Scope |
 | `GET /api/db-connections/{id}/databases` | `db_connections.databases` + DB Scope |

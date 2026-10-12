@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChangePlanDetailPage } from '@/modules/tickets/pages/ChangePlanDetailPage'
 import { ApiError } from '@/shared/api/client'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/shared/auth/AuthContext', () => ({ useAuth: vi.fn() }))
 vi.mock('@/modules/tickets/api', () => ({ getChangePlan: vi.fn(), withdrawChangePlan: vi.fn(), retryChangePlan: vi.fn() }))
@@ -12,7 +13,8 @@ import { getChangePlan, retryChangePlan, withdrawChangePlan } from '@/modules/ti
 const activePlan = { id: 4, plan_no: 'CP-004', title: 'Release', submitter_id: 1, status: 'active' as const, created_at: '', updated_at: '', stages: [{ id: 1, change_plan_id: 4, position: 1, name: 'Schema', status: 'active' as const, items: [{ id: 2, change_plan_stage_id: 1, position: 1, ticket_type: 'ddl' as const, db_connection_id: 1, db_connection_name: 'Primary MySQL', database_name: 'app', title: 'Create users', sql_content: 'CREATE TABLE users(id int)', status: 'ticket_created' as const, ticket_id: 99 }] }] }
 
 describe('ChangePlanDetailPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.clearAllMocks()
     vi.mocked(getChangePlan).mockResolvedValue(activePlan)
     vi.mocked(useAuth).mockReturnValue({ user: { id: 1, username: 'owner', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true }, status: 'authenticated', accessToken: 'token', isAuthenticated: true, login: vi.fn(), logout: vi.fn(), clearAuth: vi.fn() })
@@ -85,7 +87,7 @@ describe('ChangePlanDetailPage', () => {
     const stage = (await screen.findByRole('heading', { name: 'Schema' })).closest('section')
     expect(stage).not.toBeNull()
     expect(within(stage!).getByText('Failed')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Stage 1 · Execution precheck failed/ })).toHaveAttribute('href', '#stage-1')
+    expect(screen.getByRole('link', { name: /Stage 1 · Execution precheck Failed/ })).toHaveAttribute('href', '#stage-1')
     expect(screen.getByText('Execution precheck failed')).toBeInTheDocument()
     expect(screen.getByText('statement 1: target column does not exist')).toBeInTheDocument()
     expect(screen.queryByText('Execution failed')).not.toBeInTheDocument()
@@ -150,7 +152,7 @@ describe('ChangePlanDetailPage', () => {
     expect(screen.getByRole('link', { name: 'CP-004' })).toHaveAttribute('href', '/tickets/change-plans/4')
     expect(screen.getByText('Deploy schema changes')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'CP-003' })).toHaveAttribute('href', '/tickets/change-plans/3')
-    expect(screen.getByRole('link', { name: /Stage 1 · SQL Review failed/ })).toHaveAttribute('href', '#stage-1')
+    expect(screen.getByRole('link', { name: /Stage 1 · SQL Review Failed/ })).toHaveAttribute('href', '#stage-1')
     expect(screen.getByText('Current')).toHaveClass('bg-accent/10')
     expect(screen.getByRole('link', { name: 'Create continuation' })).toHaveAttribute('href', '/tickets/change-plans/new?continueFrom=4')
     expect(screen.getByRole('link', { name: 'Back to list' })).toHaveAttribute('href', '/tickets/change-plans')
@@ -176,6 +178,21 @@ describe('ChangePlanDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Withdraw plan' }))
     await waitFor(() => expect(withdrawChangePlan).toHaveBeenCalledWith('4'))
     expect((await screen.findAllByText('Withdrawn')).length).toBeGreaterThan(0)
+  })
+
+  it('繁中撤回確認不改變 Change Plan mutation payload', async () => {
+    await i18n.changeLanguage('zh-TW')
+    vi.mocked(withdrawChangePlan).mockResolvedValue({ ...activePlan, status: 'withdrawn' })
+    render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
+
+    fireEvent.click(await screen.findByRole('button', { name: '撤回' }))
+    expect(screen.getByText('等待中的子工單將被撤回或拒絕，且此變更計畫無法恢復。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '撤回計畫' }))
+    await waitFor(() => expect(withdrawChangePlan).toHaveBeenCalledWith('4'))
+    expect(screen.getByText('Release')).toBeInTheDocument()
+
+    cleanup()
+    await i18n.changeLanguage(DEFAULT_LOCALE)
   })
 
   it('shows retry only to admin or DBA and refreshes after a stale 409', async () => {

@@ -40,6 +40,26 @@ func (r *DBMetadataRepo) GetJobRun(ctx context.Context, jobName string) (*model.
 	return &run, nil
 }
 
+func (r *DBMetadataRepo) GetJobRuns(ctx context.Context, jobNames []string) (map[string]*model.DBMetadataJobRun, error) {
+	result := make(map[string]*model.DBMetadataJobRun, len(jobNames))
+	if len(jobNames) == 0 {
+		return result, nil
+	}
+	query, args, err := sqlx.In(`SELECT job_name, last_scheduled_at, last_started_at, last_finished_at, last_success_at, status, error_message, updated_at FROM db_metadata_job_runs WHERE job_name IN (?)`, jobNames)
+	if err != nil {
+		return nil, fmt.Errorf("build db metadata job runs query: %w", err)
+	}
+	var runs []model.DBMetadataJobRun
+	if err := r.db.SelectContext(ctx, &runs, r.db.Rebind(query), args...); err != nil {
+		return nil, fmt.Errorf("get db metadata job runs: %w", err)
+	}
+	for i := range runs {
+		run := runs[i]
+		result[run.JobName] = &run
+	}
+	return result, nil
+}
+
 func (r *DBMetadataRepo) MarkJobStarted(ctx context.Context, jobName string, scheduledAt time.Time) error {
 	now := timeutil.NowUTC()
 	_, err := r.db.ExecContext(ctx,

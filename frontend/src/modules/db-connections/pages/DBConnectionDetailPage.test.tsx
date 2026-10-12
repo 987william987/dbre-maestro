@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DBConnectionDetailPage } from '@/modules/db-connections/pages/DBConnectionDetailPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/modules/db-connections/api', () => ({
   getDBConnectionOverview: vi.fn(),
@@ -24,6 +25,22 @@ describe('DBConnectionDetailPage', () => {
     vi.clearAllMocks()
     vi.mocked(useAuth).mockReturnValue({ user: { permissions: ['db_connections.overview', 'db_connections.databases', 'db_connections.accounts'] } } as ReturnType<typeof useAuth>)
     vi.mocked(getDBConnectionOverview).mockResolvedValue(connection)
+  })
+
+  afterEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
+  })
+
+  it('繁中介面保留 connection 與資料庫原始值', async () => {
+    await i18n.changeLanguage('zh-TW')
+    vi.mocked(listDBConnectionDatabases).mockResolvedValue({ connection, total: 1, items: [{ snapshot_at: '2026-09-07T00:00:00Z', database_name: 'orders_raw', character_set_name: 'utf8mb4', collation_name: 'utf8mb4_0900_ai_ci', table_count: 12, data_size_bytes: 1048576, index_size_bytes: 524288 }] })
+
+    renderPage('databases')
+
+    expect(await screen.findByRole('link', { name: '資料庫' })).toBeInTheDocument()
+    expect(screen.getByText('orders-primary')).toBeInTheDocument()
+    expect(screen.getByText('orders_raw')).toBeInTheDocument()
+    expect(screen.getByText('utf8mb4_0900_ai_ci')).toBeInTheDocument()
   })
 
   it('shows database size and collation from the connection snapshot', async () => {

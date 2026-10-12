@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/shared/ui/ToastContext'
 import { SQLReviewRulesPage } from '@/modules/sql-review-rules/pages/SQLReviewRulesPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/modules/sql-review-rules/api', () => ({
   listSQLReviewRules: vi.fn(),
@@ -23,7 +24,8 @@ const mockedListSQLReviewRules = vi.mocked(listSQLReviewRules)
 const mockedPatchSQLReviewRule = vi.mocked(patchSQLReviewRule)
 
 describe('SQLReviewRulesPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.restoreAllMocks()
     mockedListSQLReviewRules.mockResolvedValue({
       rules: [
@@ -156,6 +158,13 @@ describe('SQLReviewRulesPage', () => {
     expect(screen.getByDisplayValue('N/A')).toBeDisabled()
   })
 
+  it('keeps all rule controls reachable through horizontal scrolling on narrow viewports', async () => {
+    render(<MemoryRouter><ToastProvider><SQLReviewRulesPage /></ToastProvider></MemoryRouter>)
+
+    expect(await screen.findByText('high_row_count')).toBeInTheDocument()
+    expect(screen.getByRole('table')).toHaveClass('min-w-[920px]')
+  })
+
   it('filters rules by object category and saves warning severity', async () => {
     mockedListSQLReviewRules.mockResolvedValue({
       rules: [
@@ -207,5 +216,29 @@ describe('SQLReviewRulesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('require_primary_key', { severity: 'warning' }))
+  })
+
+  it('繁中介面仍以 stable severity code 更新規則', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedPatchSQLReviewRule.mockResolvedValue({
+      id: 1,
+      rule_name: 'high_row_count',
+      enabled: true,
+      threshold: 5000,
+      severity: 'warning',
+      description: 'backend text',
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+
+    render(<MemoryRouter><ToastProvider><SQLReviewRulesPage /></ToastProvider></MemoryRouter>)
+    expect(await screen.findByText('當 EXPLAIN 預估行數超過設定門檻時阻擋查詢。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'high_row_count 嚴重程度 warning' }))
+    fireEvent.change(screen.getByPlaceholderText('行數上限'), { target: { value: '5000' } })
+    fireEvent.click(screen.getByRole('button', { name: '儲存' }))
+
+    await waitFor(() => expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('high_row_count', {
+      threshold: 5000,
+      severity: 'warning',
+    }))
   })
 })
