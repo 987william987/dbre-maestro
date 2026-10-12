@@ -262,7 +262,6 @@ describe('TicketsPage', () => {
             ticket_no: 'T-21',
             title: 'Ticket 21',
             description: null,
-            sql_content: 'SELECT 21;',
             ticket_type: 'ddl',
             status: 'pending_review',
             submitter_id: 1,
@@ -326,7 +325,6 @@ describe('TicketsPage', () => {
           ticket_no: 'T-001',
           title: 'Stage 1',
           description: null,
-          sql_content: 'SELECT 1;',
           ticket_type: 'ddl',
           db_connection_name: 'example-mysql',
           database_name: 'testnet_user_server',
@@ -388,7 +386,6 @@ describe('TicketsPage', () => {
           ticket_no: 'T-001',
           title: 'Column filter ticket',
           description: 'Description should be hideable',
-          sql_content: 'SELECT 1;',
           ticket_type: 'ddl',
           status: 'pending_review',
           submitter_id: 99,
@@ -471,7 +468,7 @@ describe('TicketsPage', () => {
   it('繁中篩選仍送出原始 enum，且保留工單動態內容', async () => {
     await i18n.changeLanguage('zh-TW')
     mockedListTickets.mockResolvedValue({
-      tickets: [{ id: 1, ticket_no: 'TK-RAW', title: 'Release API v2', description: null, sql_content: 'SELECT 1', ticket_type: 'ddl', status: 'pending_review', submitter_id: 1, submitter_name: 'alice', created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }],
+	  tickets: [{ id: 1, ticket_no: 'TK-RAW', title: 'Release API v2', description: null, ticket_type: 'ddl', status: 'pending_review', submitter_id: 1, submitter_name: 'alice', created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }],
       total: 1, limit: 20, offset: 0,
     })
 

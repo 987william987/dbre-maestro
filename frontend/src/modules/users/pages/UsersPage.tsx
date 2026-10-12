@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next'
 import { Database, Info, KeyRound, Loader2, Plus, RefreshCw, Shield, Trash2, UserPlus, Users as UsersIcon, X } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createAuthGroup, deleteAuthGroup, getAuthGroup, listAuthGroups, patchAuthGroup } from '@/modules/auth-groups/api'
-import { getDBConnectionBindings } from '@/modules/db-connections/api'
+import { getDBConnectionBindingsBatch } from '@/modules/db-connections/api'
 import { listMetadata } from '@/modules/sql-editor/api'
 import { createQueryAccessRule, createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions, updateQueryAccessRule } from '@/modules/users/api'
 import type { QueryAccessRule } from '@/modules/users/api'
@@ -316,17 +316,12 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           loadAuthGroupDetails(),
         ])
         const queryAccessRulesResponse = await listQueryAccessRules()
-        const bindingsEntries = await Promise.all(
-          connectionsResponse.connections.map(async (connection) => {
-            const bindings = await getDBConnectionBindings(connection.id)
-            return [connection.id, bindings] as const
-          }),
-        )
+        const bindingsResponse = await getDBConnectionBindingsBatch()
         setUsers(usersResponse.users)
         setConnections(connectionsResponse.connections)
         setAuthGroups(authGroupDetails)
         setQueryAccessRules(queryAccessRulesResponse.rules)
-        setConnectionBindings(Object.fromEntries(bindingsEntries))
+        setConnectionBindings(Object.fromEntries(bindingsResponse.bindings.map((bindings) => [bindings.db_connection_id, bindings])))
       } catch (loadError) {
         setError(loadError instanceof ApiError ? loadError.message : i18n.t('usersPage.errors.loadWorkspace'))
       } finally {

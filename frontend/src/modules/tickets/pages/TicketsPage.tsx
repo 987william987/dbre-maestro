@@ -10,7 +10,7 @@ import { formatDateTime, getDisplayLocale } from '@/shared/lib/format'
 import { i18n } from '@/shared/i18n/i18n'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
-import type { Ticket, TicketStatus, TicketType } from '@/shared/types/ticket'
+import type { TicketStatus, TicketType } from '@/shared/types/ticket'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
@@ -28,7 +28,7 @@ import {
   DataTableSurface,
 } from '@/shared/ui/DataTable'
 import { getChangePlan, listChangePlans, listTickets } from '@/modules/tickets/api'
-import type { ChangePlan } from '@/modules/tickets/api'
+import type { ChangePlan, TicketListItem } from '@/modules/tickets/api'
 
 const PAGE_SIZE = 20
 
@@ -139,7 +139,7 @@ export function ChangePlansPage() { return <ChangePlanList /> }
 
 function TicketList() {
   const { t } = useTranslation()
-  const [tickets, setTickets] = useState<Ticket[]>([])
+  const [tickets, setTickets] = useState<TicketListItem[]>([])
   const [total, setTotal] = useState(0)
   const [filters, setFilters] = useState<TicketFilters>(EMPTY_FILTERS)
   const [offset, setOffset] = useState(0)

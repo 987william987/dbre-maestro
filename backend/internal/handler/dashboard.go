@@ -114,14 +114,22 @@ func (h *TicketHandler) AccountAccessScopes(w http.ResponseWriter, r *http.Reque
 
 // GET /dashboard
 func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
+	timings := newRequestPhaseTimings()
+	outcome := "failed"
+	fullQueueVisible := false
+	defer func() { timings.log("dashboard load complete", outcome, "full_queue_visible", fullQueueVisible) }()
+
 	userID := middleware.UserIDFromCtx(r.Context())
-	fullQueueVisible, err := h.canViewFullTicketQueue(r.Context(), userID)
+	var err error
+	fullQueueVisible, err = h.canViewFullTicketQueue(r.Context(), userID)
+	timings.mark("access_check")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "dashboard access check failed")
 		return
 	}
 
 	personalSummary, err := h.dashboardTicketSummary(r.Context(), &userID)
+	timings.mark("personal_summary")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "load dashboard ticket summary failed")
 		return
@@ -132,6 +140,7 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	recentTicketResponses, err := h.enrichDashboardTickets(r.Context(), recentTickets)
+	timings.mark("personal_recent_tickets")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "load dashboard tickets failed")
 		return
@@ -142,16 +151,19 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	activeTicketResponses, err := h.enrichDashboardTickets(r.Context(), activeTickets)
+	timings.mark("personal_active_tickets")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "load dashboard tickets failed")
 		return
 	}
 	dbScopes, err := h.dashboardDBScopes(r.Context(), userID, 8)
+	timings.mark("personal_db_scopes")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "load dashboard db scopes failed")
 		return
 	}
 	queryScopes, err := h.dashboardQueryAccessScopes(r.Context(), userID, 20)
+	timings.mark("personal_query_scopes")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "load dashboard query access scopes failed")
 		return
@@ -161,36 +173,43 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	if fullQueueVisible {
 		longPendingBefore := timeutil.NowUTC().Add(-1 * time.Hour)
 		platformSummary, err := h.dashboardTicketSummary(r.Context(), nil)
+		timings.mark("platform_summary")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard platform summary failed")
 			return
 		}
 		queueStats, err := h.tickets.PlatformQueueStats(r.Context(), longPendingBefore)
+		timings.mark("platform_queue")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard platform queue failed")
 			return
 		}
 		agingStats, err := h.tickets.PlatformAgingStats(r.Context())
+		timings.mark("platform_aging")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard platform aging failed")
 			return
 		}
 		executionRisk, err := h.tickets.PlatformExecutionRiskStats(r.Context())
+		timings.mark("platform_execution_risk")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard execution risk failed")
 			return
 		}
 		accessGovernance, err := h.dashboardAccessGovernance(r.Context())
+		timings.mark("platform_access_governance")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard access governance failed")
 			return
 		}
 		notificationHealth, err := h.dashboardNotificationHealth(r.Context())
+		timings.mark("platform_notification_health")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard notification health failed")
 			return
 		}
 		topUsage, err := h.tickets.PlatformTopUsageStats(r.Context())
+		timings.mark("platform_top_usage")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard top usage failed")
 			return
@@ -198,6 +217,7 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		trendEnd := startOfUTCDay(timeutil.NowUTC()).AddDate(0, 0, 1)
 		trendStart := trendEnd.AddDate(0, 0, -30)
 		operationCounts, err := h.tickets.PlatformOperationDailyCounts(r.Context(), trendStart, trendEnd)
+		timings.mark("platform_operations_trend")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard operations trend failed")
 			return
@@ -208,6 +228,7 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		attentionTicketResponses, err := h.enrichDashboardTickets(r.Context(), attentionTickets)
+		timings.mark("platform_attention_tickets")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard platform tickets failed")
 			return
@@ -218,6 +239,7 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		longPendingResponses, err := h.enrichDashboardTickets(r.Context(), longPendingTickets)
+		timings.mark("platform_long_pending_tickets")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard long pending tickets failed")
 			return
@@ -228,16 +250,19 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		failedTicketResponses, err := h.enrichDashboardTickets(r.Context(), failedTickets)
+		timings.mark("platform_failed_tickets")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard failed tickets failed")
 			return
 		}
 		dbFailures, err := h.dashboardDBConnectionFailures(r.Context())
+		timings.mark("platform_db_failures")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard db health failed")
 			return
 		}
 		dbMetadataHealth, err := h.dashboardDBMetadataHealth(r.Context())
+		timings.mark("platform_metadata_health")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard metadata health failed")
 			return
@@ -259,6 +284,7 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	outcome = "success"
 	jsonOK(w, map[string]any{
 		"personal": map[string]any{
 			"ticket_summary":      personalSummary,

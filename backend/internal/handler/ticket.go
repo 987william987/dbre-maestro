@@ -1314,6 +1314,17 @@ func addWorkflowResolutionAuditDetails(details map[string]any, resolution *model
 
 // GET /tickets
 func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
+	timings := newRequestPhaseTimings()
+	outcome := "failed"
+	fullQueueVisible := false
+	resultCount := 0
+	defer func() {
+		timings.log("tickets list complete", outcome,
+			"full_queue_visible", fullQueueVisible,
+			"result_count", resultCount,
+		)
+	}()
+
 	userID := middleware.UserIDFromCtx(r.Context())
 
 	limit := 20
@@ -1363,7 +1374,9 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	// T5: IDOR — ticket workspace permissions open the page, while workflow
 	// rules narrow review/execute visibility to assigned participants.
-	fullQueueVisible, err := h.canViewFullTicketQueue(r.Context(), userID)
+	var err error
+	fullQueueVisible, err = h.canViewFullTicketQueue(r.Context(), userID)
+	timings.mark("access_check")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
 		return
@@ -1374,10 +1387,11 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 		filter.VisibleToUserID = &userID
 	}
 
-	var visibleTickets []model.Ticket
+	var visibleTickets []repository.TicketListItem
 	var total int64
 	if fullQueueVisible {
 		visibleTickets, total, err = h.tickets.List(r.Context(), filter, limit, offset)
+		timings.mark("ticket_query")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "list tickets failed")
 			return
@@ -1392,7 +1406,8 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for index := range candidates {
-				canView, viewErr := h.canViewTicket(r.Context(), &candidates[index], userID)
+				authorizationTicket := candidates[index].TicketForAccessCheck()
+				canView, viewErr := h.canViewTicket(r.Context(), &authorizationTicket, userID)
 				if viewErr != nil {
 					jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
 					return
@@ -1410,20 +1425,16 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		timings.mark("ticket_visibility_scan")
 	}
 	if visibleTickets == nil {
-		visibleTickets = []model.Ticket{}
+		visibleTickets = []repository.TicketListItem{}
 	}
 
-	responseTickets := make([]ticketResponse, 0, len(visibleTickets))
-	for _, ticket := range visibleTickets {
-		enriched, enrichErr := h.buildTicketResponse(r.Context(), &ticket)
-		if enrichErr != nil {
-			jsonErr(w, http.StatusInternalServerError, "list tickets failed")
-			return
-		}
-		responseTickets = append(responseTickets, enriched)
-	}
+	responseTickets := visibleTickets
+	timings.mark("ticket_enrichment")
+	resultCount = len(responseTickets)
+	outcome = "success"
 
 	jsonOK(w, map[string]any{"tickets": responseTickets, "total": total, "limit": limit, "offset": offset})
 }
@@ -2149,8 +2160,7 @@ func (h *TicketHandler) RetryWorkflowResolutionBatch(w http.ResponseWriter, r *h
 			}
 		}
 	} else {
-		status := model.TicketStatusNeedsAdminAttention
-		list, _, err := h.tickets.List(r.Context(), repository.TicketListFilter{Status: &status}, 500, 0)
+		list, err := h.tickets.ListNeedsAdminAttention(r.Context(), 500)
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "list needs-admin tickets failed")
 			return

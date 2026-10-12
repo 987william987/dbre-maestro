@@ -17,8 +17,18 @@ import type {
   OnlineDDLRun,
 } from '@/shared/types/ticket'
 
+export type TicketListItem = Pick<Ticket,
+  | 'id' | 'ticket_no' | 'title' | 'description' | 'ticket_type'
+  | 'db_connection_id' | 'db_connection_name' | 'database_name' | 'schema_name'
+  | 'status' | 'submitter_id' | 'submitter_name'
+  | 'reviewer_id' | 'reviewer_name' | 'executor_id' | 'executor_name'
+  | 'revoked_by' | 'revoked_by_name'
+  | 'source_change_plan_id' | 'source_change_plan_no'
+  | 'created_at' | 'updated_at'
+>
+
 type TicketsResponse = {
-  tickets: Ticket[]
+  tickets: TicketListItem[]
   total: number
   limit: number
   offset: number

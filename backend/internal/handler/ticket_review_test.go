@@ -190,7 +190,7 @@ func TestTicketListUsesRepositoryTotalBeyondFirstHundred(t *testing.T) {
 	userID := uint64(1)
 	mock.ExpectQuery(`SELECT \* FROM users WHERE id = \?`).WithArgs(userID).WillReturnRows(protectedUserRows())
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM tickets`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(137))
-	mock.ExpectQuery(`SELECT t\.\*,cp\.id AS source_change_plan_id`).
+	mock.ExpectQuery(`SELECT t\.id,t\.ticket_no`).
 		WithArgs(model.TicketStatusPendingReview, model.TicketStatusPendingExecution, model.TicketStatusNeedsAdminAttention, 20, 100).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 

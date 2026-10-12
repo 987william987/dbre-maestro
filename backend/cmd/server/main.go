@@ -537,6 +537,7 @@ func main() {
 			r.Use(middleware.InjectPermissions(userRepo))
 
 			r.With(requireDBConnectionsRead).Get("/", dbConnH.List)
+			r.With(requireDBConnectionsRead).Get("/bindings", dbConnH.BindingsBatch)
 			r.With(requireDBConnectionsRead).Get("/{id}/bindings", dbConnH.Bindings)
 			r.With(requireDBConnectionsOverview).Get("/{id}/overview", dbConnH.Overview)
 			r.With(requireDBConnectionsDatabases).Get("/{id}/databases", dbConnH.Databases)

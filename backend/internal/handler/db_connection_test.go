@@ -46,6 +46,59 @@ func dbConnectionRows(databaseName any) *sqlmock.Rows {
 		AddRow(5, "analytics", "mysql", "db.internal", 3306, "db.internal", 3306, "db-write.internal", 3307, databaseName, "readonly", []byte("cipher"), 1, "prefer", nil, nil, nil, nil, 1, now, now, nil, nil)
 }
 
+func TestDBConnectionHandlerBindingsBatchGroupsActiveConnections(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := NewDBConnectionHandler(
+		repository.NewDBConnectionRepo(sqlxDB, []byte("01234567890123456789012345678901")),
+		repository.NewUserRepo(sqlxDB),
+		repository.NewAuthGroupRepo(sqlxDB),
+		nil,
+	)
+	mock.ExpectQuery(`SELECT \* FROM db_connections WHERE deleted_at IS NULL ORDER BY name`).WillReturnRows(dbConnectionRows("analytics"))
+	mock.ExpectQuery(`SELECT \* FROM db_connection_credentials WHERE db_connection_id IN \(\?\)`).
+		WithArgs(uint64(5)).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "db_connection_id", "credential_role", "username", "password_encrypted", "encryption_key_version", "created_at", "updated_at"}))
+	mock.ExpectQuery(`SELECT udc.db_connection_id, u.id, u.username`).
+		WillReturnRows(sqlmock.NewRows([]string{"db_connection_id", "id", "username"}).AddRow(5, 2, "alan"))
+	mock.ExpectQuery(`SELECT DISTINCT db_connection_id, id, username`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"db_connection_id", "id", "username"}).AddRow(5, 2, "alan").AddRow(999, 3, "orphan"))
+	mock.ExpectQuery(`SELECT agdc.db_connection_id, ag.id, ag.group_key, ag.name`).
+		WillReturnRows(sqlmock.NewRows([]string{"db_connection_id", "id", "group_key", "name"}).AddRow(5, 4, "developer", "Developer"))
+
+	rec := httptest.NewRecorder()
+	handler.BindingsBatch(rec, httptest.NewRequest(http.MethodGet, "/db-connections/bindings", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var response struct {
+		Bindings []struct {
+			DBConnectionID uint64                         `json:"db_connection_id"`
+			DirectUsers    []repository.ResourceBoundUser `json:"direct_users"`
+			EffectiveUsers []repository.ResourceBoundUser `json:"effective_users"`
+		} `json:"bindings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Bindings) != 1 || response.Bindings[0].DBConnectionID != 5 {
+		t.Fatalf("bindings = %#v, want only active connection 5", response.Bindings)
+	}
+	if len(response.Bindings[0].DirectUsers) != 1 || len(response.Bindings[0].EffectiveUsers) != 1 {
+		t.Fatalf("binding users = %#v, want grouped users without orphan relation", response.Bindings[0])
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
 func TestDBConnectionHandlerCreateRejectsUnknownCredentialRole(t *testing.T) {
 	handler := NewDBConnectionHandler(nil, nil, nil, nil)
 	req := httptest.NewRequest(http.MethodPost, "/db-connections", strings.NewReader(`{

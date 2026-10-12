@@ -41,7 +41,7 @@ vi.mock('@/modules/users/api', () => ({
 }))
 
 vi.mock('@/modules/db-connections/api', () => ({
-  getDBConnectionBindings: vi.fn(),
+  getDBConnectionBindingsBatch: vi.fn(),
 }))
 
 vi.mock('@/modules/auth-groups/api', () => ({
@@ -57,7 +57,7 @@ vi.mock('@/modules/sql-editor/api', () => ({
 }))
 
 import { createAuthGroup, getAuthGroup, listAuthGroups, patchAuthGroup } from '@/modules/auth-groups/api'
-import { getDBConnectionBindings } from '@/modules/db-connections/api'
+import { getDBConnectionBindingsBatch } from '@/modules/db-connections/api'
 import { listMetadata } from '@/modules/sql-editor/api'
 import { createQueryAccessRule, createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions } from '@/modules/users/api'
 
@@ -78,7 +78,7 @@ const mockedListAuthGroups = vi.mocked(listAuthGroups)
 const mockedGetAuthGroup = vi.mocked(getAuthGroup)
 const mockedCreateAuthGroup = vi.mocked(createAuthGroup)
 const mockedPatchAuthGroup = vi.mocked(patchAuthGroup)
-const mockedGetDBConnectionBindings = vi.mocked(getDBConnectionBindings)
+const mockedGetDBConnectionBindingsBatch = vi.mocked(getDBConnectionBindingsBatch)
 const mockedListMetadata = vi.mocked(listMetadata)
 
 function selectOption(label: string, option: string) {
@@ -124,6 +124,7 @@ describe('UsersPage', () => {
   beforeEach(async () => {
     await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.restoreAllMocks()
+    vi.clearAllMocks()
     authMock.currentUser = {
       id: 99,
       username: 'testdba',
@@ -165,12 +166,7 @@ describe('UsersPage', () => {
       level: 'database',
       items: [],
     })
-    mockedGetDBConnectionBindings.mockResolvedValue({
-      db_connection_id: 1,
-      direct_users: [],
-      effective_users: [],
-      auth_groups: [],
-    })
+    mockedGetDBConnectionBindingsBatch.mockResolvedValue({ bindings: [] })
     seedAuthGroups()
   })
 
@@ -211,11 +207,13 @@ describe('UsersPage', () => {
         },
       ],
     })
-    mockedGetDBConnectionBindings.mockResolvedValue({
-      db_connection_id: 9,
-      direct_users: [{ id: 2, username: 'alan' }],
-      effective_users: [{ id: 2, username: 'alan' }, { id: 3, username: 'william' }],
-      auth_groups: [{ id: 1, group_key: 'developer', name: 'Developer' }],
+    mockedGetDBConnectionBindingsBatch.mockResolvedValue({
+      bindings: [{
+        db_connection_id: 9,
+        direct_users: [{ id: 2, username: 'alan' }],
+        effective_users: [{ id: 2, username: 'alan' }, { id: 3, username: 'william' }],
+        auth_groups: [{ id: 1, group_key: 'developer', name: 'Developer' }],
+      }],
     })
 
     render(
@@ -231,6 +229,7 @@ describe('UsersPage', () => {
     expect(screen.getByText('Developer')).toBeInTheDocument()
     expect(screen.getAllByText('alan').length).toBeGreaterThan(0)
     expect(screen.getByText('william')).toBeInTheDocument()
+    expect(mockedGetDBConnectionBindingsBatch).toHaveBeenCalledTimes(1)
   })
 
   it('列表會顯示 auth group label', async () => {
