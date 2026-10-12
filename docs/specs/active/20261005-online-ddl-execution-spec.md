@@ -111,6 +111,8 @@ O2 固定 `v1` parameter schema：gh-ost defaults 為 max/critical load `10/20`�
 - Execute 重新驗證 approved SQL identity、typed parameters、Settings mode 與 pinned tool version，並原子保存 queued run；工具當下的 compatibility error 直接成為 run failure，不 fallback Native。
 - Password 不得出現在 args/env/log；使用 tool-compatible、`0600`、短生命週期 config，結束後 best-effort shred/delete。
 - 使用 `exec.CommandContext`/argv，不經 shell；stdout/stderr 有 byte limit 與 redaction。
+- pt-osc 固定使用 `--charset utf8mb4` 作為 client connection charset；這不會改寫來源表的 charset 或 collation。gh-ost 1.1.6 沒有對應 charset 參數，不額外注入未經驗證的 runtime environment。
+- 支援邊界為 ASCII table／column identifiers、中文或英文 `COMMENT`／`DEFAULT`，以及欄位 charset 可承載的中文／emoji row data。非 ASCII identifiers 與 metadata 內的 emoji 尚未保證支援，必須在導入前另行驗證。
 
 ## 權限與控制語意
 
@@ -234,7 +236,7 @@ Gate：handler permission/ownership/DB scope/direct API bypass；Native regressi
 
 建立隔離 MySQL source/replica fixtures，真實執行兩工具的 copy、throttle、pause/resume、cancel、cut-over、artifact discovery；Testnet Aurora 分階段開啟 Settings。同步 API/permissions、Settings、Tickets how-to、Docker image、PROJECT_STATUS 與 runbook。
 
-本機 fixture 已驗證固定版本、ROW/FULL async replica、cut-over、小表／65,536-row copy、concurrent DML、pause/resume、cancel/artifact，以及 credential/network failure。pt-osc 固定使用 `--force` 避免非互動 stdin 失敗，並固定 `--recursion-method=none`，不自動探索 replica 或執行 replica lag polling；兩項均由 adapter unit test 鎖定，不開放 raw CLI flag。
+本機 fixture 已驗證固定版本、ROW/FULL async replica、cut-over、小表／65,536-row copy、concurrent DML、pause/resume、cancel/artifact，以及 credential/network failure。charset fixture 使用 ASCII identifiers，驗證中文／英文 metadata、中文與 emoji utf8mb4 row data，以及 latin1 table 的資料、charset 與 collation 不被改寫。pt-osc 固定使用 `--charset utf8mb4`、`--force` 與 `--recursion-method=none`；後者不自動探索 replica 或執行 replica lag polling。上述固定參數均由 adapter unit test 鎖定，不開放 raw CLI flag。
 
 Gate：小/大表、concurrent DML、metadata lock、FK/trigger、tool crash、app shutdown、network loss、credential rotation、disk/process limits；gh-ost 另驗證 replica lag，pt-osc 明確不提供 replica lag 保護；完整 Go/frontend/image gates。Aurora checklist 必須記錄 engine/version/topology、時間、操作者與結果；未跑不得宣稱功能完成。
 

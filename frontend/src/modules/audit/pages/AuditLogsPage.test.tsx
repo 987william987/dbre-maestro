@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuditLogsPage } from '@/modules/audit/pages/AuditLogsPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 import { ToastProvider } from '@/shared/ui/ToastContext'
 
 vi.mock('@/modules/audit/api', () => ({
@@ -21,8 +22,10 @@ const mockedListAuditLogs = vi.mocked(listAuditLogs)
 const mockedExportAuditLogs = vi.mocked(exportAuditLogs)
 
 describe('AuditLogsPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     mockedListAuditLogs.mockReset()
+    mockedExportAuditLogs.mockReset()
   })
 
   it('renders audit logs with english labels and details', async () => {
@@ -111,5 +114,34 @@ describe('AuditLogsPage', () => {
     await waitFor(() => expect(mockedExportAuditLogs).toHaveBeenCalled())
     expect(createObjectURL).toHaveBeenCalled()
     expect(click).toHaveBeenCalled()
+  })
+
+  it('繁中顯示不改寫 resource、actor 與 export filter payload', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListAuditLogs.mockResolvedValue({ logs: [], total: 0, limit: 20, offset: 0 })
+    mockedExportAuditLogs.mockResolvedValue(new Response('id,action'))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:audit-zh')
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+
+    render(<MemoryRouter><ToastProvider><AuditLogsPage /></ToastProvider></MemoryRouter>)
+
+    const actor = await screen.findByPlaceholderText('操作者')
+    fireEvent.change(actor, { target: { value: 'william' } })
+    fireEvent.click(screen.getByRole('button', { name: '所有資源' }))
+    fireEvent.click(screen.getByRole('option', { name: '資料庫連線' }))
+
+    await waitFor(() => expect(mockedListAuditLogs).toHaveBeenLastCalledWith(expect.objectContaining({
+      actorName: 'william',
+      resourceType: 'db_connection',
+      resourceName: '',
+    })))
+
+    fireEvent.click(screen.getByRole('button', { name: '匯出' }))
+    await waitFor(() => expect(mockedExportAuditLogs).toHaveBeenCalledWith(expect.objectContaining({
+      actorName: 'william',
+      resourceType: 'db_connection',
+      resourceName: '',
+    })))
   })
 })

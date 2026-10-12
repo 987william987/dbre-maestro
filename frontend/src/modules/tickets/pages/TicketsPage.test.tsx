@@ -15,6 +15,7 @@ vi.mock('@/modules/tickets/api', () => ({
 
 import { useAuth } from '@/shared/auth/AuthContext'
 import { getChangePlan, listChangePlans, listTickets } from '@/modules/tickets/api'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 const mockedUseAuth = vi.mocked(useAuth)
 const mockedListTickets = vi.mocked(listTickets)
@@ -45,7 +46,7 @@ describe('TicketsPage', () => {
     expect(screen.queryByText('Beta')).not.toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'CP-20261007-001' })).toHaveAttribute('href', '/tickets/change-plans/4')
     expect(screen.getByText('Stage 2')).toBeInTheDocument()
-    expect(screen.getByText('active')).toBeInTheDocument()
+    expect(screen.getByText('Active')).toBeInTheDocument()
     expect(screen.getByText('Deploy service')).toBeInTheDocument()
     expect(screen.getByText('alice')).toBeInTheDocument()
     expect(mockedListTickets).not.toHaveBeenCalled()
@@ -94,6 +95,30 @@ describe('TicketsPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Submitter'), { target: { value: 'alice' } })
     selectOption('Plan status', 'Failed')
     await waitFor(() => expect(mockedListChangePlans).toHaveBeenLastCalledWith(expect.objectContaining({ planNo: 'CP-2026', title: 'Release', submitter: 'alice', status: 'failed', limit: 20, offset: 0 })))
+  })
+
+  it('繁中 Change Plan 篩選仍送出原始狀態，且保留動態內容', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListChangePlans.mockResolvedValue({
+      items: [{ id: 4, plan_no: 'CP-RAW-001', title: 'Release API v3', description: 'Keep this description', submitter_id: 1, submitter_name: 'alice', status: 'active', current_stage_position: 2, created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z', stages: [] }],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    })
+
+    try {
+      render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+      expect(await screen.findByText('Release API v3')).toBeInTheDocument()
+      expect(screen.getByText('CP-RAW-001')).toBeInTheDocument()
+      expect(screen.getByText('Keep this description')).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('計畫編號')).toBeInTheDocument()
+      expect(screen.getByText('階段 2')).toBeInTheDocument()
+
+      selectOption('計畫狀態', '失敗')
+      await waitFor(() => expect(mockedListChangePlans).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed' })))
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 
   it('redirects the legacy change plan query view to the dedicated route', async () => {
@@ -237,7 +262,6 @@ describe('TicketsPage', () => {
             ticket_no: 'T-21',
             title: 'Ticket 21',
             description: null,
-            sql_content: 'SELECT 21;',
             ticket_type: 'ddl',
             status: 'pending_review',
             submitter_id: 1,
@@ -301,7 +325,6 @@ describe('TicketsPage', () => {
           ticket_no: 'T-001',
           title: 'Stage 1',
           description: null,
-          sql_content: 'SELECT 1;',
           ticket_type: 'ddl',
           db_connection_name: 'example-mysql',
           database_name: 'testnet_user_server',
@@ -363,7 +386,6 @@ describe('TicketsPage', () => {
           ticket_no: 'T-001',
           title: 'Column filter ticket',
           description: 'Description should be hideable',
-          sql_content: 'SELECT 1;',
           ticket_type: 'ddl',
           status: 'pending_review',
           submitter_id: 99,
@@ -441,5 +463,25 @@ describe('TicketsPage', () => {
       limit: 20,
       offset: 0,
     }))
+  })
+
+  it('繁中篩選仍送出原始 enum，且保留工單動態內容', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListTickets.mockResolvedValue({
+	  tickets: [{ id: 1, ticket_no: 'TK-RAW', title: 'Release API v2', description: null, ticket_type: 'ddl', status: 'pending_review', submitter_id: 1, submitter_name: 'alice', created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }],
+      total: 1, limit: 20, offset: 0,
+    })
+
+    try {
+      render(<MemoryRouter><TicketsPage /></MemoryRouter>)
+      expect(await screen.findByText('Release API v2')).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('工單編號')).toBeInTheDocument()
+
+      selectOption('狀態', '等待審批')
+      await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'pending_review' })))
+      expect(screen.getByText('TK-RAW')).toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 })

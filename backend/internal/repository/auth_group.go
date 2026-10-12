@@ -33,6 +33,20 @@ type ResourceBoundAuthGroup struct {
 	Name     string `db:"name" json:"name"`
 }
 
+type DBConnectionBoundAuthGroup struct {
+	DBConnectionID uint64 `db:"db_connection_id"`
+	ResourceBoundAuthGroup
+}
+
+func (r *AuthGroupRepo) ListByDBConnections(ctx context.Context) ([]DBConnectionBoundAuthGroup, error) {
+	groups := []DBConnectionBoundAuthGroup{}
+	err := r.db.SelectContext(ctx, &groups, `
+		SELECT agdc.db_connection_id, ag.id, ag.group_key, ag.name
+		FROM auth_group_db_connections agdc INNER JOIN auth_groups ag ON ag.id=agdc.auth_group_id
+		ORDER BY agdc.db_connection_id, ag.name, ag.group_key`)
+	return groups, err
+}
+
 func NewAuthGroupRepo(db *sqlx.DB) *AuthGroupRepo {
 	return &AuthGroupRepo{db: db}
 }

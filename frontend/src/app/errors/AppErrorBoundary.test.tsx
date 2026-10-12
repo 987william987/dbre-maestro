@@ -374,4 +374,18 @@ describe('AppErrorBoundary — 非 chunk-load 的 render 錯誤走版本檢查',
     expect(reload).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Reload app' })).not.toBeInTheDocument()
   })
+
+  it('繁中錯誤畫面保留原始 error message', async () => {
+    const { AppErrorBoundary } = await loadFreshModule()
+    const { i18n } = await import('@/shared/i18n/i18n')
+    await i18n.changeLanguage('zh-TW')
+    vi.stubGlobal('fetch', mockFetchReturning(UNCHANGED_MARKUP_TEXT))
+    const { restore } = mockLocationReload()
+    restoreLocation = restore
+
+    render(<AppErrorBoundary><BoomOnRender /></AppErrorBoundary>)
+
+    expect(await screen.findByText('前端執行階段錯誤')).toBeInTheDocument()
+    expect(screen.getByText(/NotFoundError: Failed to execute 'insertBefore' on 'Node'/)).toBeInTheDocument()
+  })
 })

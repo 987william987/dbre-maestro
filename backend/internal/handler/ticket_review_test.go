@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +149,63 @@ func TestReviewTableTargetForStatement(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLoadReviewTableMetadataUsesDataAndIndexSize(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT[\s\S]+FROM db_object_snapshots`).
+		WithArgs(uint64(7), "app", "app", "orders").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "snapshot_at", "db_connection_id", "connection_name_snapshot", "engine", "cluster_name", "node_name",
+			"database_name", "schema_name", "table_name", "row_count", "data_size_bytes", "index_size_bytes",
+		}).AddRow(1, time.Now(), 7, "mysql", "mysql", nil, nil, "app", "app", "orders", 123, 200, 300))
+
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "ALTER TABLE orders ADD COLUMN note text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &TicketHandler{tickets: repository.NewTicketRepo(sqlx.NewDb(db, "sqlmock"))}
+	metadata := handler.loadReviewTableMetadata(context.Background(), 7, sqlparse.DialectMySQL, parsed.Statements, "app")
+	if len(metadata[1]) != 1 || metadata[1][0].dataSizeBytes == nil || *metadata[1][0].dataSizeBytes != 500 {
+		t.Fatalf("table size metadata = %+v, want data + index = 500", metadata[1])
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTicketListUsesRepositoryTotalBeyondFirstHundred(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	userID := uint64(1)
+	mock.ExpectQuery(`SELECT \* FROM users WHERE id = \?`).WithArgs(userID).WillReturnRows(protectedUserRows())
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM tickets`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(137))
+	mock.ExpectQuery(`SELECT t\.id,t\.ticket_no`).
+		WithArgs(model.TicketStatusPendingReview, model.TicketStatusPendingExecution, model.TicketStatusNeedsAdminAttention, 20, 100).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	database := sqlx.NewDb(db, "sqlmock")
+	handler := &TicketHandler{tickets: repository.NewTicketRepo(database), users: repository.NewUserRepo(database)}
+	req := httptest.NewRequest(http.MethodGet, "/tickets?limit=20&offset=100", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.CtxUserID, userID))
+	rec := httptest.NewRecorder()
+
+	handler.List(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":137`) || !strings.Contains(rec.Body.String(), `"offset":100`) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

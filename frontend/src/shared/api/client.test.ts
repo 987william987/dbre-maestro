@@ -10,6 +10,28 @@ describe('apiClient', () => {
       handleAuthFailure: () => undefined,
     })
     configureApiTransientFailureHandler(null)
+    window.history.replaceState({}, '', '/')
+  })
+
+  it('會在一般請求與 auth retry 保留目前 page route', async () => {
+    window.history.replaceState({}, '', '/tickets/TK-20261012-ABCDEF')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    configureApiClient({
+      getAccessToken: () => 'old-token',
+      refreshAccessToken: async () => 'new-token',
+      handleAuthFailure: vi.fn(),
+    })
+
+    await apiClient.get('/tickets/1')
+
+    expect(((fetchMock.mock.calls[0]?.[1] as RequestInit).headers as Headers).get('X-Maestro-Page-Route')).toBe('/tickets/TK-20261012-ABCDEF')
+    expect(((fetchMock.mock.calls[1]?.[1] as RequestInit).headers as Headers).get('X-Maestro-Page-Route')).toBe('/tickets/TK-20261012-ABCDEF')
+    const firstPageView = ((fetchMock.mock.calls[0]?.[1] as RequestInit).headers as Headers).get('X-Maestro-Page-View')
+    expect(firstPageView).toBeTruthy()
+    expect(((fetchMock.mock.calls[1]?.[1] as RequestInit).headers as Headers).get('X-Maestro-Page-View')).toBe(firstPageView)
   })
 
   it('在 401 後 refresh 成功會重試原請求', async () => {

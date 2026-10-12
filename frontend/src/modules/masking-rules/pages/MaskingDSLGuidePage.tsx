@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 const MASK_MODE_EXAMPLES = {
   full: '{}',
   partial: '{\n  "keep_prefix": 3,\n  "keep_suffix": 4,\n  "mask_char": "*"\n}',
@@ -12,84 +14,76 @@ const MASK_MODE_EXAMPLES = {
 const MODE_GUIDES = [
   {
     mode: 'full',
-    summary: '整個值直接替換成固定 `****`。',
-    notes: ['不需要 `mask_config`', '適合完全不可展示的欄位'],
+    noteCount: 2,
   },
   {
     mode: 'partial',
-    summary: '保留前後部分內容，中間遮罩。',
-    notes: ['必填：`keep_prefix`、`keep_suffix`', '可選：`mask_char`、`mask_text`、`fixed_mask_length`', '未填 `fixed_mask_length` 時，預設固定輸出 4 個遮罩字元'],
+    noteCount: 3,
   },
   {
     mode: 'hash',
-    summary: '將原值做 HMAC-SHA256，不可逆但可比對是否相同。',
-    notes: ['不需要 `mask_config`', '適合去識別化關聯'],
+    noteCount: 2,
   },
   {
     mode: 'email',
-    summary: '郵箱專用遮罩。',
-    notes: ['常用：`keep_local_prefix`、`keep_domain`、`replacement`'],
+    noteCount: 1,
   },
   {
     mode: 'fixed',
-    summary: '一律替換成固定字串。',
-    notes: ['必填：`value`', '適合私鑰、助記詞、salt、token'],
+    noteCount: 2,
   },
   {
     mode: 'numeric',
-    summary: '數值取整、四捨五入或歸零。',
-    notes: ['`operation`: `round` 或 `zero`', '可選：`decimals`'],
+    noteCount: 2,
   },
   {
     mode: 'datetime',
-    summary: '把時間截斷到日或小時。',
-    notes: ['`granularity`: `day` 或 `hour`'],
+    noteCount: 1,
   },
   {
     mode: 'ip',
-    summary: '只保留前幾段 IP。',
-    notes: ['`keep_segments`: IPv4 常用 `2`'],
+    noteCount: 1,
   },
 ] as const
 
 const RULE_EXAMPLES = [
   {
-    title: '手機號',
+    titleKey: 'phone',
     pattern: '^(mobile|phone)$',
     matchType: 'regex',
     maskMode: 'partial',
     config: '{\n  "keep_prefix": 3,\n  "keep_suffix": 4,\n  "mask_char": "*"\n}',
   },
   {
-    title: '電子郵箱',
+    titleKey: 'email',
     pattern: '^email$',
     matchType: 'regex',
     maskMode: 'email',
     config: '{\n  "keep_local_prefix": 1,\n  "keep_domain": true,\n  "replacement": "****"\n}',
   },
   {
-    title: '錢包地址',
+    titleKey: 'wallet',
     pattern: '^(wallet_address|from_addr|to_addr)$',
     matchType: 'regex',
     maskMode: 'partial',
     config: '{\n  "keep_prefix": 4,\n  "keep_suffix": 4,\n  "mask_text": "......"\n}',
   },
   {
-    title: '私鑰/助記詞',
+    titleKey: 'secret',
     pattern: '^(private_key|mnemonic|salt)$',
     matchType: 'regex',
     maskMode: 'fixed',
     config: '{\n  "value": "[REDACTED]"\n}',
   },
   {
-    title: '交易時間',
+    titleKey: 'datetime',
     pattern: '^(created_at|tx_time)$',
     matchType: 'regex',
     maskMode: 'datetime',
     config: '{\n  "granularity": "day"\n}',
   },
   {
-    title: 'IP 地址',
+    titleKey: 'ip',
     pattern: '^(ip_address|login_ip)$',
     matchType: 'regex',
     maskMode: 'ip',
@@ -98,31 +92,28 @@ const RULE_EXAMPLES = [
 ] as const
 
 export function MaskingDSLGuidePage() {
+  const { t } = useTranslation()
+
   return (
     <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">Basic Structure</p>
-          <p className="mt-1 text-[12px] leading-6 text-muted">
-            `column pattern` 決定匹配哪些欄位，`match_type` 決定是精準比對還是 regex，`mask_mode` 決定脫敏方式，`mask_config`
-            提供對應 mode 的參數。
-          </p>
+          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.structure.title')}</p>
+          <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.structure.description')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4 md:grid-cols-2">
           <GuideCard title="match_type">
-            <p><code>exact</code>：欄位名必須完全一致，例如 <code>email</code></p>
-            <p><code>regex</code>：用正則一次匹配多個欄位，例如 <code>^(mobile|phone)$</code></p>
+            <p><code>exact</code>: {t('maskingDSLGuide.structure.exact')}</p>
+            <p><code>regex</code>: {t('maskingDSLGuide.structure.regex')}</p>
           </GuideCard>
           <GuideCard title="mask_config">
-            <p>JSON 物件。沒有參數的 mode 可直接填 <code>{'{}'}</code>。</p>
-            <p>有參數的 mode 請參考下方 mode 說明與範例。</p>
+            <p>{t('maskingDSLGuide.structure.configEmpty')} <code>{'{}'}</code></p>
+            <p>{t('maskingDSLGuide.structure.configHelp')}</p>
           </GuideCard>
         </div>
         <div className="border-t border-border/80 px-4 py-4">
-          <p className="text-[12px] font-semibold text-ink">完整 Rule Payload 範例</p>
-          <p className="mt-1 text-[12px] leading-6 text-muted">
-            在後台建立一條 rule 時，實際上送出的資料結構就是下面這四個欄位：
-          </p>
+          <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.payload.title')}</p>
+          <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.payload.description')}</p>
           <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
   "column_name": "^(email|contact_email|backup_email)$",
@@ -135,24 +126,22 @@ export function MaskingDSLGuidePage() {
   }
 }`}
           </pre>
-          <p className="mt-2 text-[12px] leading-6 text-muted">
-            如果你只想精準匹配單一欄位，例如只處理 `ssn`，就把 `match_type` 改成 `exact`，`column_name` 直接填 `ssn`。
-          </p>
+          <p className="mt-2 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.payload.exactHint')}</p>
         </div>
       </section>
 
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">Mask Modes</p>
+          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.modesTitle')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4 lg:grid-cols-2">
           {MODE_GUIDES.map((item) => (
             <div key={item.mode} className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
               <p className="text-[12px] font-semibold text-ink"><code>{item.mode}</code></p>
-              <p className="mt-1 text-[12px] leading-6 text-muted">{item.summary}</p>
+              <p className="mt-1 text-[12px] leading-6 text-muted">{t(`maskingDSLGuide.modes.${item.mode}.summary`)}</p>
               <ul className="mt-2 list-disc pl-5 text-[12px] leading-6 text-muted">
-                {item.notes.map((note) => (
-                  <li key={note}>{note}</li>
+                {Array.from({ length: item.noteCount }, (_, index) => (
+                  <li key={index}>{t(`maskingDSLGuide.modes.${item.mode}.note${index + 1}`)}</li>
                 ))}
               </ul>
               <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
@@ -165,14 +154,14 @@ export function MaskingDSLGuidePage() {
 
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">Common Examples</p>
+          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.examples.title')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4">
           {RULE_EXAMPLES.map((example) => (
-            <div key={example.title} className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-              <p className="text-[12px] font-semibold text-ink">{example.title}</p>
+            <div key={example.titleKey} className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
+              <p className="text-[12px] font-semibold text-ink">{t(`maskingDSLGuide.examples.${example.titleKey}`)}</p>
               <p className="mt-1 text-[11px] leading-5 text-muted">
-                pattern: <code>{example.pattern}</code> / match: <code>{example.matchType}</code> / mode: <code>{example.maskMode}</code>
+                {t('maskingDSLGuide.examples.pattern')}: <code>{example.pattern}</code> / {t('maskingDSLGuide.examples.match')}: <code>{example.matchType}</code> / {t('maskingDSLGuide.examples.mode')}: <code>{example.maskMode}</code>
               </p>
               <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
                 {example.config}
@@ -184,17 +173,13 @@ export function MaskingDSLGuidePage() {
 
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">How Masking Rules Work With Unmask Whitelist</p>
-          <p className="mt-1 text-[12px] leading-6 text-muted">
-            `Masking Rules` 先做廣泛匹配，`Unmask Whitelist` 再對特定 `connection / database / table / column` 做精準豁免。
-          </p>
+          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.title')}</p>
+          <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.description')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4">
           <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-            <p className="text-[12px] font-semibold text-ink">Step 1. 建立一條廣泛規則</p>
-            <p className="mt-1 text-[12px] leading-6 text-muted">
-              想把所有 `email` 類欄位都遮罩，可以用 regex 規則一次匹配多個欄位名：
-            </p>
+            <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.step1Title')}</p>
+            <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.step1Description')}</p>
             <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
   "column_name": "^(email|contact_email|backup_email)$",
@@ -207,16 +192,12 @@ export function MaskingDSLGuidePage() {
   }
 }`}
             </pre>
-            <p className="mt-2 text-[12px] leading-6 text-muted">
-              這條規則會先命中所有欄位名為 `email`、`contact_email`、`backup_email` 的 MySQL / PostgreSQL 查詢結果。
-            </p>
+            <p className="mt-2 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.step1Result')}</p>
           </div>
 
           <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-            <p className="text-[12px] font-semibold text-ink">Step 2. 對特定表做 whitelist 豁免</p>
-            <p className="mt-1 text-[12px] leading-6 text-muted">
-              如果 `analytics.crm_contacts.email` 是誤傷，不應遮罩，就在 `Unmask Whitelist` 新增一條精準豁免：
-            </p>
+            <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.step2Title')}</p>
+            <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.step2Description')}</p>
             <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
   "db_connection_id": 1,
@@ -228,20 +209,11 @@ export function MaskingDSLGuidePage() {
           </div>
 
           <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-            <p className="text-[12px] font-semibold text-ink">Step 3. 最終效果</p>
+            <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.step3Title')}</p>
             <div className="mt-2 space-y-2 text-[12px] leading-6 text-muted">
-              <p>
-                `analytics.users.email`
-                ：先命中 regex 規則，沒有 whitelist，結果會被遮罩。
-              </p>
-              <p>
-                `analytics.crm_contacts.email`
-                ：先命中 regex 規則，但又命中 whitelist，結果不遮罩。
-              </p>
-              <p>
-                `analytics.orders.owner_email`
-                ：欄位名不符合 `^(email|contact_email|backup_email)$`，因此不會命中這條規則。
-              </p>
+              <p>{t('maskingDSLGuide.whitelist.result1')}</p>
+              <p>{t('maskingDSLGuide.whitelist.result2')}</p>
+              <p>{t('maskingDSLGuide.whitelist.result3')}</p>
             </div>
           </div>
         </div>
@@ -249,20 +221,20 @@ export function MaskingDSLGuidePage() {
 
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">Recommended Workflow</p>
+          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.workflow.title')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4 md:grid-cols-3">
-          <GuideCard title="1. 先定廣規則">
-            <p>先從欄位命名規則出發，例如 `email`、`phone`、`wallet_address`。</p>
-            <p>欄位很多時優先用 <code>regex</code>，不要一條一條建。</p>
+          <GuideCard title={t('maskingDSLGuide.workflow.step1Title')}>
+            <p>{t('maskingDSLGuide.workflow.step1Line1')}</p>
+            <p>{t('maskingDSLGuide.workflow.step1Line2')}</p>
           </GuideCard>
-          <GuideCard title="2. 再挑 mode">
-            <p>需要可讀性就用 <code>partial</code> / <code>email</code>。</p>
-            <p>需要完全不可逆就用 <code>hash</code> 或 <code>fixed</code>。</p>
+          <GuideCard title={t('maskingDSLGuide.workflow.step2Title')}>
+            <p>{t('maskingDSLGuide.workflow.step2Line1')}</p>
+            <p>{t('maskingDSLGuide.workflow.step2Line2')}</p>
           </GuideCard>
-          <GuideCard title="3. 最後補 whitelist">
-            <p>若少數表不該遮罩，不要把大規則拆碎。</p>
-            <p>保留廣規則，再用 whitelist 精準豁免特定欄位。</p>
+          <GuideCard title={t('maskingDSLGuide.workflow.step3Title')}>
+            <p>{t('maskingDSLGuide.workflow.step3Line1')}</p>
+            <p>{t('maskingDSLGuide.workflow.step3Line2')}</p>
           </GuideCard>
         </div>
       </section>

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ScheduledSQLReportsPage } from './ScheduledSQLReportsPage'
 import * as reportsApi from '@/modules/scheduled-sql-reports/api'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/modules/scheduled-sql-reports/api', () => ({
   listScheduledSQLReports: vi.fn(),
@@ -39,7 +40,8 @@ function selectOption(label: string, option: string) {
 }
 
 describe('ScheduledSQLReportsPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.clearAllMocks()
     setPermissions(['scheduled_sql_reports.read', 'scheduled_sql_reports.write'])
     mockedListReports.mockResolvedValue([])
@@ -105,5 +107,45 @@ describe('ScheduledSQLReportsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Report' }))
     expect(await screen.findByText('Failed to save scheduled SQL report.')).toBeInTheDocument()
     expect(screen.getByDisplayValue('Daily billing')).toBeInTheDocument()
+  })
+
+  it('繁中介面建立報表時維持排程與查詢 payload 原值', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListRecipients.mockResolvedValue([{
+      id: 8,
+      username: 'william',
+      email: 'william@example.com',
+      lark_recipient: 'ou_123',
+      lark_recipient_type: 'open_id',
+      lark_union_id: '',
+    }])
+    render(<ScheduledSQLReportsPage />)
+
+    expect(await screen.findByText('建立報表')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('名稱'), { target: { value: 'Daily billing' } })
+    selectOption('資料庫連線', 'Billing MySQL (mysql)')
+    await waitFor(() => expect(mockedListMetadata).toHaveBeenCalledWith(3))
+    selectOption('資料庫', 'billing')
+    fireEvent.change(screen.getByLabelText('Cron'), { target: { value: '15 8 * * 1-5' } })
+    fireEvent.change(screen.getByLabelText('時區'), { target: { value: 'Asia/Taipei' } })
+    fireEvent.change(screen.getByLabelText('SQL'), { target: { value: 'SELECT id FROM invoices' } })
+    fireEvent.change(screen.getByLabelText('描述'), { target: { value: 'Finance daily report' } })
+    const recipientButton = screen.getByText('william').closest('button')
+    if (!recipientButton) throw new Error('recipient button not found')
+    fireEvent.click(recipientButton)
+    fireEvent.click(screen.getByRole('button', { name: '儲存報表' }))
+
+    await waitFor(() => expect(mockedCreateReport).toHaveBeenCalledWith({
+      name: 'Daily billing',
+      description: 'Finance daily report',
+      db_connection_id: 3,
+      database_name: 'billing',
+      schema_name: '',
+      sql_content: 'SELECT id FROM invoices',
+      cron_expression: '15 8 * * 1-5',
+      timezone: 'Asia/Taipei',
+      recipient_user_ids: [8],
+      is_active: true,
+    }))
   })
 })

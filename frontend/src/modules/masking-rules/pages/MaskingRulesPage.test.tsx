@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/shared/ui/ToastContext'
 import { MaskingRulesPage } from '@/modules/masking-rules/pages/MaskingRulesPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/shared/auth/AuthContext', () => ({
   useAuth: () => ({
@@ -117,7 +118,8 @@ function renderPage() {
 }
 
 describe('MaskingRulesPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.restoreAllMocks()
     mockedListMaskingRules.mockResolvedValue({ rules: [rule] })
     mockedListMaskingWhitelists.mockResolvedValue({ whitelist: [whitelist] })
@@ -222,6 +224,27 @@ describe('MaskingRulesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New Rule' }))
     fireEvent.change(screen.getByLabelText('Column Pattern'), { target: { value: 'email' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create Rule' }))
+
+    await waitFor(() => {
+      expect(mockedCreateMaskingRule).toHaveBeenCalledWith({
+        column_name: 'email',
+        match_type: 'exact',
+        mask_mode: 'full',
+        mask_config: {},
+      })
+    })
+  })
+
+  it('繁中介面建立規則時維持 stable API payload', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListMaskingRules.mockResolvedValue({ rules: [] })
+    mockedCreateMaskingRule.mockResolvedValue(rule)
+
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: '新增規則' }))
+    fireEvent.change(screen.getByLabelText('欄位 Pattern'), { target: { value: 'email' } })
+    fireEvent.click(screen.getByRole('button', { name: '建立規則' }))
 
     await waitFor(() => {
       expect(mockedCreateMaskingRule).toHaveBeenCalledWith({

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuth } from '@/shared/auth/AuthContext'
 import * as api from '@/modules/table-schemas/api'
 import { TableSchemasPage } from '@/modules/table-schemas/pages/TableSchemasPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/shared/auth/AuthContext', () => ({ useAuth: vi.fn() }))
 vi.mock('@/modules/table-schemas/api', async () => {
@@ -14,7 +15,8 @@ const mockedAuth = vi.mocked(useAuth)
 const mockedAPI = vi.mocked(api)
 
 describe('TableSchemasPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     vi.clearAllMocks()
     mockedAuth.mockReturnValue({ user: { permissions: ['table_schemas.read', 'table_schemas.sync'] } } as ReturnType<typeof useAuth>)
     mockedAPI.listTableSchemaConnections.mockResolvedValue([])
@@ -121,6 +123,35 @@ describe('TableSchemasPage', () => {
 	fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
 	expect(await screen.findByText('selected tables contain a foreign key cycle')).toBeInTheDocument()
 	expect(screen.queryByRole('heading', { name: 'Preview' })).not.toBeInTheDocument()
+  })
+
+  it('繁中 Sync 流程維持 identifiers、transformation 與 preview token 原值', async () => {
+    await i18n.changeLanguage('zh-TW')
+    prepareMetadata()
+    mockedAPI.previewTableSchemaSync.mockResolvedValue({ database: 'source', tables: [{ name: 'orders', source: { engine: 'InnoDB' }, output: { engine: 'InnoDB' } }], order: ['orders'], external_dependencies: [], warnings: [], script: 'CREATE TABLE `orders` (`id` bigint);', preview_token: 'raw-preview-token', expires_at: '2099-01-01T00:00:00Z' })
+    mockedAPI.createTableSchemaSyncJob.mockResolvedValue(schemaJob({ id: 21 }))
+    render(<TableSchemasPage />)
+    await screen.findByRole('heading', { name: '資料表結構' })
+    fireEvent.click(screen.getByRole('button', { name: '來源連線' })); fireEvent.click(screen.getByRole('option', { name: 'Primary' }))
+    await waitFor(() => expect(mockedAPI.listTableSchemaDatabases).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: '來源資料庫' })); fireEvent.click(screen.getByRole('option', { name: 'source' }))
+    await waitFor(() => expect(mockedAPI.listTableSchemaTables).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: '來源資料表' })); fireEvent.click(screen.getByRole('option', { name: 'orders' }))
+    fireEvent.click(screen.getByRole('button', { name: '同步' }))
+    fireEvent.click(screen.getByRole('button', { name: '目標連線' })); fireEvent.click(screen.getByRole('option', { name: 'Primary' }))
+    await waitFor(() => expect(mockedAPI.listTableSchemaDatabases).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: '目標資料庫' })); fireEvent.click(screen.getByRole('option', { name: 'target' }))
+    fireEvent.click(screen.getByRole('button', { name: '預覽' }))
+    await screen.findByText('CREATE TABLE `orders` (`id` bigint);')
+    fireEvent.click(screen.getByRole('button', { name: '排入同步' }))
+    fireEvent.click(screen.getAllByRole('button', { name: '排入同步' })[1])
+
+    await waitFor(() => expect(mockedAPI.createTableSchemaSyncJob).toHaveBeenCalledWith({
+      source: { connection_id: 1, database: 'source', tables: ['orders'] },
+      target: { connection_id: 1, database: 'target' },
+      transformation: { reset_auto_increment: false, engine: '', charset: '', collation: '', row_format: '' },
+      preview_token: 'raw-preview-token',
+    }))
   })
 })
 

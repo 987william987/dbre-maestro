@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { i18n } from '@/shared/i18n/i18n'
 
 type AppErrorBoundaryState = {
   error: Error | null
@@ -174,11 +175,11 @@ async function maybeReloadForVersionMismatch(reason: ReloadReason, error?: Error
 }
 
 function RuntimeErrorPanel({
-  title,
+  titleKey,
   error,
   detail,
 }: {
-  title: string
+  titleKey: 'runtime' | 'initialization'
   error: Error
   detail?: string
 }) {
@@ -188,12 +189,12 @@ function RuntimeErrorPanel({
     <div className="min-h-screen bg-page px-4 py-8 sm:px-6">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-4xl items-center justify-center">
         <div className="w-full rounded-card border border-danger/20 bg-panel p-6 shadow-card">
-          <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-danger">Frontend Error</p>
-          <h1 className="mt-2 font-display text-2xl font-black tracking-tight text-ink">{title}</h1>
+          <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-danger">{i18n.t('appErrorBoundary.eyebrow')}</p>
+          <h1 className="mt-2 font-display text-2xl font-black tracking-tight text-ink">{i18n.t(`appErrorBoundary.titles.${titleKey}`)}</h1>
           <p className="mt-3 text-sm text-muted">
             {loadError
-              ? 'The app could not load a frontend module. This can happen during a deployment or when the frontend server is unavailable.'
-              : 'This page did not render correctly. Please share the error details below for debugging.'}
+              ? i18n.t('appErrorBoundary.descriptions.moduleLoad')
+              : i18n.t('appErrorBoundary.descriptions.render')}
           </p>
 
           <div className="mt-5 rounded-card border border-danger/20 bg-red-50 p-4 dark:bg-red-950/40">
@@ -252,7 +253,7 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, AppErro
     if (this.state.error) {
       return (
         <RuntimeErrorPanel
-          title="Frontend runtime error"
+          titleKey="runtime"
           error={this.state.error}
           detail={this.state.componentStack || undefined}
         />
@@ -338,7 +339,7 @@ export class GlobalErrorBoundary extends Component<GlobalErrorBoundaryProps, Glo
     if (this.state.error) {
       return (
         <RuntimeErrorPanel
-          title="Frontend initialization failed"
+          titleKey="initialization"
           error={this.state.error}
         />
       )

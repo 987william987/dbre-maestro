@@ -1,4 +1,5 @@
 import { Loader2 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import type { TicketStatus } from '@/shared/types/ticket'
 
@@ -16,22 +17,23 @@ const STATUS_STYLES: Record<TicketStatus, string> = {
   needs_admin_attention: 'border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300',
 }
 
-const STATUS_LABELS: Record<TicketStatus, string> = {
-  pending_review: 'Pending Review',
-  approved: 'Approved',
-  rejected: 'Rejected',
-  withdrawn: 'Withdrawn',
-  pending_execution: 'Pending Execution',
-  executing: 'Executing',
-  completed: 'Completed',
-  failed: 'Failed',
-  stopped: 'Stopped',
-  interrupted: 'Failed',
-  needs_admin_attention: 'Needs Admin Attention',
-}
+const STATUS_LABEL_KEYS = {
+  pending_review: 'common.ticketStatus.pendingReview',
+  approved: 'common.ticketStatus.approved',
+  rejected: 'common.ticketStatus.rejected',
+  withdrawn: 'common.ticketStatus.withdrawn',
+  pending_execution: 'common.ticketStatus.pendingExecution',
+  executing: 'common.ticketStatus.executing',
+  completed: 'common.ticketStatus.completed',
+  failed: 'common.ticketStatus.failed',
+  stopped: 'common.ticketStatus.stopped',
+  interrupted: 'common.ticketStatus.failed',
+  needs_admin_attention: 'common.ticketStatus.needsAdminAttention',
+} as const satisfies Record<TicketStatus, string>
 
 export function StatusBadge({ status, className }: { status: TicketStatus; className?: string }) {
-  const label = STATUS_LABELS[status]
+  const { t } = useTranslation()
+  const label = t(STATUS_LABEL_KEYS[status])
   return (
     <span
       className={cn(
