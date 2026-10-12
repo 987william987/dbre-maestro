@@ -1,6 +1,6 @@
 # 專案目前狀態
 
-> 最後更新：2026-10-11
+> 最後更新：2026-10-12
 > 本文件提供新 session 的快速上下文，不取代程式碼、reference 文件或 Git history。
 
 ## 專案目的
@@ -21,6 +21,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 ## 最近完成
 
+- 頁面效能優化第 1-3 階段已完成：Dashboard／Tickets／Users 加入分段 timing；Tickets list 改用精簡 projection 與 JOIN enrichment；Users list 將逐使用者權限／DB Scope 查詢改為固定批次查詢，Resources bindings 由逐 connection request 改為單一 batch API。普通工單與既有單筆 bindings API 行為維持不變。
 - 移除未掛 route 的舊 Export approve／reject handlers，縮小誤用面。
 - 同步 backend API 與 permission reference，使其符合實際 routes。
 - 導入前端 ESLint，修正 conditional hooks、floating promises 與 exhaustive dependencies。

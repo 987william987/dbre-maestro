@@ -128,6 +128,41 @@ type TicketListFilter struct {
 	To                    *time.Time
 }
 
+// TicketListItem is the compact projection used by the ticket workspace. Full
+// SQL, review, and execution fields remain available from the ticket detail API.
+type TicketListItem struct {
+	ID                     uint64             `db:"id" json:"id"`
+	TicketNo               string             `db:"ticket_no" json:"ticket_no"`
+	Title                  string             `db:"title" json:"title"`
+	Description            *string            `db:"description" json:"description,omitempty"`
+	TicketType             model.TicketType   `db:"ticket_type" json:"ticket_type"`
+	DBConnectionID         *uint64            `db:"db_connection_id" json:"db_connection_id,omitempty"`
+	DBConnectionName       *string            `db:"db_connection_name" json:"db_connection_name,omitempty"`
+	DatabaseName           *string            `db:"database_name" json:"database_name,omitempty"`
+	SchemaName             *string            `db:"schema_name" json:"schema_name,omitempty"`
+	Status                 model.TicketStatus `db:"status" json:"status"`
+	SubmitterID            uint64             `db:"submitter_id" json:"submitter_id"`
+	SubmitterName          string             `db:"submitter_name" json:"submitter_name"`
+	ReviewerID             *uint64            `db:"reviewer_id" json:"reviewer_id,omitempty"`
+	ReviewerName           *string            `db:"reviewer_name" json:"reviewer_name,omitempty"`
+	ExecutorID             *uint64            `db:"executor_id" json:"executor_id,omitempty"`
+	ExecutorName           *string            `db:"executor_name" json:"executor_name,omitempty"`
+	RevokedBy              *uint64            `db:"revoked_by" json:"revoked_by,omitempty"`
+	RevokedByName          *string            `db:"revoked_by_name" json:"revoked_by_name,omitempty"`
+	SourceChangePlanItemID *uint64            `db:"source_change_plan_item_id" json:"source_change_plan_item_id,omitempty"`
+	SourceChangePlanID     *uint64            `db:"source_change_plan_id" json:"source_change_plan_id,omitempty"`
+	SourceChangePlanNo     *string            `db:"source_change_plan_no" json:"source_change_plan_no,omitempty"`
+	CreatedAt              time.Time          `db:"created_at" json:"created_at"`
+	UpdatedAt              time.Time          `db:"updated_at" json:"updated_at"`
+}
+
+func (item TicketListItem) TicketForAccessCheck() model.Ticket {
+	return model.Ticket{
+		ID: item.ID, TicketNo: item.TicketNo, TicketType: item.TicketType,
+		Status: item.Status, SubmitterID: item.SubmitterID,
+	}
+}
+
 type WorkflowDashboardSummary struct {
 	NormalExports       int64                         `json:"normal_exports"`
 	SensitiveExports    int64                         `json:"sensitive_exports"`
@@ -455,7 +490,7 @@ func (r *TicketRepo) ListScopes(ctx context.Context, ticketID uint64) ([]model.T
 	return scopes, nil
 }
 
-func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, offset int) ([]model.Ticket, int64, error) {
+func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, offset int) ([]TicketListItem, int64, error) {
 	where := ` WHERE 1=1`
 	args := []any{}
 
@@ -536,20 +571,44 @@ func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, o
 		return nil, 0, fmt.Errorf("count tickets: %w", err)
 	}
 
-	query := `SELECT t.*,cp.id AS source_change_plan_id,cp.plan_no AS source_change_plan_no FROM tickets t
+	query := `SELECT t.id,t.ticket_no,t.title,t.description,t.ticket_type,
+		t.db_connection_id,dbc.name AS db_connection_name,t.database_name,t.schema_name,t.status,
+		t.submitter_id,u.username AS submitter_name,t.reviewer_id,reviewer.username AS reviewer_name,
+		t.executor_id,executor.username AS executor_name,t.revoked_by,revoker.username AS revoked_by_name,
+		t.source_change_plan_item_id,cp.id AS source_change_plan_id,cp.plan_no AS source_change_plan_no,
+		t.created_at,t.updated_at
+		FROM tickets t
 		LEFT JOIN users u ON u.id = t.submitter_id
+		LEFT JOIN users reviewer ON reviewer.id = t.reviewer_id
+		LEFT JOIN users executor ON executor.id = t.executor_id
+		LEFT JOIN users revoker ON revoker.id = t.revoked_by
+		LEFT JOIN db_connections dbc ON dbc.id = t.db_connection_id
 		LEFT JOIN change_plan_items cpi ON cpi.id=t.source_change_plan_item_id
 		LEFT JOIN change_plan_stages cps ON cps.id=cpi.change_plan_stage_id
 		LEFT JOIN change_plans cp ON cp.id=cps.change_plan_id` + where + ` ORDER BY CASE WHEN t.status IN (?, ?, ?) THEN 0 ELSE 1 END, t.created_at DESC LIMIT ? OFFSET ?`
 	args = append(args, model.TicketStatusPendingReview, model.TicketStatusPendingExecution, model.TicketStatusNeedsAdminAttention)
 	listArgs := append(args, limit, offset)
 
-	var tickets []model.Ticket
+	var tickets []TicketListItem
 	err := r.db.SelectContext(ctx, &tickets, query, listArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
 	return tickets, total, nil
+}
+
+func (r *TicketRepo) ListNeedsAdminAttention(ctx context.Context, limit int) ([]model.Ticket, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	tickets := []model.Ticket{}
+	if err := r.db.SelectContext(ctx, &tickets,
+		`SELECT * FROM tickets WHERE status = ? ORDER BY created_at DESC LIMIT ?`,
+		model.TicketStatusNeedsAdminAttention, limit,
+	); err != nil {
+		return nil, fmt.Errorf("list needs-admin tickets: %w", err)
+	}
+	return tickets, nil
 }
 
 func (r *TicketRepo) TodoSummary(ctx context.Context, userID uint64, canReview bool, canExecute bool) (*TicketTodoSummary, error) {
