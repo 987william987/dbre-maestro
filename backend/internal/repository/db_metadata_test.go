@@ -10,6 +10,31 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
+func TestGetJobRunsLoadsRequestedJobsInOneQuery(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewDBMetadataRepo(sqlx.NewDb(db, "sqlmock"))
+	now := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
+	mock.ExpectQuery(`SELECT job_name, .* FROM db_metadata_job_runs WHERE job_name IN \(\?, \?\)`).
+		WithArgs("db_metadata_inventory", "db_metadata_object").
+		WillReturnRows(sqlmock.NewRows([]string{"job_name", "last_scheduled_at", "last_started_at", "last_finished_at", "last_success_at", "status", "error_message", "updated_at"}).
+			AddRow("db_metadata_object", now, now, now, now, "success", nil, now))
+
+	runs, err := repo.GetJobRuns(context.Background(), []string{"db_metadata_inventory", "db_metadata_object"})
+	if err != nil {
+		t.Fatalf("GetJobRuns() error = %v", err)
+	}
+	if runs["db_metadata_inventory"] != nil || runs["db_metadata_object"] == nil || runs["db_metadata_object"].Status != "success" {
+		t.Fatalf("runs = %#v, want missing inventory and successful object job", runs)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
 func TestListObjectSnapshotsWithoutLimitReturnsAllRows(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

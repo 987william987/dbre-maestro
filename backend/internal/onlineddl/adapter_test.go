@@ -64,6 +64,9 @@ func TestAdapterBuildArgsAreTypedSingleArgumentsWithoutPassword(t *testing.T) {
 	if len(ptArgs) < 2 || ptArgs[0] != "--defaults-file" || ptArgs[1] != "/tmp/client.cnf" {
 		t.Fatalf("pt-osc defaults file missing: %#v", ptArgs)
 	}
+	if !containsArgumentPair(ptArgs, "--charset", "utf8mb4") {
+		t.Fatalf("pt-osc must use an explicit utf8mb4 connection charset: %#v", ptArgs)
+	}
 	if !containsArgument(ptArgs, "--force") {
 		t.Fatalf("pt-osc must be non-interactive after platform preflight: %#v", ptArgs)
 	}

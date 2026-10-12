@@ -8,6 +8,8 @@ import { cancelQueryExecution, executeAdminQuery } from '@/modules/sql-editor/ap
 import { ApiError } from '@/shared/api/client'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import type { QueryResult } from '@/shared/types/sqlEditor'
+import { useTranslation } from 'react-i18next'
+import { i18n } from '@/shared/i18n/i18n'
 
 function createQueryExecutionID() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -69,12 +71,13 @@ function resultRowsAsText(result: QueryResult, separator: string) {
 }
 
 function AdminResult({ entry }: { entry: AdminConsoleEntry }) {
+  const { t } = useTranslation()
   const [view, setView] = useState<'table' | 'vertical'>('table')
   const [filter, setFilter] = useState('')
   const result = entry.result
   if (!result) return null
   if (result.columns.length === 0) {
-    return <p className="font-mono text-[12px] text-emerald-300">{result.command || 'COMMAND'} OK, {result.affected_rows ?? 0} rows affected</p>
+    return <p className="font-mono text-[12px] text-emerald-300">{t('sqlEditorPage.admin.commandResult', { command: result.command || 'COMMAND', count: result.affected_rows ?? 0 })}</p>
   }
 
   const keyword = filter.trim().toLowerCase()
@@ -101,15 +104,15 @@ function AdminResult({ entry }: { entry: AdminConsoleEntry }) {
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <label className="flex h-8 min-w-[180px] flex-1 items-center gap-2 border border-slate-700 bg-[#0b1220] px-2 text-slate-400">
           <Search className="h-3.5 w-3.5" />
-          <input aria-label={`Filter result ${entry.id}`} value={filter} onChange={(event) => setFilter(event.target.value)} className="min-w-0 flex-1 bg-transparent text-[12px] text-slate-100 outline-none" />
+          <input aria-label={t('sqlEditorPage.admin.filterResult', { id: entry.id })} value={filter} onChange={(event) => setFilter(event.target.value)} className="min-w-0 flex-1 bg-transparent text-[12px] text-slate-100 outline-none" />
         </label>
-        <span className="text-[11px] text-slate-400">{rows.length} rows</span>
+        <span className="text-[11px] text-slate-400">{t('sqlEditorPage.admin.rows', { count: rows.length })}</span>
         <div className="inline-flex border border-slate-700">
-          <button type="button" aria-label="Table view" onClick={() => setView('table')} className={`h-8 px-2 ${view === 'table' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}><Table2 className="h-3.5 w-3.5" /></button>
-          <button type="button" aria-label="Vertical view" onClick={() => setView('vertical')} className={`h-8 border-l border-slate-700 px-2 ${view === 'vertical' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}><List className="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label={t('sqlEditorPage.admin.tableView')} onClick={() => setView('table')} className={`h-8 px-2 ${view === 'table' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}><Table2 className="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label={t('sqlEditorPage.admin.verticalView')} onClick={() => setView('vertical')} className={`h-8 border-l border-slate-700 px-2 ${view === 'vertical' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}><List className="h-3.5 w-3.5" /></button>
         </div>
-        <button type="button" onClick={() => void copyAll()} className="inline-flex h-8 items-center gap-1.5 border border-slate-700 px-2 text-[11px] text-slate-300 hover:bg-slate-800"><Copy className="h-3.5 w-3.5" />Copy all</button>
-        <button type="button" onClick={exportCSV} className="inline-flex h-8 items-center gap-1.5 bg-indigo-500 px-2 text-[11px] font-semibold text-white hover:bg-indigo-400"><Download className="h-3.5 w-3.5" />Export</button>
+        <button type="button" onClick={() => void copyAll()} className="inline-flex h-8 items-center gap-1.5 border border-slate-700 px-2 text-[11px] text-slate-300 hover:bg-slate-800"><Copy className="h-3.5 w-3.5" />{t('sqlEditorPage.admin.copyAll')}</button>
+        <button type="button" onClick={exportCSV} className="inline-flex h-8 items-center gap-1.5 bg-indigo-500 px-2 text-[11px] font-semibold text-white hover:bg-indigo-400"><Download className="h-3.5 w-3.5" />{t('sqlEditorPage.admin.export')}</button>
       </div>
       {view === 'vertical' ? (
         <div className="space-y-2">
@@ -137,6 +140,7 @@ function AdminResult({ entry }: { entry: AdminConsoleEntry }) {
 }
 
 export function AdminQueryConsole({ connection, database, schema, endpoint, credentialRole, onExit }: AdminQueryConsoleProps) {
+  const { t } = useTranslation()
   const [command, setCommand] = useState('')
   const [entries, setEntries] = useState<AdminConsoleEntry[]>([])
   const [running, setRunning] = useState(false)
@@ -192,10 +196,10 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
       setCommand('')
     } catch (error) {
       if (controller.signal.aborted) {
-        setEntries((current) => [...current, { id: entryID, sql: statement, result: null, error: 'Stopped by user.' }])
+        setEntries((current) => [...current, { id: entryID, sql: statement, result: null, error: i18n.t('sqlEditorPage.admin.stopped') }])
         return
       }
-      const message = error instanceof ApiError || error instanceof Error ? error.message : 'Admin command failed.'
+      const message = error instanceof ApiError || error instanceof Error ? error.message : i18n.t('sqlEditorPage.admin.failed')
       setEntries((current) => [...current, { id: entryID, sql: statement, result: null, error: message }])
     } finally {
       runningControllerRef.current = null
@@ -218,7 +222,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
         <div className="flex min-w-0 items-center gap-3">
           <ShieldAlert className="h-5 w-5 shrink-0 text-amber-400" />
           <div className="min-w-0">
-            <p className="text-[13px] font-semibold text-white">Administrator console</p>
+            <p className="text-[13px] font-semibold text-white">{t('sqlEditorPage.admin.title')}</p>
             <p className="truncate font-mono text-[11px] text-slate-400">{connection.name} · {endpoint} · {credentialRole}{currentDatabase ? ` · ${currentDatabase}` : ''}</p>
           </div>
         </div>
@@ -229,13 +233,13 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
           className="inline-flex h-9 items-center gap-2 border border-slate-600 px-3 text-[12px] font-semibold text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <X className="h-4 w-4" />
-          Exit admin mode
+          {t('sqlEditorPage.exitAdminMode')}
         </button>
       </div>
 
       <div ref={outputRef} className="min-h-0 flex-1 overflow-auto p-4">
         {entries.length === 0 ? (
-          <p className="font-mono text-[12px] text-slate-500">No administrator commands executed in this session.</p>
+          <p className="font-mono text-[12px] text-slate-500">{t('sqlEditorPage.admin.empty')}</p>
         ) : (
           <div className="space-y-5">
             {entries.map((entry, index) => (
@@ -244,7 +248,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
                 {entry.error ? (
                   <pre className="whitespace-pre-wrap font-mono text-[12px] text-red-300">ERROR: {entry.error}</pre>
                 ) : <AdminResult entry={entry} />}
-                {entry.result ? <p className="mt-2 font-mono text-[11px] text-slate-500">{entry.result.row_count} rows · {entry.result.duration_ms} ms</p> : null}
+                {entry.result ? <p className="mt-2 font-mono text-[11px] text-slate-500">{t('sqlEditorPage.admin.resultMeta', { count: entry.result.row_count, duration: entry.result.duration_ms })}</p> : null}
               </section>
             ))}
           </div>
@@ -279,7 +283,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
       >
         <div translate="no" className="overflow-hidden border border-slate-600 bg-[#0b1220]">
           <CodeMirror
-            aria-label="Administrator command"
+            aria-label={t('sqlEditorPage.admin.command')}
             value={command}
             minHeight="120px"
             maxHeight="240px"
@@ -297,7 +301,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
               className="inline-flex h-9 items-center gap-2 border border-rose-500 bg-rose-950/40 px-4 text-[12px] font-bold text-rose-200 transition hover:bg-rose-900/60"
             >
               <Square className="h-4 w-4" />
-              Stop
+              {t('sqlEditorPage.stop')}
             </button>
           ) : null}
           <button
@@ -307,7 +311,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
             className="inline-flex h-9 items-center gap-2 bg-amber-500 px-4 text-[12px] font-bold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
           >
             <Play className="h-4 w-4" />
-            {running ? 'Executing...' : 'Execute'}
+            {running ? t('sqlEditorPage.admin.executing') : t('sqlEditorPage.admin.execute')}
           </button>
         </div>
       </div>

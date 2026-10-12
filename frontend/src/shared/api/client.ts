@@ -27,6 +27,25 @@ let lastTransientFailureNotifiedAt = 0
 export const API_PREFIX = '/api'
 const TRANSIENT_FAILURE_MESSAGE = 'Service temporarily unavailable. Please retry shortly.'
 const TRANSIENT_FAILURE_TOAST_INTERVAL_MS = 5000
+const PAGE_ROUTE_HEADER = 'X-Maestro-Page-Route'
+const PAGE_VIEW_HEADER = 'X-Maestro-Page-View'
+let observedPageRoute = ''
+let pageViewID = ''
+
+function currentPageRoute() {
+  return typeof window === 'undefined' ? '' : window.location.pathname
+}
+
+function setPageRouteHeader(headers: Headers) {
+  const route = currentPageRoute()
+  if (!route) return
+  if (route !== observedPageRoute) {
+    observedPageRoute = route
+    pageViewID = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  }
+  headers.set(PAGE_ROUTE_HEADER, route)
+  headers.set(PAGE_VIEW_HEADER, pageViewID)
+}
 
 export function withApiPath(path: string) {
   if (path.startsWith(API_PREFIX)) {
@@ -92,6 +111,7 @@ async function parseResponse<T>(response: Response): Promise<T | undefined> {
 
 async function request<T>(path: string, init: RequestInit = {}, canRetry = true, tokenOverride?: string | null): Promise<T> {
   const headers = new Headers(init.headers)
+  setPageRouteHeader(headers)
   const token = tokenOverride ?? config.getAccessToken()
   const apiPath = withApiPath(path)
 
@@ -145,6 +165,7 @@ export const apiClient = {
   get: <T>(path: string, options?: { signal?: AbortSignal }) => request<T>(path, { signal: options?.signal }),
   download: async (path: string, options?: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal }) => {
 	const headers = new Headers()
+    setPageRouteHeader(headers)
     const token = config.getAccessToken()
     const apiPath = withApiPath(path)
 
@@ -173,6 +194,7 @@ export const apiClient = {
       const refreshedToken = await config.refreshAccessToken()
       if (refreshedToken) {
         const retryHeaders = new Headers()
+		setPageRouteHeader(retryHeaders)
 		retryHeaders.set('Authorization', `Bearer ${refreshedToken}`)
 		if (options?.body !== undefined) retryHeaders.set('Content-Type', 'application/json')
         try {
@@ -329,6 +351,7 @@ export function openEventStream(
 
   const connect = async (canRetryAuth: boolean, tokenOverride?: string | null): Promise<void> => {
     const headers = new Headers({ Accept: 'text/event-stream' })
+    setPageRouteHeader(headers)
     const token = tokenOverride ?? config.getAccessToken()
     if (token) {
       headers.set('Authorization', `Bearer ${token}`)

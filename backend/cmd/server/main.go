@@ -21,7 +21,6 @@ import (
 	"github.com/dbre-maestro/maestro/internal/job"
 	"github.com/dbre-maestro/maestro/internal/masking"
 	"github.com/dbre-maestro/maestro/internal/middleware"
-	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/netguard"
 	"github.com/dbre-maestro/maestro/internal/notification"
 	"github.com/dbre-maestro/maestro/internal/oidcbearer"
@@ -119,10 +118,39 @@ func redactingRequestLogger(next http.Handler) http.Handler {
 				"duration", duration,
 				"duration_ms", duration.Milliseconds(),
 				"remote_addr", r.RemoteAddr,
+				"page_route", requestPageRoute(r),
+				"page_view", requestPageView(r),
 			)
 		}()
 		next.ServeHTTP(ww, r)
 	})
+}
+
+func requestPageView(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	value := strings.TrimSpace(r.Header.Get("X-Maestro-Page-View"))
+	if value == "" || len(value) > 64 {
+		return ""
+	}
+	for _, char := range value {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '-' {
+			return ""
+		}
+	}
+	return value
+}
+
+func requestPageRoute(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	value := strings.TrimSpace(r.Header.Get("X-Maestro-Page-Route"))
+	if value == "" || len(value) > 256 || !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "\r\n\x00") {
+		return ""
+	}
+	return value
 }
 
 func redactedRequestURI(r *http.Request) string {
@@ -301,6 +329,7 @@ func main() {
 	dbMetadataRepo := repository.NewDBMetadataRepo(metaDB)
 	scheduledReportRepo := repository.NewScheduledSQLReportRepo(metaDB)
 	onlineDDLRepo := repository.NewOnlineDDLRepo(metaDB)
+	changePlanRepo := repository.NewChangePlanRepo(metaDB)
 
 	larkDispatcher := notification.NewDispatcher(settingsRepo, userRepo, cfg.LarkWebhookURL)
 	if cfg.LarkWebhookURL != "" {
@@ -334,6 +363,8 @@ func main() {
 
 	frontendReloadH := handler.NewFrontendReloadHandler()
 	ticketH := handler.NewTicketHandler(ticketRepo, queryAccessRepo, exportRepo, auditRepo, settingsRepo, dbConnRepo, userRepo, authGroupRepo, maskingRuleRepo, whitelistRepo, maskingEngine, sqlReviewRuleRepo, shadowValidationDB, larkDispatcher, notifRepo, eventBroker, cfg.AppBaseURL, handler.WithTicketHandlerAppEnv(cfg.AppEnv), handler.WithTicketHandlerDBMetadata(dbMetadataRepo), handler.WithTicketHandlerRollbacks(ticketRollbackRepo), handler.WithTicketHandlerShadowReadonlyPool(pool.ShadowValidationPools(), cfg.ShadowReadonlyPoolEnabled))
+	changePlanH := handler.NewChangePlanHandler(changePlanRepo, userRepo, dbConnRepo, sqlReviewRuleRepo, auditRepo, ticketH, handler.WithChangePlanCreationEnabled(cfg.ChangePlanCreationEnabled))
+	changePlanCoordinator := handler.NewChangePlanCoordinator(changePlanRepo, ticketRepo, userRepo, ticketH, changePlanH, auditRepo)
 	onlineDDLRunner := ticketH.ConfigureOnlineDDL(onlineDDLRepo, onlineddl.NewController())
 	onlineDDLCtx, cancelOnlineDDL := context.WithCancel(context.Background())
 	onlineDDLDone := make(chan struct{})
@@ -395,6 +426,7 @@ func main() {
 	go binlogExportWorker.Start(context.Background())
 	go sessionLoopWorker.Start(context.Background())
 	go tableSchemaSyncWorker.Start(context.Background())
+	go changePlanCoordinator.Start(context.Background())
 
 	r := chi.NewRouter()
 	r.Use(middleware.SecurityHeaders(cfg.AppEnv == "production"))
@@ -534,6 +566,7 @@ func main() {
 			r.Use(middleware.InjectPermissions(userRepo))
 
 			r.With(requireDBConnectionsRead).Get("/", dbConnH.List)
+			r.With(requireDBConnectionsRead).Get("/bindings", dbConnH.BindingsBatch)
 			r.With(requireDBConnectionsRead).Get("/{id}/bindings", dbConnH.Bindings)
 			r.With(requireDBConnectionsOverview).Get("/{id}/overview", dbConnH.Overview)
 			r.With(requireDBConnectionsDatabases).Get("/{id}/databases", dbConnH.Databases)
@@ -708,7 +741,7 @@ func main() {
 
 			r.Route("/{id}", func(r chi.Router) {
 				r.With(requireTicketsRead).Get("/", ticketH.Get)
-			r.With(requireTicketsExecute).Post("/online-ddl/dry-run", ticketH.OnlineDDLDryRun)
+				r.With(requireTicketsExecute).Post("/online-ddl/dry-run", ticketH.OnlineDDLDryRun)
 				r.With(requireTicketsRead).Get("/executions/{executionID}/online-ddl", ticketH.GetOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/pause", ticketH.PauseOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/resume", ticketH.ResumeOnlineDDL)
@@ -727,6 +760,23 @@ func main() {
 				r.With(requireTicketsApply).Post("/rollbacks/{rollbackID}/create-ticket", ticketH.CreateRollbackTicket)
 				r.With(requireSettingsWrite).Post("/retry-workflow-resolution", ticketH.RetryWorkflowResolution)
 			})
+		})
+
+		r.Route("/change-plans", func(r chi.Router) {
+			r.Use(requireAuth)
+			r.Use(middleware.RequireActiveUser(userRepo))
+			r.Use(middleware.InjectPermissions(userRepo))
+			r.Use(requireTicketsApply)
+			r.Get("/", changePlanH.List)
+			r.Post("/preview", changePlanH.Preview)
+			r.Post("/", changePlanH.Create)
+			r.Get("/{id}", changePlanH.Get)
+			r.Get("/{id}/continuation", changePlanH.Continuation)
+			r.Patch("/{id}", changePlanH.Update)
+			r.Post("/{id}/submit", changePlanH.Submit)
+			r.Post("/{id}/withdraw", changePlanH.Withdraw)
+			r.Post("/{id}/retry", changePlanH.Retry)
+			r.Post("/{id}/cancel", changePlanH.Cancel)
 		})
 
 		r.Route("/notifications", func(r chi.Router) {
@@ -856,12 +906,10 @@ func runScheduler(tickets *repository.TicketRepo, dbConns *repository.DBConnecti
 			if t.ExecutorID != nil {
 				executorID = *t.ExecutorID
 			}
-			ok, err := tickets.StartExecution(context.Background(), t.ID, executorID, model.TicketExecutionRunModeBatch, nil)
-			if err != nil || !ok {
+			if !ticketH.StartScheduledTicket(context.Background(), &t, executorID) {
 				continue // already taken or error
 			}
 			slog.Info("scheduler: starting execution", "ticket_id", t.ID, "ticket_no", t.TicketNo)
-			go ticketH.RunScheduledTicket(&t, executorID)
 		}
 	}
 }

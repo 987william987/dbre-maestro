@@ -24,6 +24,7 @@ type mysqlRollbackRuntime struct {
 	method    string
 	conn      *model.DBConnection
 	password  string
+	tables    []string
 	start     repository.RollbackRange
 	prior     *mysqlPriorBackupPlan
 	fallback  string
@@ -97,14 +98,14 @@ func (h *TicketHandler) prepareMySQLRollbackRuntime(ctx context.Context, ticket 
 
 	engine := model.NormalizeMySQLRollbackEngine(settings.MySQLRollbackEngine)
 	if engine == model.MySQLRollbackEngineMy2SQL {
-		return h.prepareMy2SQLRollbackRuntime(ctx, ticket, settings, conn, "")
+		return h.prepareMy2SQLRollbackRuntime(ctx, ticket, execRow, settings, conn, "")
 	}
 
 	if kind == sqlparse.StatementKindUpdate || kind == sqlparse.StatementKindDelete {
 		plan, err := buildMySQLPriorBackupPlan(ticket, execRow, kind)
 		if err != nil {
 			if engine == model.MySQLRollbackEngineHybrid {
-				return h.prepareMy2SQLRollbackRuntime(ctx, ticket, settings, conn, "prior backup parser fallback: "+err.Error())
+				return h.prepareMy2SQLRollbackRuntime(ctx, ticket, execRow, settings, conn, "prior backup parser fallback: "+err.Error())
 			}
 			return mysqlRollbackRuntime{reason: err.Error()}
 		}
@@ -114,12 +115,16 @@ func (h *TicketHandler) prepareMySQLRollbackRuntime(ctx context.Context, ticket 
 	if engine == model.MySQLRollbackEnginePriorBackup {
 		return mysqlRollbackRuntime{reason: "prior backup parser only supports mysql update/delete statements"}
 	}
-	return h.prepareMy2SQLRollbackRuntime(ctx, ticket, settings, conn, "")
+	return h.prepareMy2SQLRollbackRuntime(ctx, ticket, execRow, settings, conn, "")
 }
 
-func (h *TicketHandler) prepareMy2SQLRollbackRuntime(ctx context.Context, ticket *model.Ticket, settings *model.PlatformSettings, conn *model.DBConnection, fallback string) mysqlRollbackRuntime {
+func (h *TicketHandler) prepareMy2SQLRollbackRuntime(ctx context.Context, ticket *model.Ticket, execRow model.TicketExecution, settings *model.PlatformSettings, conn *model.DBConnection, fallback string) mysqlRollbackRuntime {
 	if strings.TrimSpace(settings.MySQLRollbackMy2SQLPath) == "" {
 		return mysqlRollbackRuntime{reason: joinRollbackReasons(fallback, "my2sql path is not configured")}
+	}
+	tables, err := mysqlRollbackTargetTables(execRow.SQLStmt, ticket.DatabaseName)
+	if err != nil {
+		return mysqlRollbackRuntime{reason: joinRollbackReasons(fallback, err.Error())}
 	}
 	resolvedConn, password, err := h.dbConns.ResolveCredential(conn, model.DBCredentialRoleRollback)
 	if err != nil {
@@ -147,6 +152,7 @@ func (h *TicketHandler) prepareMy2SQLRollbackRuntime(ctx context.Context, ticket
 		method:    "my2sql",
 		conn:      resolvedConn,
 		password:  password,
+		tables:    tables,
 		fallback:  fallback,
 		start: repository.RollbackRange{
 			StartFile: pos.File,
@@ -236,7 +242,7 @@ func (h *TicketHandler) runMySQLRollbackGenerationAsync(ticket *model.Ticket, ex
 		defer release()
 
 		jobCtx := context.Background()
-		generated, err := runMy2SQLRollback(jobCtx, &settingsCopy, runtimeCopy.conn, runtimeCopy.password, binlogRange, ticketCopy.DatabaseName, rowsAffectedCopy, runtimeCopy.fallback)
+		generated, err := runMy2SQLRollback(jobCtx, &settingsCopy, runtimeCopy.conn, runtimeCopy.password, binlogRange, ticketCopy.DatabaseName, runtimeCopy.tables, rowsAffectedCopy, runtimeCopy.fallback)
 		if err != nil {
 			_ = h.rollbacks.MarkFailed(jobCtx, execRow.ID, err.Error())
 			slog.Warn("ticket rollback generation failed", "ticket_id", ticketCopy.ID, "execution_id", execRow.ID, "err", err)
@@ -1121,7 +1127,7 @@ func readMySQLBinlogPositionWithQuery(ctx context.Context, db *sql.DB, query str
 	return mysqlBinlogPosition{File: strings.TrimSpace(file), Pos: pos}, nil
 }
 
-func runMy2SQLRollback(ctx context.Context, settings *model.PlatformSettings, conn *model.DBConnection, password string, binlogRange repository.RollbackRange, databaseName *string, rowsAffected *int64, fallback string) (repository.GeneratedRollback, error) {
+func runMy2SQLRollback(ctx context.Context, settings *model.PlatformSettings, conn *model.DBConnection, password string, binlogRange repository.RollbackRange, databaseName *string, tables []string, rowsAffected *int64, fallback string) (repository.GeneratedRollback, error) {
 	timeout := settings.MySQLRollbackGenerationTimeoutSeconds
 	if timeout <= 0 {
 		timeout = 30
@@ -1148,6 +1154,7 @@ func runMy2SQLRollback(ctx context.Context, settings *model.PlatformSettings, co
 			EndPos:    binlogRange.EndPos,
 		},
 		Databases: databases,
+		Tables:    tables,
 		Timeout:   time.Duration(timeout) * time.Second,
 		MaxBytes:  maxBytes,
 	})
@@ -1170,6 +1177,38 @@ func runMy2SQLRollback(ctx context.Context, settings *model.PlatformSettings, co
 		Confidence:       confidence,
 		Warning:          warning,
 	}, nil
+}
+
+func mysqlRollbackTargetTables(sqlText string, databaseName *string) ([]string, error) {
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, sqlText)
+	if err != nil || len(parsed.Statements) != 1 {
+		return nil, fmt.Errorf("my2sql rollback could not determine target table")
+	}
+	selectedDatabase := ""
+	if databaseName != nil {
+		selectedDatabase = strings.TrimSpace(*databaseName)
+	}
+	targets := mysqlReviewTableTargets(parsed.Statements[0], selectedDatabase)
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("my2sql rollback could not determine target table")
+	}
+	tables := make([]string, 0, len(targets))
+	seen := make(map[string]struct{}, len(targets))
+	for _, target := range targets {
+		if selectedDatabase == "" || !strings.EqualFold(target.database, selectedDatabase) || strings.TrimSpace(target.table) == "" {
+			return nil, fmt.Errorf("my2sql rollback target table must belong to the ticket database")
+		}
+		key := strings.ToLower(strings.TrimSpace(target.table))
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		tables = append(tables, strings.TrimSpace(target.table))
+	}
+	if len(tables) == 0 {
+		return nil, fmt.Errorf("my2sql rollback could not determine target table")
+	}
+	return tables, nil
 }
 
 func mysqlRollbackStatementKind(sqlText string) (sqlparse.StatementKind, error) {

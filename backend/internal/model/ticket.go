@@ -75,6 +75,9 @@ type Ticket struct {
 	ApprovedUntil           *time.Time   `db:"approved_until"     json:"approved_until,omitempty"`
 	RevokedAt               *time.Time   `db:"revoked_at"         json:"revoked_at,omitempty"`
 	RevokedBy               *uint64      `db:"revoked_by"         json:"revoked_by,omitempty"`
+	SourceChangePlanItemID  *uint64      `db:"source_change_plan_item_id" json:"source_change_plan_item_id,omitempty"`
+	SourceChangePlanID      *uint64      `db:"source_change_plan_id" json:"source_change_plan_id,omitempty"`
+	SourceChangePlanNo      *string      `db:"source_change_plan_no" json:"source_change_plan_no,omitempty"`
 	CreatedAt               time.Time    `db:"created_at"       json:"created_at"`
 	UpdatedAt               time.Time    `db:"updated_at"       json:"updated_at"`
 }

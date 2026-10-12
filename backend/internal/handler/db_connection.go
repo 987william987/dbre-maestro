@@ -594,6 +594,62 @@ func (h *DBConnectionHandler) Bindings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GET /db-connections/bindings
+func (h *DBConnectionHandler) BindingsBatch(w http.ResponseWriter, r *http.Request) {
+	connections, err := h.repo.List(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list connections failed")
+		return
+	}
+	directUsers, err := h.users.ListDirectUsersByDBConnections(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list direct users failed")
+		return
+	}
+	effectiveUsers, err := h.users.ListEffectiveUsersByDBConnections(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list effective users failed")
+		return
+	}
+	groups := []repository.DBConnectionBoundAuthGroup{}
+	if h.auths != nil {
+		groups, err = h.auths.ListByDBConnections(r.Context())
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "list auth groups failed")
+			return
+		}
+	}
+	type binding struct {
+		DBConnectionID uint64                              `json:"db_connection_id"`
+		DirectUsers    []repository.ResourceBoundUser      `json:"direct_users"`
+		EffectiveUsers []repository.ResourceBoundUser      `json:"effective_users"`
+		AuthGroups     []repository.ResourceBoundAuthGroup `json:"auth_groups"`
+	}
+	byID := make(map[uint64]*binding, len(connections))
+	bindings := make([]*binding, 0, len(connections))
+	for _, connection := range connections {
+		item := &binding{DBConnectionID: connection.ID, DirectUsers: []repository.ResourceBoundUser{}, EffectiveUsers: []repository.ResourceBoundUser{}, AuthGroups: []repository.ResourceBoundAuthGroup{}}
+		byID[connection.ID] = item
+		bindings = append(bindings, item)
+	}
+	for _, user := range directUsers {
+		if item := byID[user.DBConnectionID]; item != nil {
+			item.DirectUsers = append(item.DirectUsers, repository.ResourceBoundUser{ID: user.ID, Username: user.Username})
+		}
+	}
+	for _, user := range effectiveUsers {
+		if item := byID[user.DBConnectionID]; item != nil {
+			item.EffectiveUsers = append(item.EffectiveUsers, repository.ResourceBoundUser{ID: user.ID, Username: user.Username})
+		}
+	}
+	for _, group := range groups {
+		if item := byID[group.DBConnectionID]; item != nil {
+			item.AuthGroups = append(item.AuthGroups, group.ResourceBoundAuthGroup)
+		}
+	}
+	jsonOK(w, map[string]any{"bindings": bindings})
+}
+
 func normalizeConnectionEndpoints(host string, port uint16, readonlyHost string, readonlyPort uint16, readwriteHost string, readwritePort uint16) (string, uint16, string, uint16, string, uint16) {
 	normalizedReadonlyHost := strings.TrimSpace(readonlyHost)
 	if normalizedReadonlyHost == "" {

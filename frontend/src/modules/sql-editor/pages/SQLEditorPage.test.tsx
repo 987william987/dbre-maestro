@@ -5,6 +5,7 @@ import { ToastProvider } from '@/shared/ui/ToastContext'
 import { SQLEditorPage } from '@/modules/sql-editor/pages/SQLEditorPage'
 import { clearSQLEditorWorkspaceSnapshot, getSQLEditorWorkspaceSnapshot } from '@/modules/sql-editor/workspaceMemory'
 import { ApiError } from '@/shared/api/client'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 const { captureCodeMirrorProps, themeState } = vi.hoisted(() => ({
   captureCodeMirrorProps: vi.fn(),
@@ -332,6 +333,36 @@ describe('SQLEditorPage', () => {
     expect(mockedGetQueryConstraints).not.toHaveBeenCalled()
     expect(mockedListQueryHistory).not.toHaveBeenCalled()
     expect(mockedListSavedQueries).not.toHaveBeenCalled()
+  })
+
+  it('繁中介面執行查詢時仍送出原始 SQL 與 target payload', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedExecuteQuery.mockResolvedValue({ columns: ['value'], rows: [['ok']], row_count: 1, duration_ms: 5 })
+
+    try {
+      render(
+        <MemoryRouter>
+          <ToastProvider>
+            <SQLEditorPage />
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+
+      expect(await screen.findByRole('button', { name: '執行' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '資產選擇器' }))
+      fireEvent.click(screen.getByText('Primary MySQL'))
+      fireEvent.change(screen.getByLabelText('CodeMirror'), { target: { value: 'SELECT raw_value FROM audit_log;' } })
+      fireEvent.click(screen.getByRole('button', { name: '執行' }))
+
+      await waitFor(() => expect(mockedExecuteQuery).toHaveBeenCalledWith(expect.objectContaining({
+        db_connection_id: 1,
+        sql: 'SELECT raw_value FROM audit_log;',
+        query_execution_id: expect.any(String),
+      }), expect.any(AbortSignal)))
+      expect(await screen.findByText('ok')).toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 
   it('管理員模式使用獨立輸入與執行 API，不會進入普通查詢流程', async () => {
@@ -785,7 +816,7 @@ describe('SQLEditorPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
-    expect(await screen.findByText('1 rows / 12 ms')).toBeInTheDocument()
+    expect(await screen.findByText('1 row / 12 ms')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Sensitive Access' }))
 
@@ -888,7 +919,7 @@ describe('SQLEditorPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'History' }))
     fireEvent.click(screen.getByText('Run'))
 
-    expect(await screen.findByText('1 rows / 12 ms')).toBeInTheDocument()
+    expect(await screen.findByText('1 row / 12 ms')).toBeInTheDocument()
   })
 
   it('查詢執行中可以按 Stop 中斷，不會顯示錯誤訊息', async () => {
@@ -1287,7 +1318,7 @@ describe('SQLEditorPage', () => {
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
 
-    expect(await screen.findByText('1 rows / 12 ms')).toBeInTheDocument()
+    expect(await screen.findByText('1 row / 12 ms')).toBeInTheDocument()
   })
 
   it('查詢失敗時只應在下方顯示一次錯誤訊息', async () => {

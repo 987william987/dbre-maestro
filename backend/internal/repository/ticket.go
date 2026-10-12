@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,97 @@ import (
 
 type TicketRepo struct {
 	db *sqlx.DB
+}
+
+type ChangePlanExecutionGate struct {
+	Standalone       bool
+	Eligible         bool
+	RequiresPrecheck bool
+	PrecheckStatus   string
+	PlanID           uint64
+	StageID          uint64
+	ItemID           uint64
+	Reason           string
+	ReviewSnapshots  []model.ChangePlanReviewSnapshot
+}
+
+func (r *TicketRepo) ChangePlanExecutionGate(ctx context.Context, ticketID uint64) (ChangePlanExecutionGate, error) {
+	var row struct {
+		ItemID               uint64 `db:"item_id"`
+		StageID              uint64 `db:"stage_id"`
+		PlanID               uint64 `db:"plan_id"`
+		StagePosition        uint   `db:"stage_position"`
+		CurrentStagePosition *uint  `db:"current_stage_position"`
+		PlanStatus           string `db:"plan_status"`
+		StageStatus          string `db:"stage_status"`
+		ItemStatus           string `db:"item_status"`
+		PrecheckStatus       string `db:"execution_precheck_status"`
+		RequiresPrecheck     bool   `db:"requires_precheck"`
+	}
+	err := r.db.GetContext(ctx, &row, `SELECT i.id item_id,s.id stage_id,p.id plan_id,s.position stage_position,p.current_stage_position,p.status plan_status,s.status stage_status,i.status item_status,i.execution_precheck_status,EXISTS(SELECT 1 FROM change_plan_review_snapshots rs WHERE rs.change_plan_item_id=i.id AND rs.requires_execution_precheck=1) requires_precheck FROM tickets t JOIN change_plan_items i ON i.id=t.source_change_plan_item_id JOIN change_plan_stages s ON s.id=i.change_plan_stage_id JOIN change_plans p ON p.id=s.change_plan_id WHERE t.id=?`, ticketID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ChangePlanExecutionGate{Standalone: true, Eligible: true}, nil
+	}
+	if err != nil {
+		return ChangePlanExecutionGate{}, err
+	}
+	gate := ChangePlanExecutionGate{RequiresPrecheck: row.RequiresPrecheck, PrecheckStatus: row.PrecheckStatus, PlanID: row.PlanID, StageID: row.StageID, ItemID: row.ItemID}
+	if row.RequiresPrecheck {
+		if err := r.db.SelectContext(ctx, &gate.ReviewSnapshots, `SELECT * FROM change_plan_review_snapshots WHERE change_plan_item_id=? ORDER BY statement_seq`, row.ItemID); err != nil {
+			return ChangePlanExecutionGate{}, err
+		}
+	}
+	switch {
+	case row.PlanStatus != string(model.ChangePlanStatusActive):
+		gate.Reason = "change_plan_not_active"
+	case row.CurrentStagePosition == nil || row.StagePosition != *row.CurrentStagePosition || row.StageStatus != string(model.ChangePlanStageStatusActive):
+		gate.Reason = "waiting_upstream_stage"
+	case row.ItemStatus != string(model.ChangePlanItemStatusTicketCreated):
+		gate.Reason = "change_plan_item_not_executable"
+	default:
+		gate.Eligible = true
+	}
+	return gate, nil
+}
+
+func (r *TicketRepo) PassChangePlanExecutionPrecheck(ctx context.Context, itemID uint64) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE change_plan_items SET execution_precheck_status='passed',execution_prechecked_at=?,updated_at=? WHERE id=? AND execution_precheck_status IN ('pending','passed') AND status='ticket_created'`, timeutil.NowUTC(), timeutil.NowUTC(), itemID)
+	return err
+}
+
+func (r *TicketRepo) BlockChangePlanExecutionPrecheck(ctx context.Context, gate ChangePlanExecutionGate, summary string) (*ChangePlanTerminalizeResult, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	now := timeutil.NowUTC()
+	changed, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plan_items SET execution_precheck_status='failed',execution_prechecked_at=?,updated_at=? WHERE id=? AND status='ticket_created' AND execution_precheck_status IN ('pending','failed')`, now, now, gate.ItemID))
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return nil, ErrChangePlanTerminalConflict
+	}
+	var stagePosition uint
+	if err := tx.GetContext(ctx, &stagePosition, `SELECT position FROM change_plan_stages WHERE id=? AND change_plan_id=?`, gate.StageID, gate.PlanID); err != nil {
+		return nil, err
+	}
+	result, err := terminalizeChangePlanTx(ctx, tx, ChangePlanTerminalizeInput{
+		PlanID:              gate.PlanID,
+		TargetStatus:        model.ChangePlanStatusFailed,
+		FailedStagePosition: &stagePosition,
+		FailureItemID:       gate.ItemID,
+		StableErrorCode:     "execution_precheck_failed",
+		ErrorSummary:        summary,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 type TicketListFilter struct {
@@ -35,6 +127,41 @@ type TicketListFilter struct {
 	Submitter             *string
 	From                  *time.Time
 	To                    *time.Time
+}
+
+// TicketListItem is the compact projection used by the ticket workspace. Full
+// SQL, review, and execution fields remain available from the ticket detail API.
+type TicketListItem struct {
+	ID                     uint64             `db:"id" json:"id"`
+	TicketNo               string             `db:"ticket_no" json:"ticket_no"`
+	Title                  string             `db:"title" json:"title"`
+	Description            *string            `db:"description" json:"description,omitempty"`
+	TicketType             model.TicketType   `db:"ticket_type" json:"ticket_type"`
+	DBConnectionID         *uint64            `db:"db_connection_id" json:"db_connection_id,omitempty"`
+	DBConnectionName       *string            `db:"db_connection_name" json:"db_connection_name,omitempty"`
+	DatabaseName           *string            `db:"database_name" json:"database_name,omitempty"`
+	SchemaName             *string            `db:"schema_name" json:"schema_name,omitempty"`
+	Status                 model.TicketStatus `db:"status" json:"status"`
+	SubmitterID            uint64             `db:"submitter_id" json:"submitter_id"`
+	SubmitterName          string             `db:"submitter_name" json:"submitter_name"`
+	ReviewerID             *uint64            `db:"reviewer_id" json:"reviewer_id,omitempty"`
+	ReviewerName           *string            `db:"reviewer_name" json:"reviewer_name,omitempty"`
+	ExecutorID             *uint64            `db:"executor_id" json:"executor_id,omitempty"`
+	ExecutorName           *string            `db:"executor_name" json:"executor_name,omitempty"`
+	RevokedBy              *uint64            `db:"revoked_by" json:"revoked_by,omitempty"`
+	RevokedByName          *string            `db:"revoked_by_name" json:"revoked_by_name,omitempty"`
+	SourceChangePlanItemID *uint64            `db:"source_change_plan_item_id" json:"source_change_plan_item_id,omitempty"`
+	SourceChangePlanID     *uint64            `db:"source_change_plan_id" json:"source_change_plan_id,omitempty"`
+	SourceChangePlanNo     *string            `db:"source_change_plan_no" json:"source_change_plan_no,omitempty"`
+	CreatedAt              time.Time          `db:"created_at" json:"created_at"`
+	UpdatedAt              time.Time          `db:"updated_at" json:"updated_at"`
+}
+
+func (item TicketListItem) TicketForAccessCheck() model.Ticket {
+	return model.Ticket{
+		ID: item.ID, TicketNo: item.TicketNo, TicketType: item.TicketType,
+		Status: item.Status, SubmitterID: item.SubmitterID,
+	}
 }
 
 type WorkflowDashboardSummary struct {
@@ -165,15 +292,24 @@ func (r *TicketRepo) CreateWithScopes(ctx context.Context, t *model.Ticket, scop
 	}
 
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO tickets (ticket_no, title, description, sql_content, ticket_type, contains_sensitive, db_connection_id, database_name, schema_name, status, submitter_id, approved_duration_minutes, approved_until, revoked_at, revoked_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO tickets (ticket_no, title, description, sql_content, ticket_type, contains_sensitive, db_connection_id, database_name, schema_name, status, submitter_id, approved_duration_minutes, approved_until, revoked_at, revoked_by, source_change_plan_item_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ticketNo, t.Title, t.Description, t.SQLContent, t.TicketType, t.ContainsSensitive, t.DBConnectionID, t.DatabaseName, t.SchemaName, t.SubmitterID,
-		t.ApprovedDurationMinutes, t.ApprovedUntil, t.RevokedAt, t.RevokedBy, timeutil.NowUTC(), timeutil.NowUTC(),
+		t.ApprovedDurationMinutes, t.ApprovedUntil, t.RevokedAt, t.RevokedBy, t.SourceChangePlanItemID, timeutil.NowUTC(), timeutil.NowUTC(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create ticket: %w", err)
 	}
 	id, _ := res.LastInsertId()
+	if t.SourceChangePlanItemID != nil {
+		linked, err := execChanged(tx.ExecContext(ctx, `UPDATE change_plan_items SET ticket_id=?,status='ticket_created',updated_at=? WHERE id=? AND status='materializing' AND ticket_id IS NULL`, id, timeutil.NowUTC(), *t.SourceChangePlanItemID))
+		if err != nil {
+			return nil, fmt.Errorf("link change plan item: %w", err)
+		}
+		if !linked {
+			return nil, fmt.Errorf("link change plan item: item is not materializing")
+		}
+	}
 	if len(scopes) > 0 {
 		for _, scope := range scopes {
 			if strings.TrimSpace(scope.ColumnName) == "" {
@@ -221,6 +357,15 @@ func (r *TicketRepo) GetByTicketNo(ctx context.Context, ticketNo string) (*model
 		return nil, nil
 	}
 	return &t, err
+}
+
+func (r *TicketRepo) GetBySourceChangePlanItemID(ctx context.Context, itemID uint64) (*model.Ticket, error) {
+	var ticket model.Ticket
+	err := r.db.GetContext(ctx, &ticket, `SELECT * FROM tickets WHERE source_change_plan_item_id=?`, itemID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &ticket, err
 }
 
 func (r *TicketRepo) SaveWorkflowSnapshot(ctx context.Context, ticketID uint64, resolution *model.WorkflowResolution) error {
@@ -346,7 +491,7 @@ func (r *TicketRepo) ListScopes(ctx context.Context, ticketID uint64) ([]model.T
 	return scopes, nil
 }
 
-func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, offset int) ([]model.Ticket, int64, error) {
+func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, offset int) ([]TicketListItem, int64, error) {
 	where := ` WHERE 1=1`
 	args := []any{}
 
@@ -427,17 +572,44 @@ func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, o
 		return nil, 0, fmt.Errorf("count tickets: %w", err)
 	}
 
-	query := `SELECT t.* FROM tickets t
-		LEFT JOIN users u ON u.id = t.submitter_id` + where + ` ORDER BY CASE WHEN t.status IN (?, ?, ?) THEN 0 ELSE 1 END, t.created_at DESC LIMIT ? OFFSET ?`
+	query := `SELECT t.id,t.ticket_no,t.title,t.description,t.ticket_type,
+		t.db_connection_id,dbc.name AS db_connection_name,t.database_name,t.schema_name,t.status,
+		t.submitter_id,u.username AS submitter_name,t.reviewer_id,reviewer.username AS reviewer_name,
+		t.executor_id,executor.username AS executor_name,t.revoked_by,revoker.username AS revoked_by_name,
+		t.source_change_plan_item_id,cp.id AS source_change_plan_id,cp.plan_no AS source_change_plan_no,
+		t.created_at,t.updated_at
+		FROM tickets t
+		LEFT JOIN users u ON u.id = t.submitter_id
+		LEFT JOIN users reviewer ON reviewer.id = t.reviewer_id
+		LEFT JOIN users executor ON executor.id = t.executor_id
+		LEFT JOIN users revoker ON revoker.id = t.revoked_by
+		LEFT JOIN db_connections dbc ON dbc.id = t.db_connection_id
+		LEFT JOIN change_plan_items cpi ON cpi.id=t.source_change_plan_item_id
+		LEFT JOIN change_plan_stages cps ON cps.id=cpi.change_plan_stage_id
+		LEFT JOIN change_plans cp ON cp.id=cps.change_plan_id` + where + ` ORDER BY CASE WHEN t.status IN (?, ?, ?) THEN 0 ELSE 1 END, t.created_at DESC LIMIT ? OFFSET ?`
 	args = append(args, model.TicketStatusPendingReview, model.TicketStatusPendingExecution, model.TicketStatusNeedsAdminAttention)
 	listArgs := append(args, limit, offset)
 
-	var tickets []model.Ticket
+	var tickets []TicketListItem
 	err := r.db.SelectContext(ctx, &tickets, query, listArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
 	return tickets, total, nil
+}
+
+func (r *TicketRepo) ListNeedsAdminAttention(ctx context.Context, limit int) ([]model.Ticket, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	tickets := []model.Ticket{}
+	if err := r.db.SelectContext(ctx, &tickets,
+		`SELECT * FROM tickets WHERE status = ? ORDER BY created_at DESC LIMIT ?`,
+		model.TicketStatusNeedsAdminAttention, limit,
+	); err != nil {
+		return nil, fmt.Errorf("list needs-admin tickets: %w", err)
+	}
+	return tickets, nil
 }
 
 func (r *TicketRepo) TodoSummary(ctx context.Context, userID uint64, canReview bool, canExecute bool) (*TicketTodoSummary, error) {
@@ -568,16 +740,38 @@ func (r *TicketRepo) TicketDashboardSummary(ctx context.Context, submitterID *ui
 		where = " WHERE submitter_id = ?"
 		args = append(args, *submitterID)
 	}
-	if err := r.db.GetContext(ctx, &summary.Total, `SELECT COUNT(*) FROM tickets`+where, args...); err != nil {
+	var rows []struct {
+		TicketType string `db:"ticket_type"`
+		Status     string `db:"status"`
+		Count      int64  `db:"count"`
+	}
+	if err := r.db.SelectContext(ctx, &rows, `SELECT ticket_type, status, COUNT(*) AS count FROM tickets`+where+` GROUP BY ticket_type, status`, args...); err != nil {
 		return nil, fmt.Errorf("count dashboard tickets: %w", err)
 	}
-	if err := r.db.SelectContext(ctx, &summary.ByType, `SELECT ticket_type AS key_name, COUNT(*) AS count FROM tickets`+where+` GROUP BY ticket_type ORDER BY count DESC`, args...); err != nil {
-		return nil, fmt.Errorf("count dashboard tickets by type: %w", err)
+	byType := map[string]int64{}
+	byStatus := map[string]int64{}
+	for _, row := range rows {
+		summary.Total += row.Count
+		byType[row.TicketType] += row.Count
+		byStatus[row.Status] += row.Count
 	}
-	if err := r.db.SelectContext(ctx, &summary.ByStatus, `SELECT status AS key_name, COUNT(*) AS count FROM tickets`+where+` GROUP BY status ORDER BY count DESC`, args...); err != nil {
-		return nil, fmt.Errorf("count dashboard tickets by status: %w", err)
-	}
+	summary.ByType = sortedDashboardCounts(byType)
+	summary.ByStatus = sortedDashboardCounts(byStatus)
 	return summary, nil
+}
+
+func sortedDashboardCounts(counts map[string]int64) []WorkflowDashboardCount {
+	result := make([]WorkflowDashboardCount, 0, len(counts))
+	for key, count := range counts {
+		result = append(result, WorkflowDashboardCount{Key: key, Count: count})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Count == result[j].Count {
+			return result[i].Key < result[j].Key
+		}
+		return result[i].Count > result[j].Count
+	})
+	return result
 }
 
 func (r *TicketRepo) PlatformOperationDailyCounts(ctx context.Context, start, end time.Time) ([]PlatformOperationDailyCount, error) {
@@ -1069,7 +1263,11 @@ func (r *TicketRepo) StartExecution(ctx context.Context, id, executorID uint64, 
 	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE tickets SET status = 'executing', executor_id = ?, execution_requested_at = COALESCE(execution_requested_at, ?), execution_run_mode = ?, dml_execution_mode = COALESCE(?, dml_execution_mode), started_at = ?, updated_at = ?
-         WHERE id = ? AND status = 'pending_execution'`,
+		 WHERE id = ? AND status = 'pending_execution'
+		 AND (source_change_plan_item_id IS NULL OR EXISTS (
+		   SELECT 1 FROM change_plan_items i JOIN change_plan_stages s ON s.id=i.change_plan_stage_id JOIN change_plans p ON p.id=s.change_plan_id
+		   WHERE i.id=tickets.source_change_plan_item_id AND i.status='ticket_created' AND s.status='active' AND p.status='active' AND s.position=p.current_stage_position
+		 ))`,
 		executorID, now, runMode, normalizedDMLExecutionMode, now, now, id,
 	)
 	if err != nil {
@@ -1091,7 +1289,11 @@ func (r *TicketRepo) ClaimManualStatementExecution(ctx context.Context, ticketID
 		     updated_at = ?
 		 WHERE id = ?
 		   AND status IN ('pending_execution', 'executing')
-		   AND (execution_run_mode IS NULL OR execution_run_mode = '' OR execution_run_mode = ?)`,
+		   AND (execution_run_mode IS NULL OR execution_run_mode = '' OR execution_run_mode = ?)
+		   AND (source_change_plan_item_id IS NULL OR EXISTS (
+		     SELECT 1 FROM change_plan_items i JOIN change_plan_stages s ON s.id=i.change_plan_stage_id JOIN change_plans p ON p.id=s.change_plan_id
+		     WHERE i.id=tickets.source_change_plan_item_id AND i.status='ticket_created' AND s.status='active' AND p.status='active' AND s.position=p.current_stage_position
+		   ))`,
 		executorID, now, model.TicketExecutionRunModeManualStatement, now, now, ticketID, model.TicketExecutionRunModeManualStatement,
 	)
 	if err != nil {

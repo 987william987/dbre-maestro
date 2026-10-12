@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { TFunction } from 'i18next'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
-import { getBrowserTimeZone } from '@/shared/lib/format'
+import { i18n } from '@/shared/i18n/i18n'
+import { formatDateTime } from '@/shared/lib/format'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import type { AuditLog } from '@/shared/types/audit'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
@@ -117,6 +120,7 @@ const RESOURCE_OPTIONS = [
 ] as const
 
 export function AuditLogsPage() {
+  const { t } = useTranslation()
   const { user } = useAuth()
   const { pushToast } = useToast()
   const [logs, setLogs] = useState<AuditLog[]>([])
@@ -136,6 +140,14 @@ export function AuditLogsPage() {
   const canExport = user?.permissions.includes('audit_logs.write') ?? false
   const query = useMemo(() => ({ filters, offset }), [filters, offset])
   const debouncedQuery = useDebouncedValue(query, 300)
+  const actionOptions = useMemo(
+    () => ACTION_OPTIONS.map((option) => ({ ...option, label: t(`auditLogsPage.actions.${option.value || 'all'}`, { defaultValue: option.label }) })),
+    [t],
+  )
+  const resourceOptions = useMemo(
+    () => RESOURCE_OPTIONS.map((option) => ({ ...option, label: t(`auditLogsPage.resources.${option.value || 'all'}`, { defaultValue: option.label }) })),
+    [t],
+  )
 
   useEffect(() => {
     async function loadLogs() {
@@ -156,7 +168,7 @@ export function AuditLogsPage() {
         setLogs(response.logs)
         setTotal(response.total)
       } catch (loadError) {
-        setError(loadError instanceof ApiError ? loadError.message : 'Failed to load audit logs.')
+        setError(loadError instanceof ApiError ? loadError.message : i18n.t('auditLogsPage.errors.load'))
       } finally {
         setLoading(false)
       }
@@ -190,9 +202,9 @@ export function AuditLogsPage() {
       anchor.click()
       document.body.removeChild(anchor)
       window.URL.revokeObjectURL(url)
-      pushToast('Audit log export started.', 'success', { placement: 'center' })
+      pushToast(t('auditLogsPage.exportStarted'), 'success', { placement: 'center' })
     } catch (exportError) {
-      pushToast(exportError instanceof ApiError ? exportError.message : 'Failed to export audit logs.', 'error', { placement: 'center', durationMs: 3600 })
+      pushToast(exportError instanceof ApiError ? exportError.message : t('auditLogsPage.errors.export'), 'error', { placement: 'center', durationMs: 3600 })
     }
   }
 
@@ -202,64 +214,64 @@ export function AuditLogsPage() {
         <div className="py-1">
           <div className="flex flex-wrap items-end gap-2.5">
             <FilterHint
-              hint="Select a common action event, e.g. login, logout, setting change."
+              hint={t('auditLogsPage.hints.action')}
               className="min-w-[180px] flex-1 xl:max-w-[210px]"
             >
               <SelectField
                 value={filters.actionType}
                 onChange={(value) => updateFilters({ actionType: value })}
-                options={ACTION_OPTIONS}
+                options={actionOptions}
               />
             </FilterHint>
             <FilterHint
-              hint="Narrow by resource type, e.g. DB connection, ticket, or user."
+              hint={t('auditLogsPage.hints.resourceType')}
               className="min-w-[180px] flex-1 xl:max-w-[210px]"
             >
               <SelectField
                 value={filters.resourceType}
                 onChange={(value) => updateFilters({ resourceType: value })}
-                options={RESOURCE_OPTIONS}
+                options={resourceOptions}
               />
             </FilterHint>
             <FilterHint
-              hint="Filter by actor name keyword, e.g. admin or william."
+              hint={t('auditLogsPage.hints.actor')}
               className="min-w-[160px] flex-1 xl:max-w-[180px]"
             >
               <SearchInput
                 value={filters.actorKeyword}
                 onChange={(event) => updateFilters({ actorKeyword: event.target.value })}
-                placeholder="Actor"
+                placeholder={t('auditLogsPage.actor')}
               />
             </FilterHint>
             <FilterHint
-              hint="Filter by resource name keyword, e.g. a connection name or ticket title."
+              hint={t('auditLogsPage.hints.resource')}
               className="min-w-[170px] flex-1 xl:max-w-[190px]"
             >
               <SearchInput
                 value={filters.resourceKeyword}
                 onChange={(event) => updateFilters({ resourceKeyword: event.target.value })}
-                placeholder="Resource"
+                placeholder={t('auditLogsPage.resource')}
               />
             </FilterHint>
             <FilterHint
-              hint="Set the start date and time. Only events after this point will be shown."
+              hint={t('auditLogsPage.hints.from')}
               className="min-w-[210px] flex-1 xl:max-w-[250px]"
             >
               <DateTimeField
                 value={filters.from}
                 onChange={(value) => updateFilters({ from: value })}
-                placeholder="Start date and time"
+                placeholder={t('auditLogsPage.startDateTime')}
                 presets={FROM_DATE_PRESETS}
               />
             </FilterHint>
             <FilterHint
-              hint="Set the end date and time. Only events before this point will be shown."
+              hint={t('auditLogsPage.hints.to')}
               className="min-w-[210px] flex-1 xl:max-w-[250px]"
             >
               <DateTimeField
                 value={filters.to}
                 onChange={(value) => updateFilters({ to: value })}
-                placeholder="End date and time"
+                placeholder={t('auditLogsPage.endDateTime')}
                 presets={TO_DATE_PRESETS}
               />
             </FilterHint>
@@ -273,7 +285,7 @@ export function AuditLogsPage() {
                 className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-bold text-ink transition hover:bg-page xl:ml-auto"
               >
                 <Download className="h-4 w-4" />
-                Export
+                {t('auditLogsPage.export')}
               </button>
             ) : null}
           </div>
@@ -284,41 +296,41 @@ export function AuditLogsPage() {
 
       <DataTableSurface>
         {loading ? (
-          <LoadingBlock message="Loading audit logs..." className="h-60 rounded-none border-0" />
+          <LoadingBlock message={t('auditLogsPage.loading')} className="h-60 rounded-none border-0" />
         ) : logs.length === 0 ? (
-          <div className="flex h-60 items-center justify-center text-sm text-muted">No matching audit logs.</div>
+          <div className="flex h-60 items-center justify-center text-sm text-muted">{t('auditLogsPage.empty')}</div>
         ) : (
           <DataTableScroll>
             <DataTable>
               <DataTableHead>
                 <tr>
-                  <DataTableHeaderCell>Created</DataTableHeaderCell>
-                  <DataTableHeaderCell>Actor</DataTableHeaderCell>
-                  <DataTableHeaderCell>Action</DataTableHeaderCell>
-                  <DataTableHeaderCell>Resource</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('auditLogsPage.created')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('auditLogsPage.actor')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('auditLogsPage.action')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('auditLogsPage.resource')}</DataTableHeaderCell>
                   <DataTableHeaderCell>IP</DataTableHeaderCell>
-                  <DataTableHeaderCell>Details</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('auditLogsPage.details')}</DataTableHeaderCell>
                 </tr>
               </DataTableHead>
               <DataTableBody>
                 {logs.map((log) => (
                   <DataTableRow key={log.id}>
                     <DataTableCell className="whitespace-nowrap">{formatAuditDateTime(log.created_at, true)}</DataTableCell>
-                    <DataTableCell className="whitespace-nowrap">{formatActor(log)}</DataTableCell>
-                    <DataTableCell className="whitespace-nowrap">{formatActionType(log.action_type)}</DataTableCell>
+                    <DataTableCell className="whitespace-nowrap">{formatActor(log, t)}</DataTableCell>
+                    <DataTableCell className="whitespace-nowrap">{formatActionType(log.action_type, t)}</DataTableCell>
                     <DataTableCell className="max-w-[360px]">
-                      <div className="truncate" title={formatResource(log)}>
-                        {formatResource(log)}
+                      <div className="truncate" title={formatResource(log, t)}>
+                        {formatResource(log, t)}
                       </div>
                     </DataTableCell>
-                    <DataTableCell className="whitespace-nowrap">{formatIPAddress(log.ip_address)}</DataTableCell>
+                    <DataTableCell className="whitespace-nowrap">{formatIPAddress(log.ip_address, t)}</DataTableCell>
                     <DataTableCell>
                       <button
                         type="button"
                         onClick={() => setSelectedLog(log)}
                         className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted transition hover:bg-page hover:text-ink"
                       >
-                        View
+                        {t('auditLogsPage.view')}
                       </button>
                     </DataTableCell>
                   </DataTableRow>
@@ -331,7 +343,7 @@ export function AuditLogsPage() {
 
       <div className="flex items-center justify-between px-1">
         <p className="text-[12px] text-muted">
-          {total} total, showing {logs.length === 0 ? 0 : offset + 1} - {Math.min(offset + logs.length, total)}
+          {t('auditLogsPage.pagination', { total, from: logs.length === 0 ? 0 : offset + 1, to: Math.min(offset + logs.length, total) })}
         </p>
         <div className="flex gap-2">
           <button
@@ -340,7 +352,7 @@ export function AuditLogsPage() {
             onClick={() => setOffset((current) => Math.max(0, current - PAGE_SIZE))}
             className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
           >
-            Previous
+            {t('auditLogsPage.previous')}
           </button>
           <button
             type="button"
@@ -348,7 +360,7 @@ export function AuditLogsPage() {
             onClick={() => setOffset((current) => current + PAGE_SIZE)}
             className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
           >
-            Next
+            {t('auditLogsPage.next')}
           </button>
         </div>
       </div>
@@ -363,16 +375,16 @@ export function AuditLogsPage() {
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">Audit Detail</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('auditLogsPage.auditDetail')}</p>
                 <h3 id="audit-log-detail-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
-                  {formatActionType(selectedLog.action_type)}
+                  {formatActionType(selectedLog.action_type, t)}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedLog(null)}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-                aria-label="Close"
+                aria-label={t('auditLogsPage.close')}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -380,18 +392,18 @@ export function AuditLogsPage() {
 
             <div className="grid gap-4 overflow-y-auto px-5 py-4">
               <section className="grid gap-3 sm:grid-cols-2">
-                <InfoBox label="Timestamp" value={formatAuditDateTime(selectedLog.created_at, true)} />
-                <InfoBox label="Actor" value={formatActor(selectedLog)} />
-                <InfoBox label="Resource" value={formatResource(selectedLog)} />
-                <InfoBox label="Source IP" value={formatIPAddress(selectedLog.ip_address)} />
+                <InfoBox label={t('auditLogsPage.timestamp')} value={formatAuditDateTime(selectedLog.created_at, true)} />
+                <InfoBox label={t('auditLogsPage.actor')} value={formatActor(selectedLog, t)} />
+                <InfoBox label={t('auditLogsPage.resource')} value={formatResource(selectedLog, t)} />
+                <InfoBox label={t('auditLogsPage.sourceIP')} value={formatIPAddress(selectedLog.ip_address, t)} />
               </section>
 
               <section className="rounded-xl border border-border bg-panel shadow-soft">
                 <div className="border-b border-border/80 px-4 py-3">
-                  <p className="text-[13px] font-semibold text-ink">Summary</p>
+                  <p className="text-[13px] font-semibold text-ink">{t('auditLogsPage.summary')}</p>
                 </div>
                 <div className="grid gap-2 px-4 py-4 sm:grid-cols-2">
-                  {buildDetailSummary(selectedLog).map((item) => (
+                  {buildDetailSummary(selectedLog, t).map((item) => (
                     <InfoBox key={item.label} label={item.label} value={item.value} />
                   ))}
                 </div>
@@ -399,7 +411,7 @@ export function AuditLogsPage() {
 
               <section className="rounded-xl border border-border bg-panel shadow-soft">
                 <div className="border-b border-border/80 px-4 py-3">
-                  <p className="text-[13px] font-semibold text-ink">Raw Details</p>
+                  <p className="text-[13px] font-semibold text-ink">{t('auditLogsPage.rawDetails')}</p>
                 </div>
                 <div className="px-4 py-4">
                   <pre className="overflow-x-auto rounded-lg bg-panel-soft px-3 py-3 text-[12px] text-muted">
@@ -427,7 +439,7 @@ function SelectField({
 }) {
   return (
     <DropdownSelect
-      ariaLabel="Audit filter select"
+      ariaLabel={options[0]?.label ?? 'Audit filter select'}
       value={value}
       onChange={onChange}
       options={options}
@@ -463,20 +475,20 @@ function InfoBox({ label, value }: { label: string; value: string }) {
   )
 }
 
-function formatActor(log: AuditLog) {
+function formatActor(log: AuditLog, t: TFunction) {
   if (log.actor_name?.trim()) {
     return log.actor_name
   }
   if (log.actor_id) {
-    return `User #${log.actor_id}`
+    return t('auditLogsPage.userNumber', { id: log.actor_id })
   }
-  return 'System'
+  return t('auditLogsPage.system')
 }
 
-function formatActionType(actionType: string) {
+function formatActionType(actionType: string, t: TFunction) {
   const option = ACTION_OPTIONS.find((item) => item.value === actionType)
   if (option) {
-    return option.label
+    return t(`auditLogsPage.actions.${actionType}`, { defaultValue: option.label })
   }
   return actionType
     .split('_')
@@ -485,21 +497,25 @@ function formatActionType(actionType: string) {
     .join(' ')
 }
 
-function formatResourceType(resourceType?: string | null) {
+function formatResourceType(resourceType: string | null | undefined, t: TFunction) {
   if (!resourceType) {
-    return 'Unspecified Resource'
+    return t('auditLogsPage.unspecifiedResource')
   }
   const option = RESOURCE_OPTIONS.find((item) => item.value === resourceType)
-  return option?.label ?? resourceType
+  return option ? t(`auditLogsPage.resources.${resourceType}`, { defaultValue: option.label }) : resourceType
 }
 
 function normalizeResourceSearchValue(value: string) {
   return value.trim().toLowerCase().replace(/[\s_-]+/g, ' ')
 }
 
-function resolveResourceFilter(selectedResourceType: string, resourceKeyword: string) {
+function resolveResourceFilter(
+  selectedResourceType: string,
+  resourceKeyword: string,
+) {
   const normalizedKeyword = normalizeResourceSearchValue(resourceKeyword)
-  const matchedType = RESOURCE_OPTIONS.find((option) => option.value && normalizeResourceSearchValue(option.label) === normalizedKeyword)?.value ?? ''
+  const matchedType = RESOURCE_OPTIONS
+    .find((option) => option.value && normalizeResourceSearchValue(option.label) === normalizedKeyword)?.value ?? ''
 
   if (matchedType) {
     return {
@@ -514,8 +530,8 @@ function resolveResourceFilter(selectedResourceType: string, resourceKeyword: st
   }
 }
 
-function formatResource(log: AuditLog) {
-  const label = formatResourceType(log.resource_type)
+function formatResource(log: AuditLog, t: TFunction) {
+  const label = formatResourceType(log.resource_type, t)
   const detailsRecord = parseAuditDetails(log.details)
   const detailName = typeof detailsRecord?.name === 'string' && detailsRecord.name.trim() ? detailsRecord.name.trim() : ''
   const ticketNo = stringDetail(detailsRecord, 'ticket_no') || stringDetail(detailsRecord, 'resource_ref')
@@ -529,19 +545,19 @@ function formatResource(log: AuditLog) {
     return `${label} · ${ticketNo}`
   }
   if (exportID) {
-    return `${label} · Export #${exportID}`
+    return `${label} · ${t('auditLogsPage.exportNumber', { id: exportID })}`
   }
   if (connectionName) {
     return `${label} · ${connectionName}`
   }
-  if (label === 'Unspecified Resource' && log.resource_id) {
-    return `Unspecified Resource · ${log.resource_id}`
+  if (!log.resource_type && log.resource_id) {
+    return `${label} · ${log.resource_id}`
   }
   return label
 }
 
-function formatIPAddress(ipAddress?: string | null) {
-  return ipAddress?.trim() ? ipAddress : 'System Event'
+function formatIPAddress(ipAddress: string | null | undefined, t: TFunction) {
+  return ipAddress?.trim() ? ipAddress : t('auditLogsPage.systemEvent')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -567,23 +583,23 @@ function parseAuditDetails(value: unknown): Record<string, unknown> | null {
   }
 }
 
-function buildDetailSummary(log: AuditLog) {
+function buildDetailSummary(log: AuditLog, t: TFunction) {
   const details = parseAuditDetails(log.details) ?? {}
   const usedKeys = new Set<string>()
   const items = [
-    { label: 'Action', value: formatActionType(log.action_type) },
-    { label: 'Resource', value: formatResource(log) },
-    ...buildStandardDetailSummary(details, usedKeys),
+    { label: t('auditLogsPage.action'), value: formatActionType(log.action_type, t) },
+    { label: t('auditLogsPage.resource'), value: formatResource(log, t) },
+    ...buildStandardDetailSummary(details, usedKeys, t),
     ...buildGenericDetailSummary(details, usedKeys),
   ].filter((item) => item.value)
   if (items.length > 0) {
     return items
   }
-  return [{ label: 'Details', value: formatUnknownDetail(log.details) }]
+  return [{ label: t('auditLogsPage.details'), value: formatUnknownDetail(log.details) }]
 }
 
-function buildStandardDetailSummary(details: Record<string, unknown>, usedKeys: Set<string>) {
-  const definitions: Array<{ label: string; keys: string[]; format?: (details: Record<string, unknown>) => string }> = [
+function buildStandardDetailSummary(details: Record<string, unknown>, usedKeys: Set<string>, t: TFunction) {
+  const definitions: Array<{ label: string; keys: string[]; format?: (details: Record<string, unknown>, t: TFunction) => string }> = [
     { label: 'Export', keys: ['export_id', 'status'], format: formatExport },
     { label: 'Ticket', keys: ['ticket_no', 'resource_ref', 'ticket_id'] },
     { label: 'Title', keys: ['ticket_title', 'title', 'name'] },
@@ -621,11 +637,11 @@ function buildStandardDetailSummary(details: Record<string, unknown>, usedKeys: 
 
   return definitions
     .map((definition) => {
-      const value = definition.format ? definition.format(details) : firstStringDetail(details, definition.keys)
+      const value = definition.format ? definition.format(details, t) : firstStringDetail(details, definition.keys)
       if (value) {
         definition.keys.forEach((key) => usedKeys.add(key))
       }
-      return { label: definition.label, value }
+      return { label: t(`auditLogsPage.detailLabels.${definition.label}`, { defaultValue: definition.label }), value }
     })
     .filter((item) => item.value)
 }
@@ -640,13 +656,14 @@ function formatSubject(details: Record<string, unknown>) {
   return name || id
 }
 
-function formatExport(details: Record<string, unknown>) {
+function formatExport(details: Record<string, unknown>, t: TFunction) {
   const id = stringDetail(details, 'export_id')
   if (!id) {
     return ''
   }
   const status = stringDetail(details, 'status')
-  return status ? `Export #${id} (${status})` : `Export #${id}`
+  const label = t('auditLogsPage.exportNumber', { id })
+  return status ? `${label} (${status})` : label
 }
 
 function formatRecipients(details: Record<string, unknown>) {
@@ -761,23 +778,20 @@ function getDownloadFilename(contentDisposition: string | null) {
   return matched?.[1] ?? null
 }
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] as const
-const WEEKDAY_NAMES = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] as const
-
 const FROM_DATE_PRESETS = [
-  { label: 'Today', getValue: () => toLocalInputValue(startOfDay(new Date())) },
-  { label: 'Yesterday', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -1))) },
-  { label: 'Last 7 Days', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -6))) },
-  { label: 'This Month', getValue: () => toLocalInputValue(startOfMonth(new Date())) },
-  { label: 'Clear', getValue: () => '' },
+  { key: 'today', getValue: () => toLocalInputValue(startOfDay(new Date())) },
+  { key: 'yesterday', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -1))) },
+  { key: 'last7Days', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -6))) },
+  { key: 'thisMonth', getValue: () => toLocalInputValue(startOfMonth(new Date())) },
+  { key: 'clear', getValue: () => '' },
 ] as const
 
 const TO_DATE_PRESETS = [
-  { label: 'Now', getValue: () => toLocalInputValue(new Date()) },
-  { label: 'End of Today', getValue: () => toLocalInputValue(endOfDay(new Date())) },
-  { label: 'End of Yesterday', getValue: () => toLocalInputValue(endOfDay(addDays(new Date(), -1))) },
-  { label: 'End of This Month', getValue: () => toLocalInputValue(endOfMonth(new Date())) },
-  { label: 'Clear', getValue: () => '' },
+  { key: 'now', getValue: () => toLocalInputValue(new Date()) },
+  { key: 'endToday', getValue: () => toLocalInputValue(endOfDay(new Date())) },
+  { key: 'endYesterday', getValue: () => toLocalInputValue(endOfDay(addDays(new Date(), -1))) },
+  { key: 'endMonth', getValue: () => toLocalInputValue(endOfMonth(new Date())) },
+  { key: 'clear', getValue: () => '' },
 ] as const
 
 function DateTimeField({
@@ -789,8 +803,9 @@ function DateTimeField({
   value: string
   onChange: (value: string) => void
   placeholder: string
-  presets: ReadonlyArray<{ label: string; getValue: () => string }>
+  presets: ReadonlyArray<{ key: string; getValue: () => string }>
 }) {
+  const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
   const [viewDate, setViewDate] = useState(() => parseLocalDateTime(value) ?? new Date())
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -828,7 +843,9 @@ function DateTimeField({
     }
   }, [open])
 
-  const monthLabel = `${MONTH_NAMES[viewDate.getMonth()]} ${viewDate.getFullYear()}`
+  const locale = i18n.resolvedLanguage ?? i18n.language
+  const monthLabel = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(viewDate)
+  const weekdayNames = Array.from({ length: 7 }, (_, index) => new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(addDays(startOfWeek(viewDate), index)))
   const cells = buildCalendarCells(viewDate)
 
   function applyDate(nextDate: Date) {
@@ -876,7 +893,7 @@ function DateTimeField({
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, -1))}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-              aria-label="Previous month"
+              aria-label={t('auditLogsPage.date.previousMonth')}
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -885,14 +902,14 @@ function DateTimeField({
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, 1))}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-              aria-label="Next month"
+              aria-label={t('auditLogsPage.date.nextMonth')}
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-faint">
-            {WEEKDAY_NAMES.map((name) => (
+            {weekdayNames.map((name) => (
               <span key={name} className="py-1">{name}</span>
             ))}
           </div>
@@ -933,7 +950,7 @@ function DateTimeField({
                 onClick={clearValue}
                 className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-muted transition hover:bg-page hover:text-ink"
               >
-                Clear
+                {t('auditLogsPage.date.clear')}
               </button>
             ) : null}
           </div>
@@ -941,7 +958,7 @@ function DateTimeField({
           <div className="mt-3 flex flex-wrap gap-2">
             {presets.map((preset) => (
               <button
-                key={preset.label}
+                key={preset.key}
                 type="button"
                 onClick={() => {
                   onChange(preset.getValue())
@@ -949,7 +966,7 @@ function DateTimeField({
                 }}
                 className="inline-flex h-8 items-center justify-center rounded-full border border-border bg-panel-soft px-3 text-[11px] font-semibold text-muted transition hover:bg-page hover:text-ink"
               >
-                {preset.label}
+                {t(`auditLogsPage.date.${preset.key}`)}
               </button>
             ))}
           </div>
@@ -960,23 +977,7 @@ function DateTimeField({
 }
 
 function formatAuditDateTime(value?: string | null, withSeconds = false) {
-  if (!value) {
-    return '—'
-  }
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return value
-  }
-  return new Intl.DateTimeFormat('en-CA', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: withSeconds ? '2-digit' : undefined,
-    hour12: false,
-    timeZone: getBrowserTimeZone(),
-  }).format(date).replace(',', '')
+  return formatDateTime(value, withSeconds)
 }
 
 function parseLocalDateTime(value: string) {

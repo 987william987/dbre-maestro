@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { CalendarDays, Check, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { EmptyState } from '@/components/tickets/EmptyState'
 import { ApiError } from '@/shared/api/client'
 import { cn } from '@/lib/utils'
-import { formatDateTime } from '@/shared/lib/format'
+import { formatDateTime, getDisplayLocale } from '@/shared/lib/format'
+import { i18n } from '@/shared/i18n/i18n'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
-import type { Ticket, TicketStatus, TicketType } from '@/shared/types/ticket'
+import type { TicketStatus, TicketType } from '@/shared/types/ticket'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
@@ -25,7 +27,8 @@ import {
   DataTableScroll,
   DataTableSurface,
 } from '@/shared/ui/DataTable'
-import { listTickets } from '@/modules/tickets/api'
+import { getChangePlan, listChangePlans, listTickets } from '@/modules/tickets/api'
+import type { ChangePlan, TicketListItem } from '@/modules/tickets/api'
 
 const PAGE_SIZE = 20
 
@@ -89,6 +92,21 @@ function formatTicketTypeLabel(ticketType: TicketType) {
   }
 }
 
+function typeTranslationKey(ticketType: TicketType) {
+  return {
+    ddl: 'ddl', dml: 'dml', redis_command: 'redis', query_access: 'queryAccess',
+    sql_export: 'sqlExport', sensitive_query_access: 'sensitiveQueryAccess',
+  }[ticketType]
+}
+
+function statusTranslationKey(status: Exclude<TicketStatus, 'interrupted'>) {
+  return {
+    pending_review: 'pendingReview', approved: 'approved', rejected: 'rejected', withdrawn: 'withdrawn',
+    pending_execution: 'pendingExecution', executing: 'executing', completed: 'completed', failed: 'failed',
+    stopped: 'stopped', needs_admin_attention: 'needsAdminAttention',
+  }[status]
+}
+
 type TicketFilters = {
   ticketNo: string
   title: string
@@ -110,7 +128,18 @@ const EMPTY_FILTERS: TicketFilters = {
 }
 
 export function TicketsPage() {
-  const [tickets, setTickets] = useState<Ticket[]>([])
+  const [searchParams] = useSearchParams()
+  if (searchParams.get('view') === 'change-plans') {
+    return <Navigate to="/tickets/change-plans" replace />
+  }
+  return <TicketList />
+}
+
+export function ChangePlansPage() { return <ChangePlanList /> }
+
+function TicketList() {
+  const { t } = useTranslation()
+  const [tickets, setTickets] = useState<TicketListItem[]>([])
   const [total, setTotal] = useState(0)
   const [filters, setFilters] = useState<TicketFilters>(EMPTY_FILTERS)
   const [offset, setOffset] = useState(0)
@@ -141,7 +170,7 @@ export function TicketsPage() {
       setTickets(Array.isArray(response.tickets) ? response.tickets : [])
       setTotal(response.total)
     } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load tickets. Please try again.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.list.loadFailed'))
     } finally {
       setLoading(false)
     }
@@ -192,6 +221,11 @@ export function TicketsPage() {
     () => Boolean(filters.ticketNo.trim() || filters.title.trim() || filters.submitter.trim() || filters.type || filters.status || filters.from || filters.to),
     [filters],
   )
+  const statusOptions = STATUS_OPTIONS.map((option) => ({
+    ...option,
+    label: option.value === '' ? t('tickets.list.allStatuses') : option.value === 'interrupted' ? t('tickets.list.interrupted') : t(`common.ticketStatus.${statusTranslationKey(option.value)}`),
+  }))
+  const typeOptions = TYPE_OPTIONS.map((option) => ({ ...option, label: option.value === '' ? t('tickets.list.allTypes') : t(`tickets.types.${typeTranslationKey(option.value)}`) }))
 
   function updateFilters(patch: Partial<TicketFilters>) {
     setFilters((current) => ({ ...current, ...patch }))
@@ -213,76 +247,76 @@ export function TicketsPage() {
         <div className="py-1">
           <div className="flex w-full flex-nowrap items-end gap-2.5">
             <FilterHint
-              hint="Search by ticket number."
+              hint={t('tickets.list.hints.ticketNo')}
               className="w-[170px] shrink-0"
             >
               <SearchInput
                 value={filters.ticketNo}
                 onChange={(event) => updateFilters({ ticketNo: event.target.value })}
-                placeholder="Ticket no."
+                placeholder={t('tickets.ticketNoPlaceholder')}
               />
             </FilterHint>
             <FilterHint
-              hint="Search by ticket title."
+              hint={t('tickets.list.hints.title')}
               className="w-[170px] shrink-0"
             >
               <SearchInput
                 value={filters.title}
                 onChange={(event) => updateFilters({ title: event.target.value })}
-                placeholder="Title"
+                placeholder={t('tickets.list.columns.title')}
               />
             </FilterHint>
             <FilterHint
-              hint="Search by submitter username."
+              hint={t('tickets.list.hints.submitter')}
               className="w-[160px] shrink-0"
             >
               <SearchInput
                 value={filters.submitter}
                 onChange={(event) => updateFilters({ submitter: event.target.value })}
-                placeholder="Submitter"
+                placeholder={t('tickets.list.columns.submitter')}
               />
             </FilterHint>
             <FilterHint
-              hint="Filter by ticket type."
+              hint={t('tickets.list.hints.type')}
               className="w-[160px] shrink-0"
             >
               <SelectField
-                ariaLabel="Type"
+                ariaLabel={t('tickets.list.columns.type')}
                 value={filters.type}
                 onChange={(value) => updateFilters({ type: value as '' | TicketType })}
-                options={TYPE_OPTIONS}
+                options={typeOptions}
               />
             </FilterHint>
             <FilterHint
-              hint="Filter by ticket status."
+              hint={t('tickets.list.hints.status')}
               className="w-[160px] shrink-0"
             >
               <SelectField
-                ariaLabel="Status"
+                ariaLabel={t('tickets.list.columns.status')}
                 value={filters.status}
                 onChange={(value) => updateFilters({ status: value as '' | TicketStatus })}
-                options={STATUS_OPTIONS}
+                options={statusOptions}
               />
             </FilterHint>
             <FilterHint
-              hint="Show tickets created after this date and time."
+              hint={t('tickets.list.hints.from')}
               className="w-[180px] shrink-0"
             >
               <DateTimeField
                 value={filters.from}
                 onChange={(value) => updateFilters({ from: value })}
-                placeholder="Start date and time"
+                placeholder={t('tickets.list.startDate')}
                 presets={FROM_DATE_PRESETS}
               />
             </FilterHint>
             <FilterHint
-              hint="Show tickets created before this date and time."
+              hint={t('tickets.list.hints.to')}
               className="w-[180px] shrink-0"
             >
               <DateTimeField
                 value={filters.to}
                 onChange={(value) => updateFilters({ to: value })}
-                placeholder="End date and time"
+                placeholder={t('tickets.list.endDate')}
                 presets={TO_DATE_PRESETS}
               />
             </FilterHint>
@@ -291,8 +325,8 @@ export function TicketsPage() {
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={columnMenuOpen}
-                aria-label="Visible Columns"
-                title="Visible Columns"
+                aria-label={t('tickets.list.visibleColumns')}
+                title={t('tickets.list.visibleColumns')}
                 onClick={() => setColumnMenuOpen((current) => !current)}
                 className={cn(
                   'inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel text-ink shadow-soft transition',
@@ -304,10 +338,10 @@ export function TicketsPage() {
               {columnMenuOpen ? (
                 <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[260px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
                   <div className="px-3 py-2">
-                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">Table fields</p>
-                    <p className="mt-1 text-[14px] font-semibold text-ink">Column Filter</p>
+                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">{t('tickets.list.tableFields')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-ink">{t('tickets.list.columnFilter')}</p>
                   </div>
-                  <div role="menu" aria-label="Visible columns menu" className="grid gap-1">
+                  <div role="menu" aria-label={t('tickets.list.visibleColumnsMenu')} className="grid gap-1">
                     {TICKET_COLUMNS.map((column) => {
                       const selected = visibleColumns.includes(column.key)
                       return (
@@ -325,7 +359,7 @@ export function TicketsPage() {
                           <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                             {selected ? <Check className="h-4 w-4" /> : null}
                           </span>
-                          <span>{column.label}</span>
+                          <span>{t(`tickets.list.columns.${column.key}`)}</span>
                         </button>
                       )
                     })}
@@ -341,17 +375,17 @@ export function TicketsPage() {
 
       <DataTableSurface>
         {loading ? (
-          <LoadingBlock message="Loading tickets..." className="h-[320px] rounded-none border-0 bg-transparent" />
+          <LoadingBlock message={t('tickets.list.loading')} className="h-[320px] rounded-none border-0 bg-transparent" />
         ) : tickets.length === 0 ? (
           <div className="bg-panel">
             <EmptyState variant={hasActiveFilters ? 'search' : 'history'} />
           </div>
         ) : (
           <DataTableScroll>
-            <DataTable className="min-w-[1360px] table-fixed">
+            <DataTable className="min-w-[1460px] table-fixed">
               <colgroup>
                 {visibleColumns.includes('ticketNo') ? <col className="w-[230px]" /> : null}
-                {visibleColumns.includes('title') ? <col className="w-[260px]" /> : null}
+                {visibleColumns.includes('title') ? <col className="w-[360px]" /> : null}
                 {visibleColumns.includes('description') ? <col className="w-[280px]" /> : null}
                 {visibleColumns.includes('type') ? <col className="w-[110px]" /> : null}
                 {visibleColumns.includes('status') ? <col className="w-[150px]" /> : null}
@@ -362,15 +396,7 @@ export function TicketsPage() {
               </colgroup>
               <DataTableHead>
                 <tr>
-                  {visibleColumns.includes('ticketNo') ? <DataTableHeaderCell>Ticket No.</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('title') ? <DataTableHeaderCell>Title</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('description') ? <DataTableHeaderCell>Description</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('type') ? <DataTableHeaderCell>Type</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('status') ? <DataTableHeaderCell>Status</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('submitter') ? <DataTableHeaderCell>Submitter</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('dbConnection') ? <DataTableHeaderCell>DB Connection</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('database') ? <DataTableHeaderCell>Database</DataTableHeaderCell> : null}
-                  {visibleColumns.includes('created') ? <DataTableHeaderCell>Created</DataTableHeaderCell> : null}
+                  {visibleColumns.map((column) => <DataTableHeaderCell key={column}>{t(`tickets.list.columns.${column}`)}</DataTableHeaderCell>)}
                 </tr>
               </DataTableHead>
               <DataTableBody>
@@ -389,7 +415,19 @@ export function TicketsPage() {
                     ) : null}
                     {visibleColumns.includes('title') ? (
                       <DataTableCell>
-                        <p className="truncate text-[12px] font-normal leading-5 text-ink" title={ticket.title}>{ticket.title}</p>
+                        <div className="flex min-w-0 items-center gap-2">
+                          {ticket.source_change_plan_id && ticket.source_change_plan_no ? (
+                            <Link
+                              to={`/tickets/change-plans/${ticket.source_change_plan_id}`}
+                              aria-label={t('tickets.list.openChangePlan', { planNo: ticket.source_change_plan_no })}
+                              title={ticket.source_change_plan_no}
+                              className="shrink-0 font-mono text-[11px] font-semibold text-accent hover:underline"
+                            >
+                              {ticket.source_change_plan_no}
+                            </Link>
+                          ) : null}
+                          <p className="min-w-0 truncate text-[12px] font-normal leading-5 text-ink" title={ticket.title}>{ticket.title}</p>
+                        </div>
                       </DataTableCell>
                     ) : null}
                     {visibleColumns.includes('description') ? (
@@ -400,7 +438,7 @@ export function TicketsPage() {
                     {visibleColumns.includes('type') ? (
                       <DataTableCell className="whitespace-nowrap">
                         <span className="inline-flex items-center text-[10px] font-semibold uppercase leading-none tracking-[0.12em] text-muted">
-                          {formatTicketTypeLabel(ticket.ticket_type)}
+                          {t(`tickets.types.${typeTranslationKey(ticket.ticket_type)}`, { defaultValue: formatTicketTypeLabel(ticket.ticket_type) })}
                         </span>
                       </DataTableCell>
                     ) : null}
@@ -432,6 +470,101 @@ export function TicketsPage() {
       <Pagination offset={offset} pageSize={PAGE_SIZE} count={tickets.length} total={total} onChange={setOffset} />
     </div>
   )
+}
+
+function planStatusClass(status: string) {
+  if (status === 'completed') return 'border-success/30 bg-success/10 text-success'
+  if (status === 'failed' || status === 'rejected' || status === 'stopped' || status === 'interrupted') return 'border-danger/30 bg-danger/10 text-danger'
+  if (status === 'needs_admin_attention') return 'border-warning/30 bg-warning/10 text-warning'
+  if (status === 'active') return 'border-accent/30 bg-accent/10 text-accent'
+  return 'border-border bg-panel-soft text-muted'
+}
+
+function changePlanStatusLabel(status: string) {
+  const translated = i18n.t(`tickets.changePlans.statuses.${status}`, { defaultValue: '' })
+  return translated || status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+function ChangePlanList() {
+  const { t } = useTranslation()
+  const [plans, setPlans] = useState<ChangePlan[]>([])
+  const [total, setTotal] = useState(0)
+  const [offset, setOffset] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [filters, setFilters] = useState({ planNo: '', title: '', submitter: '', status: '', from: '', to: '' })
+  const [expanded, setExpanded] = useState<number | null>(null)
+  const [details, setDetails] = useState<Record<number, ChangePlan>>({})
+  const queryInput = useMemo(() => ({ filters, offset }), [filters, offset])
+  const query = useDebouncedValue(queryInput, 300)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError('')
+    void listChangePlans({ planNo: query.filters.planNo, title: query.filters.title, submitter: query.filters.submitter, status: query.filters.status as ChangePlan['status'] || undefined, from: toRFC3339(query.filters.from) || undefined, to: toRFC3339(query.filters.to) || undefined, limit: PAGE_SIZE, offset: query.offset }).then((response) => {
+      if (!active) return
+      setPlans(response.items)
+      setTotal(response.total)
+    }).catch((loadError) => {
+      if (!active) return
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.changePlans.errors.load'))
+    }).finally(() => {
+      if (active) setLoading(false)
+    })
+    return () => { active = false }
+  }, [query])
+
+  function updateFilters(patch: Partial<typeof filters>) { setFilters((current) => ({ ...current, ...patch })); setOffset(0) }
+  async function togglePlan(plan: ChangePlan) {
+    if (expanded === plan.id) { setExpanded(null); return }
+    setExpanded(plan.id)
+    if (details[plan.id]) return
+    try { const detail = await getChangePlan(String(plan.id)); setDetails((current) => ({ ...current, [plan.id]: detail })) }
+    catch (loadError) { setError(loadError instanceof ApiError ? loadError.message : t('tickets.changePlans.errors.children')) }
+  }
+
+  return <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
+    <section className="flex w-full flex-nowrap items-end gap-2.5 overflow-x-auto py-1">
+      <FilterHint hint={t('tickets.changePlans.filters.planNoHint')} className="w-[170px] shrink-0"><SearchInput value={filters.planNo} onChange={(event) => updateFilters({ planNo: event.target.value })} placeholder={t('tickets.changePlans.filters.planNo')} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.titleHint')} className="w-[170px] shrink-0"><SearchInput value={filters.title} onChange={(event) => updateFilters({ title: event.target.value })} placeholder={t('tickets.changePlans.filters.title')} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.submitterHint')} className="w-[160px] shrink-0"><SearchInput value={filters.submitter} onChange={(event) => updateFilters({ submitter: event.target.value })} placeholder={t('tickets.changePlans.filters.submitter')} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.statusHint')} className="w-[190px] shrink-0"><SelectField ariaLabel={t('tickets.changePlans.filters.status')} value={filters.status} onChange={(status) => updateFilters({ status })} options={['', 'draft', 'active', 'needs_admin_attention', 'failed', 'withdrawn', 'completed'].map((status) => ({ value: status, label: status ? changePlanStatusLabel(status) : t('tickets.changePlans.filters.allStatuses') }))} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.fromHint')} className="w-[180px] shrink-0"><DateTimeField value={filters.from} onChange={(from) => updateFilters({ from })} placeholder={t('tickets.changePlans.filters.from')} presets={FROM_DATE_PRESETS} /></FilterHint>
+      <FilterHint hint={t('tickets.changePlans.filters.toHint')} className="w-[180px] shrink-0"><DateTimeField value={filters.to} onChange={(to) => updateFilters({ to })} placeholder={t('tickets.changePlans.filters.to')} presets={TO_DATE_PRESETS} /></FilterHint>
+    </section>
+    {error ? <InlineAlert>{error}</InlineAlert> : null}
+    <DataTableSurface>
+      {loading ? <LoadingBlock message={t('tickets.changePlans.loading')} className="h-[320px] rounded-none border-0 bg-transparent" /> : plans.length === 0 ? (
+        <div className="bg-panel px-6 py-16 text-center text-[13px] text-muted">{t('tickets.changePlans.empty')}</div>
+      ) : <DataTableScroll>
+        <DataTable className="min-w-[1280px] table-fixed">
+          <colgroup><col className="w-[44px]" /><col className="w-[230px]" /><col className="w-[220px]" /><col className="w-[280px]" /><col className="w-[130px]" /><col className="w-[130px]" /><col className="w-[140px]" /><col className="w-[170px]" /></colgroup>
+          <DataTableHead><tr><DataTableHeaderCell><span className="sr-only">{t('tickets.changePlans.expand')}</span></DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.planNo')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.title')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.description')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.submitter')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.status')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.progress')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.created')}</DataTableHeaderCell></tr></DataTableHead>
+          <DataTableBody>{plans.map((plan) => <Fragment key={plan.id}><DataTableRow>
+            <DataTableCell><button type="button" aria-label={t('tickets.changePlanList.expandPlan', { planNo: plan.plan_no })} aria-expanded={expanded === plan.id} onClick={() => void togglePlan(plan)} className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-panel-soft"><ChevronDown className={cn('h-4 w-4 transition-transform', expanded === plan.id && 'rotate-180')} /></button></DataTableCell>
+            <DataTableCell><Link to={`/tickets/change-plans/${plan.id}`} className="inline-flex max-w-full rounded-md px-1.5 py-0.5 text-[12px] text-ink hover:bg-accent-soft hover:text-accent"><span className="truncate">{plan.plan_no}</span></Link></DataTableCell>
+            <DataTableCell><p className="truncate text-[12px] text-ink" title={plan.title}>{plan.title}</p></DataTableCell>
+            <DataTableCell><p className="truncate text-[12px] text-ink" title={plan.description || undefined}>{plan.description || '-'}</p></DataTableCell>
+            <DataTableCell><p className="truncate">{plan.submitter_name || plan.submitter_id}</p></DataTableCell>
+            <DataTableCell><span className={cn('inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize', planStatusClass(plan.status))}>{changePlanStatusLabel(plan.status)}</span></DataTableCell>
+            <DataTableCell>{plan.current_stage_position ? t('tickets.changePlanList.stage', { number: plan.current_stage_position }) : '-'}</DataTableCell>
+            <DataTableCell className="whitespace-nowrap">{formatDateTime(plan.created_at)}</DataTableCell>
+          </DataTableRow>{expanded === plan.id ? <tr><td colSpan={8} className="border-b border-border bg-panel-soft/50 px-3 py-1">{details[plan.id] ? <div>{details[plan.id].stages.map((stage) => {
+            const item = stage.items[0]
+            const status = item?.child_ticket_status ?? stage.status
+            return <div key={stage.id} aria-label={t('tickets.changePlanList.childSummary', { number: stage.position })} className="grid min-h-10 grid-cols-[minmax(260px,320px)_160px_minmax(220px,300px)_minmax(140px,220px)] items-center gap-4 border-b border-border/70 py-1.5 text-[12px] last:border-b-0">
+              <span className="truncate">{item?.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : <span className="text-muted">{t('tickets.changePlanList.notCreated')}</span>}</span>
+              <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 font-medium text-ink">{t('tickets.changePlanList.stage', { number: stage.position })}</span><span className={cn('inline-flex min-w-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold', planStatusClass(status))}>{changePlanStatusLabel(status)}</span></div>
+              <span className="truncate text-muted" title={item?.db_connection_name}>{item?.db_connection_name || '-'}</span>
+              <span className="truncate text-muted" title={item?.database_name}>{item?.database_name || '-'}</span>
+            </div>
+          })}</div> : <span className="text-[12px] text-muted">{t('tickets.changePlanList.loadingChildren')}</span>}</td></tr> : null}</Fragment>)}</DataTableBody>
+        </DataTable>
+      </DataTableScroll>}
+    </DataTableSurface>
+    <Pagination offset={offset} pageSize={PAGE_SIZE} count={plans.length} total={total} onChange={setOffset} />
+  </div>
 }
 
 function SelectField({
@@ -482,23 +615,20 @@ function toRFC3339(value: string) {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] as const
-const WEEKDAY_NAMES = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] as const
-
 const FROM_DATE_PRESETS = [
-  { label: 'Today', getValue: () => toLocalInputValue(startOfDay(new Date())) },
-  { label: 'Yesterday', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -1))) },
-  { label: 'Last 7 Days', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -6))) },
-  { label: 'This Month', getValue: () => toLocalInputValue(startOfMonth(new Date())) },
-  { label: 'Clear', getValue: () => '' },
+  { labelKey: 'today', getValue: () => toLocalInputValue(startOfDay(new Date())) },
+  { labelKey: 'yesterday', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -1))) },
+  { labelKey: 'last7Days', getValue: () => toLocalInputValue(startOfDay(addDays(new Date(), -6))) },
+  { labelKey: 'thisMonth', getValue: () => toLocalInputValue(startOfMonth(new Date())) },
+  { labelKey: 'clear', getValue: () => '' },
 ] as const
 
 const TO_DATE_PRESETS = [
-  { label: 'Now', getValue: () => toLocalInputValue(new Date()) },
-  { label: 'End of Today', getValue: () => toLocalInputValue(endOfDay(new Date())) },
-  { label: 'End of Yesterday', getValue: () => toLocalInputValue(endOfDay(addDays(new Date(), -1))) },
-  { label: 'End of This Month', getValue: () => toLocalInputValue(endOfMonth(new Date())) },
-  { label: 'Clear', getValue: () => '' },
+  { labelKey: 'now', getValue: () => toLocalInputValue(new Date()) },
+  { labelKey: 'endToday', getValue: () => toLocalInputValue(endOfDay(new Date())) },
+  { labelKey: 'endYesterday', getValue: () => toLocalInputValue(endOfDay(addDays(new Date(), -1))) },
+  { labelKey: 'endMonth', getValue: () => toLocalInputValue(endOfMonth(new Date())) },
+  { labelKey: 'clear', getValue: () => '' },
 ] as const
 
 function DateTimeField({
@@ -510,8 +640,9 @@ function DateTimeField({
   value: string
   onChange: (value: string) => void
   placeholder: string
-  presets: ReadonlyArray<{ label: string; getValue: () => string }>
+  presets: ReadonlyArray<{ labelKey: string; getValue: () => string }>
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [viewDate, setViewDate] = useState(() => parseLocalDateTime(value) ?? new Date())
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -547,7 +678,8 @@ function DateTimeField({
     }
   }, [open])
 
-  const monthLabel = `${MONTH_NAMES[viewDate.getMonth()]} ${viewDate.getFullYear()}`
+  const monthLabel = new Intl.DateTimeFormat(getDisplayLocale(), { month: 'long', year: 'numeric' }).format(viewDate)
+  const weekdayNames = Array.from({ length: 7 }, (_, index) => new Intl.DateTimeFormat(getDisplayLocale(), { weekday: 'short' }).format(new Date(2026, 0, 4 + index)))
   const cells = buildCalendarCells(viewDate)
 
   function applyDate(nextDate: Date) {
@@ -594,7 +726,7 @@ function DateTimeField({
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, -1))}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-              aria-label="Previous month"
+              aria-label={t('tickets.date.previousMonth')}
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -603,15 +735,15 @@ function DateTimeField({
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, 1))}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
-              aria-label="Next month"
+              aria-label={t('tickets.date.nextMonth')}
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-faint">
-            {WEEKDAY_NAMES.map((name) => (
-              <span key={name} className="py-1">{name}</span>
+            {weekdayNames.map((name, index) => (
+              <span key={index} className="py-1">{name}</span>
             ))}
           </div>
 
@@ -651,7 +783,7 @@ function DateTimeField({
                 onClick={clearValue}
                 className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-muted transition hover:bg-page hover:text-ink"
               >
-                Clear
+                {t('tickets.date.clear')}
               </button>
             ) : null}
           </div>
@@ -659,7 +791,7 @@ function DateTimeField({
           <div className="mt-3 flex flex-wrap gap-2">
             {presets.map((preset) => (
               <button
-                key={preset.label}
+                key={preset.labelKey}
                 type="button"
                 onClick={() => {
                   onChange(preset.getValue())
@@ -667,7 +799,7 @@ function DateTimeField({
                 }}
                 className="inline-flex h-8 items-center justify-center rounded-full border border-border bg-panel-soft px-3 text-[11px] font-semibold text-muted transition hover:bg-page hover:text-ink"
               >
-                {preset.label}
+                {t(`tickets.date.${preset.labelKey}`)}
               </button>
             ))}
           </div>

@@ -76,7 +76,7 @@ Secret JSON 至少需要：
 
 ```json
 {
-  "DB_DSN": "maestro_app:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
+  "DB_DSN": "<app_user>:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "MIGRATION_DSN": "maestro_migration:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "DBRE_ENCRYPTION_KEY": "BASE64_32_BYTE_KEY",
   "JWT_SECRET": "long-random-string"
@@ -94,22 +94,24 @@ DB pool 參數不是 secret，仍由 env / ConfigMap / values 管理。
 App runtime 帳號只負責服務日常讀寫 Meta DB：
 
 ```sql
-CREATE USER 'maestro_app'@'%' IDENTIFIED BY '<app_password>';
+CREATE USER '<app_user>'@'%' IDENTIFIED BY '<app_password>';
 
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON maestro.*
-TO 'maestro_app'@'%';
+TO '<app_user>'@'%';
 ```
 
 若要啟用 MySQL DDL shadow validation，DBA/SRE 需在帳號建置時預先授權 app user 建立 shadow schema 內的暫存物件：
 
 ```sql
-GRANT CREATE, ALTER, DROP, INSERT
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, ALTER
 ON `shadow\_%`.*
-TO 'maestro_app'@'%';
+TO '<app_user>'@'%';
 ```
 
-`INSERT` 是 MySQL 對 `RENAME TABLE` / `ALTER TABLE ... RENAME TO ...` 的硬性要求（RENAME TABLE requires ALTER and DROP privileges on the original table, and CREATE and INSERT privileges on the new table）。漏掉這個權限時其他 DDL 審核不受影響，只有 RENAME 類語句會在 shadow validation 執行階段報 `INSERT command denied`，初次部署容易忽略，務必與 CREATE/ALTER/DROP 一併授權。
+`<app_user>` 必須與該環境 `DB_DSN` 使用的帳號一致；目前 Testnet 使用 `maestro_app_nonprod`，Production 使用 `maestro_app_prod`。本機 Compose 的 `maestro_app` 只適用於本機容器。
+
+這組權限只適用於平台建立的 `shadow_%` 暫存 schema。`CREATE`／`DROP`／`REFERENCES`／`ALTER` 與 `INSERT` 支援 DDL shadow validation（包含 rename）；`SELECT`／`INSERT`／`UPDATE`／`DELETE` 則讓 Change Plan Hybrid Review 能對改寫後的 DML 執行 `EXPLAIN`。MySQL 即使不實際執行 DML，仍會在 `EXPLAIN` 階段檢查對應權限。
 
 Migration 帳號只負責 `maestro` schema migration，不負責管理其他帳號授權，也不需要 `WITH GRANT OPTION`：
 
@@ -186,6 +188,14 @@ TO 'maestro_migration'@'%';
 | `DB_POOL_SHADOW_VALIDATION_CONN_MAX_IDLE_TIME` | `1m` |
 
 `DB_SHADOW_READONLY_POOL_ENABLED` 預設為 `false`。設為 `true` 時，MySQL DDL shadow validation 會依 DB connection 與 readonly credential 重用來源連線；不影響 SQL Editor、Metadata、Export 或工單正式執行使用的 pool。
+
+### Change Plan Rollout
+
+| 變數 | 預設 | 說明 |
+|---|---:|---|
+| `CHANGE_PLAN_CREATION_ENABLED` | `false` | 控制新 Change Plan 的 Create、draft Update 與 draft Submit。`false` 時 Preview 仍可執行，供 Testnet shadow comparison；List、Detail、Cancel、既有 active Plan 收斂與 child ticket execution gate 不受影響。 |
+
+本機 `docker-compose.yml` 預設為 `true`，方便開發；Testnet／Production 必須在 deployment values 明確設定。無效布林值會讓 server 啟動失敗，避免拼字錯誤意外開啟功能。
 
 ## Compose 的實際行為
 

@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ticket, TicketDetail, TicketStatus, TicketType } from '@/shared/types/ticket'
 import { TicketDetailPage } from '@/modules/tickets/pages/TicketDetailPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/shared/auth/AuthContext', () => ({
   useAuth: vi.fn(),
@@ -101,10 +102,40 @@ function renderPage() {
 }
 
 describe('TicketDetailPage role visibility', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     mockedGetTicket.mockReset()
     mockedDownloadTicketExport.mockReset()
     mockedWithdrawTicket.mockReset()
+  })
+
+  it('繁中詳情只翻譯固定文案，保留工單與資料庫原始內容', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail(baseTicket))
+    await i18n.changeLanguage('zh-TW')
+
+    try {
+      renderPage()
+      expect(await screen.findByText('審批流程')).toBeInTheDocument()
+      expect(screen.getByText('概覽')).toBeInTheDocument()
+      expect(screen.getByText('SQL 內容')).toBeInTheDocument()
+      expect(screen.getByText('Backfill user flags')).toBeInTheDocument()
+      expect(screen.getByText('Fix historical rows')).toBeInTheDocument()
+      expect(screen.getByText('analytics-primary')).toBeInTheDocument()
+      expect(screen.getByText('analytics_app')).toBeInTheDocument()
+      expect(screen.getByText(/UPDATE users SET flagged = 1/)).toBeInTheDocument()
+    } finally {
+      cleanup()
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 
   it('reviewer 在 pending_review 狀態可見 approve / reject', async () => {
@@ -778,15 +809,16 @@ describe('TicketDetailPage role visibility', () => {
       clearAuth: vi.fn(),
     })
     mockedGetTicket.mockResolvedValue(buildDetail(baseTicket, {
+      executions: [{ id: 21, ticket_id: 12, seq: 1, sql_stmt: "UPDATE users SET flagged = 'william' WHERE id < 10", status: 'completed', rows_affected: 1 }],
       review_results: [
         {
           id: 1,
           ticket_id: 12,
           seq: 1,
-          sql_stmt: 'UPDATE users SET flagged = 1 WHERE id < 10',
+          sql_stmt: "UPDATE `users` SET `flagged` = _UTF8MB4'william' WHERE `id` < 10",
           phase: 'validation',
           scan_rows: 10,
-          status: 'pass',
+          status: 'passed',
           message: null,
         },
       ],
@@ -795,7 +827,8 @@ describe('TicketDetailPage role visibility', () => {
     renderPage()
 
     expect(await screen.findByText('Statement Results')).toBeInTheDocument()
-    expect(screen.getByText('UPDATE users SET flagged = 1 WHERE id < 10')).toBeInTheDocument()
+    expect(screen.getByText("UPDATE users SET flagged = 'william' WHERE id < 10")).toBeInTheDocument()
+    expect(screen.queryByText(/_UTF8MB4/)).not.toBeInTheDocument()
     expect(screen.getByText('10')).toBeInTheDocument()
     expect(screen.getByText('pass')).toBeInTheDocument()
   })

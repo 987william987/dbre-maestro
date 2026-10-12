@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { useTranslation } from 'react-i18next'
 
 // TD2: 工單佇列空狀態
 // 出現時機：DBA 的待辦工單佇列完全清空（pending_review / pending_execution 皆為 0）
@@ -84,26 +85,30 @@ function HistoryEmptyIllustration() {
 const CONFIG = {
   queue: {
     illustration: <ChecklistIllustration />,
-    heading:      'All tickets are cleared',
-    body:         'The DBA queue is empty. Keep it that way.',
-    action:       'View History',
+    headingKey:   'tickets.empty.queue.heading',
+    bodyKey:      'tickets.empty.queue.body',
+    actionKey:    'tickets.empty.queue.action',
   },
   history: {
     illustration: <HistoryEmptyIllustration />,
-    heading:      'No ticket history yet',
-    body:         'Completed or closed tickets will appear here.',
-    action:       null,
+    headingKey:   'tickets.empty.history.heading',
+    bodyKey:      'tickets.empty.history.body',
+    actionKey:    null,
   },
   search: {
     illustration: <SearchEmptyIllustration />,
-    heading:      'No matching tickets',
-    body:         'Try adjusting the filters or clearing the search keyword.',
-    action:       null,
+    headingKey:   'tickets.empty.search.heading',
+    bodyKey:      'tickets.empty.search.body',
+    actionKey:    null,
   },
 } as const
 
 export function EmptyState({ variant = 'queue', onViewHistory, className }: EmptyStateProps) {
-  const { illustration, heading, body, action } = CONFIG[variant]
+  const { t } = useTranslation()
+  const { illustration, headingKey, bodyKey, actionKey } = CONFIG[variant]
+  const heading = t(headingKey)
+  const body = t(bodyKey)
+  const action = actionKey ? t(actionKey) : null
 
   return (
     <div

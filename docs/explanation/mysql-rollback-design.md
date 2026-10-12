@@ -115,6 +115,8 @@ prior backup parser 只在能清楚定位 target rows 和 target table 時工作
 
 `my2sql` 產生可能比原 statement 本身更慢。平台不應讓下一條 statement 被 rollback generation 阻塞，所以 `my2sql` 在原 statement 成功後進入 async job。
 
+my2sql 使用原 statement AST 解析出的實際寫入 table，加上 ticket database 作為 binlog filter。若 target table 無法安全判定或跨越 ticket database，平台不會進行未限定 table 的整庫解析。這能排除同 database 其他 table 的並行異動，但 server-wide binlog position 無法單靠 table filter 區分同一 table 上不同連線的交易；這項歸屬風險仍由 DBA 預覽與後續改善承擔。
+
 目前限制是每張 ticket 同時最多 2 個 rollback generation job。這個限制只作用於同一張 ticket，不是全平台 queue。
 
 prior backup 的資料備份必須在原 statement 之前完成，因此這段不能 async。它失敗時會寫入 rollback failure record、打 warning log，然後繼續執行原 statement。
@@ -148,6 +150,8 @@ Rollback generation 是 best effort。
 - prior backup 會在原 statement 前增加一次備份 SQL，長查詢或大範圍 DML 會增加執行前成本
 - prior backup 需要 readwrite user 有建立 backup database/table 的權限
 - `my2sql` 仍依賴 binlog 設定、rollback credential 和工具相容性
+- `my2sql` 以 server-wide binlog position 切範圍；table filter 無法排除相同 table 的並行寫入
+- my2sql statement count 與原執行影響筆數不一致時，目前只降低 confidence，尚未 fail closed
 - beta 階段仍需要 DBA 預覽 rollback SQL，不能直接自動執行
 
 ## Related

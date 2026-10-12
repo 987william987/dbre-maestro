@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LoginPage } from '@/modules/auth/pages/LoginPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/shared/auth/AuthContext', () => ({
   useAuth: vi.fn(),
@@ -19,6 +20,35 @@ describe('LoginPage', () => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })))
+  })
+
+  it('繁體中文介面仍以原始帳密完成登入', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const login = vi.fn().mockResolvedValue({ status: 'authenticated' })
+    mockedUseAuth.mockReturnValue({
+      status: 'anonymous', isAuthenticated: false, user: null, accessToken: null,
+      login, verifyMFA: vi.fn(), logout: vi.fn(), clearAuth: vi.fn(),
+    })
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/login']}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/" element={<div>home page</div>} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      fireEvent.change(screen.getByPlaceholderText('例如 admin'), { target: { value: 'admin' } })
+      fireEvent.change(screen.getByPlaceholderText('輸入密碼'), { target: { value: 'Password1' } })
+      fireEvent.click(screen.getByRole('button', { name: '登入' }))
+
+      await waitFor(() => expect(login).toHaveBeenCalledWith({ username: 'admin', password: 'Password1' }))
+      await waitFor(() => expect(screen.getByText('home page')).toBeInTheDocument())
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 
   it('送出帳密後會呼叫 login 並導向首頁路由', async () => {

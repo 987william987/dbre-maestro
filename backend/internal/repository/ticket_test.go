@@ -36,17 +36,7 @@ func TestTicketListIncludesWorkflowSnapshotReviewer(t *testing.T) {
 		WithArgs(reviewerID, "7", "7", model.TicketStatusPendingExecution, "7").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT t.* FROM tickets t
-		LEFT JOIN users u ON u.id = t.submitter_id WHERE 1=1 AND (t.submitter_id = ? OR EXISTS (
-			SELECT 1
-			FROM ticket_workflow_snapshots tws
-			WHERE tws.ticket_id = t.id
-			  AND (
-			    JSON_CONTAINS(tws.approval_user_ids, ?)
-			    OR JSON_CONTAINS(tws.admin_user_ids, ?)
-			    OR (t.status = ? AND JSON_CONTAINS(tws.executor_user_ids, ?))
-			  )
-		)) ORDER BY CASE WHEN t.status IN (?, ?, ?) THEN 0 ELSE 1 END, t.created_at DESC LIMIT ? OFFSET ?`)).
+	mock.ExpectQuery(`(?s)SELECT t\.id,t\.ticket_no.*LEFT JOIN users reviewer.*LEFT JOIN users executor.*LEFT JOIN users revoker.*LEFT JOIN db_connections dbc.*WHERE 1=1 AND \(t\.submitter_id = \?.*ORDER BY CASE WHEN t\.status IN \(\?, \?, \?\) THEN 0 ELSE 1 END, t\.created_at DESC LIMIT \? OFFSET \?`).
 		WithArgs(
 			reviewerID,
 			"7",
@@ -59,26 +49,25 @@ func TestTicketListIncludesWorkflowSnapshotReviewer(t *testing.T) {
 			20,
 			0,
 		).
-		WillReturnRows(ticketRows().AddRow(
+		WillReturnRows(ticketListRows().AddRow(
 			uint64(1),
 			"TK-1",
 			"Query Access",
 			nil,
-			"",
 			model.TicketTypeQueryAccess,
-			nil,
-			nil,
+			uint64(4),
+			"prod",
+			"app",
 			nil,
 			model.TicketStatusPendingReview,
 			uint64(2),
-			nil,
-			nil,
-			nil,
-			nil,
-			nil,
-			nil,
-			nil,
-			nil,
+			"submitter",
+			uint64(7),
+			"reviewer",
+			uint64(8),
+			"executor",
+			uint64(9),
+			"revoker",
 			nil,
 			nil,
 			nil,
@@ -93,11 +82,38 @@ func TestTicketListIncludesWorkflowSnapshotReviewer(t *testing.T) {
 	if total != 1 {
 		t.Fatalf("total = %d, want 1", total)
 	}
-	if len(tickets) != 1 || tickets[0].ID != 1 {
+	if len(tickets) != 1 || tickets[0].ID != 1 || tickets[0].SubmitterName != "submitter" || tickets[0].DBConnectionName == nil || *tickets[0].DBConnectionName != "prod" || tickets[0].ReviewerName == nil || *tickets[0].ReviewerName != "reviewer" || tickets[0].ExecutorName == nil || *tickets[0].ExecutorName != "executor" || tickets[0].RevokedByName == nil || *tickets[0].RevokedByName != "revoker" {
 		t.Fatalf("tickets = %#v, want ticket 1", tickets)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+func TestExecutionPrecheckFailureAtomicallyFailsItsChangePlan(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+	gate := ChangePlanExecutionGate{PlanID: 9, StageID: 4, ItemID: 10}
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE change_plan_items SET execution_precheck_status='failed'`).WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), uint64(10)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT position FROM change_plan_stages`).WithArgs(uint64(4), uint64(9)).WillReturnRows(sqlmock.NewRows([]string{"position"}).AddRow(2))
+	mock.ExpectQuery(`SELECT id,plan_no,status FROM change_plans.*FOR UPDATE`).WithArgs(uint64(9)).WillReturnRows(sqlmock.NewRows([]string{"id", "plan_no", "status"}).AddRow(9, "CP-009", model.ChangePlanStatusActive))
+	mock.ExpectQuery(`SELECT t.id,t.ticket_no,t.status.*FOR UPDATE`).WithArgs(uint64(9)).WillReturnRows(sqlmock.NewRows([]string{"id", "ticket_no", "status"}))
+	mock.ExpectExec(`UPDATE change_plan_items i JOIN change_plan_stages`).WithArgs("execution_precheck_failed", "line 8: table missing", sqlmock.AnyArg(), uint64(10), uint64(9)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE change_plans SET status=\?`).WithArgs(model.ChangePlanStatusFailed, "execution_precheck_failed", "line 8: table missing", sqlmock.AnyArg(), uint64(9)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE change_plan_stages SET status=\?`).WithArgs(model.ChangePlanStatusFailed, sqlmock.AnyArg(), uint64(9)).WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectExec(`INSERT INTO audit_logs.*'change_plan'`).WithArgs("change_plan_failed", uint64(9), sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	result, err := repo.BlockChangePlanExecutionPrecheck(context.Background(), gate, "line 8: table missing")
+	if err != nil || result == nil || result.TargetStatus != model.ChangePlanStatusFailed {
+		t.Fatalf("BlockChangePlanExecutionPrecheck() = %#v, %v", result, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -156,8 +172,7 @@ func TestTicketListFiltersByTicketNoTitleAndSubmitter(t *testing.T) {
 		WithArgs("%TK-2026%", "%Export%", "%alice%").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT t.* FROM tickets t
-		LEFT JOIN users u ON u.id = t.submitter_id WHERE 1=1 AND t.ticket_no LIKE ? AND t.title LIKE ? AND u.username LIKE ? ORDER BY CASE WHEN t.status IN (?, ?, ?) THEN 0 ELSE 1 END, t.created_at DESC LIMIT ? OFFSET ?`)).
+	mock.ExpectQuery(`(?s)SELECT t\.id,t\.ticket_no.*LEFT JOIN users reviewer.*LEFT JOIN users executor.*LEFT JOIN users revoker.*LEFT JOIN db_connections dbc.*WHERE 1=1 AND t\.ticket_no LIKE \? AND t\.title LIKE \? AND u\.username LIKE \? ORDER BY CASE WHEN t\.status IN \(\?, \?, \?\) THEN 0 ELSE 1 END, t\.created_at DESC LIMIT \? OFFSET \?`).
 		WithArgs(
 			"%TK-2026%",
 			"%Export%",
@@ -168,20 +183,19 @@ func TestTicketListFiltersByTicketNoTitleAndSubmitter(t *testing.T) {
 			20,
 			0,
 		).
-		WillReturnRows(ticketRows().AddRow(
+		WillReturnRows(ticketListRows().AddRow(
 			uint64(10),
 			"TK-20260624-080000000-ABCDEF",
 			"Export data",
 			nil,
-			"",
 			model.TicketTypeSQLExport,
+			nil,
 			nil,
 			nil,
 			nil,
 			model.TicketStatusPendingReview,
 			uint64(2),
-			nil,
-			nil,
+			"alice",
 			nil,
 			nil,
 			nil,
@@ -587,6 +601,37 @@ func TestPlatformExecutionRiskStatsScansSnakeCaseColumns(t *testing.T) {
 	}
 }
 
+func TestTicketDashboardSummaryAggregatesOneGroupedQuery(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+	mock.ExpectQuery(`SELECT ticket_type, status, COUNT\(\*\) AS count FROM tickets WHERE submitter_id = \? GROUP BY ticket_type, status`).
+		WithArgs(uint64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"ticket_type", "status", "count"}).
+			AddRow("ddl", "completed", 3).
+			AddRow("ddl", "failed", 1).
+			AddRow("dml", "completed", 2))
+
+	summary, err := repo.TicketDashboardSummary(context.Background(), ptrUint64(7))
+	if err != nil {
+		t.Fatalf("TicketDashboardSummary() error = %v", err)
+	}
+	if summary.Total != 6 || len(summary.ByType) != 2 || summary.ByType[0] != (WorkflowDashboardCount{Key: "ddl", Count: 4}) {
+		t.Fatalf("summary = %#v, want total 6 and ddl count 4", summary)
+	}
+	if len(summary.ByStatus) != 2 || summary.ByStatus[0] != (WorkflowDashboardCount{Key: "completed", Count: 5}) {
+		t.Fatalf("ByStatus = %#v, want completed count 5", summary.ByStatus)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+func ptrUint64(value uint64) *uint64 { return &value }
+
 func TestAggregateTicketStatusFromCountsRespectsExecutionRunMode(t *testing.T) {
 	t.Parallel()
 
@@ -715,6 +760,17 @@ func ticketRows() *sqlmock.Rows {
 		"revoked_by",
 		"created_at",
 		"updated_at",
+	})
+}
+
+func ticketListRows() *sqlmock.Rows {
+	return sqlmock.NewRows([]string{
+		"id", "ticket_no", "title", "description", "ticket_type",
+		"db_connection_id", "db_connection_name", "database_name", "schema_name", "status",
+		"submitter_id", "submitter_name", "reviewer_id", "reviewer_name",
+		"executor_id", "executor_name", "revoked_by", "revoked_by_name",
+		"source_change_plan_item_id", "source_change_plan_id", "source_change_plan_no",
+		"created_at", "updated_at",
 	})
 }
 

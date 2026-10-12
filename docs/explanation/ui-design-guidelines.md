@@ -15,6 +15,7 @@
 - **大量留白**：卡片內 padding 充足（`p-6`），區塊間距 `gap-4`～`gap-6`。
 - **語意色僅兩種**：綠色 = 正向趨勢（+27.9%），紅色 = 負向趨勢（-13.7%）與通知 badge。
 - **支援明暗模式與色彩主題**：CSS variables 驅動；Light／Dark／System 與 Default／Ocean／Forest／Amber／Amethyst 分別選擇並可任意組合。
+- **支援三種介面語言**：English、繁體中文、簡體中文使用相同資訊架構與操作流程，不因語言建立另一套頁面。
 
 ## 2. 版面結構（App Shell）
 
@@ -39,7 +40,7 @@
 
 ### 2.2 Topbar（頂部欄）
 - 左：sidebar 收合鈕 + 目前 App 名稱。
-- 右：全域搜尋（觸發 `⌘K` Command Palette）、通知鈴鐺（紅色數字 badge）、Light／Dark／System 模式選單、色票主題選擇器。
+- 右：全域搜尋（觸發 `⌘K` Command Palette）、通知鈴鐺（紅色數字 badge）、語言選單、Light／Dark／System 模式選單、色票主題選擇器。
 
 ### 2.3 第二層工具列
 - Breadcrumb（目前路徑）+ 頁面內搜尋框（"Search pages or run commands"）。
@@ -107,3 +108,12 @@
 - 主內容區為獨立捲動容器（topbar / sidebar 固定）。
 - 表格在窄螢幕允許橫向捲動或隱藏次要欄位（搭配 Manage Table）。
 - 響應式斷點：KPI 4 欄 → 2 欄 → 1 欄；圖表列 2 欄 → 1 欄；表單兩欄 → 單欄。
+
+## 7. 多語系版面與文案
+
+- 固定 UI 文案必須提供 English、繁體中文、簡體中文；系統資料、使用者輸入、SQL、DB identifier 與 tool output 保持原值。
+- 中文與英文長度差異不得造成按鈕文字重疊、欄位標籤截斷或 dialog 超出 viewport。固定寬度控制項應保留合理最小寬度，動作列在空間不足時允許換行。
+- Icon-only 按鈕的 `aria-label`／tooltip 也屬 UI 文案，必須翻譯；`ID`、`SQL`、`IP`、`SSL` 等通用技術縮寫可保留。
+- 狀態顯示可以翻譯，但色彩、狀態判斷、filter value 與 API code 必須以 stable code 為準。
+- 語言切換是純顯示狀態變更，不得清除使用者輸入、改變 route、重啟 polling／SSE 或觸發額外 mutation。
+- 新頁面完成前至少檢查三語的桌面與行動版：header、tabs、table、form、dialog、dropdown、toast、loading、empty 與 error state。

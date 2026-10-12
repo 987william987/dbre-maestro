@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DBMetadataInventoryPage } from '@/modules/db-metadata/pages/DBMetadataInventoryPage'
 import { DBMetadataObjectsPage } from '@/modules/db-metadata/pages/DBMetadataObjectsPage'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/modules/db-metadata/api', () => ({
   listInventorySnapshots: vi.fn(),
@@ -15,7 +16,8 @@ const mockedListInventorySnapshots = vi.mocked(listInventorySnapshots)
 const mockedListDBObjectSnapshots = vi.mocked(listDBObjectSnapshots)
 
 describe('DBMetadata pages', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage(DEFAULT_LOCALE)
     mockedListInventorySnapshots.mockReset()
     mockedListDBObjectSnapshots.mockReset()
   })
@@ -228,5 +230,73 @@ describe('DBMetadata pages', () => {
     mockedListDBObjectSnapshots.mockRejectedValue(new Error('offline'))
     render(<MemoryRouter><DBMetadataObjectsPage /></MemoryRouter>)
     expect(await screen.findByText('Failed to load database object snapshots.')).toBeInTheDocument()
+  })
+
+  it('繁中 inventory 保留 engine、identifier 與 filter code', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListInventorySnapshots.mockResolvedValue({
+      items: [{
+        id: 1,
+        snapshot_at: '2026-06-12T10:00:00Z',
+        provider: 'aws',
+        engine: 'mysql',
+        engine_version: '8.0',
+        region: 'ap-northeast-1',
+        az: 'ap-northeast-1a',
+        role: 'writer',
+        instance_class: 'db.r6g.large',
+        db_identifier: 'orders-primary-instance',
+        cluster_identifier: 'orders-cluster',
+        instance_identifier: 'orders-primary-instance',
+        instance_endpoint: 'orders-primary.cluster.local',
+        cluster_reader_endpoint: 'orders-reader.cluster.local',
+        cluster_endpoint: null,
+        tags: { env: 'prod' },
+        mapping_status: 'mapped',
+        mapping_connections: ['orders-prod'],
+      }],
+      total: 1,
+    })
+
+    render(<MemoryRouter><DBMetadataInventoryPage /></MemoryRouter>)
+
+    expect(await screen.findByText('orders-cluster')).toBeInTheDocument()
+    expect(screen.getByText('mysql')).toBeInTheDocument()
+    expect(screen.getByText('主節點')).toBeInTheDocument()
+    expect(screen.getByText('已映射')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '資源清單' })).toBeInTheDocument()
+    expect(mockedListInventorySnapshots).toHaveBeenCalledTimes(1)
+  })
+
+  it('繁中 objects 搜尋與排序不改寫 snapshot 原始值', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListDBObjectSnapshots.mockResolvedValue({
+      items: [{
+        id: 1,
+        snapshot_at: '2026-06-12T10:00:00Z',
+        db_connection_id: 12,
+        connection_name: 'analytics-mysql-ro',
+        engine: 'mysql',
+        cluster_name: 'aurora-cluster-a',
+        node_name: 'aurora-node-a',
+        database_name: 'analytics',
+        schema_name: 'analytics',
+        table_name: 'orders_raw',
+        row_count: 120,
+        data_size_bytes: 1024,
+        index_size_bytes: 512,
+      }],
+      total: 1,
+      connection_options: [],
+    })
+
+    render(<MemoryRouter><DBMetadataObjectsPage /></MemoryRouter>)
+
+    expect(await screen.findByText('orders_raw')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('資料表搜尋'), { target: { value: 'orders_raw' } })
+    expect(screen.getByText('analytics-mysql-ro')).toBeInTheDocument()
+    expect(screen.getByText('mysql')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /資料大小/ })).toBeInTheDocument()
+    expect(mockedListDBObjectSnapshots).toHaveBeenCalledTimes(1)
   })
 })

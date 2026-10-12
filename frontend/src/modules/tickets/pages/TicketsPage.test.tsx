@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { TicketsPage } from '@/modules/tickets/pages/TicketsPage'
+import { ChangePlansPage, TicketsPage } from '@/modules/tickets/pages/TicketsPage'
 
 vi.mock('@/shared/auth/AuthContext', () => ({
   useAuth: vi.fn(),
@@ -9,13 +9,18 @@ vi.mock('@/shared/auth/AuthContext', () => ({
 
 vi.mock('@/modules/tickets/api', () => ({
   listTickets: vi.fn(),
+  listChangePlans: vi.fn(),
+  getChangePlan: vi.fn(),
 }))
 
 import { useAuth } from '@/shared/auth/AuthContext'
-import { listTickets } from '@/modules/tickets/api'
+import { getChangePlan, listChangePlans, listTickets } from '@/modules/tickets/api'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 const mockedUseAuth = vi.mocked(useAuth)
 const mockedListTickets = vi.mocked(listTickets)
+const mockedListChangePlans = vi.mocked(listChangePlans)
+const mockedGetChangePlan = vi.mocked(getChangePlan)
 
 function selectOption(label: string, option: string) {
   fireEvent.click(screen.getByRole('button', { name: label }))
@@ -25,6 +30,101 @@ function selectOption(label: string, option: string) {
 describe('TicketsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('lists owned change plans and links to the live stage progress page', async () => {
+    mockedListChangePlans.mockResolvedValue({
+      items: [{ id: 4, plan_no: 'CP-20261007-001', title: 'Release', description: 'Deploy service', submitter_id: 1, submitter_name: 'alice', status: 'active', current_stage_position: 2, created_at: '2026-10-07T08:00:00Z', updated_at: '2026-10-07T08:00:00Z', stages: [] }],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    })
+
+    render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+
+    expect(screen.queryByRole('heading', { name: 'All Change Plans' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'CP-20261007-001' })).toHaveAttribute('href', '/tickets/change-plans/4')
+    expect(screen.getByText('Stage 2')).toBeInTheDocument()
+    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.getByText('Deploy service')).toBeInTheDocument()
+    expect(screen.getByText('alice')).toBeInTheDocument()
+    expect(mockedListTickets).not.toHaveBeenCalled()
+  })
+
+  it('does not refetch an unchanged change plan query after rendering the response', async () => {
+    mockedListChangePlans.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 })
+    render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+    await waitFor(() => expect(mockedListChangePlans).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => window.setTimeout(resolve, 700))
+    expect(mockedListChangePlans).toHaveBeenCalledTimes(1)
+  })
+
+  it('expands a change plan on demand and links its materialized child ticket', async () => {
+    const plan = { id: 4, plan_no: 'CP-1', title: 'Release', submitter_id: 1, submitter_name: 'alice', status: 'active' as const, created_at: '2026-10-07T08:00:00Z', updated_at: '2026-10-07T08:00:00Z', stages: [] }
+    mockedListChangePlans.mockResolvedValue({ items: [plan], total: 1, limit: 20, offset: 0 })
+    mockedGetChangePlan.mockResolvedValue({ ...plan, stages: [{ id: 8, change_plan_id: 4, position: 1, name: 'Stage 1', status: 'active', items: [{ id: 9, change_plan_stage_id: 8, position: 1, ticket_type: 'ddl', db_connection_id: 2, db_connection_name: 'mysql', database_name: 'app', title: 'Create table', sql_content: 'CREATE TABLE t(id int)', status: 'ticket_created', ticket_id: 11, child_ticket_no: 'TK-001', child_ticket_status: 'pending_review' }] }] })
+    render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand CP-1' }))
+    expect(await screen.findByRole('link', { name: 'TK-001' })).toHaveAttribute('href', '/tickets/TK-001')
+    expect(mockedGetChangePlan).toHaveBeenCalledWith('4')
+  })
+
+  it('shows one compact stage row with the actual child ticket outcome', async () => {
+    const plan = { id: 4, plan_no: 'CP-1', title: 'Release', submitter_id: 1, submitter_name: 'alice', status: 'failed' as const, current_stage_position: 1, created_at: '2026-10-07T08:00:00Z', updated_at: '2026-10-07T08:00:00Z', stages: [] }
+    mockedListChangePlans.mockResolvedValue({ items: [plan], total: 1, limit: 20, offset: 0 })
+    mockedGetChangePlan.mockResolvedValue({ ...plan, stages: [{ id: 8, change_plan_id: 4, position: 1, name: 'Stage 1', status: 'failed', items: [{ id: 9, change_plan_stage_id: 8, position: 1, ticket_type: 'ddl', db_connection_id: 2, db_connection_name: 'mysql', database_name: 'app', title: 'Generated child title', sql_content: 'CREATE TABLE t(id int)', status: 'ticket_created', ticket_id: 11, child_ticket_no: 'TK-001', child_ticket_status: 'withdrawn' }] }] })
+
+    render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand CP-1' }))
+
+    const summary = await screen.findByLabelText('Stage 1 child ticket summary')
+    expect(summary.children[0]).toHaveTextContent('TK-001')
+    expect(summary.children[1]).toHaveTextContent('Stage 1Withdrawn')
+    expect(summary.children[2]).toHaveTextContent('mysql')
+    expect(summary.children[3]).toHaveTextContent('app')
+    expect(screen.queryByText('Generated child title')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'TK-001' })).toHaveAttribute('href', '/tickets/TK-001')
+  })
+
+  it('submits change plan number, title, submitter, and status filters', async () => {
+    mockedListChangePlans.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 })
+    render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+    fireEvent.change(screen.getByPlaceholderText('Plan no.'), { target: { value: 'CP-2026' } })
+    fireEvent.change(screen.getByPlaceholderText('Title'), { target: { value: 'Release' } })
+    fireEvent.change(screen.getByPlaceholderText('Submitter'), { target: { value: 'alice' } })
+    selectOption('Plan status', 'Failed')
+    await waitFor(() => expect(mockedListChangePlans).toHaveBeenLastCalledWith(expect.objectContaining({ planNo: 'CP-2026', title: 'Release', submitter: 'alice', status: 'failed', limit: 20, offset: 0 })))
+  })
+
+  it('繁中 Change Plan 篩選仍送出原始狀態，且保留動態內容', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListChangePlans.mockResolvedValue({
+      items: [{ id: 4, plan_no: 'CP-RAW-001', title: 'Release API v3', description: 'Keep this description', submitter_id: 1, submitter_name: 'alice', status: 'active', current_stage_position: 2, created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z', stages: [] }],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    })
+
+    try {
+      render(<MemoryRouter initialEntries={['/tickets/change-plans']}><ChangePlansPage /></MemoryRouter>)
+      expect(await screen.findByText('Release API v3')).toBeInTheDocument()
+      expect(screen.getByText('CP-RAW-001')).toBeInTheDocument()
+      expect(screen.getByText('Keep this description')).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('計畫編號')).toBeInTheDocument()
+      expect(screen.getByText('階段 2')).toBeInTheDocument()
+
+      selectOption('計畫狀態', '失敗')
+      await waitFor(() => expect(mockedListChangePlans).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed' })))
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
+  })
+
+  it('redirects the legacy change plan query view to the dedicated route', async () => {
+    render(<MemoryRouter initialEntries={['/tickets?view=change-plans']}><Routes><Route path="/tickets" element={<TicketsPage />} /><Route path="/tickets/change-plans" element={<p>Dedicated Change Plans</p>} /></Routes></MemoryRouter>)
+    expect(await screen.findByText('Dedicated Change Plans')).toBeInTheDocument()
+    expect(mockedListTickets).not.toHaveBeenCalled()
   })
 
   it('切換狀態篩選時會重新請求對應 status', async () => {
@@ -162,7 +262,6 @@ describe('TicketsPage', () => {
             ticket_no: 'T-21',
             title: 'Ticket 21',
             description: null,
-            sql_content: 'SELECT 21;',
             ticket_type: 'ddl',
             status: 'pending_review',
             submitter_id: 1,
@@ -224,15 +323,16 @@ describe('TicketsPage', () => {
         {
           id: 1,
           ticket_no: 'T-001',
-          title: 'Readable submitter',
+          title: 'Stage 1',
           description: null,
-          sql_content: 'SELECT 1;',
           ticket_type: 'ddl',
           db_connection_name: 'example-mysql',
           database_name: 'testnet_user_server',
           status: 'pending_review',
           submitter_id: 99,
           submitter_name: 'alice',
+          source_change_plan_id: 4,
+          source_change_plan_no: 'CP-20261007-001',
           created_at: '2026-06-12T00:00:00Z',
           updated_at: '2026-06-12T00:00:00Z',
         },
@@ -252,6 +352,11 @@ describe('TicketsPage', () => {
     expect(screen.getByText('example-mysql')).toBeInTheDocument()
     expect(screen.getByText('testnet_user_server')).toBeInTheDocument()
     expect(screen.queryByText(/^99$/)).not.toBeInTheDocument()
+    const changePlanBadge = screen.getByRole('link', { name: 'Open Change Plan CP-20261007-001' })
+    expect(changePlanBadge).toHaveAttribute('href', '/tickets/change-plans/4')
+    expect(changePlanBadge).toHaveTextContent('CP-20261007-001')
+    expect(screen.getByText('Stage 1')).toBeInTheDocument()
+    expect(screen.queryByText('Change Plan CP-20261007-001')).not.toBeInTheDocument()
   })
 
   it('description 欄位預設隱藏，但可以透過欄位 filter 顯示', async () => {
@@ -281,7 +386,6 @@ describe('TicketsPage', () => {
           ticket_no: 'T-001',
           title: 'Column filter ticket',
           description: 'Description should be hideable',
-          sql_content: 'SELECT 1;',
           ticket_type: 'ddl',
           status: 'pending_review',
           submitter_id: 99,
@@ -359,5 +463,25 @@ describe('TicketsPage', () => {
       limit: 20,
       offset: 0,
     }))
+  })
+
+  it('繁中篩選仍送出原始 enum，且保留工單動態內容', async () => {
+    await i18n.changeLanguage('zh-TW')
+    mockedListTickets.mockResolvedValue({
+	  tickets: [{ id: 1, ticket_no: 'TK-RAW', title: 'Release API v2', description: null, ticket_type: 'ddl', status: 'pending_review', submitter_id: 1, submitter_name: 'alice', created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }],
+      total: 1, limit: 20, offset: 0,
+    })
+
+    try {
+      render(<MemoryRouter><TicketsPage /></MemoryRouter>)
+      expect(await screen.findByText('Release API v2')).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('工單編號')).toBeInTheDocument()
+
+      selectOption('狀態', '等待審批')
+      await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'pending_review' })))
+      expect(screen.getByText('TK-RAW')).toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 })

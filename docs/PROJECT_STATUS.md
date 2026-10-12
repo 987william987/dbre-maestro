@@ -1,6 +1,6 @@
 # 專案目前狀態
 
-> 最後更新：2026-10-05
+> 最後更新：2026-10-12
 > 本文件提供新 session 的快速上下文，不取代程式碼、reference 文件或 Git history。
 
 ## 專案目的
@@ -11,16 +11,17 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 前端 ESLint 已導入 type-aware 設定，涵蓋 `tsconfig.app.json` 與 `tsconfig.node.json`。
 - `npm run lint`：0 errors、0 warnings。
-- `npm test`：36 test files、334 tests 全部通過。
+- `npm test`：42 test files、414 tests 全部通過。
 - `npm run build`：通過；Vite 仍有既有的單一 chunk 超過 500 kB warning。
 - 所有 30 個 render routes 已達到目前功能階段對應的 routed page 最低整合測試標準。
 - `/`、`/settings`、`/sql-review-rules` 與 catch-all redirect 已有 route coverage。
 - `AppErrorBoundary` 測試會刻意將 `NotFoundError` stack trace 寫到 stderr；suite 通過時不是測試失敗。
 
-上述數字是 2026-10-03 在 Table Schema Management S8 完成時驗證的基線。新增或刪除測試後必須更新，不應永久假設數字不變。
+上述數字是 2026-10-11 在前端多語系 I6-C 本機 gate 完成時驗證的基線。新增或刪除測試後必須更新，不應永久假設數字不變。
 
 ## 最近完成
 
+- 頁面效能優化第 1-5 階段已完成：Dashboard／Tickets／Users 加入分段 timing；Tickets list 與 Users relations/bindings 移除 N+1；Dashboard 合併聚合查詢、採最多 4 個工作有限並行並補必要索引；所有 routed page API request 現可記錄安全的 page route/view attribution，並以離線 CLI 建立 latency p50/p95、request count 與 payload size 基線。第一份 Production 數值基線需待部署後累積足夠樣本，普通工單與既有 API 行為維持不變。
 - 移除未掛 route 的舊 Export approve／reject handlers，縮小誤用面。
 - 同步 backend API 與 permission reference，使其符合實際 routes。
 - 導入前端 ESLint，修正 conditional hooks、floating promises 與 exhaustive dependencies。
@@ -61,7 +62,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 - DDL Online Execution O7-B 已完成 production coordinator 與 queue wiring：dry-run 直接執行工具原生 noop／`--dry-run`；manual statement Execute 直接攜帶 mode 與 typed parameters，external run 建立與 statement claim 同交易。Native、batch、scheduled 與 `auto_after_approval` 維持既有 Native 行為。
 - DDL Online Execution O7-C 已完成 managed runner production wiring：resolver 綁定 approved SQL、readwrite credential、typed parameters與持久化 tool version；正常 exit 0 與 Native 一樣信任成功結果，cancel／失敗則以忽略 AUTO_INCREMENT counter 的執行前 DDL baseline 加 artifact inventory 分類。Terminal 會更新 execution 並依序接續 mixed batch；graceful shutdown 保存 interrupted/artifact evidence，restart 不 resume。Settings 關閉只阻止新 plan/queue，不中斷已 queued run。
 - DDL Online Execution O7-D 已完成 Ticket Detail 與 Settings UI：每筆 manual DDL statement 可選 Native／gh-ost／pt-osc，external mode 具 typed parameters 與獨立 Dry run，點 Execute 時才送出 mode/parameters；active run 具 2 秒 polling、進度/outcome/artifacts、Pause／Resume／Cancel 及 gh-ost runtime tuning。Settings 顯示 pinned binary readiness/version。
-- DDL Online Execution O8 本機 gate 已完成：隔離 MySQL 8 source/replica fixture 真實驗證 gh-ost／pt-osc 的 cut-over、小表／65,536-row copy、concurrent DML、Pause／Resume、Cancel/artifacts 與 credential/network failure。pt-osc 固定 `--force` 與 `--recursion-method=none`，不執行 replica discovery／lag polling；Aurora Testnet checklist 尚未執行，功能仍不得標為完整 Implemented。
+- DDL Online Execution O8 本機 gate 已完成：隔離 MySQL 8 source/replica fixture 真實驗證 gh-ost／pt-osc 的 cut-over、小表／65,536-row copy、concurrent DML、Pause／Resume、Cancel/artifacts、credential/network failure 與 charset safety。pt-osc 固定 `--charset utf8mb4`、`--force` 與 `--recursion-method=none`；ASCII identifiers、中文／英文 metadata、utf8mb4 中文／emoji row data 及 latin1 table 保真均已通過。非 ASCII identifiers 與 metadata emoji 尚未保證支援；Aurora Testnet checklist 尚未執行，功能仍不得標為完整 Implemented。
 - Online DDL process isolation 已補強：gh-ost throttle/socket/panic 與 pt-osc pause/config 使用每個 process 的獨立 work directory；現行單 replica application 以正規化 readwrite endpoint/port 串行同一 MySQL server 的 Dry run 與正式 run，避免多工單、重複 connection 或多 statement 的 tool files、replication client 與 database artifacts 互相干擾。多 application replica 前必須改為 Meta DB lease。
 - DDL Online Execution 第一版不在 Lark 卡片顯示 mode、progress 或 tool status；既有收件、stage 與簡單工單狀態維持不變，後續需求已移至工程待辦。
 
@@ -76,11 +77,92 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 MySQL Binlog Export、Session Management S1-S8 與 Table Schema Management S1-S8 均已完成；Table Schema Management 尚待 Aurora Testnet smoke checklist 的環境驗收，現行基線見 [active spec](specs/active/20261002-table-schema-management-spec.md)。
 
-1. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
-2. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
-3. 評估將前端 lint gate 接入 Makefile 與 application image build。
-4. 需要更高 UI 信心時，再分階段導入 Playwright E2E 與視覺回歸。
-5. 長期技術債與部署準備事項見 [工程待辦](TODOS.md)。
+Change Plan 第一代 C1-C7 已完成既有行為保護、DDL／DML Application Service、Plan Foundation、Preview／Stage 編排、Deferred Review／冪等 Materialization、兩步驟 UI，以及隔離 MySQL 8 Meta DB fixture。該相容路徑仍保留給 legacy Plan；舊方案 C8 已停止，最終收尾併入 Hybrid H8。
+
+Change Plan 清單已對齊普通工單的完整佇列可見性：一般使用者只看自己，Admin／DBA／all-permissions 可看全部；清單支援多欄搜尋、描述與提交者欄位，並可按需展開 Stage 與 child ticket。普通工單清單會標示並連回來源 Change Plan。
+
+2026-10-08 Change Plan 簡化 Hybrid Review 已完成 H1-H8 本機實作與自動 gate：包含分類、prospective workspace、提交前 Preview、immutable Review snapshot、submit-time 原子建立全部 child tickets、persisted Stage execution gate、建立／詳情 UI、雙 MySQL integration fixture 與 rollout flag。`untrusted` DML 在 eligible 時重跑真實 schema Review，失敗以 `execution_precheck_failed` 將 Plan 收斂為 `failed` 且不建立 execution；Review snapshot 會保存原始 block／statement／line locator，prospective 與 execution precheck 錯誤可指回原始 SQL 且不顯示 `shadow_*` temporary schema。UI 會區分 approval、waiting upstream、precheck、executable、running 與 terminal，並持續標示 Beta。PostgreSQL 仍維持 deferred，Single Ticket SQL Review 未改變。Aurora Testnet 驗收尚未執行，Production rollout 尚未完成；決策理由與方案比較見 [Change Plan 規格](specs/active/20261006-change-plan-spec.md#2026-10-08-提交前-hybrid-review-修訂h1-h8-已完成)。
+
+Change Plan Lifecycle L1-L7 已完成本機實作與 gate：repository 具備原子 Plan terminalization、child ownership 防護、child ticket 狀態收尾與 system audit。Coordinator 與 execution precheck 依 stable error code 將不可恢復錯誤收斂為 `failed`，將可恢復／未知錯誤收斂為 `needs_admin_attention`；commit 後才 best-effort 同步受影響 child ticket 的 Lark 卡片與 SSE。API 已提供 owner Withdraw、Admin／DBA Retry 與 failed-only Continuation，舊 `/cancel` 保留為 Withdraw alias。migration 099 已在確認無 legacy rows 後移除 `blocked/cancelled` constraint 值；真實 MySQL fixture 已覆蓋 failure 收斂、剩餘 child 收尾、Retry、executing conflict、continuation 與 concurrent coordinator。普通工單 production state machine、API 與 UI 未修改；Testnet rollout 尚未執行。
+
+Tickets 導航已拆為 `All Tickets`、`New Single Ticket`、`All Change Plans`、`New Change Plan` 四個獨立入口；清單與建立頁不再使用頁內模式切換。舊 `/tickets?view=change-plans` 會相容導向 `/tickets/change-plans`。
+
+前端多語系 I1-I2 已完成：導入 `i18next`／`react-i18next`，建立 `en`／`zh-TW`／`zh-CN` bundled resources、英文 fallback、localStorage preference、`html lang` 同步與 locale key parity 測試；AppShell 語言選單、導航、breadcrumb、sidebar、通知 header／類型／相對時間／Toast、登入方式、Theme／Color Theme、user menu，以及 21 個 Page Help route 的標題／摘要／aria-label／items 均已三語化。切換語言不會清除 Outlet 狀態、重讀通知 API或重建 SSE，通知 resource/title 等原始內容不翻譯；後續從 I3 共用 UI 與格式化開始，詳見 [前端多語系規格](specs/active/20261010-frontend-internationalization-spec.md)。
+
+前端多語系 I3-A 共用控制項已完成：Pagination 範圍與上下頁、ConfirmDialog 預設確認／取消／處理中，以及 DropdownSelect 預設選擇、搜尋、選項 aria 與空結果已三語化。caller 明確傳入的 title、message、label 與 option 不會被共用元件改寫；測試環境會在每個案例前恢復英文預設，避免跨測試 locale 污染。`npm test` 41 files／380 tests、lint 與 build 均已通過。
+
+前端多語系 I3-B 已完成：共用 Ticket `StatusBadge` 的 11 種 enum 狀態已三語化，狀態判斷、色彩、動畫及 legacy `interrupted` 對外顯示為 Failed／失敗的語意均未改變。Change Plan 與各 job 的獨立狀態集合不共用這份 mapping，留待對應領域階段處理；`npm test` 41 files／381 tests、lint 與 build 均已通過。
+
+前端多語系 I3-C 已完成：日期、數字與 Dashboard UTC chart 日期顯示會跟隨 application locale，並已套用於共用 formatter、Dashboard、SQL Review 數值、Metadata 數值、Online DDL metrics 與 Audit timestamp。API ISO value、日期輸入與 Binlog 時區換算未改變；`npm test` 42 files／383 tests、lint 與 build 均已通過。
+
+前端多語系 I3 已完成：I3-D 為 `LoadingBlock` 與 `SearchInput` 加入三語 fallback，同時保留 caller 明確傳入的業務文案。現行 EmptyState 與 validation 都是頁面領域內容，會在 I4／I5 隨頁面搬移，不新增無 consumer 的共用 abstraction；`npm test` 42 files／384 tests、lint 與 build 均已通過。
+
+前端多語系 I4-A 已完成：Login 的帳密、MFA、Setup guard、SSO／Lark 固定介面文案已三語化，並以繁中登入案例確認 payload 與導頁行為不變；AuthContext／backend 回傳的原始錯誤不翻譯。Dashboard、Tickets、Change Plan 與 SQL Editor 仍待後續 I4 階段處理。
+
+前端多語系 I4-B1 已完成：Dashboard 個人工作台、工單與 Query Access 表格固定文案已三語化；語言切換不會重新載入 Dashboard API，connection／ticket 等動態內容保持原值。高權限平台營運區塊與趨勢圖將於 I4-B2 處理。
+
+前端多語系 I4-B2 已完成：Dashboard 高權限平台營運 metrics、empty states、metadata job status 與 Operations Trend 固定文案已三語化；timezone、資料庫錯誤、連線名稱與 backend aggregation key 維持原值。繁中 mode 測試確認圖表仍使用相同 series。
+
+前端多語系 I4-C 已完成：All Tickets 的搜尋、狀態／類型 filters、欄位選擇、表頭、日期選擇器與 empty states 已三語化；API filter enum、工單內容與 Change Plan identifier 均保持原值。繁中測試確認 `pending_review` payload 不變；All Change Plans 專屬文案留待後續 Change Plan 階段。
+
+前端多語系 I4-D1-A 已完成：New Single Ticket 的基本欄位、target 選擇、Query Access controls、SQL／Redis editor label、主要操作與提交狀態已三語化；ticket type、target identifiers、SQL 原文與 Query Access rule value 均保持原值。繁中案例確認 SQL Review 與 create payload 不變；Review 結果與 fallback errors 留待 I4-D1-B，Ticket Detail 留待 I4-D2。`npm test` 42 files／389 tests、lint 與 build 均已通過。
+
+前端多語系 I4-D1-B 已完成：New Single Ticket 的 Review summary、parser／validation tables、展開控制、review status 顯示與 fallback errors 已三語化；review enum、SQL、API／DB／formatter 原始錯誤維持原值。測試確認 runtime 語言切換不會重新載入 connection API；Ticket Detail 留待 I4-D2。`npm test` 42 files／390 tests、lint 與 build 均已通過。
+
+前端多語系 I4-D2-A 已完成：Ticket Detail 的 Approval Flow、Overview、Query Access details、SQL／statement results、Scopes、runtime／activity headers 與 debug trace 固定文案已三語化；ticket title／description、SQL、connection／database、review message 與 trace payload 保持原值。Mutation controls、rollback／Online DDL dialogs、activity detail 與 execution outcome 文案留待 I4-D2-B。`npm test` 42 files／391 tests、lint 與 build 均已通過。
+
+前端多語系 I4-D2-B 已完成：Ticket Detail 的 mutation controls、確認視窗、rollback、activity detail、execution outcome 與 fallback errors 已三語化；API payload、capability、confirm 流程及 SQL／DB／tool／backend 原始錯誤維持不變。繁中撤回案例確認 reason payload 未被翻譯或改寫；Online DDL panel 本體留待 I5。`npm test` 42 files／391 tests、lint 與 build 均已通過。
+
+前端多語系 I4-D3-A 已完成：New Change Plan 的 SQL Input、Review Results、Stage Preview、continuation、validation 與 fallback errors 已三語化；SQL、target identifiers、backend review message、preview hash 與 create／submit payload 維持原值。繁中 SQL Review 案例確認 payload 不會被翻譯或改寫；Change Plan 清單／詳情與 SQL Editor 仍待後續 I4 階段處理。`npm test` 42 files／392 tests、lint 與 build 均已通過。
+
+前端多語系 I4-D3-B 已完成：All Change Plans 清單與 Change Plan Detail 固定文案及完整 Plan／Stage／Item／child ticket 狀態集合已三語化；狀態判斷、polling、權限與 mutation 仍只使用 stable code。Plan／ticket 編號、title、description、SQL、connection／database、backend error 與 API payload 保持原值；繁中案例確認 `failed` filter 與 Withdraw payload 不變。SQL Editor 留待下一個 I4 階段處理；`npm test` 42 files／394 tests、lint 與 build 均已通過。
+
+前端多語系 I4 已完成：最後的 I4-E 已將 SQL Editor 一般 workspace 與 Admin Console 固定文案三語化，涵蓋資產瀏覽、查詢／停止、結果、History、Saved、Object Meta、匯出、Query Access 與 Sensitive Access。SQL／Redis command、所有 DB 識別值、query result、backend error、ticket number 與 API payload 保持原值；預設 `Query N` 只翻譯顯示值，workspace snapshot 不變。繁中案例確認 query payload 與 target ID 不變；`npm test` 42 files／395 tests、lint 與 build 均已通過。後續從 I5 管理頁面與 DBA Tools 開始。
+
+前端多語系 I5-A1 已完成：DB Connections 清單、搜尋、建立／編輯 drawer、測試／刪除操作，以及 Detail 的 overview、database/account snapshot 固定文案已三語化；connection、endpoint、database、account、grant、credential role、API／DB error 與 mutation payload 保持原值。語言切換不會重新讀取 connection API；`npm test` 42 files／397 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A2a 已完成：Users 頁籤、使用者清單與狀態、基本 User Profile，以及建立／更新／刪除使用者的確認與 feedback 已三語化；username、email、Lark identifier、auth group label、permission code、DB scope 與 mutation payload 保持原值。當時拆出的 Auth Groups／Resources／effective access 已由 I5-A2b 完成，Query Access／Sessions／帳號控制已由 I5-A2c 完成；`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A2b 已完成：Auth Groups、permission catalog、direct permissions／DB Scope、Resources 與 effective access 的固定文案、確認摘要與 mutation feedback 已三語化。Permission catalog 保留 stable key 與英文 metadata 作搜尋契約，顯示時翻譯 module／action／description，並支援 key、英文及當前語系搜尋；group key、user／connection identifier 與 API payload 保持原值。繁中建立 Auth Group 測試確認中文顯示與 user IDs、permission key、DB scope IDs 未被翻譯或改寫；當時尚未涵蓋的 Query Access／Sessions／帳號控制已由 I5-A2c 完成。`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A2c 已完成：Query Access 規則、Sessions，以及 MFA／帳號控制的固定文案與 mutation feedback 已三語化；subject type、effect、status、session ID、scope pattern、duration value、permission key、API payload 與 backend `ApiError.message` 均維持原值。繁中 Query Access 建立失敗案例確認表單保留且 mutation payload 未被翻譯或改寫；I5-A2 Users 管理頁範圍至此完成。`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A3a 已完成：Settings 共用 tabs、載入／儲存 feedback，以及 Workflow Safety Exceptions／Rules／validation／effective preview 已三語化；rule、enum、permission、auth group、connection identifiers 與完整設定 payload 保持原值，語言切換不會重新載入 Settings APIs。當時拆出的 Scans 已由 I5-A3b 完成，Query & Execution 已由 I5-A3c 完成；`npm test` 42 files／398 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A3b 已完成：Settings 的 Database Account、AWS Inventory 與 Object Metadata scan 介面已三語化；connection／DB type、region、engine、cron、timezone 與設定 payload 保持原值。繁中儲存案例覆蓋三類 scan enablement、connection IDs 與 schedule；當時尚未涵蓋的 Query & Execution 已由 I5-A3c 完成。`npm test` 42 files／399 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A3c 已完成：Settings Query & Execution 的 SQL Editor／Admin Console／Export timeout、Online DDL readiness 與 MySQL rollback 介面已三語化；數值、tool mode/version、rollback engine/path/limits 與設定 payload 保持原值。繁中 mutation 案例覆蓋 gh-ost／pt-osc、timeout 與 rollback contract；當時尚未涵蓋的 Integrations 已由 I5-A3d 完成。`npm test` 42 files／399 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A3d 已完成：Settings Integrations 的 Lark 通知、互動式工單卡片、callback mode、Lark OAuth 與 OIDC SSO 介面已三語化；callback／site enum、App／Client ID、URL、scope、secret 空值與 configured flags，以及完整設定 payload 保持原值。繁中 mutation 案例覆蓋既有 secret 留空保留契約；I5-A3 Settings 四個 route 至此全部完成。`npm test` 42 files／400 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A4 已完成：Audit Logs 的篩選、日期、表格、分頁、詳情、action／resource 顯示與匯出 feedback 已三語化；stable code、actor／resource、ISO 日期、原始 audit details、backend error 與 API payload 保持原值。繁中案例確認 list/export filter contract 不受翻譯影響，語言切換不會重新讀取 Audit API；`npm test` 42 files／401 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A5 已完成：DB Metadata Inventory／Objects 的 tabs、搜尋、filter、可見欄位、table、sorting、empty state 與 fallback error 已三語化；engine／role／mapping code、AWS identifiers、connection／database／schema／table、endpoint、tags、數值、時間與 filter／sort key 保持原值。繁中案例覆蓋兩頁原始 snapshot 顯示及單次 API 載入契約；`npm test` 42 files／403 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A6 已完成：Masking Rules 管理頁的 Global Rules、Unmask Whitelist、Redis Sensitive Prefix 清單與三套 CRUD／toggle 介面，以及 Mask DSL Guide 的結構、mode、範例、Whitelist 配合方式與建議流程均已三語化。masking stable code、JSON／regex／mode 技術範例、DB identifiers、Redis prefix／reason 與 mutation payload 保持原值；繁中案例覆蓋建立規則 payload 與 DSL 原始內容。`npm test` 42 files／405 tests、lint 與 build 均已通過。
+
+前端多語系 I5-A7 已完成：Scheduled SQL Reports 的表單、target metadata、收件人、報表清單、run history、empty state 與操作回饋已三語化；SQL、cron、timezone、DB identifiers、recipient identity、run status、backend error 與 mutation payload 保持原值。繁中案例確認完整建立 payload 不受語系影響；`npm test` 42 files／406 tests、lint 與 build 均已通過。
+
+前端多語系 I5-B1 已完成：MySQL Binlog Export 的範圍與 filters、inventory／timestamp probe、job lifecycle、status／phase、artifact preview／download 與 validation 已三語化；binlog filename／position／timestamp／timezone、DB／table、SQL、DML／job stable code、backend error 與 API payload 保持原值。繁中 Position mode 案例確認完整建立 payload 不受語系影響；`npm test` 42 files／407 tests、lint 與 build 均已通過。
+
+前端多語系 I5-B2 已完成：Session Management 的 target／topology、session read／filter、單筆 destructive action、SQL prefix preview／batch cancel 與 loop-kill lifecycle 固定文案已三語化；connection／cluster／host、session identity、SQL／prefix、engine／job status code、preview token、backend error 與 API payload 保持原值。繁中 Cancel Query 案例確認完整 target 與 identity payload 不受語系影響；`npm test` 42 files／408 tests、lint 與 build 均已通過。
+
+前端多語系 I5-B3 已完成：Table Schema Management 的 Export／Sync、metadata 選擇、transformation、preview／download、同步確認與 job lifecycle 固定文案已三語化；DDL、DB identifiers、capability values、preview token、job status／error code、backend error 與 API payload 保持原值。繁中 Sync 案例確認 preview-to-job payload 不受語系影響；`npm test` 42 files／409 tests、lint 與 build 均已通過。
+
+前端多語系 I5-B4 已完成：Ticket Detail 的 Online DDL execution panel 已將 execution mode、gh-ost／pt-osc 設定、dry-run、執行控制、progress metrics 與 runtime tuning 固定文案三語化；SQL、tool output、mode／status／phase／error code、artifact JSON、parameter key/value、OCC version 與 API payload 保持原值。語言切換不會重建 polling；繁中 gh-ost 案例確認 dry-run 與 execute parameters 不受翻譯影響。`npm test` 42 files／410 tests、lint 與 build 均已通過。
+
+前端多語系 I6-A 已完成：沿用既有 locale key parity／missing-key gate，完成 routed UI 殘留文案盤點，並補齊 Access Scopes、Account Sessions、SQL Review Rules、Setup Wizard 與 App Error Boundary 三語介面。Rule／scope／session code、setup／rule mutation payload、backend error、runtime error／stack 與 reload telemetry 均保持原值；品牌名、ID／SQL／IP／SSL、DB／tool／parameter identifiers 與技術 placeholder 刻意不翻譯。繁中案例覆蓋 Setup payload、SQL Review mutation 與 Error Boundary 原始錯誤；`npm test` 42 files／413 tests、lint 與 build 均已通過。I6-B 將同步 UI／維護／routed-page reference 文件，I6-C 再做桌面與行動版三語 QA。
+
+前端多語系 I6-B 已完成：前端維護參考已加入 locale resource、provider、資料／錯誤／stable code 翻譯邊界與新增頁面檢查；UI 設計規範已加入語言入口、長文案響應式與三語視覺要求；routed-page 測試文件已加入 locale isolation、key parity、非英文 mutation payload 與切換語言不得產生副作用的契約。桌面／行動版三語手動 QA 與最終 gate 已由 I6-C 完成。
+
+前端多語系 I6-C 已完成：以 English／繁體中文／簡體中文在 1280×720 與 375×812 實際驗證登入、Dashboard、Tickets／Change Plans、SQL Editor、Settings、Users、三個 DBA Tools、Account 與 SQL Review Rules 等高風險 routes；語言切換保持 route 與未提交表單值，且未重新請求應用 API。行動版 QA 發現 SQL Review Rules 六欄表格被壓縮後裁切控制項，已改為受控水平捲動並補回歸測試。`npm run lint`、42 files／414 tests、`npm run build` 均通過；I1-I6 至此完成。
+
+1. 依 [Change Plan Hybrid Review 驗收手冊](how-to/verify-change-plan-hybrid-review.md) 執行 Testnet shadow comparison 與 rollout 驗收。
+2. 依 [Online DDL 驗收手冊](how-to/verify-online-ddl-execution.md) 執行 Aurora Testnet 分階段驗收並保存可追溯結果。
+3. 在 Aurora Testnet 執行 Table Schema Management smoke checklist 並保存驗收結果。
+4. 評估將前端 lint gate 接入 Makefile 與 application image build。
+5. 需要更高 UI 信心時，再分階段導入 Playwright E2E 與視覺回歸。
+6. 長期技術債與部署準備事項見 [工程待辦](TODOS.md)。
 
 ## Canonical 文件
 

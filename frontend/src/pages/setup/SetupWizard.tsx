@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, CheckCircle2, Circle, Loader2 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { withApiPath } from '@/shared/api/client'
 import { getSetupStatus } from '@/shared/setup/api'
@@ -19,27 +20,28 @@ interface AccountForm {
 }
 
 interface PasswordRule {
-  label: string
+  key: 'length' | 'uppercase' | 'lowercase' | 'number'
   test: (p: string) => boolean
 }
 
 const PASSWORD_RULES: PasswordRule[] = [
-  { label: 'At least 8 characters', test: p => p.length >= 8 },
-  { label: 'Uppercase letter',       test: p => /[A-Z]/.test(p) },
-  { label: 'Lowercase letter',       test: p => /[a-z]/.test(p) },
-  { label: 'Number',                 test: p => /[0-9]/.test(p) },
+  { key: 'length', test: p => p.length >= 8 },
+  { key: 'uppercase', test: p => /[A-Z]/.test(p) },
+  { key: 'lowercase', test: p => /[a-z]/.test(p) },
+  { key: 'number', test: p => /[0-9]/.test(p) },
 ]
 
-const STEP_LABELS = ['Welcome', 'Admin account', 'Done'] as const
+const STEP_KEYS = ['welcome', 'account', 'done'] as const
 
 // ────────────────────────────────────────────────────────────────────────────
 // Sub-components
 // ────────────────────────────────────────────────────────────────────────────
 
 function StepProgress({ current }: { current: Step }) {
+  const { t } = useTranslation()
   return (
     <div className="flex items-center gap-2">
-      {STEP_LABELS.map((label, i) => (
+      {STEP_KEYS.map((key, i) => (
         <div key={i} className="flex items-center gap-2">
           <div className={cn(
             'flex items-center gap-1.5 text-xs font-semibold transition-colors',
@@ -51,9 +53,9 @@ function StepProgress({ current }: { current: Step }) {
               ? <CheckCircle2 className="h-4 w-4 text-success" strokeWidth={2.5} />
               : <Circle className={cn('h-4 w-4', i === current ? 'text-accent' : 'text-border-strong')} strokeWidth={2.5} />
             }
-            <span className="hidden sm:inline">{label}</span>
+            <span className="hidden sm:inline">{t(`setupWizard.steps.${key}`)}</span>
           </div>
-          {i < STEP_LABELS.length - 1 && (
+          {i < STEP_KEYS.length - 1 && (
             <div className={cn(
               'mx-1 h-px w-6 transition-colors',
               i < current ? 'bg-success' : 'bg-border',
@@ -88,12 +90,13 @@ function PasswordVisibilityButton({
   show: boolean
   onClick: () => void
 }) {
+  const { t } = useTranslation()
   return (
     <button
       type="button"
       className="absolute right-3 top-1/2 -translate-y-1/2 text-faint hover:text-muted"
       onClick={onClick}
-      aria-label={show ? 'Hide password' : 'Show password'}
+      aria-label={t(show ? 'setupWizard.hidePassword' : 'setupWizard.showPassword')}
     >
       {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
     </button>
@@ -101,6 +104,7 @@ function PasswordVisibilityButton({
 }
 
 function PasswordRules({ password }: { password: string }) {
+  const { t } = useTranslation()
   if (!password) {
     return null
   }
@@ -111,14 +115,14 @@ function PasswordRules({ password }: { password: string }) {
         const passed = rule.test(password)
         return (
           <span
-            key={rule.label}
+            key={rule.key}
             className={cn(
               'flex min-w-0 items-center gap-1 text-[11px]',
               passed ? 'text-success' : 'text-faint',
             )}
           >
             <CheckCircle2 className={cn('h-3 w-3 shrink-0', passed ? 'text-success' : 'text-faint')} strokeWidth={2.5} />
-            <span className="min-w-0 truncate">{rule.label}</span>
+            <span className="min-w-0 truncate">{t(`setupWizard.passwordRules.${rule.key}`)}</span>
           </span>
         )
       })}
@@ -180,6 +184,7 @@ function Button({ variant = 'primary', className, children, ...props }: {
 // ────────────────────────────────────────────────────────────────────────────
 
 function WelcomeStep({ onNext }: { onNext: () => void }) {
+  const { t } = useTranslation()
   return (
     <StepShell className="items-center gap-6 py-4 text-center">
       <div className="flex h-16 w-16 items-center justify-center rounded-card bg-brand shadow-card">
@@ -188,28 +193,24 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
 
       <div className="flex flex-col gap-2">
         <h1 className="font-display text-2xl font-black tracking-tight text-ink">
-          Welcome to DBRE Maestro
+          {t('setupWizard.welcome.title')}
         </h1>
         <p className="max-w-sm text-sm text-muted">
-          Database security governance — unified ticket review, query control, and audit logging.
+          {t('setupWizard.welcome.description')}
         </p>
       </div>
 
       <ul className="flex w-full max-w-xs flex-col gap-2 text-left text-sm text-muted">
-        {[
-          'Centralized DDL/DML ticket review workflow',
-          'Automatic query masking for sensitive columns',
-          'Full audit log — every action is recorded',
-        ].map((item, i) => (
-          <li key={i} className="flex items-start gap-2">
+        {(['workflow', 'masking', 'audit'] as const).map((item) => (
+          <li key={item} className="flex items-start gap-2">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" strokeWidth={2.5} />
-            <span>{item}</span>
+            <span>{t(`setupWizard.welcome.features.${item}`)}</span>
           </li>
         ))}
       </ul>
 
       <Button className="h-10 w-full max-w-xs text-base" onClick={onNext}>
-        Get started →
+        {t('setupWizard.welcome.start')} →
       </Button>
     </StepShell>
   )
@@ -222,6 +223,7 @@ function AccountStep({
   onNext: (username: string) => void
   onBack: () => void
 }) {
+  const { t } = useTranslation()
   const [form, setForm] = useState<AccountForm>({
     username: '',
     email: '',
@@ -246,24 +248,24 @@ function AccountStep({
 
   const errors = {
     username: (() => {
-      if (!form.username) return 'Username is required'
-      if (form.username.length < 3 || form.username.length > 64) return 'Must be 3–64 characters'
-      if (!/^[a-zA-Z0-9_]+$/.test(form.username)) return 'Only letters, numbers, and underscores'
+      if (!form.username) return t('setupWizard.validation.usernameRequired')
+      if (form.username.length < 3 || form.username.length > 64) return t('setupWizard.validation.usernameLength')
+      if (!/^[a-zA-Z0-9_]+$/.test(form.username)) return t('setupWizard.validation.usernameCharacters')
       return ''
     })(),
     email: (() => {
-      if (!form.email) return 'Email is required'
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) return 'Invalid email address'
+      if (!form.email) return t('setupWizard.validation.emailRequired')
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) return t('setupWizard.validation.emailInvalid')
       return ''
     })(),
     password: (() => {
       const failing = PASSWORD_RULES.filter(r => !r.test(form.password))
-      if (failing.length > 0) return `Password must include: ${failing.map(r => r.label).join(', ')}`
+      if (failing.length > 0) return t('setupWizard.validation.passwordRules', { rules: failing.map(r => t(`setupWizard.passwordRules.${r.key}`)).join(', ') })
       return ''
     })(),
     confirmPassword: (() => {
-      if (!form.confirmPassword) return 'Please confirm your password'
-      if (form.confirmPassword !== form.password) return 'Passwords do not match'
+      if (!form.confirmPassword) return t('setupWizard.validation.confirmRequired')
+      if (form.confirmPassword !== form.password) return t('setupWizard.validation.passwordMismatch')
       return ''
     })(),
   }
@@ -287,17 +289,17 @@ function AccountStep({
         }),
       })
       if (res.status === 409) {
-        setApiError('The platform is already set up. Please log in directly.')
+        setApiError(t('setupWizard.errors.alreadySetup'))
         return
       }
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
-        setApiError((body as { error?: string }).error ?? 'Failed to create account. Please try again.')
+        setApiError((body as { error?: string }).error ?? t('setupWizard.errors.create'))
         return
       }
       onNext(form.username)
     } catch {
-      setApiError('Cannot reach the server. Please ensure the backend service is running.')
+      setApiError(t('setupWizard.errors.server'))
     } finally {
       setLoading(false)
     }
@@ -306,13 +308,13 @@ function AccountStep({
   return (
     <StepShell className="gap-5">
       <div>
-        <h2 className="font-display text-xl font-black text-ink">Set up admin account</h2>
-        <p className="mt-1 text-xs text-muted">Create the first Admin account. It can manage users, permissions, database assets, and platform settings.</p>
+        <h2 className="font-display text-xl font-black text-ink">{t('setupWizard.account.title')}</h2>
+        <p className="mt-1 text-xs text-muted">{t('setupWizard.account.description')}</p>
       </div>
 
-      <FieldGroup label="Username" error={touched.username ? errors.username : ''}>
+      <FieldGroup label={t('setupWizard.account.username')} error={touched.username ? errors.username : ''}>
         <Input
-          placeholder="e.g. admin"
+          placeholder={t('setupWizard.account.usernamePlaceholder')}
           value={form.username}
           onChange={update('username')}
           onBlur={blur('username')}
@@ -320,10 +322,10 @@ function AccountStep({
         />
       </FieldGroup>
 
-      <FieldGroup label="Email" error={touched.email ? errors.email : ''}>
+      <FieldGroup label={t('setupWizard.account.email')} error={touched.email ? errors.email : ''}>
         <Input
           type="email"
-          placeholder="you@company.com"
+          placeholder={t('setupWizard.account.emailPlaceholder')}
           value={form.email}
           onChange={update('email')}
           onBlur={blur('email')}
@@ -331,11 +333,11 @@ function AccountStep({
         />
       </FieldGroup>
 
-      <FieldGroup label="Password" error={touched.password ? errors.password : ''}>
+      <FieldGroup label={t('setupWizard.account.password')} error={touched.password ? errors.password : ''}>
         <div className="relative">
           <Input
             type={showPassword ? 'text' : 'password'}
-            placeholder="Min. 8 chars with upper, lower & number"
+            placeholder={t('setupWizard.account.passwordPlaceholder')}
             value={form.password}
             onChange={update('password')}
             onBlur={blur('password')}
@@ -347,10 +349,10 @@ function AccountStep({
         <PasswordRules password={form.password} />
       </FieldGroup>
 
-      <FieldGroup label="Confirm password" error={touched.confirmPassword ? errors.confirmPassword : ''}>
+      <FieldGroup label={t('setupWizard.account.confirmPassword')} error={touched.confirmPassword ? errors.confirmPassword : ''}>
         <Input
           type={showPassword ? 'text' : 'password'}
-          placeholder="Re-enter your password"
+          placeholder={t('setupWizard.account.confirmPlaceholder')}
           value={form.confirmPassword}
           onChange={update('confirmPassword')}
           onBlur={blur('confirmPassword')}
@@ -365,7 +367,7 @@ function AccountStep({
       )}
 
       <ActionRow>
-        <Button variant="ghost" onClick={onBack}>← Back</Button>
+        <Button variant="ghost" onClick={onBack}>← {t('setupWizard.account.back')}</Button>
         <Button
           onClick={() => {
             void handleSubmit()
@@ -373,8 +375,8 @@ function AccountStep({
           disabled={loading}
         >
           {loading
-            ? <><Loader2 className="h-4 w-4 animate-spin" /> Creating…</>
-            : 'Create account →'
+            ? <><Loader2 className="h-4 w-4 animate-spin" /> {t('setupWizard.account.creating')}</>
+            : `${t('setupWizard.account.create')} →`
           }
         </Button>
       </ActionRow>
@@ -384,6 +386,7 @@ function AccountStep({
 
 function CompleteStep({ username }: { username: string }) {
   const navigate = useNavigate()
+  const { t } = useTranslation()
 
   return (
     <StepShell className="items-center gap-6 py-4 text-center">
@@ -392,31 +395,26 @@ function CompleteStep({ username }: { username: string }) {
       </div>
 
       <div className="flex flex-col gap-2">
-        <h2 className="font-display text-2xl font-black text-ink">Setup complete!</h2>
+        <h2 className="font-display text-2xl font-black text-ink">{t('setupWizard.complete.title')}</h2>
         <p className="max-w-xs text-sm text-muted">
-          Admin account <code className="font-mono bg-page px-1.5 py-0.5 rounded-pill text-ink text-xs">{username}</code> has been created.
-          You can now sign in and start using DBRE Maestro.
+          {t('setupWizard.complete.accountPrefix')} <code className="font-mono bg-page px-1.5 py-0.5 rounded-pill text-ink text-xs">{username}</code> {t('setupWizard.complete.accountSuffix')}
         </p>
       </div>
 
       <div className="flex w-full max-w-xs flex-col gap-2 rounded-card border border-border bg-panel-soft px-4 py-3 text-left text-xs text-muted">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-ink">First steps after login</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-ink">{t('setupWizard.complete.nextSteps')}</p>
         <ul className="flex flex-col gap-1">
-          {[
-            'Invite DBAs and ticket reviewers',
-            'Add target databases in the Database Assets page',
-            'Configure masking rules for sensitive columns',
-          ].map((tip, i) => (
-            <li key={i} className="flex items-start gap-1.5">
+          {(['invite', 'databases', 'masking'] as const).map((tip) => (
+            <li key={tip} className="flex items-start gap-1.5">
               <span className="mt-0.5 shrink-0 text-faint">›</span>
-              <span>{tip}</span>
+              <span>{t(`setupWizard.complete.tips.${tip}`)}</span>
             </li>
           ))}
         </ul>
       </div>
 
       <Button className="h-10 w-full max-w-xs text-base" onClick={() => navigate('/login')}>
-        Go to login →
+        {t('setupWizard.complete.login')} →
       </Button>
     </StepShell>
   )
@@ -427,6 +425,7 @@ function CompleteStep({ username }: { username: string }) {
 // ────────────────────────────────────────────────────────────────────────────
 
 export function SetupWizard() {
+  const { t } = useTranslation()
   const [step, setStep] = useState<Step>(0)
   const [adminUsername, setAdminUsername] = useState('')
   const [setupCompleted, setSetupCompleted] = useState<boolean | null>(null)
@@ -462,8 +461,8 @@ export function SetupWizard() {
           <h1 className="font-display text-2xl font-black tracking-tight text-ink">DBRE Maestro</h1>
         </div>
         <div className="w-full max-w-md rounded-card border border-border bg-panel px-8 py-6 shadow-card">
-          <p className="text-sm font-semibold text-ink">Checking platform status…</p>
-          <p className="mt-1 text-xs text-muted">Please wait while the system verifies whether the Setup Wizard is still available.</p>
+          <p className="text-sm font-semibold text-ink">{t('setupWizard.checking.title')}</p>
+          <p className="mt-1 text-xs text-muted">{t('setupWizard.checking.description')}</p>
         </div>
       </div>
     )

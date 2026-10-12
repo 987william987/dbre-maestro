@@ -253,7 +253,9 @@ func (h *TicketHandler) loadReviewTableMetadata(ctx context.Context, dbConnID ui
 				)
 			} else if snapshot != nil {
 				rowCount := snapshot.RowCount
-				dataSizeBytes := snapshot.DataSizeBytes
+				// The ticket UI labels this value as table size, so include both
+				// clustered data and secondary indexes from the metadata snapshot.
+				dataSizeBytes := snapshot.DataSizeBytes + snapshot.IndexSizeBytes
 				metadata.tableName = snapshot.TableName
 				metadata.rowCount = &rowCount
 				metadata.dataSizeBytes = &dataSizeBytes

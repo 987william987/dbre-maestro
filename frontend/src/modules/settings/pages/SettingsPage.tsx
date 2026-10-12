@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Plus, Save, Trash2 } from 'lucide-react'
 import { listAuthGroups } from '@/modules/auth-groups/api'
 import { SettingsSectionTabs } from '@/modules/settings/components/SettingsSectionTabs'
@@ -7,6 +9,7 @@ import type { SettingsSection } from '@/modules/settings/components/SettingsSect
 import { getSettings, listSettingsDBConnections, listSettingsUsers, patchSettings, previewWorkflowRules } from '@/modules/settings/api'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { i18n } from '@/shared/i18n/i18n'
 import type { AuthGroupSummary } from '@/shared/types/authGroup'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import type { ApprovalPolicy, PlatformSettings, WorkflowRule, WorkflowRulePreview } from '@/shared/types/settings'
@@ -71,15 +74,6 @@ type SettingsForm = {
   selfExecuteBypassAuthGroups: string[]
 }
 
-const WORKFLOW_TICKET_TYPE_LABELS: Record<WorkflowRule['ticket_type'], string> = {
-  ddl: 'DDL',
-  dml: 'DML',
-  redis_command: 'Redis Command',
-  query_access: 'Query Access',
-  sql_export: 'SQL Export',
-  sensitive_query_access: 'Sensitive Query Access',
-}
-
 const WORKFLOW_TICKET_TYPES: Array<WorkflowRule['ticket_type']> = [
   'ddl',
   'dml',
@@ -98,13 +92,10 @@ const WORKFLOW_REVIEW_PERMISSIONS: Record<WorkflowRule['ticket_type'], string[]>
   sensitive_query_access: ['sql_editor.sensitive_review'],
 }
 
-const MYSQL_ROLLBACK_ENGINE_OPTIONS: Array<{ value: PlatformSettings['mysql_rollback_engine']; label: string }> = [
-  { value: 'hybrid', label: 'Hybrid: prior backup + my2sql fallback' },
-  { value: 'prior_backup', label: 'Prior backup parser only' },
-  { value: 'my2sql', label: 'my2sql only' },
-]
+const MYSQL_ROLLBACK_ENGINES: PlatformSettings['mysql_rollback_engine'][] = ['hybrid', 'prior_backup', 'my2sql']
 
 export function SettingsPage({ section = 'workflow' }: { section?: SettingsSection }) {
+  const { t } = useTranslation()
   const { user } = useAuth()
   const { pushToast } = useToast()
   const canWrite = user?.permissions.includes('settings.write') ?? false
@@ -119,7 +110,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
   const [workflowPreviews, setWorkflowPreviews] = useState<WorkflowRulePreview[]>([])
   const isProduction = settings?.app_env === 'production'
   const workflowIssues = form
-    ? findWorkflowRuleIssues(toPayload(settings, form, connections).workflow_rules, authGroups, settings?.app_env === 'production', connections)
+    ? findWorkflowRuleIssues(toPayload(settings, form, connections).workflow_rules, authGroups, settings?.app_env === 'production', connections, t)
     : []
 
   useEffect(() => {
@@ -144,7 +135,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
         }
       } catch (loadError) {
         if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : 'Failed to load platform settings.')
+          setError(loadError instanceof ApiError ? loadError.message : i18n.t('settingsPage.errors.load'))
         }
       } finally {
         if (active) {
@@ -200,17 +191,17 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
     setError('')
     try {
       const payload = toPayload(settings, form, connections)
-      const issues = findWorkflowRuleIssues(payload.workflow_rules, authGroups, settings?.app_env === 'production', connections)
+      const issues = findWorkflowRuleIssues(payload.workflow_rules, authGroups, settings?.app_env === 'production', connections, t)
       if (issues.length > 0) {
-        setError(`Workflow rules are incomplete: ${issues.join(', ')}`)
+        setError(t('settingsPage.workflow.incomplete', { issues: issues.join(', ') }))
         return
       }
       const saved = await patchSettings(payload)
       setSettings(saved)
       setForm(toForm(saved))
-      pushToast('Platform settings updated.', 'success')
+      pushToast(t('settingsPage.messages.updated'), 'success')
     } catch (saveError) {
-      setError(saveError instanceof ApiError ? saveError.message : 'Failed to update platform settings.')
+      setError(saveError instanceof ApiError ? saveError.message : t('settingsPage.errors.update'))
     } finally {
       setSaving(false)
     }
@@ -263,7 +254,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
       <SettingsSectionTabs />
 
       {loading || !form ? (
-        <LoadingBlock message="Loading platform settings..." className="min-h-[320px] rounded-xl border-border bg-panel" />
+        <LoadingBlock message={t('settingsPage.loading')} className="min-h-[320px] rounded-xl border-border bg-panel" />
       ) : (
         <form
           onSubmit={(event) => {
@@ -274,93 +265,93 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
           <fieldset disabled={!canWrite || saving} className="grid gap-3 disabled:opacity-100">
           <section className={`${section === 'workflow' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Workflow Safety Exceptions</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Explicitly allow trusted groups or users to bypass selected separation-of-duties checks. Empty lists preserve the default restrictions.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.workflow.safetyTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.workflow.safetyHelp')}</p>
             </div>
             <div className="grid gap-5 px-4 py-4 xl:grid-cols-3">
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">Review and execute the same ticket</p>
-                <Checklist title="Bypass groups" emptyMessage="No auth groups available." items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.multiStepBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassAuthGroups: ids } : current)} />
-                <Checklist title="Bypass users" emptyMessage="No active users available." items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.multiStepBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassUserIDs: ids } : current)} />
+                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.sameReviewExecute')}</p>
+                <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.multiStepBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassAuthGroups: ids } : current)} />
+                <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.multiStepBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassUserIDs: ids } : current)} />
               </div>
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">Review own submitted ticket</p>
-                <Checklist title="Bypass groups" emptyMessage="No auth groups available." items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfReviewBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassAuthGroups: ids } : current)} />
-                <Checklist title="Bypass users" emptyMessage="No active users available." items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfReviewBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassUserIDs: ids } : current)} />
+                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.reviewOwn')}</p>
+                <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfReviewBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassAuthGroups: ids } : current)} />
+                <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfReviewBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassUserIDs: ids } : current)} />
               </div>
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">Execute own submitted ticket</p>
-                <Checklist title="Bypass groups" emptyMessage="No auth groups available." items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfExecuteBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassAuthGroups: ids } : current)} />
-                <Checklist title="Bypass users" emptyMessage="No active users available." items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfExecuteBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassUserIDs: ids } : current)} />
+                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.executeOwn')}</p>
+                <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfExecuteBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassAuthGroups: ids } : current)} />
+                <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfExecuteBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassUserIDs: ids } : current)} />
               </div>
             </div>
           </section>
 
           <section className={`${section === 'integrations' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Lark Notifications</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Configure Lark app credentials for ticket notifications and Lark OAuth login. Directed delivery uses each user&apos;s configured Lark recipient. Leave App Secret blank to keep the existing secret.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.integrations.larkTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.integrations.larkHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <Field
-                label="Lark App ID"
+                label={t('settingsPage.integrations.larkAppID')}
                 value={form.larkAppID}
                 onChange={(value) => setForm((current) => current ? { ...current, larkAppID: value } : current)}
                 placeholder="cli_xxxxxxxxxxxxx"
               />
               <Field
-                label={`Lark App Secret${form.larkAppSecretConfigured ? ' (Configured)' : ''}`}
+                label={t('settingsPage.integrations.secretLabel', { label: 'Lark App Secret', configured: form.larkAppSecretConfigured ? t('settingsPage.integrations.configured') : '' })}
                 value={form.larkAppSecret}
                 onChange={(value) => setForm((current) => current ? { ...current, larkAppSecret: value } : current)}
-                placeholder={form.larkAppSecretConfigured ? 'Leave blank to keep existing secret' : 'Enter app secret'}
+                placeholder={form.larkAppSecretConfigured ? t('settingsPage.integrations.keepSecret') : t('settingsPage.integrations.enterAppSecret')}
                 type="password"
               />
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable Lark interactive ticket cards"
+                  ariaLabel={t('settingsPage.integrations.cardsEnabled')}
                   checked={form.larkInteractiveCardsEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, larkInteractiveCardsEnabled: checked } : current)}
                 />
-                Enable interactive ticket cards
+                {t('settingsPage.integrations.cardsEnabled')}
               </label>
               <label className="grid gap-1.5">
-                <span className="text-[12px] font-semibold text-muted">Card Callback Mode</span>
+                <span className="text-[12px] font-semibold text-muted">{t('settingsPage.integrations.callbackMode')}</span>
                 <DropdownSelect
-                  ariaLabel="Lark card callback mode"
+                  ariaLabel={t('settingsPage.integrations.callbackMode')}
                   value={form.larkCardCallbackMode}
                   onChange={(value) => setForm((current) => current ? { ...current, larkCardCallbackMode: value === 'long_connection' ? 'long_connection' : 'http' } : current)}
                   options={[
-                    { value: 'long_connection', label: 'Long connection' },
-                    { value: 'http', label: 'HTTP callback' },
+                    { value: 'long_connection', label: t('settingsPage.integrations.longConnection') },
+                    { value: 'http', label: t('settingsPage.integrations.httpCallback') },
                   ]}
                 />
                 <span className="text-[12px] leading-5 text-muted">
                   {form.larkCardCallbackMode === 'long_connection'
-                    ? 'Use Lark long connection. No public callback URL or encrypt key is required.'
-                    : 'Use the public /api/lark/cards/callback endpoint. Verification token is required.'}
+                    ? t('settingsPage.integrations.longConnectionHelp')
+                    : t('settingsPage.integrations.httpCallbackHelp')}
                 </span>
               </label>
               {form.larkCardCallbackMode === 'http' ? (
                 <Field
-                  label={`Card Verification Token${form.larkCardVerificationTokenConfigured ? ' (Configured)' : ''}`}
+                  label={t('settingsPage.integrations.secretLabel', { label: t('settingsPage.integrations.verificationToken'), configured: form.larkCardVerificationTokenConfigured ? t('settingsPage.integrations.configured') : '' })}
                   value={form.larkCardVerificationToken}
                   onChange={(value) => setForm((current) => current ? { ...current, larkCardVerificationToken: value } : current)}
-                  placeholder={form.larkCardVerificationTokenConfigured ? 'Leave blank to keep existing token' : 'Enter Lark card callback token'}
+                  placeholder={form.larkCardVerificationTokenConfigured ? t('settingsPage.integrations.keepToken') : t('settingsPage.integrations.enterToken')}
                   type="password"
                 />
               ) : null}
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable Lark OAuth login"
+                  ariaLabel={t('settingsPage.integrations.larkOAuthEnabled')}
                   checked={form.larkOAuthEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, larkOAuthEnabled: checked } : current)}
                 />
-                Enable Lark OAuth login
+                {t('settingsPage.integrations.larkOAuthEnabled')}
               </label>
               <label className="grid gap-1.5">
-                <span className="text-[12px] font-semibold text-muted">Lark Site</span>
+                <span className="text-[12px] font-semibold text-muted">{t('settingsPage.integrations.larkSite')}</span>
                 <DropdownSelect
-                  ariaLabel="Lark site"
+                  ariaLabel={t('settingsPage.integrations.larkSite')}
                   value={form.larkOAuthSite}
                   onChange={(value) => setForm((current) => current ? { ...current, larkOAuthSite: value === 'feishu' ? 'feishu' : 'lark' } : current)}
                   options={[
@@ -371,7 +362,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               </label>
               <div className="md:col-span-2">
                 <Field
-                  label="OAuth Redirect URL"
+                  label={t('settingsPage.integrations.oauthRedirectURL')}
                   value={form.larkOAuthRedirectURL}
                   onChange={(value) => setForm((current) => current ? { ...current, larkOAuthRedirectURL: value } : current)}
                   placeholder="https://maestro.example.com/api/auth/lark/login/callback"
@@ -382,53 +373,53 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'integrations' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">OIDC SSO</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Configure a standard OIDC provider such as Authentik. Userinfo must include email and should include lark_union_id for directed Lark notifications.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.integrations.oidcTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.integrations.oidcHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable OIDC SSO login"
+                  ariaLabel={t('settingsPage.integrations.oidcEnabled')}
                   checked={form.ssoOIDCEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, ssoOIDCEnabled: checked } : current)}
                 />
-                Enable OIDC SSO login
+                {t('settingsPage.integrations.oidcEnabled')}
               </label>
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Trust OIDC MFA"
+                  ariaLabel={t('settingsPage.integrations.trustMFA')}
                   checked={form.ssoOIDCTrustMFA}
                   onChange={(checked) => setForm((current) => current ? { ...current, ssoOIDCTrustMFA: checked } : current)}
                 />
-                Trust provider MFA
+                {t('settingsPage.integrations.trustMFA')}
               </label>
               <Field
-                label="Display Name"
+                label={t('settingsPage.integrations.displayName')}
                 value={form.ssoOIDCDisplayName}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCDisplayName: value } : current)}
                 placeholder="Authentik"
               />
               <Field
-                label="Client ID"
+                label={t('settingsPage.integrations.clientID')}
                 value={form.ssoOIDCClientID}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCClientID: value } : current)}
               />
               <Field
-                label={`Client Secret${form.ssoOIDCClientSecretConfigured ? ' (Configured)' : ''}`}
+                label={t('settingsPage.integrations.secretLabel', { label: t('settingsPage.integrations.clientSecret'), configured: form.ssoOIDCClientSecretConfigured ? t('settingsPage.integrations.configured') : '' })}
                 value={form.ssoOIDCClientSecret}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCClientSecret: value } : current)}
-                placeholder={form.ssoOIDCClientSecretConfigured ? 'Leave blank to keep existing secret' : 'Enter client secret'}
+                placeholder={form.ssoOIDCClientSecretConfigured ? t('settingsPage.integrations.keepSecret') : t('settingsPage.integrations.enterClientSecret')}
                 type="password"
               />
               <Field
-                label="Scopes"
+                label={t('settingsPage.integrations.scopes')}
                 value={form.ssoOIDCScopes}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCScopes: value } : current)}
                 placeholder="openid, profile, email, dbre"
               />
               <div className="md:col-span-2">
                 <Field
-                  label="Issuer URL"
+                  label={t('settingsPage.integrations.issuerURL')}
                   value={form.ssoOIDCIssuerURL}
                   onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCIssuerURL: value } : current)}
                   placeholder="https://auth.example.com/application/o/dbre-maestro"
@@ -436,7 +427,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               </div>
               <div className="md:col-span-2">
                 <Field
-                  label="Redirect URL"
+                  label={t('settingsPage.integrations.redirectURL')}
                   value={form.ssoOIDCRedirectURL}
                   onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCRedirectURL: value } : current)}
                   placeholder="https://dbre.example.com/api/auth/sso/callback"
@@ -447,22 +438,22 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">SQL Editor Timeout</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">These values apply only to SQL Editor `/api/query`. The app timeout caps the request lifetime, while MySQL and PostgreSQL values are applied at the session level before each query.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.editorTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.editorHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
               <Field
-                label="App timeout (seconds)"
+                label={t('settingsPage.queryExecution.appTimeout')}
                 value={form.sqlEditorAppTimeoutSeconds}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlEditorAppTimeoutSeconds: value } : current)}
               />
               <Field
-                label="MySQL max_execution_time (ms)"
+                label={t('settingsPage.queryExecution.mysqlTimeout')}
                 value={form.sqlEditorMySQLMaxExecutionTimeMs}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlEditorMySQLMaxExecutionTimeMs: value } : current)}
               />
               <Field
-                label="PostgreSQL statement_timeout (ms)"
+                label={t('settingsPage.queryExecution.postgresTimeout')}
                 value={form.sqlEditorPostgresStatementTimeoutMs}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlEditorPostgresStatementTimeoutMs: value } : current)}
               />
@@ -471,15 +462,16 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Online DDL Tools</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Disabling a mode blocks new plans and runs. It does not stop work already queued or running.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.onlineDDLTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.onlineDDLHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               {([
-                ['gh-ost', 'Enable gh-ost DDL execution', form.ddlGhostEnabled] as const,
-                ['pt-osc', 'Enable pt-osc DDL execution', form.ddlPTOSCEnabled] as const,
-              ]).map(([mode, label, checked]) => {
+                ['gh-ost', form.ddlGhostEnabled] as const,
+                ['pt-osc', form.ddlPTOSCEnabled] as const,
+              ]).map(([mode, checked]) => {
                 const readiness = settings?.online_ddl_tools?.[mode]
+                const label = t('settingsPage.queryExecution.enableOnlineDDL', { mode })
                 return (
                   <div key={mode} className="rounded-lg border border-border bg-panel-soft px-4 py-3">
                     <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
@@ -494,7 +486,9 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                       {label}
                     </label>
                     <p className={`mt-2 text-[12px] ${readiness?.available ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>
-                      {readiness?.available ? `Ready${readiness.version ? ` · ${readiness.version}` : ''}` : 'Binary unavailable in this image'}
+                      {readiness?.available
+                        ? t('settingsPage.queryExecution.ready', { version: readiness.version ? ` · ${readiness.version}` : '' })
+                        : t('settingsPage.queryExecution.binaryUnavailable')}
                     </p>
                   </div>
                 )
@@ -504,12 +498,12 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">SQL Editor Admin Console Timeout</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Applies only to Administrator console (`/api/query/admin/execute`), separately from the regular SQL Editor timeout above, so long DBA operations (e.g. OPTIMIZE TABLE, VACUUM) aren&apos;t cut off by the shorter Editor default.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.adminTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.adminHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
               <Field
-                label="Admin app timeout (seconds)"
+                label={t('settingsPage.queryExecution.adminTimeout')}
                 value={form.sqlEditorAdminAppTimeoutSeconds}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlEditorAdminAppTimeoutSeconds: value } : current)}
               />
@@ -518,22 +512,22 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">SQL Export Timeout</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">These values apply to export download queries. The app timeout caps query execution, while MySQL and PostgreSQL values are applied as session-level circuit breakers.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.exportTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.exportHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
               <Field
-                label="App timeout (seconds)"
+                label={t('settingsPage.queryExecution.appTimeout')}
                 value={form.sqlExportAppTimeoutSeconds}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlExportAppTimeoutSeconds: value } : current)}
               />
               <Field
-                label="MySQL max_execution_time (ms)"
+                label={t('settingsPage.queryExecution.mysqlTimeout')}
                 value={form.sqlExportMySQLMaxExecutionTimeMs}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlExportMySQLMaxExecutionTimeMs: value } : current)}
               />
               <Field
-                label="PostgreSQL statement_timeout (ms)"
+                label={t('settingsPage.queryExecution.postgresTimeout')}
                 value={form.sqlExportPostgresStatementTimeoutMs}
                 onChange={(value) => setForm((current) => current ? { ...current, sqlExportPostgresStatementTimeoutMs: value } : current)}
               />
@@ -542,23 +536,23 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">MySQL Rollback</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.rollbackTitle')}</p>
               <p className="mt-1 text-[12px] leading-5 text-muted">
-                Beta. Choose the rollback engine for MySQL DML. Hybrid uses prior backup parser first and falls back to my2sql when needed.
+                {t('settingsPage.queryExecution.rollbackHelp')}
               </p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable MySQL rollback generation"
+                  ariaLabel={t('settingsPage.queryExecution.rollbackEnabled')}
                   checked={form.mysqlRollbackEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, mysqlRollbackEnabled: checked } : current)}
                 />
-                Enable MySQL rollback generation
+                {t('settingsPage.queryExecution.rollbackEnabled')}
               </label>
               <div className="min-w-0">
                 <DropdownSelect
-                  ariaLabel="Select MySQL rollback engine"
+                  ariaLabel={t('settingsPage.queryExecution.rollbackEngine')}
                   value={form.mysqlRollbackEngine}
                   onChange={(value) =>
                     setForm((current) =>
@@ -571,23 +565,23 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                         : current,
                     )
                   }
-                  options={MYSQL_ROLLBACK_ENGINE_OPTIONS}
-                  placeholder="Select rollback engine"
+                  options={MYSQL_ROLLBACK_ENGINES.map((value) => ({ value, label: t(`settingsPage.queryExecution.rollbackEngines.${value}`) }))}
+                  placeholder={t('settingsPage.queryExecution.rollbackEnginePlaceholder')}
                 />
               </div>
               <Field
-                label="my2sql path"
+                label={t('settingsPage.queryExecution.my2sqlPath')}
                 value={form.mysqlRollbackMy2SQLPath}
                 onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackMy2SQLPath: value } : current)}
                 placeholder="my2sql"
               />
               <Field
-                label="Generation timeout (seconds)"
+                label={t('settingsPage.queryExecution.generationTimeout')}
                 value={form.mysqlRollbackGenerationTimeoutSeconds}
                 onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackGenerationTimeoutSeconds: value } : current)}
               />
               <Field
-                label="Max rollback SQL bytes"
+                label={t('settingsPage.queryExecution.maxRollbackBytes')}
                 value={form.mysqlRollbackMaxSQLBytes}
                 onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackMaxSQLBytes: value } : current)}
               />
@@ -596,23 +590,23 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'scans' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Database Account Scan</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Capture MySQL and PostgreSQL account, role, and grant snapshots on a cron schedule.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.scans.accountTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.accountHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
-                <Switch ariaLabel="Enable database account scanning" checked={form.accountEnabled} onChange={(checked) => setForm((current) => current ? { ...current, accountEnabled: checked } : current)} />
-                Enable database account scan
+                <Switch ariaLabel={t('settingsPage.scans.accountEnabledAria')} checked={form.accountEnabled} onChange={(checked) => setForm((current) => current ? { ...current, accountEnabled: checked } : current)} />
+                {t('settingsPage.scans.accountEnabled')}
               </label>
-              <Field label="Account cron" value={form.accountCron} onChange={(value) => setForm((current) => current ? { ...current, accountCron: value } : current)} placeholder="0 11 * * *" />
+              <Field label={t('settingsPage.scans.accountCron')} value={form.accountCron} onChange={(value) => setForm((current) => current ? { ...current, accountCron: value } : current)} placeholder="0 11 * * *" />
             </div>
             <div className="border-t border-border/80 px-4 py-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[13px] font-semibold text-ink">Included DB Connections</p>
-                  <p className="mt-1 text-[12px] leading-5 text-muted">Choose MySQL and PostgreSQL connections whose native accounts and grants should be scanned.</p>
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.scans.includedConnections')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.accountConnectionsHelp')}</p>
                 </div>
-                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-semibold text-muted">{form.accountConnectionIDs.length} selected</div>
+                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-semibold text-muted">{t('settingsPage.scans.selected', { count: form.accountConnectionIDs.length })}</div>
               </div>
               <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {connections.filter((connection) => connection.db_type === 'mysql' || connection.db_type === 'postgres').map((connection) => {
@@ -620,7 +614,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                   return (
                     <label key={connection.id} className={`flex cursor-pointer items-start gap-4 rounded-xl border px-4 py-4 transition ${checked ? 'border-border-strong bg-panel-soft' : 'border-border bg-panel hover:bg-panel-soft'}`}>
                       <div className="pt-1">
-                        <Switch ariaLabel={`${connection.name} selected for account scan`} checked={checked} onChange={() => setForm((current) => current ? { ...current, accountConnectionIDs: checked ? current.accountConnectionIDs.filter((id) => id !== connection.id) : [...current.accountConnectionIDs, connection.id].sort((left, right) => left - right) } : current)} />
+                        <Switch ariaLabel={t('settingsPage.scans.accountConnectionAria', { name: connection.name })} checked={checked} onChange={() => setForm((current) => current ? { ...current, accountConnectionIDs: checked ? current.accountConnectionIDs.filter((id) => id !== connection.id) : [...current.accountConnectionIDs, connection.id].sort((left, right) => left - right) } : current)} />
                       </div>
                       <div className="min-w-0">
                         <p className="text-[13px] font-semibold leading-6 text-ink">{connection.name}</p>
@@ -635,32 +629,32 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'scans' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Inventory Scan</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Pull a cloud inventory snapshot from AWS APIs on a cron schedule. Use 5-field cron syntax, for example 0 9 * * *.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.scans.inventoryTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.inventoryHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable inventory scanning"
+                  ariaLabel={t('settingsPage.scans.inventoryEnabledAria')}
                   checked={form.inventoryEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, inventoryEnabled: checked } : current)}
                 />
-                Enable inventory scan
+                {t('settingsPage.scans.inventoryEnabled')}
               </label>
               <Field
-                label="Inventory cron"
+                label={t('settingsPage.scans.inventoryCron')}
                 value={form.inventoryCron}
                 onChange={(value) => setForm((current) => current ? { ...current, inventoryCron: value } : current)}
                 placeholder="0 9 * * *"
               />
               <Field
-                label="Regions"
+                label={t('settingsPage.scans.regions')}
                 value={form.inventoryRegions}
                 onChange={(value) => setForm((current) => current ? { ...current, inventoryRegions: value } : current)}
                 placeholder="ap-northeast-1, ap-southeast-1"
               />
               <Field
-                label="Engines"
+                label={t('settingsPage.scans.engines')}
                 value={form.inventoryEngines}
                 onChange={(value) => setForm((current) => current ? { ...current, inventoryEngines: value } : current)}
                 placeholder="aurora-mysql, aurora-postgresql, redis"
@@ -670,26 +664,26 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'scans' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Object Scan</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Capture object snapshots on a cron schedule for the selected DB connections.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.scans.objectTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.objectHelp')}</p>
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
-                  ariaLabel="Enable object scanning"
+                  ariaLabel={t('settingsPage.scans.objectEnabledAria')}
                   checked={form.objectEnabled}
                   onChange={(checked) => setForm((current) => current ? { ...current, objectEnabled: checked } : current)}
                 />
-                Enable object scan
+                {t('settingsPage.scans.objectEnabled')}
               </label>
               <Field
-                label="Object cron"
+                label={t('settingsPage.scans.objectCron')}
                 value={form.objectCron}
                 onChange={(value) => setForm((current) => current ? { ...current, objectCron: value } : current)}
                 placeholder="0 10 * * *"
               />
               <Field
-                label="Cron timezone"
+                label={t('settingsPage.scans.cronTimezone')}
                 value={form.cronTimezone}
                 onChange={(value) => setForm((current) => current ? { ...current, cronTimezone: value } : current)}
                 placeholder="Asia/Taipei"
@@ -698,17 +692,17 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             <div className="border-t border-border/80 px-4 py-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[13px] font-semibold text-ink">Included DB Connections</p>
-                  <p className="mt-1 text-[12px] leading-5 text-muted">Choose which connections should be included in object snapshots.</p>
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.scans.includedConnections')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.objectConnectionsHelp')}</p>
                 </div>
                 <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-semibold text-muted">
-                  {form.objectConnectionIDs.length} selected
+                  {t('settingsPage.scans.selected', { count: form.objectConnectionIDs.length })}
                 </div>
               </div>
 
               {connections.length === 0 ? (
                 <div className="mt-4 rounded-lg border border-dashed border-border bg-panel-soft px-4 py-4 text-[12px] text-muted">
-                  No DB connections are available for selection.
+                  {t('settingsPage.scans.noConnections')}
                 </div>
               ) : (
                 <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -723,7 +717,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                       >
                         <div className="pt-1">
                           <Switch
-                            ariaLabel={`${connection.name} selected for object scan`}
+                            ariaLabel={t('settingsPage.scans.objectConnectionAria', { name: connection.name })}
                             checked={checked}
                             onChange={() =>
                               setForm((current) =>
@@ -757,8 +751,8 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
 
           <section className={`${section === 'workflow' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">Workflow Rules</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">Route ticket approval, export approval, and execution responsibility by ticket type and DB connection.</p>
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.workflow.rulesTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.workflow.rulesHelp')}</p>
             </div>
             {workflowIssues.length > 0 ? (
               <div className="border-b border-danger/20 bg-red-50 px-4 py-3 text-[12px] font-medium leading-5 text-danger dark:bg-red-950/40">
@@ -767,7 +761,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             ) : null}
             <div className="divide-y divide-border/80">
               {form.workflowRules.length === 0 ? (
-                <div className="px-4 py-6 text-[13px] text-muted">No workflow rules configured.</div>
+                <div className="px-4 py-6 text-[13px] text-muted">{t('settingsPage.workflow.noRules')}</div>
               ) : form.workflowRules.map((rule, index) => (
                 <WorkflowRuleEditor
                   key={`${rule.id ?? 'new'}-${index}`}
@@ -791,7 +785,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
               >
                 <Plus className="h-4 w-4" />
-                Add Rule
+                {t('settingsPage.workflow.addRule')}
               </button>
             </div>
             ) : null}
@@ -806,7 +800,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Save className="h-4 w-4" />
-              {saving ? 'Saving...' : 'Save Settings'}
+              {saving ? t('settingsPage.saving') : t('settingsPage.save')}
             </button>
           </div>
           ) : null}
@@ -837,9 +831,10 @@ function WorkflowRuleEditor({
   onChange: (patch: Partial<WorkflowRule>) => void
   onRemove: () => void
 }) {
+  const { t } = useTranslation()
   const isExecutable = isExecutableTicketType(rule.ticket_type)
-  const approvalGroupItems = workflowAuthGroupItems(authGroups, rule.approval_auth_groups)
-  const executorGroupItems = workflowAuthGroupItems(authGroups, rule.executor_auth_groups)
+  const approvalGroupItems = workflowAuthGroupItems(authGroups, rule.approval_auth_groups, t)
+  const executorGroupItems = workflowAuthGroupItems(authGroups, rule.executor_auth_groups, t)
   const requiredReviewPermissions = WORKFLOW_REVIEW_PERMISSIONS[rule.ticket_type] ?? []
   const hasDeprecatedReviewer = [...rule.approval_auth_groups, ...rule.executor_auth_groups].includes('reviewer')
   const supportsAutoExecution = rule.ticket_type === 'ddl' || rule.ticket_type === 'dml' || rule.ticket_type === 'redis_command'
@@ -852,45 +847,45 @@ function WorkflowRuleEditor({
     <div className="grid gap-4 px-4 py-4">
       <div className="grid gap-3 lg:grid-cols-[220px_minmax(260px,1fr)_minmax(260px,1fr)_120px_40px]">
         <Field
-          label="Rule name"
+          label={t('settingsPage.workflow.ruleName')}
           value={rule.rule_name}
           onChange={(value) => onChange({ rule_name: value })}
         />
         <label className="grid gap-2 text-[12px] font-semibold text-muted">
-          <span>Ticket type</span>
+          <span>{t('settingsPage.workflow.ticketType')}</span>
           <DropdownSelect
-            ariaLabel={`Workflow rule ${index + 1} ticket type`}
+            ariaLabel={t('settingsPage.workflow.ticketTypeAria', { number: index + 1 })}
             value={rule.ticket_type}
             onChange={(value) => onChange({ ticket_type: value as WorkflowRule['ticket_type'], db_connection_id: null })}
             options={WORKFLOW_TICKET_TYPES.map((ticketType) => ({
               value: ticketType,
-              label: WORKFLOW_TICKET_TYPE_LABELS[ticketType],
+              label: workflowTicketTypeLabel(ticketType, t),
             }))}
           />
         </label>
         <div className={`grid gap-3 ${rule.ticket_type === 'sql_export' ? 'sm:grid-cols-[150px_minmax(0,1fr)]' : ''}`}>
           {rule.ticket_type === 'sql_export' ? (
             <label className="grid gap-2 text-[12px] font-semibold text-muted">
-              <span>Export sensitivity</span>
+              <span>{t('settingsPage.workflow.exportSensitivity')}</span>
               <DropdownSelect
-                ariaLabel={`Workflow rule ${index + 1} export sensitivity`}
+                ariaLabel={t('settingsPage.workflow.exportSensitivityAria', { number: index + 1 })}
                 value={rule.export_sensitivity ?? 'normal'}
                 onChange={(value) => onChange({ export_sensitivity: value as 'normal' | 'sensitive' })}
                 options={[
-                  { value: 'normal', label: 'Normal' },
-                  { value: 'sensitive', label: 'Sensitive' },
+                  { value: 'normal', label: t('settingsPage.workflow.normal') },
+                  { value: 'sensitive', label: t('settingsPage.workflow.sensitive') },
                 ]}
               />
             </label>
           ) : null}
           <label className="grid gap-2 text-[12px] font-semibold text-muted">
-            <span>DB connection</span>
+            <span>{t('settingsPage.workflow.dbConnection')}</span>
             <DropdownSelect
-              ariaLabel={`Workflow rule ${index + 1} DB connection`}
+              ariaLabel={t('settingsPage.workflow.dbConnectionAria', { number: index + 1 })}
               value={selectedConnectionCompatible && rule.db_connection_id != null ? String(rule.db_connection_id) : ''}
               onChange={(value) => onChange({ db_connection_id: value === '' ? null : Number(value) })}
               options={[
-                { value: '', label: 'All connections' },
+                { value: '', label: t('settingsPage.workflow.allConnections') },
                 ...compatibleConnections.map((connection) => ({ value: String(connection.id), label: connection.name })),
               ]}
               menuClassName="max-h-[360px] overflow-y-auto"
@@ -898,7 +893,7 @@ function WorkflowRuleEditor({
           </label>
         </div>
         <Field
-          label="Priority"
+          label={t('settingsPage.workflow.priority')}
           value={String(rule.priority)}
           onChange={(value) => onChange({ priority: parsePositiveInt(value, 100) })}
         />
@@ -908,7 +903,7 @@ function WorkflowRuleEditor({
             type="button"
             onClick={onRemove}
             className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-danger/20 bg-red-50 text-danger transition hover:bg-red-100 dark:bg-red-950/40 dark:hover:bg-red-950/60"
-            aria-label={`Remove workflow rule ${index + 1}`}
+            aria-label={t('settingsPage.workflow.removeRuleAria', { number: index + 1 })}
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -920,43 +915,43 @@ function WorkflowRuleEditor({
         <div className="grid content-start gap-3">
           <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
             <Switch
-              ariaLabel={`${rule.rule_name} enabled`}
+              ariaLabel={t('settingsPage.workflowEnabledAria', { name: rule.rule_name })}
               checked={rule.enabled}
               onChange={(checked) => onChange({ enabled: checked })}
             />
-            Enabled
+            {t('settingsPage.workflow.enabled')}
           </label>
           <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
             <Switch
-              ariaLabel={`${rule.rule_name} approval enabled`}
+              ariaLabel={t('settingsPage.workflowApprovalAria', { name: rule.rule_name })}
               checked={approvalRequired}
               disabled={isProduction}
               onChange={(checked) => onChange({ approval_enabled: checked })}
             />
-            Approval required
+            {t('settingsPage.workflow.approvalRequired')}
           </label>
           {supportsAutoExecution ? (
             <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
               <Switch
-                ariaLabel={`${rule.rule_name} auto execute after approval`}
+                ariaLabel={t('settingsPage.workflowAutoExecuteAria', { name: rule.rule_name })}
                 checked={autoExecution}
                 disabled={isProduction}
                 onChange={(checked) => onChange({ execution_mode: checked ? 'auto_after_approval' : 'manual' })}
               />
-              Auto execute after approval
+              {t('settingsPage.workflow.autoExecute')}
             </label>
           ) : null}
           {supportsAutoExecution && isProduction ? (
-            <span className="text-[11px] font-medium leading-4 text-muted">Auto execution is disabled in production.</span>
+            <span className="text-[11px] font-medium leading-4 text-muted">{t('settingsPage.workflow.productionManual')}</span>
           ) : null}
           <div className="rounded-lg border border-border bg-panel-soft px-3 py-2 text-[11px] leading-5 text-muted">
-            Review permission: {requiredReviewPermissions.join(' or ') || 'None'}
-            {isExecutable && !autoExecution ? <><br />Execution permission: tickets.execute</> : null}
+            {t('settingsPage.workflow.reviewPermission', { value: requiredReviewPermissions.join(t('settingsPage.workflowOrSeparator')) || t('settingsPage.workflow.none') })}
+            {isExecutable && !autoExecution ? <><br />{t('settingsPage.workflow.executionPermission', { value: 'tickets.execute' })}</> : null}
           </div>
         </div>
         <Checklist
-          title="Approval auth groups"
-          emptyMessage="No auth groups available."
+          title={t('settingsPage.workflow.approvalGroups')}
+          emptyMessage={t('settingsPage.workflow.noGroups')}
           items={approvalGroupItems}
           selectedIDs={rule.approval_auth_groups}
           onChange={(selectedIDs) => onChange({ approval_auth_groups: selectedIDs })}
@@ -964,17 +959,17 @@ function WorkflowRuleEditor({
         <div className="grid gap-3">
           {isExecutable && !autoExecution ? (
             <Checklist
-              title="Executor auth groups"
-              emptyMessage="No auth groups available."
+              title={t('settingsPage.workflow.executorGroups')}
+              emptyMessage={t('settingsPage.workflow.noGroups')}
               items={executorGroupItems}
               selectedIDs={rule.executor_auth_groups}
               onChange={(selectedIDs) => onChange({ executor_auth_groups: selectedIDs })}
             />
           ) : (
             <div className="grid content-start gap-2">
-              <p className="text-[12px] font-semibold text-muted">Executor auth groups</p>
+              <p className="text-[12px] font-semibold text-muted">{t('settingsPage.workflow.executorGroups')}</p>
               <div className="min-h-[56px] rounded-lg border border-dashed border-border bg-panel-soft px-3 py-3 text-[12px] leading-5 text-muted">
-                Executor auth groups are not required for this execution mode.
+                {t('settingsPage.workflow.executorNotRequired')}
               </div>
             </div>
           )}
@@ -984,7 +979,7 @@ function WorkflowRuleEditor({
       </div>
       {hasDeprecatedReviewer ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] leading-5 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-          The Reviewer auth group is deprecated. Move this rule to Data Owner or Security before the legacy group is removed.
+          {t('settingsPage.workflow.reviewerDeprecated')}
         </div>
       ) : null}
       <WorkflowRulePreviewSummary preview={preview} />
@@ -993,54 +988,63 @@ function WorkflowRuleEditor({
 }
 
 function WorkflowRulePreviewSummary({ preview }: { preview?: WorkflowRulePreview }) {
+  const { t } = useTranslation()
   if (!preview) {
     return (
       <div className="rounded-lg border border-border bg-panel-soft px-3 py-2 text-[12px] leading-5 text-muted">
-        Resolving effective workflow preview...
+        {t('settingsPage.workflow.resolvingPreview')}
       </div>
     )
   }
-  const reviewerNames = preview.approval_users.map((user) => user.username).join(', ') || 'None'
-  const executorNames = preview.executor_users.map((user) => user.username).join(', ') || 'None'
+  const reviewerNames = preview.approval_users.map((user) => user.username).join(', ') || t('settingsPage.workflow.none')
+  const executorNames = preview.executor_users.map((user) => user.username).join(', ') || t('settingsPage.workflow.none')
   const conflictNames = preview.conflict_rule_names.join(', ')
   const hasIssue = Boolean(preview.resolution.error_code || preview.shadowed_by_rule_id || preview.conflict_rule_ids.length > 0)
 
   return (
     <div className={`rounded-lg border px-3 py-2 text-[12px] leading-5 ${hasIssue ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'}`}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="font-semibold">{preview.effective ? 'Effective' : 'Not effective'}</span>
-        <span>Reviewers: {reviewerNames}</span>
+        <span className="font-semibold">{preview.effective ? t('settingsPage.workflow.effective') : t('settingsPage.workflow.notEffective')}</span>
+        <span>{t('settingsPage.workflow.reviewers', { value: reviewerNames })}</span>
         {preview.rule.ticket_type === 'ddl' || preview.rule.ticket_type === 'dml' || preview.rule.ticket_type === 'redis_command' ? (
-          <span>Executors: {executorNames}</span>
+          <span>{t('settingsPage.workflow.executors', { value: executorNames })}</span>
         ) : null}
       </div>
       {preview.resolution.error_message ? (
         <p className="mt-1">{preview.resolution.error_message}</p>
       ) : null}
       {preview.shadowed_by_rule_name ? (
-        <p className="mt-1">Shadowed by: {preview.shadowed_by_rule_name}</p>
+        <p className="mt-1">{t('settingsPage.workflow.shadowedBy', { value: preview.shadowed_by_rule_name })}</p>
       ) : null}
       {conflictNames ? (
-        <p className="mt-1">Conflict: {conflictNames}</p>
+        <p className="mt-1">{t('settingsPage.workflow.conflict', { value: conflictNames })}</p>
       ) : null}
     </div>
   )
 }
 
-function workflowAuthGroupItems(authGroups: AuthGroupSummary[], selectedGroups: string[]) {
+function workflowAuthGroupItems(authGroups: AuthGroupSummary[], selectedGroups: string[], t: TFunction) {
   return authGroups
     .filter((group) => group.name !== 'reviewer' || selectedGroups.includes(group.name))
     .map((group) => ({
       id: group.name,
-      label: group.name === 'reviewer' ? `${group.label} (Deprecated)` : group.label,
+      label: group.name === 'reviewer' ? t('settingsPage.workflowDeprecatedLabel', { label: group.label }) : group.label,
     }))
+}
+
+function workflowTicketTypeLabel(ticketType: WorkflowRule['ticket_type'], t: TFunction) {
+  if (ticketType === 'ddl' || ticketType === 'dml') {
+    return ticketType.toUpperCase()
+  }
+  return t(`settingsPage.workflow.ticketTypes.${ticketType}`)
 }
 
 function findWorkflowRuleIssues(
   rules: WorkflowRule[],
   authGroups: AuthGroupSummary[],
-  isProduction = false,
-  connections: Array<Pick<DBConnection, 'id' | 'db_type'>> = [],
+  isProduction: boolean,
+  connections: Array<Pick<DBConnection, 'id' | 'db_type'>>,
+  t: TFunction,
 ) {
   const availableGroups = new Set(authGroups.map((group) => group.name))
   const connectionDBTypes = new Map(connections.map((connection) => [connection.id, connection.db_type]))
@@ -1049,31 +1053,31 @@ function findWorkflowRuleIssues(
     if (!rule.enabled) {
       continue
     }
-    const label = rule.rule_name.trim() || `Rule ${index + 1}`
+    const label = rule.rule_name.trim() || t('settingsPage.workflow.ruleNumber', { number: index + 1 })
     if (!rule.rule_name.trim()) {
-      issues.push(`${label}: rule name is required.`)
+      issues.push(t('settingsPage.workflow.issues.name', { label }))
     }
     if (rule.ticket_type === 'sql_export' && rule.export_sensitivity !== 'normal' && rule.export_sensitivity !== 'sensitive') {
-      issues.push(`${label}: SQL Export requires export sensitivity.`)
+      issues.push(t('settingsPage.workflow.issues.sensitivity', { label }))
     }
     if (rule.db_connection_id != null) {
       const dbType = connectionDBTypes.get(rule.db_connection_id)
       if (dbType && !workflowRuleSupportsDBType(rule.ticket_type, dbType)) {
-        issues.push(`${label}: selected DB connection is not supported by this ticket type.`)
+        issues.push(t('settingsPage.workflow.issues.connection', { label }))
       }
     }
     if (rule.approval_enabled && rule.approval_auth_groups.length === 0) {
-      issues.push(`${label}: approval auth groups are required when approval is enabled.`)
+      issues.push(t('settingsPage.workflow.issues.approvalGroups', { label }))
     }
     if (isProduction && !rule.approval_enabled) {
-      issues.push(`${label}: approval is required in production.`)
+      issues.push(t('settingsPage.workflow.issues.productionApproval', { label }))
     }
     if (isExecutableTicketType(rule.ticket_type) && rule.execution_mode !== 'auto_after_approval' && rule.executor_auth_groups.length === 0) {
-      issues.push(`${label}: executor auth groups are required for executable tickets.`)
+      issues.push(t('settingsPage.workflow.issues.executorGroups', { label }))
     }
     for (const group of [...rule.approval_auth_groups, ...rule.executor_auth_groups]) {
       if (!availableGroups.has(group)) {
-        issues.push(`${label}: auth group ${group} does not exist.`)
+        issues.push(t('settingsPage.workflow.issues.missingGroup', { label, group }))
       }
     }
   }
