@@ -38,6 +38,7 @@
 - [後端維護參考](reference/backend-maintenance.md)
 - [前端維護參考](reference/frontend-maintenance.md)
 - [前端 Routed Page 測試覆蓋](reference/frontend-routed-page-test-coverage.md)
+- [前端頁面 API 效能基線](reference/frontend-api-performance-baseline.md)
 - [後端 API 與權限對照](reference/backend-api-and-permissions.md)
 - [登入安全與 Session](reference/auth-and-sessions.md)
 - [DB Connections](reference/db-connections.md)

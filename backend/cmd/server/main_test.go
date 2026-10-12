@@ -75,6 +75,32 @@ func TestRedactedRequestURIRedactsExportDownloadToken(t *testing.T) {
 	}
 }
 
+func TestRequestPageRouteAcceptsBoundedPathOnly(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/tickets", nil)
+	req.Header.Set("X-Maestro-Page-Route", "/tickets/TK-20261012-ABCDEF")
+	if got := requestPageRoute(req); got != "/tickets/TK-20261012-ABCDEF" {
+		t.Fatalf("requestPageRoute() = %q", got)
+	}
+	for _, invalid := range []string{"tickets", "/tickets\nforged", "/" + strings.Repeat("a", 256)} {
+		req.Header.Set("X-Maestro-Page-Route", invalid)
+		if got := requestPageRoute(req); got != "" {
+			t.Fatalf("requestPageRoute(%q) = %q, want empty", invalid, got)
+		}
+	}
+}
+
+func TestRequestPageViewAcceptsOpaqueBoundedIDOnly(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/tickets", nil)
+	req.Header.Set("X-Maestro-Page-View", "550e8400-e29b-41d4-a716-446655440000")
+	if got := requestPageView(req); got != "550e8400-e29b-41d4-a716-446655440000" {
+		t.Fatalf("requestPageView() = %q", got)
+	}
+	req.Header.Set("X-Maestro-Page-View", "bad/value")
+	if got := requestPageView(req); got != "" {
+		t.Fatalf("requestPageView() = %q, want empty", got)
+	}
+}
+
 func TestIsLongRunningRequestMatchesExecutionRoutes(t *testing.T) {
 	for _, req := range []*http.Request{
 		httptest.NewRequest(http.MethodPost, "/api/query", nil),

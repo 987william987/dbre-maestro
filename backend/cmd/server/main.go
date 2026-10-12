@@ -118,10 +118,39 @@ func redactingRequestLogger(next http.Handler) http.Handler {
 				"duration", duration,
 				"duration_ms", duration.Milliseconds(),
 				"remote_addr", r.RemoteAddr,
+				"page_route", requestPageRoute(r),
+				"page_view", requestPageView(r),
 			)
 		}()
 		next.ServeHTTP(ww, r)
 	})
+}
+
+func requestPageView(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	value := strings.TrimSpace(r.Header.Get("X-Maestro-Page-View"))
+	if value == "" || len(value) > 64 {
+		return ""
+	}
+	for _, char := range value {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '-' {
+			return ""
+		}
+	}
+	return value
+}
+
+func requestPageRoute(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	value := strings.TrimSpace(r.Header.Get("X-Maestro-Page-Route"))
+	if value == "" || len(value) > 256 || !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "\r\n\x00") {
+		return ""
+	}
+	return value
 }
 
 func redactedRequestURI(r *http.Request) string {
