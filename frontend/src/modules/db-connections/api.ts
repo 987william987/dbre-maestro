@@ -133,6 +133,12 @@ export function getDBConnectionBindings(id: number) {
   return apiClient.get<ConnectionBindingsResponse>(`/db-connections/${id}/bindings`)
 }
 
+export function getDBConnectionBindingsBatch() {
+  return apiClient.get<{ bindings: DBConnectionBindings[] }>('/db-connections/bindings').then((response) => ({
+    bindings: Array.isArray(response.bindings) ? response.bindings : [],
+  }))
+}
+
 export function getDBConnectionOverview(id: number) {
   return apiClient.get<DBConnection>(`/db-connections/${id}/overview`)
 }

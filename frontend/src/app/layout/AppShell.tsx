@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AlertTriangle, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { cn } from '@/lib/utils'
 import { listNotifications, listNotificationSummary, markAllNotificationsRead, markNotificationRead } from '@/modules/notifications/api'
 import { openEventStream } from '@/shared/api/client'
 import { hasAnyPermission, TICKET_WORKSPACE_PERMISSIONS } from '@/shared/auth/permissions'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { useLanguage } from '@/shared/i18n/LanguageContext'
+import { SUPPORTED_LOCALES, type AppLocale } from '@/shared/i18n/i18n'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import { THEME_PRESETS, useTheme, type ThemeMode } from '@/shared/theme/ThemeContext'
 import type { CurrentUser } from '@/shared/types/auth'
@@ -14,14 +18,14 @@ import { useToast } from '@/shared/ui/ToastContext'
 
 type NavLeafItem = {
   to: string
-  label: string
+  labelKey: string
   icon: typeof Ticket
   allowed?: (permissions: string[]) => boolean
 }
 
 type NavItem = {
   key: string
-  label: string
+  labelKey: string
   icon: typeof Ticket
   allowed: (permissions: string[]) => boolean
   to?: string
@@ -31,140 +35,142 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   {
     key: 'dashboard',
-    label: 'Dashboard',
+    labelKey: 'navigation.dashboard',
     icon: LayoutDashboard,
     allowed: () => true,
     to: '/dashboard',
   },
   {
     key: 'tickets',
-    label: 'Tickets',
+    labelKey: 'navigation.tickets',
     icon: Ticket,
     allowed: (permissions) => hasAnyPermission(permissions, TICKET_WORKSPACE_PERMISSIONS),
     to: '/tickets',
     children: [
-      { to: '/tickets', label: 'All Tickets', icon: Ticket },
-      { to: '/tickets/new', label: 'New Ticket', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets', labelKey: 'navigation.allTickets', icon: Ticket },
+      { to: '/tickets/new', labelKey: 'navigation.newSingleTicket', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets/change-plans', labelKey: 'navigation.allChangePlans', icon: Ticket, allowed: (permissions) => permissions.includes('tickets.apply') },
+      { to: '/tickets/change-plans/new', labelKey: 'navigation.newChangePlan', icon: FilePlus2, allowed: (permissions) => permissions.includes('tickets.apply') },
     ],
   },
   {
     key: 'sql-editor',
-    label: 'SQL Editor',
+    labelKey: 'navigation.sqlEditor',
     icon: SquareTerminal,
     allowed: (permissions) => permissions.includes('sql_editor.read'),
     to: '/sql-editor',
   },
   {
     key: 'scheduled-sql-reports',
-    label: 'Scheduled Reports',
+    labelKey: 'navigation.scheduledReports',
     icon: CalendarClock,
     allowed: (permissions) => permissions.includes('scheduled_sql_reports.read') || permissions.includes('scheduled_sql_reports.write'),
     to: '/scheduled-sql-reports',
   },
   {
     key: 'binlog-export',
-    label: 'Binlog Export',
+    labelKey: 'navigation.binlogExport',
     icon: DatabaseBackup,
     allowed: (permissions) => permissions.includes('binlog_exports.read'),
     to: '/dba-tools/binlog-export',
   },
   {
     key: 'session-management',
-    label: 'Session Management',
+    labelKey: 'navigation.sessionManagement',
     icon: Activity,
     allowed: (permissions) => permissions.includes('db_sessions.read'),
     to: '/dba-tools/sessions-management',
   },
   {
     key: 'table-schemas',
-    label: 'Table Schemas',
+    labelKey: 'navigation.tableSchemas',
     icon: TableProperties,
     allowed: (permissions) => permissions.includes('table_schemas.read'),
     to: '/dba-tools/table-schemas',
   },
   {
     key: 'users',
-    label: 'Users',
+    labelKey: 'navigation.users',
     icon: Users,
     allowed: (permissions) => permissions.includes('users.read') || permissions.includes('users.write'),
     to: '/users',
     children: [
-      { to: '/users', label: 'Users', icon: Users },
-      { to: '/users/groups', label: 'Auth Groups', icon: Users },
-      { to: '/users/resources', label: 'Resources', icon: Users },
-      { to: '/users/query-access', label: 'Query Access', icon: Users },
+      { to: '/users', labelKey: 'navigation.users', icon: Users },
+      { to: '/users/groups', labelKey: 'navigation.authGroups', icon: Users },
+      { to: '/users/resources', labelKey: 'navigation.resources', icon: Users },
+      { to: '/users/query-access', labelKey: 'navigation.queryAccess', icon: Users },
     ],
   },
   {
     key: 'db-connections',
-    label: 'DB Connections',
+    labelKey: 'navigation.dbConnections',
     icon: Database,
     allowed: (permissions) => permissions.some((permission) => ['db_connections.read', 'db_connections.write', 'db_connections.overview', 'db_connections.databases', 'db_connections.accounts'].includes(permission)),
     to: '/db-connections',
   },
   {
     key: 'db-metadata',
-    label: 'DB Metadata',
+    labelKey: 'navigation.dbMetadata',
     icon: DatabaseZap,
     allowed: (permissions) => permissions.includes('db_metadata.read'),
     to: '/db-metadata/inventory',
     children: [
-      { to: '/db-metadata/inventory', label: 'Inventory', icon: DatabaseZap },
-      { to: '/db-metadata/objects', label: 'Objects', icon: DatabaseZap },
+      { to: '/db-metadata/inventory', labelKey: 'navigation.inventory', icon: DatabaseZap },
+      { to: '/db-metadata/objects', labelKey: 'navigation.objects', icon: DatabaseZap },
     ],
   },
   {
     key: 'masking-rules',
-    label: 'Masking Rules',
+    labelKey: 'navigation.maskingRules',
     icon: ShieldAlert,
     allowed: (permissions) => permissions.includes('masking_rules.read') || permissions.includes('masking_rules.write'),
     to: '/masking-rules',
   },
   {
     key: 'sql-review-rules',
-    label: 'SQL Review',
+    labelKey: 'navigation.sqlReview',
     icon: ShieldCheck,
     allowed: (permissions) => permissions.includes('sql_review.read') || permissions.includes('sql_review.write'),
     to: '/sql-review-rules/mysql',
     children: [
-      { to: '/sql-review-rules/mysql', label: 'MySQL', icon: ShieldCheck },
-      { to: '/sql-review-rules/postgresql', label: 'PostgreSQL', icon: ShieldCheck },
-      { to: '/sql-review-rules/redis', label: 'Redis', icon: ShieldCheck },
+      { to: '/sql-review-rules/mysql', labelKey: 'navigation.mysql', icon: ShieldCheck },
+      { to: '/sql-review-rules/postgresql', labelKey: 'navigation.postgresql', icon: ShieldCheck },
+      { to: '/sql-review-rules/redis', labelKey: 'navigation.redis', icon: ShieldCheck },
     ],
   },
   {
     key: 'audit-logs',
-    label: 'Audit Logs',
+    labelKey: 'navigation.auditLogs',
     icon: FileClock,
     allowed: (permissions) => permissions.includes('audit_logs.read') || permissions.includes('audit_logs.write'),
     to: '/audit-logs',
   },
   {
     key: 'settings',
-    label: 'Settings',
+    labelKey: 'navigation.settings',
     icon: Settings2,
     allowed: (permissions) => permissions.includes('settings.read') || permissions.includes('settings.write'),
     to: '/settings/workflow',
     children: [
-      { to: '/settings/workflow', label: 'Workflow', icon: Settings2 },
-      { to: '/settings/scans', label: 'Scans', icon: Settings2 },
-      { to: '/settings/query-execution', label: 'Query & Execution', icon: Settings2 },
-      { to: '/settings/integrations', label: 'Integrations', icon: Settings2 },
+      { to: '/settings/workflow', labelKey: 'navigation.workflow', icon: Settings2 },
+      { to: '/settings/scans', labelKey: 'navigation.scans', icon: Settings2 },
+      { to: '/settings/query-execution', labelKey: 'navigation.queryExecution', icon: Settings2 },
+      { to: '/settings/integrations', labelKey: 'navigation.integrations', icon: Settings2 },
     ],
   },
 ]
 
 const NAV_GROUPS = [
   {
-    title: 'Workbench',
+    key: 'workbench',
     items: ['/dashboard', '/tickets', '/tickets/new', '/sql-editor', '/scheduled-sql-reports'],
   },
   {
-    title: 'DBA Tools',
+    key: 'dbaTools',
     items: ['/dba-tools/binlog-export', '/dba-tools/sessions-management', '/dba-tools/table-schemas'],
   },
   {
-    title: 'Governance',
+    key: 'governance',
     items: ['/users', '/db-connections', '/db-metadata/inventory', '/db-metadata/objects', '/masking-rules', '/sql-review-rules/mysql', '/audit-logs', '/settings/workflow'],
   },
 ]
@@ -199,7 +205,7 @@ function getReadOnlyHeaderNotice(pathname: string, permissions: string[]) {
 const SIDEBAR_COLLAPSE_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 12 9 7v10Z' fill='%2318171b'/%3E%3Cpath d='m21 12-6-5v10Z' fill='%23c7c7cc'/%3E%3C/svg%3E") 12 12, pointer`
 const SIDEBAR_EXPAND_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 12 9 7v10Z' fill='%23c7c7cc'/%3E%3Cpath d='m21 12-6-5v10Z' fill='%2318171b'/%3E%3C/svg%3E") 12 12, pointer`
 
-function formatAuthMethod(method: string | undefined, provider: string | undefined) {
+function formatAuthMethod(method: string | undefined, provider: string | undefined, t: TFunction) {
   const normalizedMethod = (method ?? '').trim().toLowerCase()
   const normalizedProvider = (provider ?? '').trim()
   if (normalizedMethod === 'sso') {
@@ -209,195 +215,119 @@ function formatAuthMethod(method: string | undefined, provider: string | undefin
     return 'Lark'
   }
   if (normalizedMethod === 'password') {
-    return 'Password'
+    return t('shell.authMethod.password')
   }
-  return normalizedMethod || 'Unknown'
+  return normalizedMethod || t('shell.authMethod.unknown')
 }
 
 const PAGE_HELP = [
   {
     match: (pathname: string) => pathname === '/tickets',
-    title: 'All Tickets Guide',
-    items: [
-      'Pending Review, Pending Execution, and Needs Admin Attention tickets are pinned above completed history.',
-      'Use column filters to choose visible fields; Description is hidden by default to keep the table compact.',
-      'Visibility is scoped by permissions and workflow participation. For example, regular users only see their own tickets, while reviewers and executors can see tickets assigned by workflow scope.',
-      'DB Connection and Database identify the target instance and database for SQL-related tickets.',
-    ],
+    titleKey: 'pageHelp.allTickets.title',
+    itemsKey: 'pageHelp.allTickets.items',
   },
   {
     match: (pathname: string) => pathname === '/tickets/new',
-    title: 'New Ticket Guide',
-    items: [
-      'Select the ticket type first; the form adapts required fields and workflow behavior by type.',
-      'DML, DDL, Redis, query access, sensitive query access, and SQL export requests all enter workflow resolution after submission.',
-      'SQL review and validation run before submission where applicable, including sensitive field and Redis sensitive prefix checks.',
-      'Workflow rules determine reviewers, executors, approval requirement, and whether non-production tickets can auto-execute after approval.',
-      'Use the ticket list for broad multi-database or multi-table permission requests instead of SQL Editor quick requests.',
-    ],
+    titleKey: 'pageHelp.newTicket.title',
+    itemsKey: 'pageHelp.newTicket.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/tickets/change-plans',
+    titleKey: 'pageHelp.allChangePlans.title',
+    badge: 'Beta',
+    itemsKey: 'pageHelp.allChangePlans.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/tickets/change-plans/new',
+    titleKey: 'pageHelp.newChangePlan.title',
+    badge: 'Beta',
+    itemsKey: 'pageHelp.newChangePlan.items',
+  },
+  {
+    match: (pathname: string) => pathname.startsWith('/tickets/change-plans/'),
+    titleKey: 'pageHelp.changePlanDetail.title',
+    itemsKey: 'pageHelp.changePlanDetail.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/tickets/') && pathname !== '/tickets/new',
-    title: 'Ticket Detail Guide',
-    items: [
-      'The timeline shows current workflow stage, review status, execution status, and terminal result.',
-      'Available actions depend on your role, workflow assignment, and the current ticket status.',
-      'Review, reject, withdraw, execute, and retry actions are recorded in audit logs.',
-      'Statement results are compact by default; expand SQL only when you need to inspect full statements.',
-      'Debug / Resolution Trace is only shown to admin users when the ticket needs admin attention.',
-    ],
+    titleKey: 'pageHelp.ticketDetail.title',
+    itemsKey: 'pageHelp.ticketDetail.items',
   },
   {
     match: (pathname: string) => pathname === '/sql-editor',
-    title: 'SQL Editor Guide',
-    items: [
-      'Select a DB connection and database first; object browsing and query execution are based on the active workspace context.',
-      'You can open multiple sub-workspaces to work with different connections or databases without losing the current editor state.',
-      'Run Query supports keyboard shortcuts: Cmd+Enter on macOS, Ctrl+Enter on Windows/Linux. The editor executes one SQL statement at a time; if multiple statements exist, highlight one statement to run only that selection.',
-      'SQL result row limits and query timeout are controlled by backend settings, including separate MySQL and PostgreSQL timeout policies.',
-      'Frequently used SQL can be saved and reused from saved queries.',
-      'Exports are split into normal and sensitive flows. Sensitive exports always require approval; normal exports may skip approval depending on admin workflow settings.',
-      'If query permission is missing, use the quick request action to create an access ticket from the current connection, database, and table context.',
-      'Quick access requests only cover the current context. For multiple databases or tables, submit a dedicated ticket from the ticket workflow.',
-      'Temporary sensitive-data access is also generated from the current context and enters the approval workflow automatically.',
-      'Successful executions are recorded in history and audit logs when the operation reaches the backend. History shows only your own latest 20 query records.',
-    ],
+    titleKey: 'pageHelp.sqlEditor.title',
+    itemsKey: 'pageHelp.sqlEditor.items',
   },
   {
     match: (pathname: string) => pathname === '/scheduled-sql-reports',
-    title: 'Scheduled SQL Reports Guide',
-    items: [
-      'Scheduled reports run approved read-only SQL on a cron schedule and deliver CSV files to selected Lark users.',
-      'Only SELECT, WITH, and SHOW statements are accepted when saving a report.',
-      'Sensitive columns are rejected during save; use ticket/export workflows for sensitive data.',
-      'Recipients must be selected explicitly, and report execution follows the configured connection and database context.',
-    ],
+    titleKey: 'pageHelp.scheduledReports.title',
+    itemsKey: 'pageHelp.scheduledReports.items',
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/binlog-export',
-    title: 'Binlog Export Guide',
-    items: [
-      'Choose a time range or exact binlog positions.',
-      'Limit the export to a database and tables whenever possible to reduce load.',
-      'Probe times reads the first event from each file; the next file starts the previous file end boundary.',
-      'The active binlog has no fixed end time. Completed jobs provide separate forward and rollback artifacts.',
-    ],
+    titleKey: 'pageHelp.binlogExport.title',
+    itemsKey: 'pageHelp.binlogExport.items',
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/sessions-management',
-    title: 'Session Management Guide',
-    items: [
-      'Select a DB connection with an operations credential, then choose a live AWS physical node or enter a manual target.',
-      'AWS topology is loaded directly from AWS and only clusters owned by the selected DB connection are available.',
-      'Manual targets are checked against the configured host and CIDR policy on every request.',
-      'Protected system and tool-owned sessions are visible but cannot be acted on.',
-    ],
+    titleKey: 'pageHelp.sessionManagement.title',
+    itemsKey: 'pageHelp.sessionManagement.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/users'),
-    title: 'User Management Guide',
-    items: [
-      'Manage users, auth groups, direct permissions, database scopes, resources, and query access rules.',
-      'Permission changes take effect only after saving and confirming the summary.',
-      'Protected admin users have stricter guardrails for password, MFA, active status, auth group, direct permission, and DB scope changes.',
-      'Lark OAuth can bind users by enterprise email and open_id, but does not grant elevated DBA/admin permissions automatically.',
-    ],
+    titleKey: 'pageHelp.userManagement.title',
+    itemsKey: 'pageHelp.userManagement.items',
   },
   {
     match: (pathname: string) => pathname === '/db-connections',
-    title: 'DB Connections Guide',
-    items: [
-      'DB connections support MySQL, PostgreSQL, and Redis endpoints.',
-      'Readonly credentials are used by SQL Editor and metadata browsing; readwrite credentials are used for ticket execution and validation that requires writes.',
-      'Leave database empty when you want SQL Editor to browse available databases automatically.',
-      'Host policy can warn or enforce allowlist/denylist checks based on deployment settings.',
-    ],
+    titleKey: 'pageHelp.dbConnections.title',
+    itemsKey: 'pageHelp.dbConnections.items',
   },
   {
     match: (pathname: string) => pathname === '/db-metadata/inventory',
-    title: 'Inventory Guide',
-    items: [
-      'Inventory shows AWS inventory snapshots rather than real-time live status.',
-      'Mapping is based on exact matches between discovered endpoints and DB Connection host values.',
-      'Use column filters to hide noisy fields while keeping cluster, instance, endpoint, mapping, and sync fields available.',
-      'Missing inventory usually means IAM discovery permission, region, or inventory sync errors need to be checked in logs.',
-    ],
+    titleKey: 'pageHelp.inventory.title',
+    itemsKey: 'pageHelp.inventory.items',
   },
   {
     match: (pathname: string) => pathname === '/db-metadata/objects',
-    title: 'Objects Guide',
-    items: [
-      'Objects shows scheduled metadata snapshots for MySQL and PostgreSQL databases.',
-      'The page does not query live object metadata on demand; results depend on the latest sync job.',
-      'Connection-level failures can come from database permissions, schema visibility, or snapshot write errors.',
-      'Use filters and visible columns to focus on database/schema/table size and sync timestamp.',
-    ],
+    titleKey: 'pageHelp.objects.title',
+    itemsKey: 'pageHelp.objects.items',
   },
   {
     match: (pathname: string) => pathname === '/masking-rules',
-    title: 'Mask DSL Guide',
+    titleKey: 'pageHelp.maskDsl.title',
     href: '/masking-rules/dsl-guide',
-    items: [],
+    itemsKey: 'pageHelp.maskDsl.items',
   },
   {
     match: (pathname: string) => pathname === '/masking-rules/dsl-guide',
-    title: 'Mask DSL Guide',
-    items: [
-      'Use column_name, match_type, mask_mode, and mask_config to define a masking rule payload.',
-      'Use exact match for one known column name, and regex when one rule should match multiple related columns.',
-      'mask_config is JSON; modes without parameters can use an empty object.',
-      'This guide is reference material for DBAs before creating or reviewing masking rules.',
-    ],
+    titleKey: 'pageHelp.maskDsl.title',
+    itemsKey: 'pageHelp.maskDsl.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/sql-review-rules'),
-    title: 'SQL Review Rules Guide',
-    items: [
-      'SQL review rules control parser and validation checks by engine.',
-      'MySQL review rules are implemented; PostgreSQL and Redis tabs are reserved for follow-up rule expansion.',
-      'Rules can enforce create/alter safety requirements, reject risky statements, and configure thresholds.',
-      'Enabled rules affect ticket review and validation before a workflow proceeds.',
-    ],
+    titleKey: 'pageHelp.sqlReviewRules.title',
+    itemsKey: 'pageHelp.sqlReviewRules.items',
   },
   {
     match: (pathname: string) => pathname === '/audit-logs',
-    title: 'Audit Logs Guide',
-    items: [
-      'Audit logs record logins, tickets, exports, query attempts, permission changes, and platform configuration changes.',
-      'Use common filters for action type, actor, resource, status, and date ranges.',
-      'Complex details are available from the row detail panel instead of being expanded in the table.',
-      'Sensitive or blocked access attempts can still be audited even when history entries are not created.',
-    ],
+    titleKey: 'pageHelp.auditLogs.title',
+    itemsKey: 'pageHelp.auditLogs.items',
   },
   {
     match: (pathname: string) => pathname.startsWith('/settings'),
-    title: 'Platform Settings Guide',
-    items: [
-      'Settings control SQL Editor timeout policy, workflow behavior, Lark integration, and DB metadata scan settings.',
-      'AWS access still relies on the runtime IAM role; database credentials are managed in DB Connections.',
-      'Production-sensitive controls should be reviewed carefully because they affect workflow execution and access policy.',
-      'Save changes only after reviewing validation messages and the resulting configuration.',
-    ],
+    titleKey: 'pageHelp.platformSettings.title',
+    itemsKey: 'pageHelp.platformSettings.items',
   },
   {
     match: (pathname: string) => pathname === '/account/sessions',
-    title: 'Account Sessions Guide',
-    items: [
-      'Review active refresh sessions for your account.',
-      'Revoke sessions you no longer recognize or no longer use.',
-      'Revoking all other sessions keeps the current browser session active.',
-      'Revoking the current session signs you out and returns you to login.',
-    ],
+    titleKey: 'pageHelp.accountSessions.title',
+    itemsKey: 'pageHelp.accountSessions.items',
   },
   {
     match: (pathname: string) => pathname === '/account/access-scopes',
-    title: 'Access Scopes Guide',
-    items: [
-      'Submission DB Scope lists the database connections where you can submit workflow tickets.',
-      'Query Access Scope lists your active query permissions, including permissions inherited from auth groups.',
-      'Expiring access is highlighted so you can renew before it expires.',
-      'Use Request access to submit a query access ticket when a database or table is missing.',
-    ],
+    titleKey: 'pageHelp.accessScopes.title',
+    itemsKey: 'pageHelp.accessScopes.items',
   },
 ]
 
@@ -406,21 +336,21 @@ function findNavGroupTitle(pathname: string, items: NavItem[]) {
     const groupItems = items.filter((item) => (item.to ? group.items.includes(item.to) : false))
     for (const item of groupItems) {
       if (item.children?.some((child) => isPathActive(pathname, child.to))) {
-        return group.title
+        return group.key
       }
       if (item.to != null && isPathActive(pathname, item.to)) {
-        return group.title
+        return group.key
       }
     }
   }
-  return 'DBRE Maestro'
+  return 'brand'
 }
 
-function groupIcon(title: string) {
-  switch (title) {
-    case 'Workbench':
+function groupIcon(key: string) {
+  switch (key) {
+    case 'workbench':
       return BriefcaseBusiness
-    case 'Governance':
+    case 'governance':
       return ShieldEllipsis
     default:
       return BriefcaseBusiness
@@ -447,6 +377,8 @@ export function AppShell() {
 }
 
 function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: () => Promise<void> }) {
+  const { t } = useTranslation()
+  const { locale, setLocale } = useLanguage()
   const location = useLocation()
   const navigate = useNavigate()
   const { pushToast } = useToast()
@@ -455,6 +387,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const [notificationOpen, setNotificationOpen] = useState(false)
   const [themeOpen, setThemeOpen] = useState(false)
   const [presetOpen, setPresetOpen] = useState(false)
+  const [languageOpen, setLanguageOpen] = useState(false)
   const [pageHelpOpen, setPageHelpOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -472,8 +405,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const notificationRef = useRef<HTMLDivElement | null>(null)
   const themeRef = useRef<HTMLDivElement | null>(null)
   const presetRef = useRef<HTMLDivElement | null>(null)
+  const languageRef = useRef<HTMLDivElement | null>(null)
   const bootstrappedNotificationsRef = useRef(false)
   const seenNotificationIDsRef = useRef<Set<number>>(new Set())
+  const translationRef = useRef(t)
+
+  useEffect(() => {
+    translationRef.current = t
+  }, [t])
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -490,6 +429,9 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
       if (!presetRef.current?.contains(target)) {
         setPresetOpen(false)
       }
+      if (!languageRef.current?.contains(target)) {
+        setLanguageOpen(false)
+      }
     }
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -497,6 +439,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
         setMenuOpen(false)
         setThemeOpen(false)
         setPresetOpen(false)
+        setLanguageOpen(false)
       }
     }
 
@@ -544,10 +487,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
         for (const notification of newNotifications) {
           if (notification.type === 'ticket_pending_review') {
-            pushToast(`Ticket pending review: ${notification.title}`, 'info', { placement: 'center', durationMs: 3200 })
+            pushToast(translationRef.current('shell.notificationToast.pendingReview', { title: notification.title }), 'info', { placement: 'center', durationMs: 3200 })
           }
           if (notification.type === 'ticket_pending_execution') {
-            pushToast(`Ticket pending execution: ${notification.title}`, 'info', { placement: 'center', durationMs: 3200 })
+            pushToast(translationRef.current('shell.notificationToast.pendingExecution', { title: notification.title }), 'info', { placement: 'center', durationMs: 3200 })
           }
         }
       } catch {
@@ -578,6 +521,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const handleLogout = () => {
     setMenuOpen(false)
     setNotificationOpen(false)
+    setLanguageOpen(false)
     void logout()
       .catch(() => undefined)
       .then(() => navigate('/login', { replace: true }))
@@ -589,7 +533,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
       setNotifications((current) => current.map((item) => ({ ...item, is_read: true })))
       setUnreadCount(0)
     } catch {
-      pushToast('Failed to mark notifications as read.', 'error')
+      pushToast(t('shell.markReadFailed'), 'error')
     }
   }
 
@@ -602,7 +546,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
         )
         setUnreadCount((current) => Math.max(0, current - 1))
       } catch {
-        pushToast('Failed to mark notifications as read.', 'error')
+        pushToast(t('shell.markReadFailed'), 'error')
         return
       }
     }
@@ -642,29 +586,33 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     () => (activeNavItem ? findActiveNavChild(location.pathname, activeNavItem) : null),
     [activeNavItem, location.pathname],
   )
-  const currentSectionTitle = useMemo(
+  const currentSectionKey = useMemo(
     () => findNavGroupTitle(location.pathname, navItems),
     [location.pathname, navItems],
   )
-  const CurrentSectionIcon = groupIcon(currentSectionTitle)
+  const currentSectionTitle = currentSectionKey === 'brand' ? 'DBRE Maestro' : t(`navigation.groups.${currentSectionKey}`)
+  const CurrentSectionIcon = groupIcon(currentSectionKey)
   const pageHelp = useMemo(
     () => PAGE_HELP.find((help) => help.match(location.pathname)) ?? null,
     [location.pathname],
   )
+  const pageHelpItems = pageHelp
+    ? t(pageHelp.itemsKey, { returnObjects: true }) as unknown as string[]
+    : []
   const breadcrumbItems = useMemo(() => {
     const items = ['DBRE Maestro']
-    if (activeNavItem?.label) {
-      items.push(activeNavItem.label)
+    if (activeNavItem?.labelKey) {
+      items.push(t(activeNavItem.labelKey))
     }
-    if (activeNavChild?.label && activeNavChild.label !== activeNavItem?.label) {
-      items.push(activeNavChild.label)
+    if (activeNavChild?.labelKey && activeNavChild.labelKey !== activeNavItem?.labelKey) {
+      items.push(t(activeNavChild.labelKey))
     }
     return items
-  }, [activeNavChild, activeNavItem])
+  }, [activeNavChild, activeNavItem, t])
   const headerNotice = useMemo(() => {
     return getReadOnlyHeaderNotice(location.pathname, user.permissions)
   }, [location.pathname, user.permissions])
-  const authMethodLabel = useMemo(() => formatAuthMethod(user.authMethod, user.authProvider), [user.authMethod, user.authProvider])
+  const authMethodLabel = useMemo(() => formatAuthMethod(user.authMethod, user.authProvider, t), [t, user.authMethod, user.authProvider])
 
   useEffect(() => {
     setExpandedNavKeys((current) => {
@@ -720,8 +668,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
         <button
           type="button"
           onClick={() => setSidebarCollapsed((current) => !current)}
-          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={sidebarCollapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')}
+          title={sidebarCollapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')}
           className="absolute -right-2 top-0 z-30 hidden h-full w-4 focus-visible:outline-none lg:block before:absolute before:left-1/2 before:top-0 before:h-full before:w-[2px] before:-translate-x-1/2 before:rounded-full before:bg-ink/20 before:opacity-0 before:transition-opacity before:duration-150 hover:before:opacity-100 focus-visible:before:opacity-100"
           style={{ cursor: sidebarCollapsed ? SIDEBAR_EXPAND_CURSOR : SIDEBAR_COLLAPSE_CURSOR }}
         />
@@ -739,7 +687,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               : 'max-w-[172px] translate-x-0 opacity-100 delay-100 duration-300',
           )}>
             <p className="truncate text-[14px] font-semibold leading-tight text-ink">DBRE Maestro</p>
-            <p className="truncate text-[12px] leading-tight text-muted">Operations Control Plane</p>
+            <p className="truncate text-[12px] leading-tight text-muted">{t('shell.operationsControlPlane')}</p>
           </div>
         </div>
 
@@ -751,14 +699,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             }
 
             return (
-              <div key={group.title} className={cn('mb-6 transition-[margin] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'mb-3')}>
+              <div key={group.key} className={cn('mb-6 transition-[margin] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'mb-3')}>
                 <p
                   className={cn(
                     'overflow-hidden whitespace-nowrap px-2 text-[11px] font-medium text-muted transition-[max-height,opacity,transform] ease-out',
                     sidebarCollapsed ? 'max-h-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-h-5 translate-x-0 opacity-100 delay-100 duration-300',
                   )}
                 >
-                  {group.title}
+                  {t(`navigation.groups.${group.key}`)}
                 </p>
                 <nav className="mt-2 flex flex-col gap-1">
                   {items.map((item) => {
@@ -771,7 +719,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
                     if (!hasChildren && item.to) {
                       return (
-                        <NavLink key={item.key} to={item.to} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} className="group/navitem relative block">
+                        <NavLink key={item.key} to={item.to} aria-label={t(item.labelKey)} title={sidebarCollapsed ? t(item.labelKey) : undefined} className="group/navitem relative block">
                           {({ isActive: linkActive }) => (
                             <>
                               <div
@@ -788,14 +736,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                                   'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
                                   sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[170px] translate-x-0 opacity-100 delay-100 duration-300',
                                 )}>
-                                  {item.label}
+                                  {t(item.labelKey)}
                                 </span>
                               </div>
                               <span className={cn(
                                 'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
                                 sidebarCollapsed ? 'group-hover/navitem:opacity-100 group-focus-visible/navitem:opacity-100' : 'hidden',
                               )}>
-                                {item.label}
+                                {t(item.labelKey)}
                               </span>
                             </>
                           )}
@@ -822,15 +770,15 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                               : 'text-muted hover:bg-panel-soft/60 hover:text-ink',
                           )}
                           aria-expanded={isExpanded}
-                          aria-label={item.label}
-                          title={sidebarCollapsed ? item.label : undefined}
+                          aria-label={t(item.labelKey)}
+                          title={sidebarCollapsed ? t(item.labelKey) : undefined}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
                           <span className={cn(
                             'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
                             sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[150px] translate-x-0 opacity-100 delay-100 duration-300',
                           )}>
-                            {item.label}
+                            {t(item.labelKey)}
                           </span>
                           <ChevronDown
                             className={cn(
@@ -843,7 +791,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                             'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
                             sidebarCollapsed ? 'group-hover/navitem:opacity-100 group-focus-visible/navitem:opacity-100' : 'hidden',
                           )}>
-                            {item.label}
+                            {t(item.labelKey)}
                           </span>
                         </button>
                         <div className={cn(
@@ -863,7 +811,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                                           : 'text-muted hover:bg-panel-soft/60 hover:text-ink',
                                       )}
                                     >
-                                      {child.label}
+                                      {t(child.labelKey)}
                                     </div>
                                   )}
                                 </NavLink>
@@ -891,13 +839,13 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             )}>
               <p className="truncate text-[13px] font-semibold leading-tight text-ink">{user.username}</p>
               <p className="truncate text-[11px] leading-tight text-muted">
-                {user.authGroups.length > 0 ? user.authGroups.join(', ') : 'No group'}
+                {user.authGroups.length > 0 ? user.authGroups.join(', ') : t('shell.noGroup')}
               </p>
             </div>
             <button
               type="button"
               onClick={handleLogout}
-              title="Sign out"
+              title={t('shell.signOut')}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-panel-soft hover:text-ink"
             >
               <LogOut className="h-4 w-4" />
@@ -921,12 +869,18 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             <div ref={notificationRef} className="relative">
               <button
                 type="button"
-                onClick={() => setNotificationOpen((current) => !current)}
+                onClick={() => {
+                  setNotificationOpen((current) => !current)
+                  setLanguageOpen(false)
+                  setThemeOpen(false)
+                  setPresetOpen(false)
+                  setMenuOpen(false)
+                }}
                 className={cn(
                   'relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
                   notificationOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
-                aria-label={`Notifications${notificationActionCount > 0 ? `, ${notificationActionCount} pending actions` : ''}`}
+                aria-label={`${t('shell.notifications')}${notificationActionCount > 0 ? `, ${t('shell.pendingActions', { count: notificationActionCount })}` : ''}`}
               >
                 <Bell className="h-4 w-4" />
                 {notificationActionCount > 0 ? (
@@ -939,25 +893,25 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               {notificationOpen ? (
                 <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-panel shadow-card">
                   <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                    <p className="text-[15px] font-semibold text-ink">Notifications</p>
+                    <p className="text-[15px] font-semibold text-ink">{t('shell.notifications')}</p>
                     <button
                       type="button"
                       onClick={() => void handleMarkAllRead()}
                       disabled={unreadCount === 0}
                       className="text-[12px] font-medium text-muted transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      Mark all read
+                      {t('shell.markAllRead')}
                     </button>
                   </div>
 
                   <div className="flex items-center gap-4 border-b border-border bg-panel-soft px-4 py-2 text-[12px] leading-5">
-                    <NotificationSummaryItem label="Pending" count={notificationSummary.pending} onClick={openTicketQueue} />
-                    <NotificationSummaryItem label="Review" count={notificationSummary.review_required} onClick={openTicketQueue} />
-                    <NotificationSummaryItem label="Execute" count={notificationSummary.execution_required} onClick={openTicketQueue} />
+                    <NotificationSummaryItem label={t('shell.pending')} count={notificationSummary.pending} onClick={openTicketQueue} />
+                    <NotificationSummaryItem label={t('shell.review')} count={notificationSummary.review_required} onClick={openTicketQueue} />
+                    <NotificationSummaryItem label={t('shell.execute')} count={notificationSummary.execution_required} onClick={openTicketQueue} />
                   </div>
 
                   {notifications.length === 0 ? (
-                    <div className="px-4 py-5 text-[13px] text-muted">No notifications.</div>
+                    <div className="px-4 py-5 text-[13px] text-muted">{t('shell.noNotifications')}</div>
                   ) : (
                     <div className="max-h-[420px] overflow-auto">
                       {notifications.map((notification) => (
@@ -972,12 +926,55 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                         >
                           <span className={cn('h-2.5 w-2.5 shrink-0 rounded-full', notification.is_read ? 'bg-border' : 'bg-brand')} />
                           <span className="whitespace-nowrap text-[12px] leading-5 text-ink">{formatNotificationResource(notification)}</span>
-                          <span className="whitespace-nowrap text-[12px] leading-5 text-ink">{formatNotificationType(notification)}</span>
-                          <span className="whitespace-nowrap text-[11px] text-muted">{formatRelativeTime(notification.created_at)}</span>
+                          <span className="whitespace-nowrap text-[12px] leading-5 text-ink">{formatNotificationType(notification, t)}</span>
+                          <span className="whitespace-nowrap text-[11px] text-muted">{formatRelativeTime(notification.created_at, t)}</span>
                         </button>
                       ))}
                     </div>
                   )}
+                </div>
+              ) : null}
+            </div>
+
+            <div ref={languageRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setLanguageOpen((current) => !current)
+                  setNotificationOpen(false)
+                  setThemeOpen(false)
+                  setPresetOpen(false)
+                  setMenuOpen(false)
+                }}
+                className={cn(
+                  'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
+                  languageOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
+                )}
+                aria-label={`${t('language.selector')}: ${locale}`}
+                aria-expanded={languageOpen}
+              >
+                <Globe2 className="h-4 w-4" />
+              </button>
+
+              {languageOpen ? (
+                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-48 rounded-lg border border-border bg-panel p-1 shadow-card">
+                  {SUPPORTED_LOCALES.map((item) => {
+                    const labelKey = item === 'en' ? 'language.english' : item === 'zh-TW' ? 'language.traditionalChinese' : 'language.simplifiedChinese'
+                    return (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => {
+                          setLocale(item as AppLocale)
+                          setLanguageOpen(false)
+                        }}
+                        className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                      >
+                        <span className="flex-1 text-left">{t(labelKey)}</span>
+                        {locale === item ? <Check className="h-4 w-4" /> : null}
+                      </button>
+                    )
+                  })}
                 </div>
               ) : null}
             </div>
@@ -988,6 +985,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 onClick={() => {
                   setThemeOpen((current) => !current)
                   setPresetOpen(false)
+                  setLanguageOpen(false)
                   setNotificationOpen(false)
                   setMenuOpen(false)
                 }}
@@ -995,7 +993,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
                   themeOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
-                aria-label={`Theme: ${mode[0].toUpperCase()}${mode.slice(1)}`}
+                aria-label={`${t('shell.theme')}: ${t(`shell.${mode}`)}`}
               >
                 {resolvedMode === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
@@ -1003,10 +1001,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               {themeOpen ? (
                 <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-40 rounded-lg border border-border bg-panel p-1 shadow-card">
                   {([
-                    { value: 'light', label: 'Light', icon: Sun },
-                    { value: 'dark', label: 'Dark', icon: Moon },
-                    { value: 'system', label: 'System', icon: Monitor },
-                  ] satisfies Array<{ value: ThemeMode; label: string; icon: typeof Sun }>).map((item) => {
+                    { value: 'light', labelKey: 'shell.light', icon: Sun },
+                    { value: 'dark', labelKey: 'shell.dark', icon: Moon },
+                    { value: 'system', labelKey: 'shell.system', icon: Monitor },
+                  ] satisfies Array<{ value: ThemeMode; labelKey: string; icon: typeof Sun }>).map((item) => {
                     const Icon = item.icon
                     return (
                       <button
@@ -1017,10 +1015,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           setThemeOpen(false)
                         }}
                         className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
-                        aria-label={`${item.label} theme`}
+                        aria-label={`${t(item.labelKey)} ${t('shell.theme')}`}
                       >
                         <Icon className="h-4 w-4 text-muted" />
-                        <span className="flex-1 text-left">{item.label}</span>
+                        <span className="flex-1 text-left">{t(item.labelKey)}</span>
                         {mode === item.value ? <Check className="h-4 w-4" /> : null}
                       </button>
                     )
@@ -1035,6 +1033,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 onClick={() => {
                   setPresetOpen((current) => !current)
                   setThemeOpen(false)
+                  setLanguageOpen(false)
                   setNotificationOpen(false)
                   setMenuOpen(false)
                 }}
@@ -1042,7 +1041,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   'inline-flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink transition-colors',
                   presetOpen ? 'bg-panel-soft' : 'hover:bg-panel-soft',
                 )}
-                aria-label={`Color theme: ${selectedPreset.label}`}
+                aria-label={`${t('shell.colorTheme')}: ${t(`shell.${selectedPreset.value}`)}`}
               >
                 <Palette className="h-4 w-4 sm:hidden" aria-hidden="true" />
                 <span className="hidden items-center -space-x-0.5 sm:flex" aria-hidden="true">
@@ -1050,13 +1049,13 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     <span key={color} className="h-3.5 w-3.5 rounded-full border border-black/10" style={{ backgroundColor: color }} />
                   ))}
                 </span>
-                <span className="hidden lg:inline">{selectedPreset.label}</span>
+                <span className="hidden lg:inline">{t(`shell.${selectedPreset.value}`)}</span>
                 <ChevronDown className={cn('hidden h-3.5 w-3.5 text-muted transition-transform sm:block', presetOpen && 'rotate-180')} />
               </button>
 
               {presetOpen ? (
                 <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-60 rounded-lg border border-border bg-panel p-1 shadow-card">
-                  <p className="px-2 py-1.5 text-[11px] font-semibold text-muted">Color theme</p>
+                  <p className="px-2 py-1.5 text-[11px] font-semibold text-muted">{t('shell.colorTheme')}</p>
                   {THEME_PRESETS.map((item) => (
                     <button
                       key={item.value}
@@ -1066,14 +1065,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                         setPresetOpen(false)
                       }}
                       className="flex h-10 w-full items-center gap-3 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
-                      aria-label={`${item.label} color theme`}
+                      aria-label={`${t(`shell.${item.value}`)} ${t('shell.colorTheme')}`}
                     >
                       <span className="flex items-center -space-x-0.5" aria-hidden="true">
                         {item.swatches.map((color) => (
                           <span key={color} className="h-4 w-4 rounded-full border border-black/10" style={{ backgroundColor: color }} />
                         ))}
                       </span>
-                      <span className="flex-1 text-left">{item.label}</span>
+                      <span className="flex-1 text-left">{t(`shell.${item.value}`)}</span>
                       {preset === item.value ? <Check className="h-4 w-4" /> : null}
                     </button>
                   ))}
@@ -1089,6 +1088,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setNotificationOpen(false)
                   setThemeOpen(false)
                   setPresetOpen(false)
+                  setLanguageOpen(false)
                 }}
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-[12px] font-medium text-ink transition-colors',
@@ -1102,7 +1102,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               {menuOpen ? (
                 <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 min-w-[200px] rounded-lg border border-border bg-panel p-1 shadow-card">
                   <div className="flex items-center justify-between rounded-md px-2 py-2">
-                    <span className="text-[11px] font-medium text-muted">Account</span>
+                    <span className="text-[11px] font-medium text-muted">{t('shell.account')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
                       {user.username}
                     </span>
@@ -1111,14 +1111,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   <div className="my-1 h-px bg-border" />
 
                   <div className="flex items-center justify-between gap-2 rounded-md px-2 py-2">
-                    <span className="shrink-0 text-[11px] font-medium text-muted">Signed in via</span>
+                    <span className="shrink-0 text-[11px] font-medium text-muted">{t('shell.signedInVia')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
                       {authMethodLabel}
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 rounded-md px-2 py-2">
-                    <span className="shrink-0 text-[11px] font-medium text-muted">Auth Groups</span>
+                    <span className="shrink-0 text-[11px] font-medium text-muted">{t('shell.authGroups')}</span>
                     <div className="flex flex-wrap justify-end gap-1">
                       {user.authGroups.length > 0 ? (
                         user.authGroups.map((group) => (
@@ -1130,7 +1130,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           </span>
                         ))
                       ) : (
-                        <span className="text-[11px] text-muted">No group</span>
+                        <span className="text-[11px] text-muted">{t('shell.noGroup')}</span>
                       )}
                     </div>
                   </div>
@@ -1145,7 +1145,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     }}
                     className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
-                    <span>Access Scopes</span>
+                    <span>{t('shell.accessScopes')}</span>
                     <KeyRound className="h-3.5 w-3.5 text-muted" />
                   </button>
 
@@ -1157,7 +1157,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     }}
                     className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
-                    <span>Sessions</span>
+                    <span>{t('shell.sessions')}</span>
                     <ShieldCheck className="h-3.5 w-3.5 text-muted" />
                   </button>
 
@@ -1166,7 +1166,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     onClick={handleLogout}
                     className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
-                    <span>Sign out</span>
+                    <span>{t('shell.signOut')}</span>
                     <LogOut className="h-3.5 w-3.5 text-muted" />
                   </button>
                 </div>
@@ -1187,10 +1187,11 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 ))}
               </div>
               {pageHelp ? (
-                <div className="relative shrink-0">
+                <div className="relative flex shrink-0 items-center gap-1.5">
+                  {'badge' in pageHelp && pageHelp.badge ? <span className="rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">{pageHelp.badge}</span> : null}
                   <button
                     type="button"
-                    aria-label={`Show ${pageHelp.title}`}
+                    aria-label={t('pageHelp.show', { title: t(pageHelp.titleKey) })}
                     aria-expanded={pageHelp.href ? undefined : pageHelpOpen}
                     onClick={() => {
                       if (pageHelp.href) {
@@ -1210,12 +1211,12 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     <div className="absolute left-0 top-[calc(100%+8px)] z-30 max-h-[min(640px,calc(100vh-9rem))] w-[780px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-panel p-4 text-left shadow-card">
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="text-[13px] font-semibold text-ink">{pageHelp.title}</p>
-                          <p className="mt-1 text-[12px] leading-5 text-muted">Quick notes for this workspace.</p>
+                          <p className="text-[13px] font-semibold text-ink">{t(pageHelp.titleKey)}</p>
+                          <p className="mt-1 text-[12px] leading-5 text-muted">{t('pageHelp.summary')}</p>
                         </div>
                       </div>
                       <ul className="mt-3 grid gap-2 text-[12px] leading-5 text-muted">
-                        {pageHelp.items.map((item) => (
+                        {pageHelpItems.map((item) => (
                           <li key={item} className="flex gap-2">
                             <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-faint" />
                             <span>{item}</span>
@@ -1233,14 +1234,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  Back To Rules
+                  {t('shell.backToRules')}
                 </button>
               ) : null}
             </div>
             {headerNotice ? (
               <div className="inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 text-[12px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                {headerNotice.label}
+                {t('shell.readOnlyMode')}
               </div>
             ) : null}
           </div>
@@ -1263,7 +1264,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   )}
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  <span>{item.label}</span>
+                  <span>{t(item.labelKey)}</span>
                 </NavLink>
               )
             })}
@@ -1273,7 +1274,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-panel-soft hover:text-ink"
             >
               <LogOut className="h-3.5 w-3.5" />
-              Sign out
+              {t('shell.signOut')}
             </button>
           </nav>
         </header>
@@ -1303,38 +1304,38 @@ function formatNotificationResource(notification: NotificationItem) {
   return notification.resource_ref || notification.title || notification.body.split('\n').find((line) => line.trim() !== '')?.trim() || notification.type
 }
 
-function formatNotificationType(notification: NotificationItem) {
+function formatNotificationType(notification: NotificationItem, t: TFunction) {
   if (notification.type === 'ticket_executed' && notification.title.includes('失敗')) {
-    return 'Execution failed'
+    return t('shell.notificationType.executionFailed')
   }
 
   switch (notification.type) {
     case 'ticket_submitted':
-      return 'Submitted'
+      return t('shell.notificationType.submitted')
     case 'ticket_pending_review':
-      return 'Pending review'
+      return t('shell.notificationType.pendingReview')
     case 'ticket_auto_approved':
-      return 'Auto approved'
+      return t('shell.notificationType.autoApproved')
     case 'ticket_pending_execution':
-      return 'Pending execution'
+      return t('shell.notificationType.pendingExecution')
     case 'ticket_approved':
-      return 'Approved'
+      return t('shell.notificationType.approved')
     case 'ticket_rejected':
-      return 'Rejected'
+      return t('shell.notificationType.rejected')
     case 'ticket_executed':
-      return 'Completed'
+      return t('shell.notificationType.completed')
     case 'ticket_execution_failed':
-      return 'Execution failed'
+      return t('shell.notificationType.executionFailed')
     case 'ticket_needs_admin_attention':
-      return 'Needs admin attention'
+      return t('shell.notificationType.needsAdminAttention')
     case 'ticket_revoked':
-      return 'Revoked'
+      return t('shell.notificationType.revoked')
     case 'ticket_withdrawn':
-      return 'Withdrawn'
+      return t('shell.notificationType.withdrawn')
     case 'export_approved':
-      return 'Export approved'
+      return t('shell.notificationType.exportApproved')
     case 'export_rejected':
-      return 'Export rejected'
+      return t('shell.notificationType.exportRejected')
     default:
       return notification.type.replace(/_/g, ' ')
   }
@@ -1347,29 +1348,29 @@ function isPathActive(pathname: string, target: string) {
   return pathname === target || pathname.startsWith(`${target}/`)
 }
 
-function formatRelativeTime(value: string) {
+function formatRelativeTime(value: string, t: TFunction) {
   const target = new Date(value)
   const diffMs = Date.now() - target.getTime()
   if (!Number.isFinite(diffMs)) {
-    return 'Just now'
+    return t('shell.relativeTime.justNow')
   }
 
   const diffMinutes = Math.floor(diffMs / 60000)
   if (diffMinutes < 1) {
-    return 'Just now'
+    return t('shell.relativeTime.justNow')
   }
   if (diffMinutes < 60) {
-    return `${diffMinutes}m ago`
+    return t('shell.relativeTime.minutesAgo', { count: diffMinutes })
   }
 
   const diffHours = Math.floor(diffMinutes / 60)
   if (diffHours < 24) {
-    return `${diffHours}h ago`
+    return t('shell.relativeTime.hoursAgo', { count: diffHours })
   }
 
   const diffDays = Math.floor(diffHours / 24)
   if (diffDays === 1) {
-    return 'Yesterday'
+    return t('shell.relativeTime.yesterday')
   }
-  return `${diffDays}d ago`
+  return t('shell.relativeTime.daysAgo', { count: diffDays })
 }

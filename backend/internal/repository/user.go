@@ -32,6 +32,12 @@ type ResourceBoundUser struct {
 	Username string `db:"username" json:"username"`
 }
 
+type DBConnectionBoundUser struct {
+	DBConnectionID uint64 `db:"db_connection_id"`
+	ID             uint64 `db:"id"`
+	Username       string `db:"username"`
+}
+
 type LarkIdentityInput struct {
 	OpenID       string
 	UnionID      string
@@ -886,6 +892,34 @@ func (r *UserRepo) ListEffectiveUsersByDBConnection(ctx context.Context, dbConne
 		)
 		ORDER BY u.username
 	`, dbConnectionID, dbConnectionID, now, dbConnectionID, now)
+	return users, err
+}
+
+func (r *UserRepo) ListDirectUsersByDBConnections(ctx context.Context) ([]DBConnectionBoundUser, error) {
+	users := []DBConnectionBoundUser{}
+	err := r.db.SelectContext(ctx, &users, `
+		SELECT udc.db_connection_id, u.id, u.username
+		FROM user_db_connections udc INNER JOIN users u ON u.id=udc.user_id
+		ORDER BY udc.db_connection_id, u.username`)
+	return users, err
+}
+
+func (r *UserRepo) ListEffectiveUsersByDBConnections(ctx context.Context) ([]DBConnectionBoundUser, error) {
+	users := []DBConnectionBoundUser{}
+	now := timeutil.NowUTC()
+	err := r.db.SelectContext(ctx, &users, `
+		SELECT DISTINCT db_connection_id, id, username FROM (
+			SELECT udc.db_connection_id, u.id, u.username FROM user_db_connections udc INNER JOIN users u ON u.id=udc.user_id
+			UNION
+			SELECT agdc.db_connection_id, u.id, u.username FROM auth_group_db_connections agdc
+			INNER JOIN user_auth_groups uag ON uag.auth_group_id=agdc.auth_group_id
+			INNER JOIN users u ON u.id=uag.user_id WHERE uag.expires_at IS NULL OR uag.expires_at > ?
+			UNION
+			SELECT agdc.db_connection_id, u.id, u.username FROM auth_group_db_connections agdc
+			INNER JOIN auth_groups ag ON ag.id=agdc.auth_group_id
+			INNER JOIN auth_group_memberships agm ON agm.auth_group=ag.group_key
+			INNER JOIN users u ON u.id=agm.user_id WHERE agm.expires_at IS NULL OR agm.expires_at > ?
+		) effective_users ORDER BY db_connection_id, username`, now, now)
 	return users, err
 }
 

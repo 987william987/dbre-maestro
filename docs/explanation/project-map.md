@@ -101,6 +101,7 @@ server 啟動後會啟動幾類 background jobs：
 - scheduled SQL report scheduler：執行到期報表
 - DB metadata inventory job：掃 AWS RDS / ElastiCache 資產快照
 - DB metadata object job：連到 DB connections 掃 schema/table/object snapshot
+- Change Plan coordinator：依 Stage barrier 重驗權限、Scope、SQL Review 並冪等建立普通 DDL/DML child tickets
 
 這些 job 都在 app process 內執行。多副本部署時，要確認 job 是否可重入、是否有 DB lock 或序列化保護，避免同一輪工作互相覆蓋。
 

@@ -36,34 +36,35 @@ import (
 )
 
 type TicketHandler struct {
-	tickets            *repository.TicketRepo
-	rollbacks          *repository.TicketRollbackRepo
-	queryAccess        *repository.QueryAccessRepo
-	exports            *repository.ExportRepo
-	audit              *repository.AuditRepo
-	settings           *repository.SettingsRepo
-	dbConns            *repository.DBConnectionRepo
-	dbMetadata         *repository.DBMetadataRepo
-	users              *repository.UserRepo
-	authGroups         *repository.AuthGroupRepo
-	masking            *maskingRuntime
-	sqlReviewRules     *repository.SQLReviewRuleRepo
-	shadowValidationDB *sqlx.DB
-	shadowReadonlyPool *pool.CredentialPoolManager
-	shadowPoolEnabled  bool
-	notifRepo          *repository.NotificationRepo
-	broker             *realtime.Broker
-	lark               *notification.Dispatcher
-	notifications      *NotificationRouter
-	forbiddenLimiter   requestRateLimiter
-	activeExecutions   *activeSQLQueryRegistry
-	rollbackJobsMu     sync.Mutex
-	rollbackJobs       map[uint64]*ticketRollbackJobLimiter
-	larkCardSyncMu     sync.Mutex
-	larkCardSyncLocks  map[uint64]*ticketCardSyncLock
-	appBaseURL         string
-	appEnv             string
-	onlineDDL          TicketOnlineDDLService
+	tickets                 *repository.TicketRepo
+	rollbacks               *repository.TicketRollbackRepo
+	queryAccess             *repository.QueryAccessRepo
+	exports                 *repository.ExportRepo
+	audit                   *repository.AuditRepo
+	settings                *repository.SettingsRepo
+	dbConns                 *repository.DBConnectionRepo
+	dbMetadata              *repository.DBMetadataRepo
+	users                   *repository.UserRepo
+	authGroups              *repository.AuthGroupRepo
+	masking                 *maskingRuntime
+	sqlReviewRules          *repository.SQLReviewRuleRepo
+	shadowValidationDB      *sqlx.DB
+	shadowReadonlyPool      *pool.CredentialPoolManager
+	shadowPoolEnabled       bool
+	notifRepo               *repository.NotificationRepo
+	broker                  *realtime.Broker
+	lark                    *notification.Dispatcher
+	notifications           *NotificationRouter
+	forbiddenLimiter        requestRateLimiter
+	activeExecutions        *activeSQLQueryRegistry
+	rollbackJobsMu          sync.Mutex
+	rollbackJobs            map[uint64]*ticketRollbackJobLimiter
+	larkCardSyncMu          sync.Mutex
+	larkCardSyncLocks       map[uint64]*ticketCardSyncLock
+	appBaseURL              string
+	appEnv                  string
+	onlineDDL               TicketOnlineDDLService
+	executionPrecheckReview func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem
 }
 
 type ticketRollbackJobLimiter struct {
@@ -826,6 +827,38 @@ func (h *TicketHandler) Create(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "invalid ticket_type")
 		return
 	}
+	if req.TicketType == model.TicketTypeDDL || req.TicketType == model.TicketTypeDML {
+		result, err := h.createDDLOrDMLTicket(r.Context(), createDDLOrDMLTicketCommand{
+			Title: req.Title, Description: req.Description, SQLContent: req.SQLContent, TicketType: req.TicketType,
+			DBConnectionID: req.DBConnectionID, DatabaseName: nullableStringValue(req.DatabaseName), SubmitterID: userID,
+			ActorName: middleware.UsernameFromCtx(r.Context()), IPAddress: clientIP(r),
+		})
+		if err != nil {
+			appErr, ok := err.(*createDDLOrDMLTicketError)
+			if !ok {
+				jsonErr(w, http.StatusInternalServerError, "create ticket failed")
+				return
+			}
+			status := http.StatusInternalServerError
+			if appErr.Kind == createDDLOrDMLTicketInvalid {
+				status = http.StatusUnprocessableEntity
+			} else if appErr.Kind == createDDLOrDMLTicketForbidden {
+				status = http.StatusForbidden
+			}
+			jsonErr(w, status, appErr.Message)
+			return
+		}
+		slog.Info("ticket submit complete",
+			"ticket_id", result.Ticket.ID, "ticket_type", result.Ticket.TicketType, "db_connection_id", result.Ticket.DBConnectionID,
+			"review_result_count", result.ReviewResultCount, "validation_ms", result.ValidationDuration.Milliseconds(),
+			"sql_review_ms", result.ReviewDuration.Milliseconds(), "ticket_persist_ms", result.TicketPersistDuration.Milliseconds(),
+			"scope_persist_ms", int64(0), "review_persist_ms", result.ReviewPersistDuration.Milliseconds(),
+			"audit_ms", result.AuditDuration.Milliseconds(), "workflow_ms", result.WorkflowDuration.Milliseconds(),
+			"publish_ms", result.PublishDuration.Milliseconds(), "duration_ms", time.Since(startedAt).Milliseconds(),
+		)
+		jsonCreated(w, result.Ticket)
+		return
+	}
 	if req.DBConnectionID != nil {
 		hasAccess, err := userCanAccessConnection(r.Context(), h.users, userID, *req.DBConnectionID)
 		if err != nil {
@@ -841,7 +874,7 @@ func (h *TicketHandler) Create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if (req.TicketType == model.TicketTypeDDL || req.TicketType == model.TicketTypeDML || req.TicketType == model.TicketTypeRedisCommand) && strings.TrimSpace(nullableStringValue(req.DatabaseName)) == "" {
+	if req.TicketType == model.TicketTypeRedisCommand && strings.TrimSpace(nullableStringValue(req.DatabaseName)) == "" {
 		jsonErr(w, http.StatusUnprocessableEntity, "database_name is required")
 		return
 	}
@@ -849,7 +882,7 @@ func (h *TicketHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// SQL/Command Review
 	var reviewResults []ticketReviewItem
 	validationDuration += time.Since(startedAt)
-	if req.DBConnectionID != nil && (req.TicketType == model.TicketTypeDDL || req.TicketType == model.TicketTypeDML || req.TicketType == model.TicketTypeRedisCommand) {
+	if req.DBConnectionID != nil && req.TicketType == model.TicketTypeRedisCommand {
 		reviewStartedAt := time.Now()
 		reviewResults = h.runTicketSQLReviewWithType(r.Context(), *req.DBConnectionID, req.TicketType, req.SQLContent, req.DatabaseName)
 		reviewDuration = time.Since(reviewStartedAt)
@@ -1281,6 +1314,17 @@ func addWorkflowResolutionAuditDetails(details map[string]any, resolution *model
 
 // GET /tickets
 func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
+	timings := newRequestPhaseTimings()
+	outcome := "failed"
+	fullQueueVisible := false
+	resultCount := 0
+	defer func() {
+		timings.log("tickets list complete", outcome,
+			"full_queue_visible", fullQueueVisible,
+			"result_count", resultCount,
+		)
+	}()
+
 	userID := middleware.UserIDFromCtx(r.Context())
 
 	limit := 20
@@ -1330,7 +1374,9 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	// T5: IDOR — ticket workspace permissions open the page, while workflow
 	// rules narrow review/execute visibility to assigned participants.
-	fullQueueVisible, err := h.canViewFullTicketQueue(r.Context(), userID)
+	var err error
+	fullQueueVisible, err = h.canViewFullTicketQueue(r.Context(), userID)
+	timings.mark("access_check")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
 		return
@@ -1341,51 +1387,54 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 		filter.VisibleToUserID = &userID
 	}
 
-	tickets, _, err := h.tickets.List(r.Context(), filter, 100, 0)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "list tickets failed")
-		return
-	}
-	if tickets == nil {
-		tickets = []model.Ticket{}
-	}
-
-	visibleTickets := make([]model.Ticket, 0, len(tickets))
-	for _, ticket := range tickets {
-		if fullQueueVisible {
-			visibleTickets = append(visibleTickets, ticket)
-			continue
-		}
-		t := ticket
-		canView, err := h.canViewTicket(r.Context(), &t, userID)
+	var visibleTickets []repository.TicketListItem
+	var total int64
+	if fullQueueVisible {
+		visibleTickets, total, err = h.tickets.List(r.Context(), filter, limit, offset)
+		timings.mark("ticket_query")
 		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
-			return
-		}
-		if canView {
-			visibleTickets = append(visibleTickets, ticket)
-		}
-	}
-	total := int64(len(visibleTickets))
-	if offset > len(visibleTickets) {
-		visibleTickets = []model.Ticket{}
-	} else {
-		end := offset + limit
-		if end > len(visibleTickets) {
-			end = len(visibleTickets)
-		}
-		visibleTickets = visibleTickets[offset:end]
-	}
-
-	responseTickets := make([]ticketResponse, 0, len(tickets))
-	for _, ticket := range visibleTickets {
-		enriched, enrichErr := h.buildTicketResponse(r.Context(), &ticket)
-		if enrichErr != nil {
 			jsonErr(w, http.StatusInternalServerError, "list tickets failed")
 			return
 		}
-		responseTickets = append(responseTickets, enriched)
+	} else {
+		const candidateBatchSize = 100
+		candidateOffset := 0
+		for {
+			candidates, candidateTotal, listErr := h.tickets.List(r.Context(), filter, candidateBatchSize, candidateOffset)
+			if listErr != nil {
+				jsonErr(w, http.StatusInternalServerError, "list tickets failed")
+				return
+			}
+			for index := range candidates {
+				authorizationTicket := candidates[index].TicketForAccessCheck()
+				canView, viewErr := h.canViewTicket(r.Context(), &authorizationTicket, userID)
+				if viewErr != nil {
+					jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
+					return
+				}
+				if !canView {
+					continue
+				}
+				if total >= int64(offset) && len(visibleTickets) < limit {
+					visibleTickets = append(visibleTickets, candidates[index])
+				}
+				total++
+			}
+			candidateOffset += len(candidates)
+			if len(candidates) == 0 || int64(candidateOffset) >= candidateTotal {
+				break
+			}
+		}
+		timings.mark("ticket_visibility_scan")
 	}
+	if visibleTickets == nil {
+		visibleTickets = []repository.TicketListItem{}
+	}
+
+	responseTickets := visibleTickets
+	timings.mark("ticket_enrichment")
+	resultCount = len(responseTickets)
+	outcome = "success"
 
 	jsonOK(w, map[string]any{"tickets": responseTickets, "total": total, "limit": limit, "offset": offset})
 }
@@ -2111,8 +2160,7 @@ func (h *TicketHandler) RetryWorkflowResolutionBatch(w http.ResponseWriter, r *h
 			}
 		}
 	} else {
-		status := model.TicketStatusNeedsAdminAttention
-		list, _, err := h.tickets.List(r.Context(), repository.TicketListFilter{Status: &status}, 500, 0)
+		list, err := h.tickets.ListNeedsAdminAttention(r.Context(), 500)
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "list needs-admin tickets failed")
 			return
@@ -2432,6 +2480,9 @@ func (h *TicketHandler) moveApprovedTicketToPendingExecution(ctx context.Context
 func (h *TicketHandler) startWorkflowAutoExecution(ctx context.Context, ticket *model.Ticket, actorID *uint64, resolution *model.WorkflowResolution, notification string) error {
 	if ticket == nil || h.tickets == nil {
 		return nil
+	}
+	if err := h.enforceChangePlanExecutionGate(ctx, ticket, 0); err != nil {
+		return err
 	}
 	ok, err := h.tickets.StartExecution(ctx, ticket.ID, 0, model.TicketExecutionRunModeWorkflowAuto, nil)
 	if err != nil {
@@ -2762,6 +2813,11 @@ func (h *TicketHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.enforceChangePlanExecutionGate(r.Context(), ticket, userID); err != nil {
+		writeChangePlanExecutionGateError(w, err)
+		return
+	}
+
 	// T9: OCC — WHERE status='pending_execution', returns 409 if 0 rows affected
 	runMode := model.TicketExecutionRunModeBatch
 	var dmlExecutionMode *string
@@ -2869,6 +2925,10 @@ func (h *TicketHandler) ExecuteStatement(w http.ResponseWriter, r *http.Request)
 	}
 	if isFullTicketExecutionRunMode(ticket.ExecutionRunMode) || isDMLWholeTicketExecutionMode(ticket.DMLExecutionMode) {
 		jsonErr(w, http.StatusConflict, "ticket is already running by full execution")
+		return
+	}
+	if err := h.enforceChangePlanExecutionGate(r.Context(), ticket, userID); err != nil {
+		writeChangePlanExecutionGateError(w, err)
 		return
 	}
 	if err := h.ensureTicketExecutionRows(r.Context(), ticket); err != nil {
@@ -3996,9 +4056,17 @@ func (h *TicketHandler) finishTicketExecutionStartFailure(ctx context.Context, t
 	h.publishTicketUpdateByID(ctx, ticket.ID, ticket, notificationActorID)
 }
 
-// RunScheduledTicket is the public entry point for the background scheduler.
-func (h *TicketHandler) RunScheduledTicket(ticket *model.Ticket, executorID uint64) {
-	h.runTicketExecutionSafely(ticket, executorID, ticketExecutionRunOptions{})
+// StartScheduledTicket applies the same dependency gate as interactive execution.
+func (h *TicketHandler) StartScheduledTicket(ctx context.Context, ticket *model.Ticket, executorID uint64) bool {
+	if err := h.enforceChangePlanExecutionGate(ctx, ticket, executorID); err != nil {
+		return false
+	}
+	ok, err := h.tickets.StartExecution(ctx, ticket.ID, executorID, model.TicketExecutionRunModeBatch, nil)
+	if err != nil || !ok {
+		return false
+	}
+	go h.runTicketExecutionSafely(ticket, executorID, ticketExecutionRunOptions{})
+	return true
 }
 
 func (h *TicketHandler) Revoke(w http.ResponseWriter, r *http.Request) {

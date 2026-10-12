@@ -1,11 +1,13 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Check, ChevronDown, Download, Loader2, Minus, Play, Plus, RotateCcw, ShieldCheck, ShieldX, Square, X } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { format as formatSQL } from 'sql-formatter'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { ApiError } from '@/shared/api/client'
-import { formatDateTime } from '@/shared/lib/format'
+import { i18n } from '@/shared/i18n/i18n'
+import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace } from '@/shared/types/ticket'
 import type { TicketStatus } from '@/shared/types/ticket'
@@ -63,7 +65,7 @@ function formatTicketActor(name: string | null | undefined, id: number | null | 
     return name
   }
   if (id === 0) {
-    return 'System'
+    return i18n.t('tickets.detail.system')
   }
   if (id != null) {
     return String(id)
@@ -77,14 +79,14 @@ function ticketUsesExecutor(ticket: Ticket) {
 
 function formatTicketReviewerActor(ticket: Ticket, workflowResolution?: TicketWorkflowResolution | null) {
   if (workflowResolution && !workflowResolution.approval_enabled) {
-    return 'System'
+    return i18n.t('tickets.detail.system')
   }
   return formatTicketActor(ticket.reviewer_name, ticket.reviewer_id ?? null)
 }
 
 function formatTicketExecutorActor(ticket: Ticket, workflowResolution?: TicketWorkflowResolution | null) {
   if (ticketUsesExecutor(ticket) && workflowResolution?.execution_mode === 'auto_after_approval') {
-    return 'System'
+    return i18n.t('tickets.detail.system')
   }
   return formatTicketActor(ticket.executor_name, ticket.executor_id ?? null)
 }
@@ -107,11 +109,11 @@ function isAdminUser(user: CurrentUser) {
 function formatResolvedUsers(ids: number[], names: string[]) {
   const visibleNames = names.map((name) => name.trim()).filter(Boolean)
   if (visibleNames.length > 0) {
-    const suffix = ids.length > visibleNames.length ? ` (${ids.length} users)` : ''
+    const suffix = ids.length > visibleNames.length ? ` (${i18n.t('tickets.detail.users', { count: ids.length })})` : ''
     return `${visibleNames.join(', ')}${suffix}`
   }
   if (ids.length > 0) {
-    return `${ids.length} user${ids.length > 1 ? 's' : ''}`
+    return i18n.t(ids.length > 1 ? 'tickets.detail.users' : 'tickets.detail.user', { count: ids.length })
   }
   return '—'
 }
@@ -146,10 +148,10 @@ function formatMissingGroups(trace: TicketWorkflowTrace) {
   const executorGroups = getTraceStringArray(trace.resolution_trace, 'missing_executor_groups')
   const parts = [
     approvalGroups.length > 0 || (trace.missing_approval_groups?.length ?? 0) > 0
-      ? `Approval: ${formatTraceGroups(trace.missing_approval_groups, approvalGroups)}`
+      ? `${i18n.t('tickets.detail.trace.approval')}: ${formatTraceGroups(trace.missing_approval_groups, approvalGroups)}`
       : '',
     executorGroups.length > 0 || (trace.missing_executor_groups?.length ?? 0) > 0
-      ? `Execution: ${formatTraceGroups(trace.missing_executor_groups, executorGroups)}`
+      ? `${i18n.t('tickets.detail.trace.execution')}: ${formatTraceGroups(trace.missing_executor_groups, executorGroups)}`
       : '',
   ].filter(Boolean)
   return parts.length > 0 ? parts.join(' | ') : '—'
@@ -203,10 +205,19 @@ function DebugWorkflowResolutionTrace({
   return (
     <div className="mt-3">
       <DetailTable
-        headers={['Rule', 'Approval Required', 'Reviewers', 'Executors', 'Admin Escalation', 'Missing Groups', 'Error', 'Resolved At']}
+        headers={[
+          i18n.t('tickets.detail.trace.rule'),
+          i18n.t('tickets.detail.trace.approvalRequired'),
+          i18n.t('tickets.detail.trace.reviewers'),
+          i18n.t('tickets.detail.trace.executors'),
+          i18n.t('tickets.detail.trace.adminEscalation'),
+          i18n.t('tickets.detail.trace.missingGroups'),
+          i18n.t('tickets.detail.trace.error'),
+          i18n.t('tickets.detail.trace.resolvedAt'),
+        ]}
         rows={[[
           trace.workflow_rule_name || trace.workflow_rule_id || '—',
-          trace.approval_enabled ? 'Yes' : 'No',
+          trace.approval_enabled ? i18n.t('tickets.detail.trace.yes') : i18n.t('tickets.detail.trace.no'),
           formatTraceUsers(trace.approval_users, trace.approval_user_ids, participants.reviewers),
           formatTraceUsers(trace.executor_users, trace.executor_user_ids, participants.executors),
           formatTraceUsers(trace.admin_users, trace.admin_user_ids, []),
@@ -217,7 +228,7 @@ function DebugWorkflowResolutionTrace({
       />
       {trace.resolution_trace ? (
         <details className="mt-3 rounded-xl border border-border bg-panel-soft px-4 py-3">
-          <summary className="cursor-pointer text-[12px] font-semibold text-muted">Raw resolution trace</summary>
+          <summary className="cursor-pointer text-[12px] font-semibold text-muted">{i18n.t('tickets.detail.rawTrace')}</summary>
           <pre className="mt-3 max-h-64 overflow-auto font-mono text-[12px] leading-6 text-ink">
             {JSON.stringify(readableTrace, null, 2)}
           </pre>
@@ -277,10 +288,10 @@ function RollbackStatusCell({
   }
   const label = formatRollbackStatus(rollback.status)
   const title = [
-    rollback.generator ? `Generator: ${rollback.generator}` : '',
-    rollback.unsupported_reason ? `Reason: ${rollback.unsupported_reason}` : '',
-    rollback.failure_message ? `Failure: ${rollback.failure_message}` : '',
-    rollback.warning_message ? `Warning: ${rollback.warning_message}` : '',
+    rollback.generator ? `${i18n.t('tickets.detailRollback.generator')}: ${rollback.generator}` : '',
+    rollback.unsupported_reason ? `${i18n.t('tickets.detailRollback.reason')}: ${rollback.unsupported_reason}` : '',
+    rollback.failure_message ? `${i18n.t('tickets.detailRollback.failure')}: ${rollback.failure_message}` : '',
+    rollback.warning_message ? `${i18n.t('tickets.detailRollback.warning')}: ${rollback.warning_message}` : '',
   ].filter(Boolean).join('\n') || label
   if (rollback.status === 'generated') {
     return <span className="text-[12px] font-semibold text-emerald-700 dark:text-emerald-300" title={title}>{label}</span>
@@ -294,15 +305,15 @@ function RollbackStatusCell({
 function formatRollbackStatus(status: string) {
   switch (status) {
     case 'unsupported':
-      return 'Unavailable'
+      return i18n.t('tickets.detailRollback.unavailable')
     case 'generating':
-      return 'Generating'
+      return i18n.t('tickets.detailRollback.generating')
     case 'generated':
-      return 'Generated'
+      return i18n.t('tickets.detailRollback.generated')
     case 'failed':
-      return 'Generation Failed'
+      return i18n.t('tickets.detailRollback.failed')
     case 'submitted':
-      return 'Ticket Created'
+      return i18n.t('tickets.detailRollback.ticketCreated')
     default:
       return status || '—'
   }
@@ -311,17 +322,17 @@ function formatRollbackStatus(status: string) {
 function formatTicketTypeLabel(ticketType: string) {
   switch (ticketType) {
     case 'ddl':
-      return 'DDL'
+      return i18n.t('tickets.types.ddl')
     case 'dml':
-      return 'DML'
+      return i18n.t('tickets.types.dml')
     case 'redis_command':
-      return 'Redis'
+      return i18n.t('tickets.types.redis')
     case 'query_access':
-      return 'Query Access'
+      return i18n.t('tickets.types.queryAccess')
     case 'sql_export':
-      return 'SQL Export'
+      return i18n.t('tickets.types.sqlExport')
     case 'sensitive_query_access':
-      return 'Sensitive Access'
+      return i18n.t('tickets.types.sensitiveQueryAccess')
     default:
       return ticketType
   }
@@ -344,17 +355,17 @@ function formatTicketSQLForDisplay(sql: string, ticketType: Ticket['ticket_type'
 function formatQueryAccessDuration(minutes?: number | null) {
   switch (minutes) {
     case 1440:
-      return '1 day'
+      return i18n.t('tickets.create.durations.day')
     case 10080:
-      return '1 week'
+      return i18n.t('tickets.create.durations.week')
     case 43200:
-      return '1 month'
+      return i18n.t('tickets.create.durations.month')
     case 525600:
-      return '1 year'
+      return i18n.t('tickets.create.durations.year')
     case 1576800:
-      return '3 years'
+      return i18n.t('tickets.create.durations.threeYears')
     default:
-      return minutes != null ? `${minutes} minutes` : '—'
+      return minutes != null ? i18n.t('tickets.detail.queryAccess.minutes', { count: minutes }) : '—'
   }
 }
 
@@ -366,13 +377,13 @@ function formatQueryAccessPattern(value?: string | null, allLabel = 'All') {
 }
 
 function formatQueryAccessConnection(item: QueryAccessTicketItem) {
-  return item.db_connection_name || `Connection #${item.connection_id}`
+  return item.db_connection_name || `${i18n.t('tickets.detail.queryAccess.connection')} #${item.connection_id}`
 }
 
 function formatQueryAccessRuleSummary(item: QueryAccessTicketItem) {
-  const action = item.effect === 'deny' ? 'Exclude' : 'Grant'
-  const database = formatQueryAccessPattern(item.database_pattern || item.database_name, 'all databases')
-  const table = formatQueryAccessPattern(item.table_pattern || item.table_name, 'all tables')
+  const action = item.effect === 'deny' ? i18n.t('tickets.detail.queryAccess.exclude') : i18n.t('tickets.detail.queryAccess.grant')
+  const database = formatQueryAccessPattern(item.database_pattern || item.database_name, i18n.t('tickets.detail.queryAccess.allDatabases'))
+  const table = formatQueryAccessPattern(item.table_pattern || item.table_name, i18n.t('tickets.detail.queryAccess.allTables'))
   return `${action} ${formatQueryAccessConnection(item)} / ${database} / ${table}`
 }
 
@@ -384,7 +395,7 @@ function summarizeQueryAccessConnections(items: QueryAccessTicketItem[]) {
   if (names.length === 1) {
     return names[0]
   }
-  return `${names[0]} + ${names.length - 1} more`
+  return `${names[0]} + ${i18n.t('tickets.detail.queryAccess.more', { count: names.length - 1 })}`
 }
 
 function summarizeQueryAccessScope(items: QueryAccessTicketItem[]) {
@@ -393,12 +404,12 @@ function summarizeQueryAccessScope(items: QueryAccessTicketItem[]) {
   }
   const allowInstanceCount = items.filter((item) => item.effect !== 'deny' && (item.database_pattern || item.database_name) === '*' && (item.table_pattern || item.table_name || '*') === '*').length
   const denyCount = items.filter((item) => item.effect === 'deny').length
-  const parts = [`${items.length} rule${items.length > 1 ? 's' : ''}`]
+  const parts = [i18n.t(items.length > 1 ? 'tickets.detailCounts.rules' : 'tickets.detailCounts.rule', { count: items.length })]
   if (allowInstanceCount > 0) {
-    parts.push(`${allowInstanceCount} instance-level grant${allowInstanceCount > 1 ? 's' : ''}`)
+    parts.push(i18n.t(allowInstanceCount > 1 ? 'tickets.detailCounts.instanceGrants' : 'tickets.detailCounts.instanceGrant', { count: allowInstanceCount }))
   }
   if (denyCount > 0) {
-    parts.push(`${denyCount} exclusion${denyCount > 1 ? 's' : ''}`)
+    parts.push(i18n.t(denyCount > 1 ? 'tickets.detailCounts.exclusions' : 'tickets.detailCounts.exclusion', { count: denyCount }))
   }
   return parts.join(', ')
 }
@@ -406,25 +417,25 @@ function summarizeQueryAccessScope(items: QueryAccessTicketItem[]) {
 function formatActivityAction(actionType: string) {
   switch (actionType) {
     case 'ticket_submit':
-      return 'Submitted'
+      return i18n.t('tickets.detailActivity.submitted')
     case 'ticket_approve':
-      return 'Approved'
+      return i18n.t('tickets.detailActivity.approved')
     case 'ticket_reject':
-      return 'Rejected'
+      return i18n.t('tickets.detailActivity.rejected')
     case 'ticket_withdraw':
-      return 'Withdrawn'
+      return i18n.t('tickets.detailActivity.withdrawn')
     case 'ticket_execute_start':
-      return 'Execution Started'
+      return i18n.t('tickets.detailActivity.executionStarted')
     case 'ticket_execute_complete':
-      return 'Execution Completed'
+      return i18n.t('tickets.detailActivity.executionCompleted')
     case 'ticket_execute_failed':
-      return 'Execution Failed'
+      return i18n.t('tickets.detailActivity.executionFailed')
     case 'ticket_revoke':
-      return 'Access Revoked'
+      return i18n.t('tickets.detailActivity.accessRevoked')
     case 'ticket_schedule':
-      return 'Execution Scheduled'
+      return i18n.t('tickets.detailActivity.executionScheduled')
     case 'ticket_execution_recovered':
-      return 'Execution Recovered'
+      return i18n.t('tickets.detailActivity.executionRecovered')
     default:
       return actionType
     }
@@ -441,40 +452,40 @@ function formatActivityDetail(log: AuditLog) {
   const details = parseAuditDetails(log.details)
   switch (log.action_type) {
     case 'ticket_submit':
-      return 'Ticket submitted and waiting for review.'
+      return i18n.t('tickets.detailActivity.waitingReview')
     case 'ticket_approve':
       return typeof details?.comment === 'string' && details.comment.trim()
-        ? `Review comment: ${details.comment.trim()}`
-        : 'Ticket approved.'
+        ? i18n.t('tickets.detailActivity.reviewComment', { comment: details.comment.trim() })
+        : i18n.t('tickets.detailActivity.ticketApproved')
     case 'ticket_reject':
       return typeof details?.reason === 'string' && details.reason.trim()
-        ? `Reject reason: ${details.reason.trim()}`
-        : 'Ticket rejected.'
+        ? i18n.t('tickets.detailActivity.rejectReason', { reason: details.reason.trim() })
+        : i18n.t('tickets.detailActivity.ticketRejected')
     case 'ticket_withdraw':
       return typeof details?.reason === 'string' && details.reason.trim()
-        ? `Withdraw reason: ${details.reason.trim()}`
-        : 'Ticket withdrawn by submitter.'
+        ? i18n.t('tickets.detailActivity.withdrawReason', { reason: details.reason.trim() })
+        : i18n.t('tickets.detailActivity.ticketWithdrawn')
     case 'ticket_execute_start':
       return typeof details?.comment === 'string' && details.comment.trim()
-        ? `Execution started. Comment: ${details.comment.trim()}`
-        : 'Ticket execution started.'
+        ? i18n.t('tickets.detailActivity.executionComment', { comment: details.comment.trim() })
+        : i18n.t('tickets.detailActivity.ticketExecutionStarted')
     case 'ticket_execute_complete':
-      return 'Execution result: completed successfully.'
+      return i18n.t('tickets.detailActivity.completedSuccessfully')
     case 'ticket_execute_failed':
-      return 'Execution result: failed.'
+      return i18n.t('tickets.detailActivity.resultFailed')
     case 'ticket_revoke':
-      return 'Access was revoked early.'
+      return i18n.t('tickets.detailActivity.revokedEarly')
     case 'ticket_schedule':
-      return 'Ticket was scheduled for execution.'
+      return i18n.t('tickets.detailActivity.scheduled')
     case 'ticket_execution_recovered': {
       const reason = typeof details?.reason === 'string' && details.reason.trim()
         ? details.reason.trim()
-        : 'Service restarted while the ticket was executing.'
+        : i18n.t('tickets.detailActivity.restarted')
       const failedIDs = Array.isArray(details?.failed_execution_ids)
         ? details.failed_execution_ids.filter((id) => typeof id === 'number' || typeof id === 'string')
         : []
       if (failedIDs.length > 0) {
-        return `${reason} Affected statement execution IDs: ${failedIDs.join(', ')}.`
+        return i18n.t('tickets.detailActivity.affectedIDs', { reason, ids: failedIDs.join(', ') })
       }
       return reason
     }
@@ -586,7 +597,7 @@ function formatReviewRows(rows: number | null) {
   if (rows == null || !Number.isFinite(rows)) {
     return '—'
   }
-  return Math.round(rows).toLocaleString()
+  return formatNumber(Math.round(rows))
 }
 
 function formatReviewBytes(bytes: number | null) {
@@ -597,7 +608,7 @@ function formatReviewBytes(bytes: number | null) {
     return '0.00 GB'
   }
   const gb = bytes / 1024 / 1024 / 1024
-  return `${gb.toLocaleString(undefined, {
+  return `${formatNumber(gb, {
     minimumFractionDigits: gb < 10 ? 2 : 1,
     maximumFractionDigits: gb < 10 ? 2 : 1,
   })} GB`
@@ -632,13 +643,22 @@ function isWholeTicketDMLExecutionMode(mode?: string | null) {
 }
 
 function mergeReviewStatus(current?: string | null, next?: string | null) {
-  if (current === 'error' || next === 'error') {
+  const normalizedCurrent = normalizeReviewStatus(current)
+  const normalizedNext = normalizeReviewStatus(next)
+  if (normalizedCurrent === 'error' || normalizedNext === 'error') {
     return 'error'
   }
-  if (current === 'warn' || next === 'warn') {
+  if (normalizedCurrent === 'warn' || normalizedNext === 'warn') {
     return 'warn'
   }
-  return next ?? current ?? 'pass'
+  return normalizedNext ?? normalizedCurrent ?? 'pass'
+}
+
+function normalizeReviewStatus(status?: string | null) {
+  if (status === 'passed') return 'pass'
+  if (status === 'warning') return 'warn'
+  if (status === 'failed') return 'error'
+  return status
 }
 
 function reviewStatusClass(status: string) {
@@ -690,7 +710,7 @@ function buildStatementResults(detail: TicketDetail) {
     rows.set(execution.seq, {
       executionID: execution.id,
       seq: execution.seq,
-      sql: existing?.sql || execution.sql_stmt,
+      sql: execution.sql_stmt || existing?.sql || '',
       tables: existing?.tables ?? [],
       scanRows: existing?.scanRows ?? null,
       reviewStatus: existing?.reviewStatus ?? null,
@@ -718,31 +738,31 @@ function buildStatementResults(detail: TicketDetail) {
 function formatExecutionOutcomeMessage(outcome?: string | null, reason?: string | null, errorMessage?: string | null) {
   if (outcome === 'not_sent') {
     return errorMessage
-      ? `SQL was not sent to DB. Connection/setup failed before execution: ${errorMessage}`
-      : 'SQL was not sent to DB. Connection/setup failed before execution.'
+      ? i18n.t('tickets.detailOutcome.notSentError', { error: errorMessage })
+      : i18n.t('tickets.detailOutcome.notSent')
   }
   if (outcome === 'outcome_unknown') {
     return errorMessage
-      ? `Online DDL failed, but the final DB outcome is unknown; verify on target DB. Tool error: ${errorMessage}`
-      : 'Online DDL failed, but the final DB outcome is unknown; verify on target DB.'
+      ? i18n.t('tickets.detailOutcome.unknownError', { error: errorMessage })
+      : i18n.t('tickets.detailOutcome.unknown')
   }
   if (outcome === 'manually_stopped' || reason === 'manually_stopped') {
-    return 'Manually stopped.'
+    return i18n.t('tickets.detailOutcome.stopped')
   }
   if (outcome === 'service_shutdown' || reason === 'service_shutdown') {
     return errorMessage
-      ? `Service shutdown during execution: ${errorMessage}`
-      : 'Service shutdown during execution.'
+      ? i18n.t('tickets.detailOutcome.shutdownError', { error: errorMessage })
+      : i18n.t('tickets.detailOutcome.shutdown')
   }
   if (reason === 'service_restart') {
     return errorMessage
-      ? `Service restarted during execution. DB outcome may require verification: ${errorMessage}`
-      : 'Service restarted during execution. DB outcome may require verification.'
+      ? i18n.t('tickets.detailOutcome.restartError', { error: errorMessage })
+      : i18n.t('tickets.detailOutcome.restart')
   }
   if (reason === 'execution_panic') {
     return errorMessage
-      ? `Platform execution process failed: ${errorMessage}`
-      : 'Platform execution process failed.'
+      ? i18n.t('tickets.detailOutcome.panicError', { error: errorMessage })
+      : i18n.t('tickets.detailOutcome.panic')
   }
   return errorMessage ?? null
 }
@@ -780,16 +800,16 @@ function buildWorkflowSteps(
 ): WorkflowStep[] {
   const submitter = formatTicketActor(ticket.submitter_name, ticket.submitter_id)
   const reviewer = workflowResolution && !workflowResolution.approval_enabled
-    ? 'System'
+    ? i18n.t('tickets.detail.system')
     : (ticket.reviewer_id != null || ticket.reviewer_name)
       ? formatTicketActor(ticket.reviewer_name, ticket.reviewer_id ?? null)
-      : joinParticipantNames(workflowParticipants.reviewers, 'Pending reviewer assignment')
+      : joinParticipantNames(workflowParticipants.reviewers, i18n.t('tickets.detail.workflow.pendingReviewer'))
   const usesExecutor = ticketUsesExecutor(ticket)
   const executor = usesExecutor && workflowResolution?.execution_mode === 'auto_after_approval'
-    ? 'System'
+    ? i18n.t('tickets.detail.system')
     : (ticket.executor_id != null || ticket.executor_name)
       ? formatTicketActor(ticket.executor_name, ticket.executor_id ?? null)
-      : joinParticipantNames(workflowParticipants.executors, 'Pending executor assignment')
+      : joinParticipantNames(workflowParticipants.executors, i18n.t('tickets.detail.workflow.pendingExecutor'))
   const rejectedAfterReview = usesExecutor && ticket.status === 'rejected' && (
     ticket.executor_id != null ||
     Boolean(ticket.executor_name) ||
@@ -818,13 +838,13 @@ function buildWorkflowSteps(
   const steps: WorkflowStep[] = [
     {
       key: 'submitter',
-      title: 'Submitted',
+      title: i18n.t('tickets.detail.workflow.submitted'),
       actor: submitter,
       tone: 'done',
     },
     {
       key: 'reviewer',
-      title: 'Review',
+      title: i18n.t('tickets.detail.workflow.review'),
       actor: reviewer,
       tone: reviewerTone,
     },
@@ -833,7 +853,7 @@ function buildWorkflowSteps(
   if (usesExecutor) {
     steps.push({
       key: 'executor',
-      title: 'Execution',
+      title: i18n.t('tickets.detail.workflow.execution'),
       actor: executor,
       tone: executorTone,
       running: ticket.status === 'executing',
@@ -842,8 +862,8 @@ function buildWorkflowSteps(
 
   steps.push({
     key: 'complete',
-    title: 'Complete',
-    actor: usesExecutor ? 'System status update' : 'Approval outcome',
+    title: i18n.t('tickets.detail.workflow.complete'),
+    actor: usesExecutor ? i18n.t('tickets.detail.workflow.statusUpdate') : i18n.t('tickets.detail.workflow.approvalOutcome'),
     tone: completionTone,
   })
 
@@ -853,32 +873,32 @@ function buildWorkflowSteps(
 function WorkflowStepIcon({ tone, running, label }: { tone: WorkflowStepTone; running?: boolean; label: string }) {
   if (running) {
     return (
-      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200" aria-label={`${label}: executing`}>
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200" aria-label={`${label}: ${i18n.t('tickets.detail.workflow.executing')}`}>
         <Loader2 className="h-5 w-5 animate-spin" />
       </span>
     )
   }
   if (tone === 'done') {
     return (
-      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white dark:bg-emerald-600" aria-label={`${label}: completed`}>
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white dark:bg-emerald-600" aria-label={`${label}: ${i18n.t('tickets.detail.workflow.completed')}`}>
         <Check className="h-5 w-5" />
       </span>
     )
   }
   if (tone === 'current') {
     return (
-      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full border-[6px] border-accent bg-panel text-accent" aria-label={`${label}: current`} />
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full border-[6px] border-accent bg-panel text-accent" aria-label={`${label}: ${i18n.t('tickets.detail.workflow.current')}`} />
     )
   }
   if (tone === 'failed') {
     return (
-      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-rose-500 text-white" aria-label={`${label}: failed`}>
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-rose-500 text-white" aria-label={`${label}: ${i18n.t('tickets.detail.workflow.failed')}`}>
         <X className="h-5 w-5" />
       </span>
     )
   }
   return (
-    <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-300 text-white text-sm font-bold dark:bg-slate-700 dark:text-slate-200" aria-label={`${label}: upcoming`}>
+    <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-300 text-white text-sm font-bold dark:bg-slate-700 dark:text-slate-200" aria-label={`${label}: ${i18n.t('tickets.detail.workflow.upcoming')}`}>
       •
     </span>
   )
@@ -908,7 +928,7 @@ function WorkflowTimeline({
     >
       <div className="border-b border-border/80 px-4 py-3">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[13px] font-semibold text-ink">Approval Flow</p>
+          <p className="text-[13px] font-semibold text-ink">{i18n.t('tickets.detail.approvalFlow')}</p>
         </div>
       </div>
 
@@ -935,6 +955,7 @@ function WorkflowTimeline({
 }
 
 export function TicketDetailPage() {
+  const { t } = useTranslation()
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -965,7 +986,7 @@ export function TicketDetailPage() {
 
     async function loadTicket() {
       if (!id) {
-        setError('Missing ticket number')
+        setError(i18n.t('tickets.detailActions.errors.missingTicket'))
         setLoading(false)
         return
       }
@@ -985,7 +1006,7 @@ export function TicketDetailPage() {
         }
       } catch (loadError) {
         if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : 'Failed to load ticket. Please try again later.')
+          setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.detailActions.errors.load'))
         }
       } finally {
         if (active) {
@@ -1165,9 +1186,9 @@ export function TicketDetailPage() {
       await reloadTicket({ background: true })
       setComment('')
       setReason('')
-      pushToast('Ticket updated', 'success')
+      pushToast(t('tickets.detailActions.ticketUpdated'), 'success')
     } catch (actionError) {
-      setError(actionError instanceof ApiError ? actionError.message : 'Action failed. Please try again later.')
+      setError(actionError instanceof ApiError ? actionError.message : t('tickets.detailActions.errors.action'))
     } finally {
       setActing(null)
     }
@@ -1180,7 +1201,7 @@ export function TicketDetailPage() {
       await action()
       await reloadTicket({ background: true })
     } catch (actionError) {
-      setError(actionError instanceof ApiError ? actionError.message : 'Statement action failed. Please try again later.')
+      setError(actionError instanceof ApiError ? actionError.message : t('tickets.detailActions.errors.statementAction'))
     } finally {
       setActingExecutionID(null)
     }
@@ -1198,7 +1219,7 @@ export function TicketDetailPage() {
       setSelectedRollbackIDs(new Set(response.items.map((item) => item.rollback.id)))
       setRollbackPreviewOpen(true)
     } catch (actionError) {
-      setError(actionError instanceof ApiError ? actionError.message : 'Load rollback preview failed. Please try again later.')
+      setError(actionError instanceof ApiError ? actionError.message : t('tickets.detailActions.errors.rollbackPreview'))
     } finally {
       setRollbackPreviewLoading(false)
     }
@@ -1214,9 +1235,9 @@ export function TicketDetailPage() {
       const response = await createRollbackTicket(ticket.ticket_no, Array.from(selectedRollbackIDs))
       await reloadTicket({ background: true })
       setRollbackPreviewOpen(false)
-      pushToast(`Rollback ticket ${response.ticket.ticket_no} created`, 'success')
+      pushToast(t('tickets.detailActions.rollbackCreated', { ticketNo: response.ticket.ticket_no }), 'success')
     } catch (actionError) {
-      setError(actionError instanceof ApiError ? actionError.message : 'Create rollback ticket failed. Please try again later.')
+      setError(actionError instanceof ApiError ? actionError.message : t('tickets.detailActions.errors.rollbackCreate'))
     } finally {
       setRollbackCreateLoading(false)
     }
@@ -1231,7 +1252,7 @@ export function TicketDetailPage() {
     try {
       await downloadTicketExport(exportDownloadURL)
     } catch (downloadError) {
-      pushToast(downloadError instanceof ApiError ? downloadError.message : 'Failed to download export.', 'error', {
+      pushToast(downloadError instanceof ApiError ? downloadError.message : t('tickets.detailActions.errors.download'), 'error', {
         placement: 'center',
         durationMs: 3600,
       })
@@ -1263,7 +1284,7 @@ export function TicketDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <p className="min-w-0 truncate text-[14px] font-semibold text-ink">{ticket ? ticket.title : 'Ticket Detail'}</p>
+            <p className="min-w-0 truncate text-[14px] font-semibold text-ink">{ticket ? ticket.title : t('tickets.detail.title')}</p>
             {ticket ? (
               <StatusBadge
                 status={ticket.status}
@@ -1284,7 +1305,7 @@ export function TicketDetailPage() {
               className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
             >
               {rollbackPreviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
-              Rollback
+              {t('tickets.detailActions.rollback')}
             </button>
           ) : null}
           {canReapplyTicket ? (
@@ -1294,7 +1315,7 @@ export function TicketDetailPage() {
               className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90"
             >
               <RotateCcw className="h-4 w-4" />
-              Resubmit
+              {t('tickets.detailActions.resubmit')}
             </button>
           ) : null}
           <Link
@@ -1302,7 +1323,7 @@ export function TicketDetailPage() {
             className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
           >
             <ArrowLeft className="h-4 w-4" />
-            Back to list
+            {t('tickets.detailActions.backToList')}
           </Link>
         </div>
       </div>
@@ -1310,9 +1331,9 @@ export function TicketDetailPage() {
       {error ? <InlineAlert>{error}</InlineAlert> : null}
 
       {loading ? (
-        <LoadingBlock message="Loading ticket…" className="min-h-[420px] rounded-xl border-border bg-panel" />
+        <LoadingBlock message={t('tickets.detail.loading')} className="min-h-[420px] rounded-xl border-border bg-panel" />
       ) : !ticket || !detail ? (
-        <div className="rounded-xl border border-border bg-panel p-6 text-sm text-muted shadow-soft">Ticket not found.</div>
+        <div className="rounded-xl border border-border bg-panel p-6 text-sm text-muted shadow-soft">{t('tickets.detail.notFound')}</div>
       ) : (
         <div className="space-y-3">
           <WorkflowTimeline
@@ -1324,12 +1345,16 @@ export function TicketDetailPage() {
           />
           <section className="rounded-xl border border-border bg-panel shadow-soft">
             <div className="px-4 py-4">
-              <p className="text-[12px] font-semibold text-faint">Overview</p>
+              <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.overview')}</p>
               <DetailTable
-                headers={['Ticket Type', 'DB Connection', 'Database / Schema', 'Submitter', 'Reviewer', 'Executor', 'Description', 'Current Status']}
+                headers={[
+                  t('tickets.detail.fields.ticketType'), t('tickets.detail.fields.dbConnection'), t('tickets.detail.fields.databaseSchema'),
+                  t('tickets.detail.fields.submitter'), t('tickets.detail.fields.reviewer'), t('tickets.detail.fields.executor'),
+                  t('tickets.detail.fields.description'), t('tickets.detail.fields.currentStatus'),
+                ]}
                 rows={[[
                   formatTicketTypeLabel(ticket.ticket_type),
-                  ticket.ticket_type === 'query_access' ? queryAccessConnections : ticket.db_connection_name || ticket.db_connection_id || 'Not specified',
+                  ticket.ticket_type === 'query_access' ? queryAccessConnections : ticket.db_connection_name || ticket.db_connection_id || t('tickets.detail.notSpecified'),
                   formatTicketDatabaseScope(ticket, queryAccessScopeSummary),
                   formatTicketActor(ticket.submitter_name, ticket.submitter_id),
                   formatTicketReviewerActor(ticket, detail.workflow_resolution),
@@ -1342,9 +1367,9 @@ export function TicketDetailPage() {
 
             {ticket.ticket_type === 'query_access' ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-faint">Query Access Details</p>
+                <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.queryAccessDetails')}</p>
                 <DetailTable
-                  headers={['Rule Count', 'Access Duration', 'Approved Until', 'Revoked At', 'Revoked By']}
+                  headers={[t('tickets.detail.queryAccess.ruleCount'), t('tickets.detail.queryAccess.accessDuration'), t('tickets.detail.queryAccess.approvedUntil'), t('tickets.detail.queryAccess.revokedAt'), t('tickets.detail.queryAccess.revokedBy')]}
                   rows={[[
                     queryAccessItems.length,
                     formatQueryAccessDuration(ticket.approved_duration_minutes),
@@ -1358,11 +1383,11 @@ export function TicketDetailPage() {
                     <DataTableHead>
                       <tr>
                         <DataTableHeaderCell>ID</DataTableHeaderCell>
-                        <DataTableHeaderCell>Effect</DataTableHeaderCell>
-                        <DataTableHeaderCell>Connection</DataTableHeaderCell>
-                        <DataTableHeaderCell>Database</DataTableHeaderCell>
-                        <DataTableHeaderCell>Table</DataTableHeaderCell>
-                        <DataTableHeaderCell>Summary</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.effect')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.connection')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.database')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.table')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.summary')}</DataTableHeaderCell>
                       </tr>
                     </DataTableHead>
                     <DataTableBody>
@@ -1375,12 +1400,12 @@ export function TicketDetailPage() {
                                 ? 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300'
                                 : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                             }`}>
-                              {item.effect === 'deny' ? 'Deny' : 'Allow'}
+                              {item.effect === 'deny' ? t('tickets.detail.queryAccess.deny') : t('tickets.detail.queryAccess.allow')}
                             </span>
                           </DataTableCell>
                           <DataTableCell className="align-top">{formatQueryAccessConnection(item)}</DataTableCell>
-                          <DataTableCell className="align-top">{item.database_pattern === '*' ? 'All Databases' : item.database_pattern || item.database_name}</DataTableCell>
-                          <DataTableCell className="align-top">{item.table_pattern === '*' ? 'All Tables' : item.table_pattern || item.table_name || '—'}</DataTableCell>
+                          <DataTableCell className="align-top">{item.database_pattern === '*' ? t('tickets.detail.queryAccess.allDatabases') : item.database_pattern || item.database_name}</DataTableCell>
+                          <DataTableCell className="align-top">{item.table_pattern === '*' ? t('tickets.detail.queryAccess.allTables') : item.table_pattern || item.table_name || '—'}</DataTableCell>
                           <DataTableCell className="align-top">{formatQueryAccessRuleSummary(item)}</DataTableCell>
                         </DataTableRow>
                       ))}
@@ -1392,7 +1417,7 @@ export function TicketDetailPage() {
 
             {ticket.ticket_type === 'query_access' ? null : statementResults.length === 0 ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-faint">SQL Content</p>
+                <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.sqlContent')}</p>
                 <pre className="mt-2 overflow-x-auto rounded-xl border border-border bg-panel-soft p-4 font-mono text-[13px] leading-7 text-ink">
                   <code>{displaySQLContent}</code>
                 </pre>
@@ -1400,11 +1425,11 @@ export function TicketDetailPage() {
             ) : (
               <div className="px-4 pb-4">
                 <div>
-                  <p className="text-[12px] font-semibold text-faint">Statement Results</p>
+                  <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.statementResults')}</p>
                   {showWholeTicketRollbackNotice ? (
                     <div className="mt-2">
                       <InlineAlert tone="warning" className="text-[12px]">
-                        This DML ticket was executed in whole-ticket mode and the transaction rolled back after a statement failed.
+                        {t('tickets.detail.wholeTicketRollback')}
                       </InlineAlert>
                     </div>
                   ) : null}
@@ -1414,7 +1439,7 @@ export function TicketDetailPage() {
                       onClick={toggleAllStatementSQLs}
                       className="mt-1 inline-flex h-6 items-center gap-1 text-[11px] font-semibold text-muted transition hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                     >
-                      {allStatementSQLsExpanded ? 'Collapse all SQL' : 'Show all SQL'}
+                      {allStatementSQLsExpanded ? t('tickets.detail.collapseAllSQL') : t('tickets.detail.showAllSQL')}
                       <ChevronDown className={`h-3.5 w-3.5 transition-transform ${allStatementSQLsExpanded ? 'rotate-180' : ''}`} />
                     </button>
                   ) : null}
@@ -1439,20 +1464,20 @@ export function TicketDetailPage() {
                     </colgroup>
                     <DataTableHead>
                       <tr>
-                        <DataTableHeaderCell className="pl-2 pr-1" aria-label="Expand SQL" />
+                        <DataTableHeaderCell className="pl-2 pr-1" aria-label={t('tickets.detail.expandSQL')} />
                         <DataTableHeaderCell className="pl-1 pr-2">ID</DataTableHeaderCell>
                         <DataTableHeaderCell className="pl-1 pr-2">SQL</DataTableHeaderCell>
-                        {showStatementTableMetadata ? <DataTableHeaderCell>Table Rows</DataTableHeaderCell> : null}
-                        {showStatementTableMetadata ? <DataTableHeaderCell>Table Size</DataTableHeaderCell> : null}
-                        {showStatementScanRows ? <DataTableHeaderCell>Scan Rows</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>Review Status</DataTableHeaderCell>
-                        {showReviewMessageColumn ? <DataTableHeaderCell>Review Message</DataTableHeaderCell> : null}
-                        {showStatementRowsAffected ? <DataTableHeaderCell>Rows Affected</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>Execution Status</DataTableHeaderCell>
-                        {showStatementRollback ? <DataTableHeaderCell>Rollback</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>Duration</DataTableHeaderCell>
-                        {showErrorMessageColumn ? <DataTableHeaderCell>Error Message</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>Action</DataTableHeaderCell>
+                        {showStatementTableMetadata ? <DataTableHeaderCell>{t('tickets.detail.columns.tableRows')}</DataTableHeaderCell> : null}
+                        {showStatementTableMetadata ? <DataTableHeaderCell>{t('tickets.detail.columns.tableSize')}</DataTableHeaderCell> : null}
+                        {showStatementScanRows ? <DataTableHeaderCell>{t('tickets.detail.columns.scanRows')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.detail.columns.reviewStatus')}</DataTableHeaderCell>
+                        {showReviewMessageColumn ? <DataTableHeaderCell>{t('tickets.detail.columns.reviewMessage')}</DataTableHeaderCell> : null}
+                        {showStatementRowsAffected ? <DataTableHeaderCell>{t('tickets.detail.columns.rowsAffected')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.detail.columns.executionStatus')}</DataTableHeaderCell>
+                        {showStatementRollback ? <DataTableHeaderCell>{t('tickets.detail.columns.rollback')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.detail.columns.duration')}</DataTableHeaderCell>
+                        {showErrorMessageColumn ? <DataTableHeaderCell>{t('tickets.detail.columns.errorMessage')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.detail.columns.action')}</DataTableHeaderCell>
                       </tr>
                     </DataTableHead>
                     <DataTableBody>
@@ -1480,7 +1505,7 @@ export function TicketDetailPage() {
                                   onClick={() => setStatementSQLExpanded(rowKey, !rowExpanded)}
                                   className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-primary transition hover:bg-panel-soft focus:outline-none focus:ring-2 focus:ring-primary/20"
                                   aria-expanded={rowExpanded}
-                                  aria-label={`${rowExpanded ? 'Collapse' : 'Show full'} SQL statement ${row.seq}`}
+                                  aria-label={t(rowExpanded ? 'tickets.detail.collapseSQL' : 'tickets.detail.showSQL', { number: row.seq })}
                                 >
                                   {rowExpanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
                                 </button>
@@ -1512,7 +1537,9 @@ export function TicketDetailPage() {
                             <DataTableCell className="break-words align-middle leading-6">
                               {row.reviewStatus ? (
                                 <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewStatusClass(row.reviewStatus)}`}>
-                                  {row.reviewStatus}
+                                  {row.reviewStatus === 'pass' || row.reviewStatus === 'warn' || row.reviewStatus === 'error'
+                                    ? t(`tickets.detail.reviewStatuses.${row.reviewStatus}`)
+                                    : row.reviewStatus}
                                 </span>
                               ) : '—'}
                             </DataTableCell>
@@ -1553,7 +1580,7 @@ export function TicketDetailPage() {
                                   className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-                                  Execute
+                                  {t('tickets.detailActions.execute')}
                                 </button>
                               ) : rowCanStop && row.executionID ? (
                                 <button
@@ -1563,7 +1590,7 @@ export function TicketDetailPage() {
                                   className="inline-flex h-8 items-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-[12px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/70"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
-                                  Stop
+                                  {t('tickets.detailActions.stop')}
                                 </button>
                               ) : (
                                 <span className="text-muted">—</span>
@@ -1580,7 +1607,7 @@ export function TicketDetailPage() {
 
             {detail.scopes.length > 0 ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-faint">Scopes</p>
+                <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.scopes')}</p>
                 <div className="mt-3 space-y-2">
                   {detail.scopes.map((scope) => (
                     <ScopeRow key={scope.id} scope={scope} ticket={ticket} />
@@ -1591,7 +1618,7 @@ export function TicketDetailPage() {
 
             {shouldShowActionPanel ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-faint">Actions</p>
+                <p className="text-[12px] font-semibold text-faint">{t('tickets.detailActions.actions')}</p>
                 <div className="mt-3 space-y-4">
                   {(canReview || canWithdraw) && ticket.status === 'pending_review' ? (
                     <div className="p-0">
@@ -1601,7 +1628,7 @@ export function TicketDetailPage() {
                             value={comment}
                             onChange={(event) => setComment(event.target.value)}
                             className="min-h-[96px] rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                            placeholder={canReview ? 'Review comment or rejection reason' : 'Withdraw reason (optional)'}
+                            placeholder={canReview ? t('tickets.detailActions.reviewPlaceholder') : t('tickets.detailActions.withdrawPlaceholder')}
                             disabled={acting !== null}
                           />
                         ) : null}
@@ -1615,7 +1642,7 @@ export function TicketDetailPage() {
                                 className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {acting === 'approve' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-                                Approve
+                                {t('tickets.detailActions.approve')}
                               </button>
                               <button
                                 type="button"
@@ -1624,7 +1651,7 @@ export function TicketDetailPage() {
                                 className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                               >
                                 {acting === 'reject' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
-                                Reject
+                                {t('tickets.detailActions.reject')}
                               </button>
                             </>
                           ) : null}
@@ -1636,7 +1663,7 @@ export function TicketDetailPage() {
                               className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                             >
                               {acting === 'withdraw' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
-                              Withdraw Ticket
+                              {t('tickets.detailActions.withdrawTicket')}
                             </button>
                           ) : null}
                         </div>
@@ -1653,7 +1680,7 @@ export function TicketDetailPage() {
                         className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-orange-200 bg-orange-50 px-3 text-[12px] font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {acting === 'retry_workflow' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-                        Retry Workflow Resolution
+                        {t('tickets.detailActions.retryWorkflow')}
                       </button>
                     </div>
                   ) : null}
@@ -1668,7 +1695,7 @@ export function TicketDetailPage() {
                                 value={reason}
                                 onChange={(event) => setReason(event.target.value)}
                                 className="min-h-[96px] rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                                placeholder="Execution comment or rejection reason"
+                                placeholder={t('tickets.detailActions.executionPlaceholder')}
                                 disabled={acting !== null}
                               />
                             </label>
@@ -1688,7 +1715,7 @@ export function TicketDetailPage() {
                               className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               {acting === 'execute' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                              Execute
+                              {t('tickets.detailActions.execute')}
                             </button>
                             {canReject ? (
                               <button
@@ -1698,7 +1725,7 @@ export function TicketDetailPage() {
                                 className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                               >
                                 {acting === 'reject' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
-                                Reject
+                                {t('tickets.detailActions.reject')}
                               </button>
                             ) : null}
                           </div>
@@ -1711,7 +1738,7 @@ export function TicketDetailPage() {
                             className="inline-flex h-9 w-auto self-start items-center justify-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                           >
                             {acting === 'revoke' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
-                            {ticket.ticket_type === 'query_access' ? 'Revoke Query Access' : 'Revoke Access'}
+                            {ticket.ticket_type === 'query_access' ? t('tickets.detailActions.revokeQueryAccess') : t('tickets.detailActions.revokeAccess')}
                           </button>
                         ) : null}
                       </div>
@@ -1727,14 +1754,14 @@ export function TicketDetailPage() {
                         className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {downloadingExport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                        {downloadingExport ? 'Downloading…' : 'Download Export'}
+                        {downloadingExport ? t('tickets.detailActions.downloading') : t('tickets.detailActions.downloadExport')}
                       </button>
                       <p className="mt-3 text-[12px] text-muted">
-                        Expires: {detail.export_request?.expires_at ? formatDateTime(detail.export_request.expires_at, true) : '—'}
+                        {t('tickets.detailActions.expires')}: {detail.export_request?.expires_at ? formatDateTime(detail.export_request.expires_at, true) : '—'}
                       </p>
                       {detail.export_request?.downloaded_at ? (
                         <p className="mt-1 text-[12px] text-muted">
-                          First downloaded: {formatDateTime(detail.export_request.downloaded_at, true)}
+                          {t('tickets.detailActions.firstDownloaded')}: {formatDateTime(detail.export_request.downloaded_at, true)}
                         </p>
                       ) : null}
                     </div>
@@ -1750,16 +1777,16 @@ export function TicketDetailPage() {
                 className="inline-flex items-center gap-1.5 text-left"
                 aria-expanded={otherDetailsOpen}
               >
-                <span className="text-[12px] font-semibold text-faint">Other Details</span>
+                <span className="text-[12px] font-semibold text-faint">{t('tickets.detail.otherDetails')}</span>
                 <ChevronDown className={`h-4 w-4 text-muted transition-transform ${otherDetailsOpen ? 'rotate-180' : ''}`} />
               </button>
               {otherDetailsOpen ? (
                 <div className="space-y-4">
                   {executionRuntimeRows.length > 0 ? (
                     <div>
-                      <p className="mt-3 text-[12px] font-semibold text-faint">Statement Runtime</p>
+                      <p className="mt-3 text-[12px] font-semibold text-faint">{t('tickets.detail.statementRuntime')}</p>
                       <DetailTable
-                        headers={['ID', 'Sent To DB', 'DB Process', 'Outcome', 'Reason']}
+                        headers={['ID', t('tickets.detail.runtime.sentToDB'), t('tickets.detail.runtime.dbProcess'), t('tickets.detail.runtime.outcome'), t('tickets.detail.runtime.reason')]}
                         rows={executionRuntimeRows.map((row) => [
                           row.seq,
                           row.sentToDBAt ? formatDateTime(row.sentToDBAt, true) : '—',
@@ -1771,12 +1798,12 @@ export function TicketDetailPage() {
                     </div>
                   ) : null}
                   <div>
-                    <p className="mt-3 text-[12px] font-semibold text-faint">Activity Log</p>
+                    <p className="mt-3 text-[12px] font-semibold text-faint">{t('tickets.detail.activityLog')}</p>
                     <DetailTable
-                      headers={['Action', 'Actor', 'Timestamp', 'Detail']}
+                      headers={[t('tickets.detail.activity.action'), t('tickets.detail.activity.actor'), t('tickets.detail.activity.timestamp'), t('tickets.detail.activity.detail')]}
                       rows={detail.activity_logs.map((log) => [
                         formatActivityAction(log.action_type),
-                        log.actor_name?.trim() ? log.actor_name : log.actor_id ? String(log.actor_id) : 'System',
+                        log.actor_name?.trim() ? log.actor_name : log.actor_id ? String(log.actor_id) : t('tickets.detail.system'),
                         formatDateTime(log.created_at, true),
                         formatActivityDetail(log),
                       ])}
@@ -1794,7 +1821,7 @@ export function TicketDetailPage() {
                   className="inline-flex items-center gap-1.5 text-left"
                   aria-expanded={debugTraceOpen}
                 >
-                  <span className="text-[12px] font-semibold text-faint">Debug / Resolution Trace</span>
+                  <span className="text-[12px] font-semibold text-faint">{t('tickets.detail.debugTrace')}</span>
                   <ChevronDown className={`h-4 w-4 text-muted transition-transform ${debugTraceOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {debugTraceOpen ? (
@@ -1812,16 +1839,16 @@ export function TicketDetailPage() {
 
       <ConfirmDialog
         open={rollbackPreviewOpen}
-        title="Create Rollback Ticket"
+        title={t('tickets.detailActions.rollbackDialog.title')}
         panelClassName="max-w-5xl"
         description={(
           <div className="grid max-h-[70vh] gap-3 overflow-y-auto pr-1">
             <p className="text-[12px] leading-5 text-muted">
-              Review generated rollback SQL before creating a new DML ticket. Select one or more statements to include.
+              {t('tickets.detailActions.rollbackDialog.description')}
             </p>
             {rollbackPreviewItems.length === 0 ? (
               <div className="rounded-lg border border-border bg-panel-soft px-3 py-4 text-[12px] text-muted">
-                No generated rollback SQL is available.
+                {t('tickets.detailActions.rollbackDialog.empty')}
               </div>
             ) : (
               <div className="grid gap-3">
@@ -1845,15 +1872,15 @@ export function TicketDetailPage() {
                             })
                           }}
                         />
-                        Statement #{item.rollback.seq}
+                        {t('tickets.detailActions.rollbackDialog.statement', { number: item.rollback.seq })}
                       </label>
                       <div className="grid gap-2 lg:grid-cols-2">
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold uppercase text-faint">Original SQL</p>
+                          <p className="mb-1 text-[11px] font-semibold uppercase text-faint">{t('tickets.detailActions.rollbackDialog.originalSQL')}</p>
                           <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{item.original_sql || '—'}</pre>
                         </div>
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold uppercase text-faint">Rollback SQL</p>
+                          <p className="mb-1 text-[11px] font-semibold uppercase text-faint">{t('tickets.detailActions.rollbackDialog.rollbackSQL')}</p>
                           <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{item.rollback_sql}</pre>
                         </div>
                       </div>
@@ -1864,7 +1891,7 @@ export function TicketDetailPage() {
             )}
           </div>
         )}
-        confirmLabel="Create Ticket"
+        confirmLabel={t('tickets.detailActions.rollbackDialog.create')}
         loading={rollbackCreateLoading}
         confirmDisabled={rollbackPreviewItems.length === 0 || selectedRollbackIDs.size === 0}
         onCancel={() => {
@@ -1881,27 +1908,27 @@ export function TicketDetailPage() {
         open={confirmAction !== null}
         title={
           confirmAction === 'withdraw'
-            ? 'Withdraw Ticket'
+            ? t('tickets.detailActions.confirm.withdrawTitle')
             : confirmAction === 'execute'
-                ? 'Execute Ticket'
+                ? t('tickets.detailActions.confirm.executeTitle')
                 : ticket?.ticket_type === 'query_access'
-                  ? 'Revoke Query Access'
-                  : 'Revoke Sensitive Access'
+                  ? t('tickets.detailActions.confirm.revokeQueryTitle')
+                  : t('tickets.detailActions.confirm.revokeSensitiveTitle')
         }
         description={
           confirmAction === 'withdraw'
-            ? 'Withdraw this ticket now? Reviewers will no longer process it.'
+            ? t('tickets.detailActions.confirm.withdrawDescription')
             : confirmAction === 'execute'
               ? (
                   <div className="space-y-3">
                     <p>
                       {ticket?.ticket_type === 'dml'
-                        ? 'Execute DML statements in submission order.'
-                        : 'Execute statements in submission order. Execution stops if any statement fails.'}
+                        ? t('tickets.detailActions.confirm.executeDML')
+                        : t('tickets.detailActions.confirm.executeOther')}
                     </p>
                     {ticket?.ticket_type === 'dml' ? (
                       <div className="space-y-2">
-                        <p className="text-[12px] font-semibold text-faint">DML execution mode</p>
+                        <p className="text-[12px] font-semibold text-faint">{t('tickets.detailActions.confirm.dmlMode')}</p>
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
@@ -1913,7 +1940,7 @@ export function TicketDetailPage() {
                                 : 'border-border bg-panel text-ink hover:bg-panel-soft',
                             )}
                           >
-                            Per statement
+                            {t('tickets.detailActions.confirm.perStatement')}
                           </button>
                           <button
                             type="button"
@@ -1925,26 +1952,26 @@ export function TicketDetailPage() {
                                 : 'border-border bg-panel text-ink hover:bg-panel-soft',
                             )}
                           >
-                            Whole ticket
+                            {t('tickets.detailActions.confirm.wholeTicket')}
                           </button>
                         </div>
                         <p className="text-[12px] text-muted">
-                          Per statement keeps the current behavior. Whole ticket runs all DML in one transaction and rolls back the whole ticket if any statement fails.
+                          {t('tickets.detailActions.confirm.modeHelp')}
                         </p>
                       </div>
                     ) : null}
                   </div>
                 )
               : ticket?.ticket_type === 'query_access'
-                ? 'Revoke this query access ticket early? The granted query scope will be invalidated from the next query onwards.'
-                : 'Revoke this sensitive access ticket early? Access will be invalidated from the next query onwards.'
+                ? t('tickets.detailActions.confirm.revokeQueryDescription')
+                : t('tickets.detailActions.confirm.revokeSensitiveDescription')
         }
         confirmLabel={
           confirmAction === 'withdraw'
-            ? 'Withdraw'
+            ? t('tickets.detailActions.confirm.withdraw')
             : confirmAction === 'execute'
-                ? 'Execute'
-                : 'Revoke'
+                ? t('tickets.detailActions.execute')
+                : t('tickets.detailActions.confirm.revoke')
         }
         loading={confirmAction !== null && acting === confirmAction}
         onCancel={() => setConfirmAction(null)}
@@ -1971,7 +1998,7 @@ function ScopeRow({ scope, ticket }: { scope: TicketScope; ticket: Ticket }) {
       <div className="rounded-lg border border-border bg-panel-soft px-3 py-2 text-[12px] text-ink">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="font-mono text-[12px] text-ink">{scope.column_name}</span>
-          <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">Sensitive column</span>
+          <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">{i18n.t('tickets.detail.sensitiveColumn')}</span>
         </div>
       </div>
     )
@@ -1979,13 +2006,13 @@ function ScopeRow({ scope, ticket }: { scope: TicketScope; ticket: Ticket }) {
 
   const connectionLabel = scope.connection_id === ticket.db_connection_id && ticket.db_connection_name
     ? ticket.db_connection_name
-    : `Connection #${scope.connection_id}`
+    : `${i18n.t('tickets.detail.scope.connection')} #${scope.connection_id}`
   const scopeParts = [
-    { label: 'Connection', value: connectionLabel },
-    { label: 'Database', value: scope.database_name || '—' },
-    ...(scope.schema_name ? [{ label: 'Schema', value: scope.schema_name }] : []),
-    { label: 'Table', value: scope.table_name || '—' },
-    { label: 'Column', value: scope.column_name },
+    { label: i18n.t('tickets.detail.scope.connection'), value: connectionLabel },
+    { label: i18n.t('tickets.detail.scope.database'), value: scope.database_name || '—' },
+    ...(scope.schema_name ? [{ label: i18n.t('tickets.detail.scope.schema'), value: scope.schema_name }] : []),
+    { label: i18n.t('tickets.detail.scope.table'), value: scope.table_name || '—' },
+    { label: i18n.t('tickets.detail.scope.column'), value: scope.column_name },
   ]
 
   return (
@@ -1998,7 +2025,7 @@ function ScopeRow({ scope, ticket }: { scope: TicketScope; ticket: Ticket }) {
           </span>
         ))}
         {scope.is_sensitive ? (
-          <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">Sensitive column</span>
+          <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">{i18n.t('tickets.detail.sensitiveColumn')}</span>
         ) : null}
         <span className="rounded-full border border-border bg-panel px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
           {scope.source_kind}

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, SlidersHorizontal } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { DBMetadataSectionTabs } from '@/modules/db-metadata/components/DBMetadataSectionTabs'
 import { listDBObjectSnapshots } from '@/modules/db-metadata/api'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/shared/api/client'
-import { formatDateTime } from '@/shared/lib/format'
+import { i18n } from '@/shared/i18n/i18n'
+import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import type { DBObjectSnapshot } from '@/shared/types/dbMetadata'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -45,6 +47,7 @@ type SortDirection = 'asc' | 'desc'
 const DEFAULT_VISIBLE_COLUMNS: ObjectColumnKey[] = OBJECT_COLUMNS.map((column) => column.key)
 
 export function DBMetadataObjectsPage() {
+  const { t } = useTranslation()
   const [items, setItems] = useState<DBObjectSnapshot[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -71,7 +74,7 @@ export function DBMetadataObjectsPage() {
         }
       } catch (loadError) {
         if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : 'Failed to load database object snapshots.')
+          setError(loadError instanceof ApiError ? loadError.message : i18n.t('dbMetadataPage.objects.errors.load'))
         }
       } finally {
         if (active) {
@@ -165,43 +168,43 @@ export function DBMetadataObjectsPage() {
         <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_180px_auto] gap-3">
           <label className="block">
             <SearchInput
-              aria-label="Connection Search"
+              aria-label={t('dbMetadataPage.objects.search.connectionLabel')}
               value={connectionKeyword}
               onChange={(event) => {
                 setConnectionKeyword(event.target.value)
                 setOffset(0)
               }}
-              placeholder="Search connection"
+              placeholder={t('dbMetadataPage.objects.search.connectionPlaceholder')}
             />
           </label>
 
           <label className="block">
             <SearchInput
-              aria-label="Database Schema Search"
+              aria-label={t('dbMetadataPage.objects.search.databaseSchemaLabel')}
               value={databaseSchemaKeyword}
               onChange={(event) => {
                 setDatabaseSchemaKeyword(event.target.value)
                 setOffset(0)
               }}
-              placeholder="Search database / schema"
+              placeholder={t('dbMetadataPage.objects.search.databaseSchemaPlaceholder')}
             />
           </label>
 
           <label className="block">
             <SearchInput
-              aria-label="Table Search"
+              aria-label={t('dbMetadataPage.objects.search.tableLabel')}
               value={tableKeyword}
               onChange={(event) => {
                 setTableKeyword(event.target.value)
                 setOffset(0)
               }}
-              placeholder="Search table"
+              placeholder={t('dbMetadataPage.objects.search.tablePlaceholder')}
             />
           </label>
 
           <div>
             <DropdownSelect
-              ariaLabel="Engine"
+              ariaLabel={t('dbMetadataPage.objects.columns.engine')}
               value={engineFilter}
               onChange={(value) => {
                 setEngineFilter(value)
@@ -209,7 +212,7 @@ export function DBMetadataObjectsPage() {
               }}
               options={engineOptions.map((option) => ({
                 value: option,
-                label: option === 'all' ? 'All Engines' : option,
+                label: option === 'all' ? t('dbMetadataPage.allEngines') : option,
               }))}
             />
           </div>
@@ -220,7 +223,7 @@ export function DBMetadataObjectsPage() {
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={columnMenuOpen}
-                aria-label="Visible Columns"
+                aria-label={t('dbMetadataPage.visibleColumns')}
                 onClick={() => setColumnMenuOpen((current) => !current)}
                 className={cn(
                   'inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-panel text-ink shadow-soft transition',
@@ -235,10 +238,10 @@ export function DBMetadataObjectsPage() {
               <div className="relative">
                 <div className="absolute right-0 top-2 z-20 w-[280px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
                   <div className="px-3 py-2">
-                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">Table fields</p>
-                    <p className="mt-1 text-[14px] font-semibold text-ink">Column Filter</p>
+                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">{t('dbMetadataPage.tableFields')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-ink">{t('dbMetadataPage.columnFilter')}</p>
                   </div>
-                  <div role="menu" aria-label="Visible columns menu" className="grid gap-1">
+                  <div role="menu" aria-label={t('dbMetadataPage.visibleColumnsMenu')} className="grid gap-1">
                     {OBJECT_COLUMNS.map((column) => {
                       const selected = visibleColumns.includes(column.key)
                       return (
@@ -256,7 +259,7 @@ export function DBMetadataObjectsPage() {
                           <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                             {selected ? <Check className="h-4 w-4" /> : null}
                           </span>
-                          <span>{column.label}</span>
+                          <span>{t(`dbMetadataPage.objects.columns.${column.key}`, { defaultValue: column.label })}</span>
                         </button>
                       )
                     })}
@@ -272,14 +275,14 @@ export function DBMetadataObjectsPage() {
 
       <DataTableSurface>
         {loading ? (
-          <LoadingBlock message="Loading database objects..." className="min-h-[320px] rounded-none border-0 bg-transparent" />
+          <LoadingBlock message={t('dbMetadataPage.objects.loading')} className="min-h-[320px] rounded-none border-0 bg-transparent" />
         ) : items.length === 0 ? (
           <div className="m-4 flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
-            No object snapshots yet.
+            {t('dbMetadataPage.objects.empty')}
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="m-4 flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
-            No object snapshots match the current filters.
+            {t('dbMetadataPage.objects.noMatches')}
           </div>
         ) : (
           <DataTableContent>
@@ -287,15 +290,15 @@ export function DBMetadataObjectsPage() {
               <DataTable>
                 <DataTableHead>
                   <tr>
-                    {visibleColumns.includes('connection') ? <DataTableHeaderCell>Connection</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('engine') ? <DataTableHeaderCell>Engine</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('databaseSchema') ? <DataTableHeaderCell>Database / Schema</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('table') ? <DataTableHeaderCell>Table</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('rows') ? <SortableDataTableHeaderCell label="Rows" sortKey="rows" sortState={sortState} onSort={toggleSort} /> : null}
-                    {visibleColumns.includes('dataSize') ? <SortableDataTableHeaderCell label="Data Size" sortKey="dataSize" sortState={sortState} onSort={toggleSort} /> : null}
-                    {visibleColumns.includes('indexSize') ? <SortableDataTableHeaderCell label="Index Size" sortKey="indexSize" sortState={sortState} onSort={toggleSort} /> : null}
-                    {visibleColumns.includes('totalSize') ? <SortableDataTableHeaderCell label="Total Size" sortKey="totalSize" sortState={sortState} onSort={toggleSort} /> : null}
-                    {visibleColumns.includes('snapshotTime') ? <DataTableHeaderCell>Snapshot Time</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('connection') ? <DataTableHeaderCell>{t('dbMetadataPage.objects.columns.connection')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('engine') ? <DataTableHeaderCell>{t('dbMetadataPage.objects.columns.engine')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('databaseSchema') ? <DataTableHeaderCell>{t('dbMetadataPage.objects.columns.databaseSchema')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('table') ? <DataTableHeaderCell>{t('dbMetadataPage.objects.columns.table')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('rows') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.rows')} sortKey="rows" sortState={sortState} onSort={toggleSort} /> : null}
+                    {visibleColumns.includes('dataSize') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.dataSize')} sortKey="dataSize" sortState={sortState} onSort={toggleSort} /> : null}
+                    {visibleColumns.includes('indexSize') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.indexSize')} sortKey="indexSize" sortState={sortState} onSort={toggleSort} /> : null}
+                    {visibleColumns.includes('totalSize') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.totalSize')} sortKey="totalSize" sortState={sortState} onSort={toggleSort} /> : null}
+                    {visibleColumns.includes('snapshotTime') ? <DataTableHeaderCell>{t('dbMetadataPage.objects.columns.snapshotTime')}</DataTableHeaderCell> : null}
                   </tr>
                 </DataTableHead>
                 <DataTableBody>
@@ -392,7 +395,7 @@ function formatRows(rows: number) {
   if (!Number.isFinite(rows) || rows <= 0) {
     return '0'
   }
-  return Math.round(rows).toLocaleString()
+  return formatNumber(Math.round(rows))
 }
 
 function formatGB(bytes: number) {
@@ -400,7 +403,7 @@ function formatGB(bytes: number) {
     return '0.00 GB'
   }
   const gb = bytes / 1024 / 1024 / 1024
-  return `${gb.toLocaleString(undefined, {
+  return `${formatNumber(gb, {
     minimumFractionDigits: gb < 10 ? 2 : 1,
     maximumFractionDigits: gb < 10 ? 2 : 1,
   })} GB`

@@ -4,11 +4,13 @@ import { oneDark } from '@codemirror/theme-one-dark'
 import { MySQL, PostgreSQL, sql } from '@codemirror/lang-sql'
 import { CheckCircle2, FileText, Loader2, Minus, Plus, ScrollText, Trash2, Wand2, XCircle } from 'lucide-react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { format as formatSQL } from 'sql-formatter'
 import { ApiError } from '@/shared/api/client'
+import { i18n } from '@/shared/i18n/i18n'
+import { formatNumber } from '@/shared/lib/format'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
-import type { DropdownOptionGroup } from '@/shared/ui/DropdownSelect'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
 import { useTheme } from '@/shared/theme/ThemeContext'
@@ -17,6 +19,7 @@ import type { MetadataResponse } from '@/shared/types/sqlEditor'
 import type { TicketReviewResult, TicketType } from '@/shared/types/ticket'
 import { listMetadata } from '@/modules/sql-editor/api'
 import { createTicket, listConnections, listTicketDatabases, reviewTicketSQL } from '@/modules/tickets/api'
+import { groupConnectionOptions } from '@/modules/tickets/connectionOptions'
 
 const MYSQL_TICKET_EDITOR_EXTENSIONS = [sql({ dialect: MySQL })]
 const POSTGRES_TICKET_EDITOR_EXTENSIONS = [sql({ dialect: PostgreSQL })]
@@ -41,54 +44,6 @@ function ticketEditorExtensions(ticketType: TicketType, connection?: DBConnectio
   return GENERIC_SQL_TICKET_EDITOR_EXTENSIONS
 }
 
-function formatConnectionGroupLabel(dbType: string) {
-  switch (dbType) {
-    case 'mysql':
-      return 'MySQL'
-    case 'postgres':
-      return 'PgSQL'
-    case 'redis':
-      return 'Redis'
-    default:
-      return dbType.toUpperCase()
-  }
-}
-
-function getConnectionGroupOrder(dbType: string) {
-  switch (dbType) {
-    case 'mysql':
-      return 1
-    case 'postgres':
-      return 2
-    case 'redis':
-      return 3
-    default:
-      return 99
-  }
-}
-
-function groupConnectionOptions(connections: DBConnection[]): DropdownOptionGroup[] {
-  const groups = new Map<string, DBConnection[]>()
-  connections.forEach((connection) => {
-    groups.set(connection.db_type, [...(groups.get(connection.db_type) ?? []), connection])
-  })
-
-  return Array.from(groups.entries())
-    .sort(([leftType], [rightType]) => {
-      const orderDiff = getConnectionGroupOrder(leftType) - getConnectionGroupOrder(rightType)
-      return orderDiff || formatConnectionGroupLabel(leftType).localeCompare(formatConnectionGroupLabel(rightType))
-    })
-    .map(([dbType, groupConnections]) => ({
-      label: formatConnectionGroupLabel(dbType),
-      options: [...groupConnections]
-        .sort((left, right) => left.name.localeCompare(right.name))
-        .map((connection) => ({
-          value: String(connection.id),
-          label: connection.name,
-        })),
-    }))
-}
-
 type QueryAccessTableOption = {
   key: string
   label: string
@@ -102,14 +57,6 @@ type QueryAccessRuleDraft = {
   databasePattern: string
   tablePattern: string
 }
-
-const QUERY_ACCESS_DURATION_OPTIONS = [
-  { value: String(24 * 60), label: '1 day' },
-  { value: String(7 * 24 * 60), label: '1 week' },
-  { value: String(30 * 24 * 60), label: '1 month' },
-  { value: String(365 * 24 * 60), label: '1 year' },
-  { value: String(3 * 365 * 24 * 60), label: '3 years' },
-]
 
 type ReapplyTicketState = {
   reapplyTicket?: {
@@ -294,7 +241,7 @@ function formatReviewRows(rows: number | null) {
   if (rows == null || !Number.isFinite(rows)) {
     return '—'
   }
-  return Math.round(rows).toLocaleString()
+  return formatNumber(Math.round(rows))
 }
 
 function formatReviewBytes(bytes: number | null) {
@@ -305,7 +252,7 @@ function formatReviewBytes(bytes: number | null) {
     return '0.00 GB'
   }
   const gb = bytes / 1024 / 1024 / 1024
-  return `${gb.toLocaleString(undefined, {
+  return `${formatNumber(gb, {
     minimumFractionDigits: gb < 10 ? 2 : 1,
     maximumFractionDigits: gb < 10 ? 2 : 1,
   })} GB`
@@ -344,18 +291,19 @@ function reviewSummaryStatusClass(status: string) {
 function parseQueryAccessDuration(rawValue: string) {
   const value = rawValue.trim()
   if (!/^\d+$/.test(value)) {
-    return { error: 'Approved duration must be a whole number of minutes.' }
+    return { error: i18n.t('tickets.create.errors.durationWholeMinutes') }
   }
 
   const minutes = Number(value)
   if (minutes < 1 || minutes > MAX_QUERY_ACCESS_DURATION_MINUTES) {
-    return { error: `Approved duration must be between 1 and ${MAX_QUERY_ACCESS_DURATION_MINUTES} minutes.` }
+    return { error: i18n.t('tickets.create.errors.durationRange', { max: MAX_QUERY_ACCESS_DURATION_MINUTES }) }
   }
 
   return { minutes }
 }
 
 export function NewTicketPage() {
+  const { t } = useTranslation()
   const { resolvedMode } = useTheme()
   const [searchParams] = useSearchParams()
   const location = useLocation()
@@ -412,10 +360,25 @@ export function NewTicketPage() {
     return connections.filter((connection) => connection.db_type !== 'redis')
   }, [connections, isQueryAccessTicket, ticketType])
   const groupedConnectionOptions = useMemo(() => groupConnectionOptions(filteredConnections), [filteredConnections])
+  const queryAccessDurationOptions = [
+    { value: String(24 * 60), label: t('tickets.create.durations.day') },
+    { value: String(7 * 24 * 60), label: t('tickets.create.durations.week') },
+    { value: String(30 * 24 * 60), label: t('tickets.create.durations.month') },
+    { value: String(365 * 24 * 60), label: t('tickets.create.durations.year') },
+    { value: String(3 * 365 * 24 * 60), label: t('tickets.create.durations.threeYears') },
+  ]
   const parserResults = useMemo(() => reviewResults.filter((result) => result.phase === 'parser'), [reviewResults])
   const validationResults = useMemo(() => reviewResults.filter((result) => !result.phase || result.phase === 'validation'), [reviewResults])
   const reviewSummaryRows = useMemo(() => buildReviewSummaryRows(reviewResults), [reviewResults])
   const showReviewScanRows = ticketType === 'dml'
+  const reviewContentLabel = ticketType === 'redis_command' ? t('tickets.create.review.command') : t('tickets.create.review.sql')
+  const reviewContentLabelLower = ticketType === 'redis_command' ? t('tickets.create.review.commandLower') : t('tickets.create.review.sql')
+  const reviewStatusLabel = (status: string) => {
+    if (status === 'pass' || status === 'warn' || status === 'error') {
+      return t(`tickets.create.review.statuses.${status}`)
+    }
+    return status
+  }
   const requiresDatabaseSelection = !isQueryAccessTicket
   const hasValidQueryAccessScope = isQueryAccessTicket && (
     queryAccessRules.length > 0 &&
@@ -445,7 +408,7 @@ export function NewTicketPage() {
         }
       } catch (loadError) {
         if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : 'Failed to load database connections.')
+          setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.create.errors.loadConnections'))
         }
       } finally {
         if (active) {
@@ -526,7 +489,7 @@ export function NewTicketPage() {
         }
         setDatabases([])
         setDatabaseName('')
-        setError(loadError instanceof ApiError ? loadError.message : 'Failed to load ticket databases.')
+        setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.create.errors.loadDatabases'))
       } finally {
         if (active) {
           setLoadingDatabases(false)
@@ -568,7 +531,7 @@ export function NewTicketPage() {
         [connectionId]: response.databases.map((item) => item.name.trim()).filter((item) => item !== ''),
       }))
     } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load query access databases.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.create.errors.loadQueryAccessDatabases'))
     } finally {
       loadingQueryAccessConnectionIDsRef.current.delete(connectionId)
       setLoadingQueryAccessConnections((current) => ({ ...current, [connectionId]: false }))
@@ -598,7 +561,7 @@ export function NewTicketPage() {
       setQueryAccessTablesByRule((current) => ({ ...current, [rule.id]: nextTables }))
     } catch (loadError) {
       setQueryAccessTablesByRule((current) => ({ ...current, [rule.id]: [] }))
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load query access tables.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.create.errors.loadQueryAccessTables'))
     } finally {
       loadingQueryAccessRuleIDsRef.current.delete(rule.id)
       setLoadingQueryAccessRuleTables((current) => ({ ...current, [rule.id]: false }))
@@ -665,7 +628,7 @@ export function NewTicketPage() {
       }).trimEnd()
       setSqlContent(formatted)
     } catch (formatError) {
-      setError(formatError instanceof Error ? formatError.message : 'Failed to format SQL.')
+      setError(formatError instanceof Error ? formatError.message : t('tickets.create.errors.formatSQL'))
     }
   }
 
@@ -687,14 +650,14 @@ export function NewTicketPage() {
       setExpandedReviewResultSQLs(new Set())
       setShowDetailedReviewChecks(false)
       if (!response.passed) {
-        setError('SQL review did not pass. Fix the issues before submitting.')
+        setError(t('tickets.create.errors.reviewFailed'))
       }
     } catch (reviewError) {
       setReviewResults([])
       setReviewPassed(false)
       setExpandedReviewResultSQLs(new Set())
       setShowDetailedReviewChecks(false)
-      setError(reviewError instanceof ApiError ? reviewError.message : 'Failed to review SQL.')
+      setError(reviewError instanceof ApiError ? reviewError.message : t('tickets.create.errors.reviewSQL'))
     } finally {
       setReviewing(false)
     }
@@ -724,7 +687,7 @@ export function NewTicketPage() {
       if (isQueryAccessTicket) {
         const duration = parseQueryAccessDuration(queryAccessDuration)
         if ('error' in duration) {
-          setError(duration.error ?? 'Approved duration is invalid.')
+          setError(duration.error ?? t('tickets.create.errors.durationInvalid'))
           return
         }
 
@@ -759,7 +722,7 @@ export function NewTicketPage() {
       })
       navigate(`/tickets/${created.ticket_no}`, { replace: true })
     } catch (submitError) {
-      setError(submitError instanceof ApiError ? submitError.message : 'Failed to create ticket. Please try again.')
+      setError(submitError instanceof ApiError ? submitError.message : t('tickets.create.errors.createTicket'))
     } finally {
       setSubmitting(false)
     }
@@ -777,7 +740,7 @@ export function NewTicketPage() {
           <div className="border-b border-border/80 px-4 py-3">
             <div className="flex items-center gap-2">
               <FileText className="h-4 w-4 text-muted" />
-              <p className="text-[13px] font-semibold text-ink">Ticket Info</p>
+              <p className="text-[13px] font-semibold text-ink">{t('tickets.create.ticketInfo')}</p>
             </div>
           </div>
 
@@ -788,40 +751,40 @@ export function NewTicketPage() {
           }`}>
             <label className="flex flex-col gap-1.5">
               <span className="text-[12px] font-semibold text-ink">
-                Title <span className="text-danger">*</span>
+                {t('tickets.create.title')} <span className="text-danger">*</span>
               </span>
               <input
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                placeholder="e.g. Add index, backfill order status"
+                placeholder={t('tickets.create.titlePlaceholder')}
                 disabled={submitting}
               />
             </label>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-semibold text-ink">Description</span>
+              <span className="text-[12px] font-semibold text-ink">{t('tickets.create.description')}</span>
               <input
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                placeholder="Add context, affected scope, rollback plan, and execution considerations."
+                placeholder={t('tickets.create.descriptionPlaceholder')}
                 disabled={submitting}
               />
             </label>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-semibold text-ink">Ticket Type</span>
+              <span className="text-[12px] font-semibold text-ink">{t('tickets.create.ticketType')}</span>
               <DropdownSelect
-                ariaLabel="Ticket Type"
+                ariaLabel={t('tickets.create.ticketType')}
                 value={ticketType}
                 onChange={(value) => setTicketType(value as TicketType)}
                 disabled={submitting}
                 options={[
-                  { value: 'ddl', label: 'DDL' },
-                  { value: 'dml', label: 'DML' },
-                  { value: 'redis_command', label: 'Redis' },
-                  { value: 'query_access', label: 'Query Access' },
+                  { value: 'ddl', label: t('tickets.types.ddl') },
+                  { value: 'dml', label: t('tickets.types.dml') },
+                  { value: 'redis_command', label: t('tickets.types.redis') },
+                  { value: 'query_access', label: t('tickets.types.queryAccess') },
                 ]}
               />
             </label>
@@ -829,15 +792,15 @@ export function NewTicketPage() {
             {!isQueryAccessTicket ? (
               <label className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-semibold text-ink">
-                  Target Instance <span className="text-danger">*</span>
+                  {t('tickets.create.targetInstance')} <span className="text-danger">*</span>
                 </span>
                 <DropdownSelect
-                  ariaLabel="Target Instance"
+                  ariaLabel={t('tickets.create.targetInstance')}
                   value={dbConnectionId}
                   onChange={setDbConnectionId}
                   disabled={submitting || loadingConnections}
                   options={[
-                    { value: '', label: 'Not Selected' },
+                    { value: '', label: t('tickets.create.notSelected') },
                     ...groupedConnectionOptions,
                   ]}
                 />
@@ -847,24 +810,24 @@ export function NewTicketPage() {
             {requiresDatabaseSelection ? (
               <label className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-semibold text-ink">
-                  {ticketType === 'redis_command' ? 'Target Database Index' : 'Target Database'} <span className="text-danger">*</span>
+                  {ticketType === 'redis_command' ? t('tickets.create.targetDatabaseIndex') : t('tickets.create.targetDatabase')} <span className="text-danger">*</span>
                 </span>
                 <DropdownSelect
-                  ariaLabel={ticketType === 'redis_command' ? 'Target Database Index' : 'Target Database'}
+                  ariaLabel={ticketType === 'redis_command' ? t('tickets.create.targetDatabaseIndex') : t('tickets.create.targetDatabase')}
                   value={databaseName}
                   onChange={setDatabaseName}
                   disabled={submitting || reviewing || loadingDatabases || dbConnectionId === '' || databases.length === 0}
                   placeholder={
                     loadingDatabases
-                      ? 'Loading databases...'
+                      ? t('tickets.create.loadingDatabases')
                       : dbConnectionId === ''
-                        ? 'Select instance first'
+                        ? t('tickets.create.selectInstanceFirst')
                         : ticketType === 'redis_command'
-                          ? 'Select database index'
-                          : 'Select database'
+                          ? t('tickets.create.selectDatabaseIndex')
+                          : t('tickets.create.selectDatabase')
                   }
                   options={[
-                    { value: '', label: 'Not Selected' },
+                    { value: '', label: t('tickets.create.notSelected') },
                     ...databases.map((name) => ({ value: name, label: name })),
                   ]}
                 />
@@ -878,7 +841,7 @@ export function NewTicketPage() {
             <div className="flex items-center gap-2">
               <ScrollText className="h-4 w-4 text-muted" />
               <p className="text-[13px] font-semibold text-ink">
-                {isQueryAccessTicket ? 'Query Access Scope' : ticketType === 'redis_command' ? 'Command Content' : 'SQL Content'} {isQueryAccessTicket ? null : <span className="text-danger">*</span>}
+                {isQueryAccessTicket ? t('tickets.create.queryAccessScope') : ticketType === 'redis_command' ? t('tickets.create.commandContent') : t('tickets.create.sqlContent')} {isQueryAccessTicket ? null : <span className="text-danger">*</span>}
               </p>
             </div>
           </div>
@@ -887,23 +850,23 @@ export function NewTicketPage() {
             <div className="grid gap-4 px-4 py-4">
               <label className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-semibold text-ink">
-                  Access Duration <span className="text-danger">*</span>
+                  {t('tickets.create.accessDuration')} <span className="text-danger">*</span>
                 </span>
                 <DropdownSelect
-                  ariaLabel="Query Access Duration"
+                  ariaLabel={t('tickets.create.queryAccessDuration')}
                   value={queryAccessDuration}
                   onChange={setQueryAccessDuration}
                   disabled={submitting}
-                  options={QUERY_ACCESS_DURATION_OPTIONS}
+                  options={queryAccessDurationOptions}
                 />
-                <p className="text-[12px] text-muted">The maximum query access duration is 3 years.</p>
+                <p className="text-[12px] text-muted">{t('tickets.create.maxAccessDuration')}</p>
               </label>
 
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-[12px] font-semibold text-ink">Access Rules</p>
-                    <p className="text-[12px] text-muted">Use Allow rules to grant access. Use Deny rules to exclude databases or tables from a broader Allow rule.</p>
+                    <p className="text-[12px] font-semibold text-ink">{t('tickets.create.accessRules')}</p>
+                    <p className="text-[12px] text-muted">{t('tickets.create.accessRulesHelp')}</p>
                   </div>
                   <button
                     type="button"
@@ -912,7 +875,7 @@ export function NewTicketPage() {
                     className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Plus className="h-4 w-4" />
-                    Add Rule
+                    {t('tickets.create.addRule')}
                   </button>
                 </div>
 
@@ -926,10 +889,14 @@ export function NewTicketPage() {
                       <div key={rule.id} className="rounded-xl border border-border bg-panel-soft p-3">
                         <div className="mb-3 flex items-center justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-3">
-                            <p className="shrink-0 text-[12px] font-semibold text-ink">Rule {index + 1}</p>
+                            <p className="shrink-0 text-[12px] font-semibold text-ink">{t('tickets.create.rule', { number: index + 1 })}</p>
                             {selectedRuleConnection ? (
                               <p className="truncate text-[11px] text-muted">
-                                Grant {selectedRuleConnection.name} / {rule.databasePattern === '*' ? 'all databases' : rule.databasePattern} / {rule.tablePattern === '*' ? 'all tables' : rule.tablePattern}
+                                {t('tickets.create.grantSummary', {
+                                  connection: selectedRuleConnection.name,
+                                  database: rule.databasePattern === '*' ? t('tickets.create.allDatabasesLower') : rule.databasePattern,
+                                  table: rule.tablePattern === '*' ? t('tickets.create.allTablesLower') : rule.tablePattern,
+                                })}
                               </p>
                             ) : null}
                           </div>
@@ -940,47 +907,47 @@ export function NewTicketPage() {
                             className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-panel px-2 text-[12px] font-semibold text-muted transition hover:text-danger disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                            Remove
+                            {t('tickets.create.remove')}
                           </button>
                         </div>
                         <div className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)]">
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-faint">Instance</span>
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-faint">{t('tickets.create.instance')}</span>
                             <DropdownSelect
-                              ariaLabel={`Query Access Rule ${index + 1} Instance`}
+                              ariaLabel={t('tickets.create.ruleInstance', { number: index + 1 })}
                               value={rule.connectionId}
                               onChange={(value) => updateQueryAccessRule(rule.id, { connectionId: value })}
                               disabled={submitting || loadingConnections}
                               options={[
-                                { value: '', label: 'Not Selected' },
+                                { value: '', label: t('tickets.create.notSelected') },
                                 ...groupedConnectionOptions,
                               ]}
                             />
                           </label>
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-faint">Database</span>
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-faint">{t('tickets.create.database')}</span>
                             <DropdownSelect
-                              ariaLabel={`Query Access Rule ${index + 1} Database`}
+                              ariaLabel={t('tickets.create.ruleDatabase', { number: index + 1 })}
                               value={rule.databasePattern}
                               onChange={(value) => updateQueryAccessRule(rule.id, { databasePattern: value })}
                               disabled={submitting || rule.connectionId === '' || loadingQueryAccessConnections[rule.connectionId]}
-                              placeholder={rule.connectionId === '' ? 'Select instance first' : 'Select database'}
+                              placeholder={rule.connectionId === '' ? t('tickets.create.selectInstanceFirst') : t('tickets.create.selectDatabase')}
                               options={[
-                                { value: '*', label: 'All Databases' },
+                                { value: '*', label: t('tickets.create.allDatabases') },
                                 ...ruleDatabases.map((name) => ({ value: name, label: name })),
                               ]}
                             />
                           </label>
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-faint">Table</span>
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-faint">{t('tickets.create.table')}</span>
                             <DropdownSelect
-                              ariaLabel={`Query Access Rule ${index + 1} Table`}
+                              ariaLabel={t('tickets.create.ruleTable', { number: index + 1 })}
                               value={rule.tablePattern}
                               onChange={(value) => updateQueryAccessRule(rule.id, { tablePattern: value })}
                               disabled={submitting || rule.connectionId === '' || rule.databasePattern === '*' || loadingQueryAccessRuleTables[rule.id]}
-                              placeholder={rule.databasePattern === '*' ? 'All tables' : 'Select table'}
+                              placeholder={rule.databasePattern === '*' ? t('tickets.create.allTablesLower') : t('tickets.create.selectTable')}
                               options={[
-                                { value: '*', label: 'All Tables' },
+                                { value: '*', label: t('tickets.create.allTables') },
                                 ...tableOptions.map((item) => ({ value: item.tableName, label: item.label })),
                               ]}
                             />
@@ -995,17 +962,17 @@ export function NewTicketPage() {
           ) : (
             <>
               <div className="px-4 py-4">
-                <span className="sr-only">SQL Content</span>
+                <span className="sr-only">{t('tickets.create.sqlContent')}</span>
                 <div className="overflow-hidden rounded-xl border border-border bg-panel-soft focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20 [&_.cm-editor]:min-h-[360px] lg:[&_.cm-editor]:min-h-[420px]">
                   <CodeMirror
-                    aria-label="SQL Content"
+                    aria-label={t('tickets.create.sqlContent')}
                     value={sqlContent}
                     onChange={setSqlContent}
                     extensions={ticketEditorExtensions(ticketType, selectedConnection)}
                     basicSetup={TICKET_EDITOR_BASIC_SETUP}
                     theme={resolvedMode === 'dark' ? oneDark : 'light'}
                     minHeight="360px"
-                    placeholder={ticketType === 'redis_command' ? 'Enter a Redis command...' : 'Enter SQL statements...'}
+                    placeholder={ticketType === 'redis_command' ? t('tickets.create.redisPlaceholder') : t('tickets.create.sqlPlaceholder')}
                     editable={!submitting}
                     readOnly={submitting}
                   />
@@ -1021,7 +988,7 @@ export function NewTicketPage() {
                     className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Wand2 className="h-4 w-4" />
-                    Format
+                    {t('tickets.create.format')}
                   </button>
                   <button
                     type="button"
@@ -1030,7 +997,7 @@ export function NewTicketPage() {
                     className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {reviewing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                    {reviewing ? 'Reviewing...' : 'SQL Review'}
+                    {reviewing ? t('tickets.create.reviewing') : t('tickets.create.sqlReview')}
                   </button>
                 </div>
               </div>
@@ -1049,32 +1016,32 @@ export function NewTicketPage() {
             <section className="mb-4 overflow-hidden rounded-xl border border-border bg-panel shadow-soft">
               <div className="border-b border-border/80 px-4 py-3">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-[13px] font-semibold text-ink">Review Results</p>
+                  <p className="text-[13px] font-semibold text-ink">{t('tickets.create.review.results')}</p>
                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                     reviewPassed
                       ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                       : 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300'
                   }`}>
                     {reviewPassed ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
-                    {reviewPassed ? 'Passed' : 'Failed'}
+                    {reviewPassed ? t('tickets.create.review.passed') : t('tickets.create.review.failed')}
                   </span>
                 </div>
               </div>
               <div className="px-4 py-4">
-                <p className="text-[12px] font-semibold text-ink">Summary</p>
+                <p className="text-[12px] font-semibold text-ink">{t('tickets.create.review.summary')}</p>
                 <div className="mt-3 overflow-x-auto rounded-xl border border-border">
                   <DataTable className={`${showReviewScanRows ? 'min-w-[1040px]' : 'min-w-[920px]'} w-full table-fixed`}>
                     <ReviewSummaryColumnGroup showScanRows={showReviewScanRows} />
                     <DataTableHead>
                       <tr>
-                        <DataTableHeaderCell className="pl-2 pr-1" aria-label={`Expand ${ticketType === 'redis_command' ? 'command' : 'SQL'}`} />
+                        <DataTableHeaderCell className="pl-2 pr-1" aria-label={t('tickets.create.review.expand', { content: reviewContentLabelLower })} />
                         <DataTableHeaderCell className="pl-1 pr-2">ID</DataTableHeaderCell>
-                        <DataTableHeaderCell className="pl-1 pr-2">{ticketType === 'redis_command' ? 'Command' : 'SQL'}</DataTableHeaderCell>
-                        <DataTableHeaderCell>Table Rows</DataTableHeaderCell>
-                        <DataTableHeaderCell>Table Size</DataTableHeaderCell>
-                        {showReviewScanRows ? <DataTableHeaderCell>Scan Rows</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>Result</DataTableHeaderCell>
-                        <DataTableHeaderCell>Message</DataTableHeaderCell>
+                        <DataTableHeaderCell className="pl-1 pr-2">{reviewContentLabel}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.create.review.tableRows')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.create.review.tableSize')}</DataTableHeaderCell>
+                        {showReviewScanRows ? <DataTableHeaderCell>{t('tickets.create.review.scanRows')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.create.review.result')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.create.review.message')}</DataTableHeaderCell>
                       </tr>
                     </DataTableHead>
                     <DataTableBody>
@@ -1091,7 +1058,7 @@ export function NewTicketPage() {
                                   onClick={() => setReviewResultSQLExpanded(rowKey, !rowExpanded)}
                                   className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-primary transition hover:bg-panel-soft focus:outline-none focus:ring-2 focus:ring-primary/20"
                                   aria-expanded={rowExpanded}
-                                  aria-label={`${rowExpanded ? 'Collapse' : 'Show full'} ${ticketType === 'redis_command' ? 'command' : 'SQL'} statement ${result.seq}`}
+                                  aria-label={t(rowExpanded ? 'tickets.create.review.collapseStatement' : 'tickets.create.review.showStatement', { content: reviewContentLabelLower, number: result.seq })}
                                 >
                                   {rowExpanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
                                 </button>
@@ -1101,7 +1068,7 @@ export function NewTicketPage() {
                             <DataTableCell className="min-w-0 pl-1 pr-2 align-top">
                               <ExpandableSql
                                 value={result.sqlStmt}
-                                label={ticketType === 'redis_command' ? 'command' : 'SQL'}
+                                label={reviewContentLabelLower}
                                 expanded={rowExpanded}
                                 onExpandedChange={(expanded) => setReviewResultSQLExpanded(rowKey, expanded)}
                                 showToggle={false}
@@ -1114,7 +1081,7 @@ export function NewTicketPage() {
                             ) : null}
                             <DataTableCell className="align-top">
                               <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewSummaryStatusClass(result.status)}`}>
-                                {result.status}
+                                {reviewStatusLabel(result.status)}
                               </span>
                             </DataTableCell>
                             <DataTableCell className="align-top"><ReviewMessages value={result.messages.join('\n')} empty="" /></DataTableCell>
@@ -1134,28 +1101,28 @@ export function NewTicketPage() {
                   aria-expanded={showDetailedReviewChecks}
                 >
                   {showDetailedReviewChecks ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                  {showDetailedReviewChecks ? 'Hide detailed checks' : 'Show detailed checks'}
+                  {showDetailedReviewChecks ? t('tickets.create.review.hideDetails') : t('tickets.create.review.showDetails')}
                 </button>
               </div>
 
               {showDetailedReviewChecks && parserResults.length > 0 ? (
                 <div className="px-4 pt-4">
-                  <p className="text-[12px] font-semibold text-ink">Parser Results</p>
+                  <p className="text-[12px] font-semibold text-ink">{t('tickets.create.review.parserResults')}</p>
                   <div className="mt-3 overflow-x-auto rounded-xl border border-border">
                     <DataTable className="min-w-[1060px] w-full table-fixed">
                       <ReviewResultColumnGroup />
                       <DataTableHead>
                         <tr>
-                          <DataTableHeaderCell className="pl-2 pr-1" aria-label={`Expand ${ticketType === 'redis_command' ? 'command' : 'SQL'}`} />
+                          <DataTableHeaderCell className="pl-2 pr-1" aria-label={t('tickets.create.review.expand', { content: reviewContentLabelLower })} />
                           <DataTableHeaderCell className="pl-1 pr-2">ID</DataTableHeaderCell>
-                          <DataTableHeaderCell className="pl-1 pr-2">{ticketType === 'redis_command' ? 'Command' : 'SQL'}</DataTableHeaderCell>
-                          <DataTableHeaderCell>Method</DataTableHeaderCell>
-                          <DataTableHeaderCell>Stage</DataTableHeaderCell>
-                          <DataTableHeaderCell>Kind</DataTableHeaderCell>
-                          <DataTableHeaderCell>Object</DataTableHeaderCell>
-                          <DataTableHeaderCell>Scan Rows</DataTableHeaderCell>
-                          <DataTableHeaderCell>Status</DataTableHeaderCell>
-                          <DataTableHeaderCell>Message</DataTableHeaderCell>
+                          <DataTableHeaderCell className="pl-1 pr-2">{reviewContentLabel}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.method')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.stage')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.kind')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.object')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.scanRows')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.status')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.message')}</DataTableHeaderCell>
                         </tr>
                       </DataTableHead>
                       <DataTableBody>
@@ -1172,7 +1139,7 @@ export function NewTicketPage() {
                                     onClick={() => setReviewResultSQLExpanded(rowKey, !rowExpanded)}
                                     className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-primary transition hover:bg-panel-soft focus:outline-none focus:ring-2 focus:ring-primary/20"
                                     aria-expanded={rowExpanded}
-                                    aria-label={`${rowExpanded ? 'Collapse' : 'Show full'} ${ticketType === 'redis_command' ? 'command' : 'SQL'} statement ${result.seq}`}
+                                    aria-label={t(rowExpanded ? 'tickets.create.review.collapseStatement' : 'tickets.create.review.showStatement', { content: reviewContentLabelLower, number: result.seq })}
                                   >
                                     {rowExpanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
                                   </button>
@@ -1182,7 +1149,7 @@ export function NewTicketPage() {
                               <DataTableCell className="min-w-0 pl-1 pr-2 align-top">
                                 <ExpandableSql
                                   value={result.sql_stmt}
-                                  label={ticketType === 'redis_command' ? 'command' : 'SQL'}
+                                  label={reviewContentLabelLower}
                                   expanded={rowExpanded}
                                   onExpandedChange={(expanded) => setReviewResultSQLExpanded(rowKey, expanded)}
                                   showToggle={false}
@@ -1199,7 +1166,7 @@ export function NewTicketPage() {
                                     ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                                     : 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300'
                                 }`}>
-                                  {result.status}
+                                  {reviewStatusLabel(result.status)}
                                 </span>
                               </DataTableCell>
                               <DataTableCell className="align-top"><ReviewMessages value={result.message} /></DataTableCell>
@@ -1214,22 +1181,22 @@ export function NewTicketPage() {
 
               {showDetailedReviewChecks && validationResults.length > 0 ? (
                 <div className="px-4 py-4">
-                  <p className="text-[12px] font-semibold text-ink">Validation Results</p>
+                  <p className="text-[12px] font-semibold text-ink">{t('tickets.create.review.validationResults')}</p>
                   <div className="mt-3 overflow-x-auto rounded-xl border border-border">
                     <DataTable className="min-w-[1060px] w-full table-fixed">
                       <ReviewResultColumnGroup />
                       <DataTableHead>
                         <tr>
-                          <DataTableHeaderCell className="pl-2 pr-1" aria-label={`Expand ${ticketType === 'redis_command' ? 'command' : 'SQL'}`} />
+                          <DataTableHeaderCell className="pl-2 pr-1" aria-label={t('tickets.create.review.expand', { content: reviewContentLabelLower })} />
                           <DataTableHeaderCell className="pl-1 pr-2">ID</DataTableHeaderCell>
-                          <DataTableHeaderCell className="pl-1 pr-2">{ticketType === 'redis_command' ? 'Command' : 'SQL'}</DataTableHeaderCell>
-                          <DataTableHeaderCell>Method</DataTableHeaderCell>
-                          <DataTableHeaderCell>Stage</DataTableHeaderCell>
-                          <DataTableHeaderCell>Kind</DataTableHeaderCell>
-                          <DataTableHeaderCell>Object</DataTableHeaderCell>
-                          <DataTableHeaderCell>Scan Rows</DataTableHeaderCell>
-                          <DataTableHeaderCell>Status</DataTableHeaderCell>
-                          <DataTableHeaderCell>Message</DataTableHeaderCell>
+                          <DataTableHeaderCell className="pl-1 pr-2">{reviewContentLabel}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.method')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.stage')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.kind')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.object')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.scanRows')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.status')}</DataTableHeaderCell>
+                          <DataTableHeaderCell>{t('tickets.create.review.message')}</DataTableHeaderCell>
                         </tr>
                       </DataTableHead>
                       <DataTableBody>
@@ -1246,7 +1213,7 @@ export function NewTicketPage() {
                                     onClick={() => setReviewResultSQLExpanded(rowKey, !rowExpanded)}
                                     className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-primary transition hover:bg-panel-soft focus:outline-none focus:ring-2 focus:ring-primary/20"
                                     aria-expanded={rowExpanded}
-                                    aria-label={`${rowExpanded ? 'Collapse' : 'Show full'} ${ticketType === 'redis_command' ? 'command' : 'SQL'} statement ${result.seq}`}
+                                    aria-label={t(rowExpanded ? 'tickets.create.review.collapseStatement' : 'tickets.create.review.showStatement', { content: reviewContentLabelLower, number: result.seq })}
                                   >
                                     {rowExpanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
                                   </button>
@@ -1256,7 +1223,7 @@ export function NewTicketPage() {
                               <DataTableCell className="min-w-0 pl-1 pr-2 align-top">
                                 <ExpandableSql
                                   value={result.sql_stmt}
-                                  label={ticketType === 'redis_command' ? 'command' : 'SQL'}
+                                  label={reviewContentLabelLower}
                                   expanded={rowExpanded}
                                   onExpandedChange={(expanded) => setReviewResultSQLExpanded(rowKey, expanded)}
                                   showToggle={false}
@@ -1273,7 +1240,7 @@ export function NewTicketPage() {
                                     ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                                     : 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300'
                                 }`}>
-                                  {result.status}
+                                  {reviewStatusLabel(result.status)}
                                 </span>
                               </DataTableCell>
                               <DataTableCell className="align-top"><ReviewMessages value={result.message} /></DataTableCell>
@@ -1293,7 +1260,7 @@ export function NewTicketPage() {
               to="/tickets"
               className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft"
             >
-              Cancel
+              {t('tickets.create.cancel')}
             </Link>
             <button
               type="submit"
@@ -1301,7 +1268,7 @@ export function NewTicketPage() {
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-5 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {submitting ? 'Submitting...' : 'Submit Ticket'}
+              {submitting ? t('tickets.create.submitting') : t('tickets.create.submitTicket')}
             </button>
           </div>
         </div>

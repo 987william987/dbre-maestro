@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { CalendarClock, Check, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { formatDateTime } from '@/shared/lib/format'
@@ -22,6 +23,7 @@ import {
   type ScheduledSQLReportRun,
 } from '@/modules/scheduled-sql-reports/api'
 import type { DBConnection } from '@/shared/types/dbConnection'
+import { i18n } from '@/shared/i18n/i18n'
 
 type ReportDraft = {
   name: string
@@ -50,6 +52,7 @@ const EMPTY_DRAFT: ReportDraft = {
 }
 
 export function ScheduledSQLReportsPage() {
+  const { t } = useTranslation()
   const { user } = useAuth()
   const canWrite = user?.permissions.includes('scheduled_sql_reports.write') ?? false
   const [reports, setReports] = useState<ScheduledSQLReport[]>([])
@@ -78,24 +81,24 @@ export function ScheduledSQLReportsPage() {
   const isPostgresConnection = selectedConnection?.db_type === 'postgres' || selectedConnection?.db_type === 'postgresql'
   const connectionOptions = useMemo(
     () => [
-      { value: '', label: 'Select connection' },
+      { value: '', label: t('scheduledReportsPage.select.connection') },
       ...connections.map((connection) => ({ value: String(connection.id), label: `${connection.name} (${connection.db_type})` })),
     ],
-    [connections],
+    [connections, t],
   )
   const databaseSelectOptions = useMemo(
     () => [
-      { value: '', label: loadingDatabases ? 'Loading databases...' : 'Select database' },
+      { value: '', label: loadingDatabases ? t('scheduledReportsPage.loading.databases') : t('scheduledReportsPage.select.database') },
       ...uniqueOptions(databaseOptions, draft.databaseName),
     ],
-    [databaseOptions, draft.databaseName, loadingDatabases],
+    [databaseOptions, draft.databaseName, loadingDatabases, t],
   )
   const schemaSelectOptions = useMemo(
     () => [
-      { value: '', label: loadingSchemas ? 'Loading schemas...' : isPostgresConnection ? 'Select schema' : 'Not required for MySQL' },
+      { value: '', label: loadingSchemas ? t('scheduledReportsPage.loading.schemas') : isPostgresConnection ? t('scheduledReportsPage.select.schema') : t('scheduledReportsPage.select.schemaNotRequired') },
       ...uniqueOptions(schemaOptions, draft.schemaName),
     ],
-    [draft.schemaName, isPostgresConnection, loadingSchemas, schemaOptions],
+    [draft.schemaName, isPostgresConnection, loadingSchemas, schemaOptions, t],
   )
   const recipientOptions = useMemo(
     () => recipients.filter((recipient) => recipient.lark_recipient_type === 'union_id' ? recipient.lark_union_id.trim() !== '' : recipient.lark_recipient.trim() !== ''),
@@ -115,7 +118,7 @@ export function ScheduledSQLReportsPage() {
       setConnections(nextConnections)
       setRecipients(nextRecipients)
     } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load scheduled SQL reports.')
+      setError(loadError instanceof ApiError ? loadError.message : i18n.t('scheduledReportsPage.errors.load'))
     } finally {
       setLoading(false)
     }
@@ -151,7 +154,7 @@ export function ScheduledSQLReportsPage() {
         }
         setDatabaseOptions([])
         setSchemaOptions([])
-        setError(loadError instanceof ApiError ? loadError.message : 'Failed to load databases.')
+        setError(loadError instanceof ApiError ? loadError.message : i18n.t('scheduledReportsPage.errors.databases'))
       } finally {
         if (active) {
           setLoadingDatabases(false)
@@ -189,7 +192,7 @@ export function ScheduledSQLReportsPage() {
           return
         }
         setSchemaOptions([])
-        setError(loadError instanceof ApiError ? loadError.message : 'Failed to load schemas.')
+        setError(loadError instanceof ApiError ? loadError.message : i18n.t('scheduledReportsPage.errors.schemas'))
       } finally {
         if (active) {
           setLoadingSchemas(false)
@@ -212,7 +215,7 @@ export function ScheduledSQLReportsPage() {
       const detail = await getScheduledSQLReport(report.id)
       setRuns(detail.runs)
     } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : 'Failed to load run history.')
+      setError(loadError instanceof ApiError ? loadError.message : t('scheduledReportsPage.errors.runs'))
     }
   }
 
@@ -251,9 +254,9 @@ export function ScheduledSQLReportsPage() {
       await loadAll()
       setSelectedReportID(saved.id)
       setDraft(reportToDraft(saved))
-      setNotice('Scheduled SQL report saved.')
+      setNotice(t('scheduledReportsPage.messages.saved'))
     } catch (saveError) {
-      setError(saveError instanceof ApiError ? saveError.message : 'Failed to save scheduled SQL report.')
+      setError(saveError instanceof ApiError ? saveError.message : t('scheduledReportsPage.errors.save'))
     } finally {
       setSaving(false)
     }
@@ -263,7 +266,7 @@ export function ScheduledSQLReportsPage() {
     if (!canWrite) {
       return
     }
-    if (!window.confirm(`Delete scheduled SQL report "${report.name}"?`)) {
+    if (!window.confirm(t('scheduledReportsPage.deleteConfirm', { name: report.name }))) {
       return
     }
     setError('')
@@ -274,9 +277,9 @@ export function ScheduledSQLReportsPage() {
         startCreate()
       }
       await loadAll()
-      setNotice('Scheduled SQL report deleted.')
+      setNotice(t('scheduledReportsPage.messages.deleted'))
     } catch (deleteError) {
-      setError(deleteError instanceof ApiError ? deleteError.message : 'Failed to delete scheduled SQL report.')
+      setError(deleteError instanceof ApiError ? deleteError.message : t('scheduledReportsPage.errors.delete'))
     }
   }
 
@@ -290,7 +293,7 @@ export function ScheduledSQLReportsPage() {
   }
 
   if (loading) {
-    return <div className="p-4"><LoadingBlock message="Loading scheduled SQL reports..." className="min-h-[420px]" /></div>
+    return <div className="p-4"><LoadingBlock message={t('scheduledReportsPage.loading.reports')} className="min-h-[420px]" /></div>
   }
 
   return (
@@ -308,28 +311,28 @@ export function ScheduledSQLReportsPage() {
           <fieldset disabled={!canWrite || saving} className="disabled:opacity-100">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-[16px] font-semibold text-ink">{selectedReport ? (canWrite ? 'Edit Report' : 'View Report') : 'Create Report'}</h3>
-              <p className="mt-1 text-[12px] text-muted">Only SELECT, WITH, and SHOW are accepted. Sensitive columns are rejected during save.</p>
+              <h3 className="text-[16px] font-semibold text-ink">{selectedReport ? t(canWrite ? 'scheduledReportsPage.form.edit' : 'scheduledReportsPage.form.view') : t('scheduledReportsPage.form.create')}</h3>
+              <p className="mt-1 text-[12px] text-muted">{t('scheduledReportsPage.form.description')}</p>
             </div>
             <div className="flex shrink-0 items-center gap-3">
               {selectedReport && canWrite ? (
                 <button type="button" onClick={startCreate} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft hover:bg-brand/90">
                   <Plus className="h-4 w-4" />
-                  New Report
+                  {t('scheduledReportsPage.actions.new')}
                 </button>
               ) : null}
               <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-ink">
                 <input type="checkbox" checked={draft.isActive} onChange={(event) => setDraft((current) => ({ ...current, isActive: event.target.checked }))} />
-                Active
+                {t('scheduledReportsPage.active')}
               </label>
             </div>
           </div>
 
           <div className="grid gap-3 lg:grid-cols-2">
-            <Field label="Name">
+            <Field label={t('scheduledReportsPage.fields.name')}>
               <input value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} className={inputClassName} />
             </Field>
-            <Field label="DB Connection">
+            <Field label={t('scheduledReportsPage.fields.connection')}>
               <DropdownSelect
                 value={draft.dbConnectionID}
                 onChange={(value) => setDraft((current) => ({
@@ -339,10 +342,10 @@ export function ScheduledSQLReportsPage() {
                   schemaName: '',
                 }))}
                 options={connectionOptions}
-                ariaLabel="DB Connection"
+                ariaLabel={t('scheduledReportsPage.fields.connection')}
               />
             </Field>
-            <Field label="Database">
+            <Field label={t('scheduledReportsPage.fields.database')}>
               <DropdownSelect
                 value={draft.databaseName}
                 onChange={(value) => setDraft((current) => ({
@@ -351,32 +354,32 @@ export function ScheduledSQLReportsPage() {
                   schemaName: '',
                 }))}
                 options={databaseSelectOptions}
-                ariaLabel="Database"
+                ariaLabel={t('scheduledReportsPage.fields.database')}
                 disabled={draft.dbConnectionID === '' || loadingDatabases}
               />
             </Field>
-            <Field label="Schema">
+            <Field label={t('scheduledReportsPage.fields.schema')}>
               <DropdownSelect
                 value={draft.schemaName}
                 onChange={(value) => setDraft((current) => ({ ...current, schemaName: value }))}
                 options={schemaSelectOptions}
-                ariaLabel="Schema"
+                ariaLabel={t('scheduledReportsPage.fields.schema')}
                 disabled={!isPostgresConnection || draft.databaseName === '' || loadingSchemas}
               />
             </Field>
-            <Field label="Cron">
+            <Field label={t('scheduledReportsPage.fields.cron')}>
               <input value={draft.cronExpression} onChange={(event) => setDraft((current) => ({ ...current, cronExpression: event.target.value }))} className={inputClassName} placeholder="0 9 * * *" />
             </Field>
-            <Field label="Timezone">
+            <Field label={t('scheduledReportsPage.fields.timezone')}>
               <input value={draft.timezone} onChange={(event) => setDraft((current) => ({ ...current, timezone: event.target.value }))} className={inputClassName} placeholder="Asia/Taipei" />
             </Field>
           </div>
 
-          <Field label="SQL" className="mt-3">
+          <Field label={t('scheduledReportsPage.fields.sql')} className="mt-3">
             <textarea value={draft.sqlContent} onChange={(event) => setDraft((current) => ({ ...current, sqlContent: event.target.value }))} className={`${inputClassName} min-h-[180px] py-3 font-mono`} />
           </Field>
 
-          <Field label="Lark Recipients" className="mt-3">
+          <Field label={t('scheduledReportsPage.fields.recipients')} className="mt-3">
             <div className="grid max-h-[168px] gap-2 overflow-auto rounded-lg border border-border bg-panel-soft p-2 sm:grid-cols-2">
               {recipientOptions.map((recipient) => {
                 const selected = draft.recipientUserIDs.includes(recipient.id)
@@ -390,11 +393,11 @@ export function ScheduledSQLReportsPage() {
                   </button>
                 )
               })}
-              {recipientOptions.length === 0 ? <p className="px-2 py-4 text-[12px] text-muted">No users have Lark recipient configured.</p> : null}
+              {recipientOptions.length === 0 ? <p className="px-2 py-4 text-[12px] text-muted">{t('scheduledReportsPage.empty.recipients')}</p> : null}
             </div>
           </Field>
 
-          <Field label="Description" className="mt-3">
+          <Field label={t('scheduledReportsPage.fields.description')} className="mt-3">
             <textarea value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} className={`${inputClassName} min-h-[76px] py-3`} />
           </Field>
 
@@ -403,12 +406,12 @@ export function ScheduledSQLReportsPage() {
             {selectedReport ? (
               <button type="button" onClick={startCreate} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-bold text-ink shadow-soft hover:border-border-strong">
                 <X className="h-4 w-4" />
-                Cancel
+                {t('scheduledReportsPage.actions.cancel')}
               </button>
             ) : null}
             <button type="submit" disabled={saving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft disabled:opacity-60">
               <CalendarClock className="h-4 w-4" />
-              {saving ? 'Saving...' : 'Save Report'}
+              {saving ? t('scheduledReportsPage.actions.saving') : t('scheduledReportsPage.actions.save')}
             </button>
           </div>
           ) : null}
@@ -417,7 +420,7 @@ export function ScheduledSQLReportsPage() {
 
         <aside className="grid gap-3">
           <section className="rounded-lg border border-border bg-panel p-3 shadow-soft">
-            <h3 className="mb-2 text-[14px] font-semibold text-ink">Reports</h3>
+            <h3 className="mb-2 text-[14px] font-semibold text-ink">{t('scheduledReportsPage.reports')}</h3>
             <div className="grid max-h-[360px] gap-2 overflow-auto">
               {reports.map((report) => (
                 <button key={report.id} type="button" onClick={() => void selectReport(report)} className={`rounded-lg border px-3 py-2 text-left transition ${selectedReportID === report.id ? 'border-brand bg-panel-soft' : 'border-border bg-panel hover:border-border-strong'}`}>
@@ -426,24 +429,24 @@ export function ScheduledSQLReportsPage() {
                     <StatusBadge status={report.is_active ? 'completed' : 'stopped'} />
                   </div>
                   <p className="mt-1 truncate text-[12px] text-muted">{report.cron_expression} / {report.timezone}</p>
-                  <p className="mt-1 text-[12px] text-muted">Next: {report.next_run_at ? formatDateTime(report.next_run_at) : '-'}</p>
+                  <p className="mt-1 text-[12px] text-muted">{t('scheduledReportsPage.next')}: {report.next_run_at ? formatDateTime(report.next_run_at) : '-'}</p>
                   <div className="mt-2 flex gap-2">
                     <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-muted">
                       {canWrite ? <Pencil className="h-3.5 w-3.5" /> : null}
-                      {canWrite ? 'Edit' : 'View'}
+                      {t(canWrite ? 'scheduledReportsPage.actions.edit' : 'scheduledReportsPage.actions.view')}
                     </span>
                     {canWrite ? (
-                      <span onClick={(event) => { event.stopPropagation(); void handleDelete(report) }} className="inline-flex items-center gap-1 text-[12px] font-semibold text-danger"><Trash2 className="h-3.5 w-3.5" /> Delete</span>
+                      <span onClick={(event) => { event.stopPropagation(); void handleDelete(report) }} className="inline-flex items-center gap-1 text-[12px] font-semibold text-danger"><Trash2 className="h-3.5 w-3.5" /> {t('scheduledReportsPage.actions.delete')}</span>
                     ) : null}
                   </div>
                 </button>
               ))}
-              {reports.length === 0 ? <p className="px-2 py-8 text-center text-[12px] text-muted">No scheduled SQL reports yet.</p> : null}
+              {reports.length === 0 ? <p className="px-2 py-8 text-center text-[12px] text-muted">{t('scheduledReportsPage.empty.reports')}</p> : null}
             </div>
           </section>
 
           <section className="rounded-lg border border-border bg-panel p-3 shadow-soft">
-            <h3 className="mb-2 text-[14px] font-semibold text-ink">Run History</h3>
+            <h3 className="mb-2 text-[14px] font-semibold text-ink">{t('scheduledReportsPage.runHistory')}</h3>
             <div className="grid max-h-[300px] gap-2 overflow-auto">
               {runs.map((run) => (
                 <div key={run.id} className="rounded-lg border border-border bg-panel p-3">
@@ -451,13 +454,13 @@ export function ScheduledSQLReportsPage() {
                     <StatusBadge status={run.status === 'success' ? 'completed' : run.status === 'running' ? 'executing' : 'failed'} />
                     <span className="text-[12px] text-muted">{formatDateTime(run.started_at)}</span>
                   </div>
-                  <p className="mt-2 text-[12px] text-muted">Rows: {run.row_count}</p>
+                  <p className="mt-2 text-[12px] text-muted">{t('scheduledReportsPage.rows')}: {run.row_count}</p>
                   {run.file_name ? <p className="mt-1 truncate text-[12px] text-muted">{run.file_name}</p> : null}
                   {run.error_message ? <p className="mt-1 text-[12px] text-danger">{run.error_message}</p> : null}
                 </div>
               ))}
-              {selectedReportID == null ? <p className="px-2 py-8 text-center text-[12px] text-muted">Select a report to view runs.</p> : null}
-              {selectedReportID != null && runs.length === 0 ? <p className="px-2 py-8 text-center text-[12px] text-muted">No runs yet.</p> : null}
+              {selectedReportID == null ? <p className="px-2 py-8 text-center text-[12px] text-muted">{t('scheduledReportsPage.empty.selectReport')}</p> : null}
+              {selectedReportID != null && runs.length === 0 ? <p className="px-2 py-8 text-center text-[12px] text-muted">{t('scheduledReportsPage.empty.runs')}</p> : null}
             </div>
           </section>
         </aside>

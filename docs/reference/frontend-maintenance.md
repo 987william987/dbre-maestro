@@ -1,6 +1,6 @@
 # 前端維護參考
 
-本文件整理前端結構、route guard、API client 與新增頁面時的規則。
+本文件整理前端結構、route guard、API client、多語系與新增頁面時的規則。
 
 ## Runtime
 
@@ -13,6 +13,7 @@
 | Tests | Vitest + Testing Library |
 | Icons | `lucide-react` |
 | SQL editor | CodeMirror |
+| Internationalization | `i18next` + `react-i18next` |
 
 ## 主要目錄
 
@@ -23,6 +24,7 @@
 | `frontend/src/app/layout` | AppShell 與主導覽 |
 | `frontend/src/shared/api` | API client、token refresh、SSE parser |
 | `frontend/src/shared/auth` | AuthContext、permission helper |
+| `frontend/src/shared/i18n` | locale 初始化、LanguageProvider 與三語 bundled resources |
 | `frontend/src/shared/types` | 後端 response 對應的 TypeScript types |
 | `frontend/src/shared/ui` | 共用 UI 元件 |
 | `frontend/src/modules/*/api.ts` | 各功能模組 API wrapper |
@@ -55,6 +57,28 @@ SSE 使用 `openEventStream`，目前支援：
 - `event:` / `data:` block parsing
 - external abort signal
 
+## 多語系契約
+
+目前支援 `en`、`zh-TW`、`zh-CN`，英文是 fallback。語言偏好寫入 localStorage 的 `dbre-language`，並同步到 `<html lang>`；不放入 URL，也不寫入帳號 API。主要入口如下：
+
+| 路徑 | 責任 |
+|---|---|
+| `frontend/src/shared/i18n/i18n.ts` | supported locale、英文 fallback、resource 初始化與 storage normalization |
+| `frontend/src/shared/i18n/LanguageContext.tsx` | runtime locale state、偏好保存與 `I18nextProvider` |
+| `frontend/src/shared/i18n/resources/*.ts` | `en`、`zh-TW`、`zh-CN` 固定 UI 文案 |
+| `frontend/src/shared/i18n/LanguageContext.test.tsx` | locale normalization、切換、storage 與完整 key parity gate |
+
+固定 UI 文案使用 `useTranslation()` 與 `t('namespace.key')`。新增或修改 key 時必須同時更新三份 resource；不可依賴英文 fallback 掩蓋漏翻。Component mount/load effect 的 fallback 若不應因語言切換重跑，使用已初始化的 `i18n.t(...)`，不要把 reactive `t` 加進 effect dependency。`GlobalErrorBoundary` 位於 `LanguageProvider` 外層，也直接使用該 i18n instance。
+
+以下內容必須維持原值，不翻譯：
+
+- 使用者輸入與業務資料，例如 ticket title／description、SQL、username、connection／database／table 名稱
+- backend、DB 與外部工具回傳的 error、stdout／stderr、stack trace
+- API payload、permission、status／mode／phase code、parameter key、OCC version
+- `ID`、`SQL`、`IP`、`SSL`、品牌名與技術範例 placeholder
+
+Stable code 可在顯示層映射翻譯，但 routing、比較、filter、mutation 與 API contract 必須繼續使用原始 code。切換語言不得清除表單、改變 route、重新建立 polling／SSE，或額外重讀 API。
+
 ## 新增頁面流程
 
 1. 在 `frontend/src/modules/<feature>/api.ts` 建 API wrapper。
@@ -64,6 +88,7 @@ SSE 使用 `openEventStream`，目前支援：
 5. 用 `RoleRoute` 指定頁面 permission。
 6. 在 AppShell 導覽中加入入口。
 7. 依 [前端 Routed Page 測試覆蓋](frontend-routed-page-test-coverage.md) 指定頁面風險等級並補齊最低整合測試。
+8. 將固定 UI 文案加入三份 locale resource，並加入至少一個非英文關鍵流程契約測試。
 
 ## 權限顯示規則
 
@@ -99,6 +124,7 @@ SSE 使用 `openEventStream`，目前支援：
 ```bash
 cd frontend
 npm ci
+npm run lint
 npm run build
 npm test
 ```
@@ -118,6 +144,9 @@ make test-frontend
 - API wrapper 是否使用 `apiClient`
 - TypeScript type 是否與後端 response 對齊
 - loading、empty、error、forbidden 狀態是否可理解
+- 固定 UI 文案是否同時提供 `en`、`zh-TW`、`zh-CN`
+- 動態資料、backend error、stable code 與 API payload 是否保持原值
+- 語言切換是否不清除表單、不改 route、不重建 polling／SSE 或重讀 API
 - 長文字、長 SQL、長 instance name 是否不破壞版面
 - mutation 成功後是否刷新列表或更新 local state
 - 是否需要 SSE 即時更新

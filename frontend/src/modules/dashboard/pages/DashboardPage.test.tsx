@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DashboardPage } from './DashboardPage'
 import { getDashboard, type DashboardResponse } from '@/modules/dashboard/api'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/modules/dashboard/api', async () => {
   const actual = await vi.importActual<typeof import('@/modules/dashboard/api')>('@/modules/dashboard/api')
@@ -34,6 +35,21 @@ describe('DashboardPage', () => {
     expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('Primary MySQL')).toBeInTheDocument()
     expect(screen.queryByText('Platform Operations')).not.toBeInTheDocument()
+  })
+
+  it('切換繁中只更新固定文案，不重新載入資料或改寫原始名稱', async () => {
+    mockedGetDashboard.mockResolvedValue(personalDashboard)
+    render(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
+
+    await i18n.changeLanguage('zh-TW')
+    try {
+      expect(await screen.findByRole('heading', { name: '儀表板' })).toBeInTheDocument()
+      expect(screen.getByText('Primary MySQL')).toBeInTheDocument()
+      expect(mockedGetDashboard).toHaveBeenCalledTimes(1)
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
   })
 
   it('dashboard 載入失敗時顯示可理解的錯誤', async () => {

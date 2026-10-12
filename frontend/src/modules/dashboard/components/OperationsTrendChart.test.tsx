@@ -3,9 +3,11 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { OperationsTrendChart } from '@/modules/dashboard/components/OperationsTrendChart'
 import type { DashboardOperationTrend } from '@/modules/dashboard/api'
+import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 const { rechartsProps } = vi.hoisted(() => ({
   rechartsProps: {
+    lineChart: vi.fn(),
     grid: vi.fn(),
     xAxis: vi.fn(),
     yAxis: vi.fn(),
@@ -16,7 +18,7 @@ const { rechartsProps } = vi.hoisted(() => ({
 
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  LineChart: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  LineChart: ({ children, ...props }: { children: ReactNode }) => { rechartsProps.lineChart(props); return <div>{children}</div> },
   CartesianGrid: (props: unknown) => { rechartsProps.grid(props); return null },
   XAxis: (props: unknown) => { rechartsProps.xAxis(props); return null },
   YAxis: (props: unknown) => { rechartsProps.yAxis(props); return null },
@@ -58,6 +60,21 @@ describe('OperationsTrendChart', () => {
     expect(screen.getByText('No operations recorded in this period.')).toBeInTheDocument()
   })
 
+  it('繁中模式切換仍使用相同的原始 series', async () => {
+    await i18n.changeLanguage('zh-TW')
+    try {
+      render(<OperationsTrendChart trend={trend} />)
+      expect(screen.getByText('營運趨勢')).toBeInTheDocument()
+      expect(screen.getByText(/UTC/)).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: '工單' }))
+      expect(screen.getByTestId('line-ddl')).toBeInTheDocument()
+      expect(screen.queryByTestId('line-query')).not.toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage(DEFAULT_LOCALE)
+    }
+  })
+
   it('uses theme tokens for chart series, axes, grid, and tooltip surfaces', () => {
     render(<OperationsTrendChart trend={trend} />)
 
@@ -73,5 +90,17 @@ describe('OperationsTrendChart', () => {
     }))
     expect(rechartsProps.line).toHaveBeenCalledWith(expect.objectContaining({ name: 'ddl', stroke: 'rgb(var(--chart-ddl))' }))
     expect(rechartsProps.line).toHaveBeenCalledWith(expect.objectContaining({ name: 'query', stroke: 'rgb(var(--chart-query))' }))
+  })
+
+  it('reserves enough left-side space for four-digit Y-axis labels', () => {
+    render(<OperationsTrendChart trend={{
+      ...trend,
+      points: [{ ...trend.points[0], query: 1995 }],
+    }} />)
+
+    expect(rechartsProps.lineChart).toHaveBeenCalledWith(expect.objectContaining({
+      margin: { top: 8, right: 8, bottom: 0, left: 0 },
+    }))
+    expect(rechartsProps.yAxis).toHaveBeenCalledWith(expect.objectContaining({ width: 56 }))
   })
 })
