@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-先遵守根目錄 [AGENTS.md](AGENTS.md) 的共用規則與專案文件路由。
+先遵守根目錄 @AGENTS.md 的共用規則與專案文件路由。
 
 ## gstack 專屬規則
 
