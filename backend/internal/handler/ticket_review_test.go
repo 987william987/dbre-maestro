@@ -180,6 +180,35 @@ func TestLoadReviewTableMetadataUsesDataAndIndexSize(t *testing.T) {
 	}
 }
 
+// Change plan DDL reviews call this per statement; a DROP TABLE must still report the real table size from the metadata snapshot.
+func TestLoadMySQLStatementReviewTablesForDropTable(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT[\s\S]+FROM db_object_snapshots`).
+		WithArgs(uint64(7), "app", "app", "orders_bak").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "snapshot_at", "db_connection_id", "connection_name_snapshot", "engine", "cluster_name", "node_name",
+			"database_name", "schema_name", "table_name", "row_count", "data_size_bytes", "index_size_bytes",
+		}).AddRow(1, time.Now(), 7, "mysql", "mysql", nil, nil, "app", "app", "orders_bak", 123, 200, 300))
+
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "DROP TABLE orders_bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &TicketHandler{tickets: repository.NewTicketRepo(sqlx.NewDb(db, "sqlmock"))}
+	tables := handler.loadMySQLStatementReviewTables(context.Background(), 7, "app", parsed.Statements[0])
+	if len(tables) != 1 || tables[0].TableName != "orders_bak" || tables[0].RowCount == nil || *tables[0].RowCount != 123 || tables[0].DataSizeBytes == nil || *tables[0].DataSizeBytes != 500 {
+		t.Fatalf("tables = %+v, want orders_bak with 123 rows and data + index = 500 bytes", tables)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTicketListUsesRepositoryTotalBeyondFirstHundred(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

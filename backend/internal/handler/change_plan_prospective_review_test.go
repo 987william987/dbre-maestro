@@ -13,9 +13,10 @@ import (
 )
 
 type fakeMySQLProspectiveWorkspace struct {
-	events []string
-	errOn  string
-	closed bool
+	events       []string
+	errOn        string
+	closed       bool
+	shadowSchema string
 }
 
 func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement sqlparse.ParsedStatement) error {
@@ -25,6 +26,10 @@ func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement 
 	w.events = append(w.events, "ddl:"+statement.RawSQL)
 	if w.errOn == statement.RawSQL {
 		return errors.New("ddl failed")
+	}
+	if node, ok := statement.AST.(tidbast.Node); ok && w.shadowSchema != "" {
+		// Mirror the real workspace, which rewrites table names in the shared AST to the shadow schema.
+		node.Accept(&mysqlShadowTableRewriter{shadowDatabase: w.shadowSchema})
 	}
 	return nil
 }
@@ -41,15 +46,16 @@ func (w *fakeMySQLProspectiveWorkspace) ValidateDML(ctx context.Context, stateme
 func (w *fakeMySQLProspectiveWorkspace) Close() { w.closed = true }
 
 type fakeMySQLProspectiveFactory struct {
-	workspaces map[string]*fakeMySQLProspectiveWorkspace
-	created    []string
-	errOn      string
+	workspaces   map[string]*fakeMySQLProspectiveWorkspace
+	created      []string
+	errOn        string
+	shadowSchema string
 }
 
 func (f *fakeMySQLProspectiveFactory) Create(_ context.Context, connectionID uint64, database string, _ []changePlanReviewStatement) (mysqlProspectiveWorkspace, error) {
 	key := changePlanWorkspaceKey(connectionID, database)
 	f.created = append(f.created, key)
-	w := &fakeMySQLProspectiveWorkspace{errOn: f.errOn}
+	w := &fakeMySQLProspectiveWorkspace{errOn: f.errOn, shadowSchema: f.shadowSchema}
 	f.workspaces[key] = w
 	return w, nil
 }
