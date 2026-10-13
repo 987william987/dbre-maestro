@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -79,7 +80,7 @@ func (h *QueryHandler) ExecuteAdmin(w http.ResponseWriter, r *http.Request) {
 	adminTimeout := h.loadSQLEditorAdminAppTimeout(r.Context())
 	ctx, cancel := context.WithTimeout(r.Context(), adminTimeout)
 	defer cancel()
-	response, err := h.runAdminStatement(ctx, resolved, password, req, userID)
+	response, err := h.runAdminStatement(ctx, resolved, password, req, userID, adminTimeout)
 	duration := time.Since(start).Milliseconds()
 	if err != nil {
 		h.logAdminAudit(r, conn, "sql_editor_admin_execute_failed", false, req.SQL, duration, 0)
@@ -153,7 +154,7 @@ func currentPostgresBackendPID(pinned *sql.Conn) uint64 {
 	return backendPID
 }
 
-func (h *QueryHandler) runAdminStatement(ctx context.Context, conn *model.DBConnection, password string, req adminQueryRequest, userID uint64) (map[string]any, error) {
+func (h *QueryHandler) runAdminStatement(ctx context.Context, conn *model.DBConnection, password string, req adminQueryRequest, userID uint64, adminTimeout time.Duration) (map[string]any, error) {
 	if conn.DBType == "redis" {
 		cmd, args, err := sqlreview.ParseRedisCommand(req.SQL)
 		if err != nil {
@@ -214,37 +215,41 @@ func (h *QueryHandler) runAdminStatement(ctx context.Context, conn *model.DBConn
 			return nil, err
 		}
 	}
+	if err := setAdminSessionTimeout(ctx, pinned, conn.DBType, adminTimeout); err != nil {
+		return nil, err
+	}
 
 	// Register MySQL/Postgres statements so a stuck admin command (e.g.
 	// OPTIMIZE TABLE, a long VACUUM) can be killed via POST /query/cancel
-	// before the (much larger) admin app timeout would otherwise end it.
+	// before the admin app timeout would otherwise end it.
 	// Mirrors executeSingleSQLStatement / executeSinglePostgresStatement
 	// in query.go.
 	execCtx := ctx
 	queryExecutionID := strings.TrimSpace(req.QueryExecutionID)
-	if queryExecutionID != "" && h.activeQueries != nil {
-		var threadID, backendPID uint64
-		switch conn.DBType {
-		case "mysql":
-			threadID = currentMySQLConnectionID(ctx, pinned)
-		case "postgres", "postgresql":
-			backendPID = currentPostgresBackendPID(pinned)
+	var threadID, backendPID uint64
+	switch conn.DBType {
+	case "mysql":
+		threadID = currentMySQLConnectionID(ctx, pinned)
+	case "postgres", "postgresql":
+		backendPID = currentPostgresBackendPID(pinned)
+	}
+	if threadID > 0 || backendPID > 0 {
+		active := activeSQLQuery{
+			UserID:         userID,
+			ConnectionID:   conn.ID,
+			DBType:         conn.DBType,
+			MySQLThreadID:  threadID,
+			PostgresPID:    backendPID,
+			Statement:      statement,
+			Conn:           conn,
+			CancelDBOpener: h.readwriteCancelDBOpener(conn),
+			RegisteredAt:   time.Now(),
 		}
-		if threadID > 0 || backendPID > 0 {
+		if queryExecutionID != "" && h.activeQueries != nil {
 			var cancel context.CancelFunc
 			execCtx, cancel = context.WithCancel(ctx)
-			if canceled := h.activeQueries.register(queryExecutionID, activeSQLQuery{
-				UserID:         userID,
-				ConnectionID:   conn.ID,
-				DBType:         conn.DBType,
-				MySQLThreadID:  threadID,
-				PostgresPID:    backendPID,
-				Statement:      statement,
-				Conn:           conn,
-				CancelDBOpener: h.readwriteCancelDBOpener(conn),
-				Cancel:         cancel,
-				RegisteredAt:   time.Now(),
-			}); canceled {
+			active.Cancel = cancel
+			if canceled := h.activeQueries.register(queryExecutionID, active); canceled {
 				cancel()
 				return nil, context.Canceled
 			}
@@ -253,6 +258,8 @@ func (h *QueryHandler) runAdminStatement(ctx context.Context, conn *model.DBConn
 				cancel()
 			}()
 		}
+		// Runs before the deregistration above and before pinned is closed, so the thread is still ours.
+		defer killAdminStatementAfterTimeout(ctx, h.activeQueries, queryExecutionID, active, cancelActiveSQLQuery)
 	}
 
 	if adminStatementReturnsRows(statement) {
@@ -295,6 +302,39 @@ func (h *QueryHandler) runAdminStatement(ctx context.Context, conn *model.DBConn
 	}
 	affected, _ := result.RowsAffected()
 	return map[string]any{"columns": []string{}, "rows": [][]any{}, "row_count": 0, "affected_rows": affected, "command": strings.ToUpper(strings.Fields(statement)[0])}, nil
+}
+
+// setAdminSessionTimeout applies the admin app timeout on the database side too, so when the
+// app context expires the database ends the statement itself instead of leaving it running.
+// Mirrors the SQL Editor session settings in query.go, using the admin timeout value.
+func setAdminSessionTimeout(ctx context.Context, conn *sql.Conn, dbType string, timeout time.Duration) error {
+	switch dbType {
+	case "mysql":
+		_, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION max_execution_time = %d", timeout.Milliseconds()))
+		return err
+	case "postgres", "postgresql":
+		_, err := conn.ExecContext(ctx, fmt.Sprintf("SET statement_timeout = %d", timeout.Milliseconds()))
+		return err
+	}
+	return nil
+}
+
+// killAdminStatementAfterTimeout kills the database statement once the admin app timeout fires.
+// Cancelling the Go context only drops the client side, and MySQL max_execution_time does not
+// cover DML/DDL, so without this the statement keeps running after the request returned 408.
+func killAdminStatementAfterTimeout(ctx context.Context, registry *activeSQLQueryRegistry, queryExecutionID string, query activeSQLQuery, kill func(context.Context, activeSQLQuery) error) {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return
+	}
+	if queryExecutionID != "" && registry != nil {
+		// A user stop already took the entry and killed the statement.
+		if _, ok := registry.cancelAny(queryExecutionID); !ok {
+			return
+		}
+	}
+	if err := kill(context.Background(), query); err != nil {
+		slog.Warn("sql editor admin statement kill after timeout failed", "connection_id", query.ConnectionID, "err", err)
+	}
 }
 
 func adminPostgresStatement(dbType, statement string) (string, error) {
