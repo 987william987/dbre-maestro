@@ -266,6 +266,11 @@ func (h *TicketHandler) loadReviewTableMetadata(ctx context.Context, dbConnID ui
 	return items
 }
 
+func (h *TicketHandler) loadMySQLStatementReviewTables(ctx context.Context, dbConnID uint64, databaseName string, stmt sqlparse.ParsedStatement) []ticketReviewTableMetadata {
+	items := applyReviewTableMetadata([]ticketReviewItem{{Seq: stmt.Seq}}, h.loadReviewTableMetadata(ctx, dbConnID, sqlparse.DialectMySQL, []sqlparse.ParsedStatement{stmt}, databaseName))
+	return items[0].Tables
+}
+
 func applyReviewTableMetadata(items []ticketReviewItem, metadataBySeq map[int][]reviewTableMetadata) []ticketReviewItem {
 	if len(metadataBySeq) == 0 {
 		return items
