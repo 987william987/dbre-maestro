@@ -914,7 +914,7 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 			return target, rewrittenSQL, nil, executeErr
 		}
 		cleanupStartedAt := time.Now()
-		_, _ = metaDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+quoteMySQLIdentifier(shadowName))
+		dropShadowDatabase(metaDB, shadowName)
 		if timings != nil {
 			timings.cleanup += time.Since(cleanupStartedAt)
 		}
@@ -971,13 +971,13 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 	dropSQL := "DROP DATABASE IF EXISTS " + quoteMySQLIdentifier(shadowName)
 	session, err := openMySQLShadowSession(ctx, metaDB, shadowName)
 	if err != nil {
-		_, _ = metaDB.ExecContext(context.Background(), dropSQL)
+		dropShadowDatabase(metaDB, shadowName)
 		return nil, nil, fmt.Errorf("open shadow session failed: %w", err)
 	}
 	cleanup := func() {
 		// Drop on the session itself to avoid borrowing another connection; fall back to the pool if it broke.
 		if err := session.exec(context.Background(), dropSQL); err != nil {
-			_, _ = metaDB.ExecContext(context.Background(), dropSQL)
+			dropShadowDatabase(metaDB, shadowName)
 		}
 		session.close()
 	}
@@ -1029,6 +1029,14 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 		}
 	}
 	return session, cleanup, nil
+}
+
+// dropShadowDatabase logs a failed drop because nothing reclaims the database afterwards;
+// it must then be removed by hand (docs/how-to/troubleshoot-operations.md).
+func dropShadowDatabase(metaDB *sqlx.DB, shadowName string) {
+	if _, err := metaDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+quoteMySQLIdentifier(shadowName)); err != nil {
+		slog.Warn("drop shadow database failed", "shadow_database", shadowName, "err", err)
+	}
 }
 
 type mysqlLoadedCreateTable struct {

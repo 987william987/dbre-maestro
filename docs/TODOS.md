@@ -124,19 +124,3 @@
 **Context：** 正式環境如果經 HTTP/2 入口，就不會受 6 條上限影響，所以這個問題主要出現在本地開發與 HTTP/1.1 部署。另一個較輕的替代方案是讓開發環境的 proxy 支援 HTTP/2。
 
 **Depends on / blocked by：** 無。
-
----
-
-## 8. 定期清理孤兒 shadow 資料庫
-
-**What：** 補一個背景任務，定期刪除超過一定時間仍存在的 `shadow_*` 資料庫。
-
-**Why：** 2026-10 為了避免大批 DDL 審查超過 45 秒逾時，shadow 庫改成在審查結果回應之後才在背景刪除。如果服務在刪除完成前重啟，這個 shadow 庫就會留在平台 DB 裡，目前沒有任何回收機制。
-
-**Pros：** 孤兒庫不會在平台 DB 裡越積越多。
-
-**Cons：** 必須準確辨識「已經沒有人在用」的 shadow 庫（例如名稱帶的建立時間已經超過 1 小時），避免刪到正在進行中的審查。
-
-**Context：** shadow 庫的名稱格式見 `generateShadowDatabaseName`，背景刪除見 `runMySQLDDLShadowValidation`，兩者都在 `backend/internal/handler/ticket_review.go`。刪除結果會記在 `mysql ddl shadow cleanup complete` 這行 log。
-
-**Depends on / blocked by：** 無。
