@@ -410,12 +410,12 @@ func (f *integrationProspectiveFactory) Create(ctx context.Context, _ uint64, da
 	if err != nil {
 		return nil, err
 	}
-	shadowName, cleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, f.sourceDB.DB, f.shadowDB, database, cloneTables, nil, &mysqlShadowValidationTimings{})
+	shadowSession, cleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, f.sourceDB.DB, f.shadowDB, database, cloneTables, nil, &mysqlShadowValidationTimings{})
 	if err != nil {
 		return nil, err
 	}
-	f.shadowNames = append(f.shadowNames, shadowName)
-	return &ticketMySQLProspectiveWorkspace{metaDB: f.shadowDB, shadowDatabase: shadowName, cleanup: cleanup}, nil
+	f.shadowNames = append(f.shadowNames, shadowSession.database)
+	return &ticketMySQLProspectiveWorkspace{metaDB: f.shadowDB, shadowSession: shadowSession, shadowDatabase: shadowSession.database, cleanup: cleanup}, nil
 }
 
 func verifyHybridReviewAgainstTargetMySQL(t *testing.T, ctx context.Context, db, shadowDB *sqlx.DB) {

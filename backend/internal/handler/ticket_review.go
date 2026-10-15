@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -230,38 +231,58 @@ func (h *TicketHandler) loadReviewTableMetadata(ctx context.Context, dbConnID ui
 	if len(statements) == 0 || h.tickets == nil {
 		return nil
 	}
-	repo := repository.NewDBMetadataRepo(h.tickets.DB())
-	items := make(map[int][]reviewTableMetadata)
+	type statementTarget struct {
+		seq      int
+		keyIndex int
+	}
+	keys := make([]repository.DBObjectSnapshotKey, 0)
+	keyIndexes := make(map[reviewTableTarget]int)
+	statementTargets := make([]statementTarget, 0)
 	for _, stmt := range statements {
 		for _, target := range reviewTableTargetsForStatement(dialect, stmt, selectedDatabase) {
 			if strings.TrimSpace(target.database) == "" || strings.TrimSpace(target.schema) == "" || strings.TrimSpace(target.table) == "" {
 				continue
 			}
-			metadata := reviewTableMetadata{
-				databaseName: target.database,
-				schemaName:   target.schema,
-				tableName:    target.table,
+			keyIndex, ok := keyIndexes[target]
+			if !ok {
+				keyIndex = len(keys)
+				keyIndexes[target] = keyIndex
+				keys = append(keys, repository.DBObjectSnapshotKey{DatabaseName: target.database, SchemaName: target.schema, TableName: target.table})
 			}
-			snapshot, err := repo.FindObjectSnapshot(ctx, dbConnID, target.database, target.schema, target.table)
-			if err != nil {
-				slog.Warn("load sql review table metadata failed",
-					"connection_id", dbConnID,
-					"database", target.database,
-					"schema", target.schema,
-					"table", target.table,
-					"err", err,
-				)
-			} else if snapshot != nil {
-				rowCount := snapshot.RowCount
-				// The ticket UI labels this value as table size, so include both
-				// clustered data and secondary indexes from the metadata snapshot.
-				dataSizeBytes := snapshot.DataSizeBytes + snapshot.IndexSizeBytes
-				metadata.tableName = snapshot.TableName
-				metadata.rowCount = &rowCount
-				metadata.dataSizeBytes = &dataSizeBytes
-			}
-			items[stmt.Seq] = append(items[stmt.Seq], metadata)
+			statementTargets = append(statementTargets, statementTarget{seq: stmt.Seq, keyIndex: keyIndex})
 		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	// One round trip for all tables: per-table lookups dominated review latency for large batches.
+	snapshots, err := repository.NewDBMetadataRepo(h.tickets.DB()).FindObjectSnapshots(ctx, dbConnID, keys)
+	if err != nil {
+		slog.Warn("load sql review table metadata failed",
+			"connection_id", dbConnID,
+			"table_count", len(keys),
+			"err", err,
+		)
+		snapshots = make([]*model.DBObjectSnapshot, len(keys))
+	}
+	items := make(map[int][]reviewTableMetadata)
+	for _, statementTarget := range statementTargets {
+		key := keys[statementTarget.keyIndex]
+		metadata := reviewTableMetadata{
+			databaseName: key.DatabaseName,
+			schemaName:   key.SchemaName,
+			tableName:    key.TableName,
+		}
+		if snapshot := snapshots[statementTarget.keyIndex]; snapshot != nil {
+			rowCount := snapshot.RowCount
+			// The ticket UI labels this value as table size, so include both
+			// clustered data and secondary indexes from the metadata snapshot.
+			dataSizeBytes := snapshot.DataSizeBytes + snapshot.IndexSizeBytes
+			metadata.tableName = snapshot.TableName
+			metadata.rowCount = &rowCount
+			metadata.dataSizeBytes = &dataSizeBytes
+		}
+		items[statementTarget.seq] = append(items[statementTarget.seq], metadata)
 	}
 	return items
 }
@@ -685,7 +706,7 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 	}
 	items = make([]ticketReviewItem, 0, len(statements)*2)
 
-	var tableShadowDB string
+	var tableShadow *mysqlShadowSession
 	var tableCleanup func()
 	tableShadowPrepared := false
 	existenceChecksStartedAt := time.Now()
@@ -694,7 +715,7 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 
 	for _, stmt := range statements {
 		statementKind := string(stmt.Kind)
-		target, rewriteSQL, prepErr, execErr := h.prepareMySQLShadowValidation(ctx, readonlyDB, metaDB, stmt, nullableStringValue(databaseName), tableShadowCloneTables, tableSchemaInfo, tableShadowCloneErr, tableExistenceErrors[stmt.Seq], &tableShadowDB, &tableCleanup, &tableShadowPrepared, timings)
+		target, rewriteSQL, prepErr, execErr := h.prepareMySQLShadowValidation(ctx, readonlyDB, metaDB, stmt, nullableStringValue(databaseName), tableShadowCloneTables, tableSchemaInfo, tableShadowCloneErr, tableExistenceErrors[stmt.Seq], &tableShadow, &tableCleanup, &tableShadowPrepared, timings)
 		if prepErr != nil {
 			items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStagePrepare), statementKind, target.objectType, 0, []string{sanitizeMySQLShadowValidationError(prepErr)}))
 			continue
@@ -709,7 +730,16 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 	}
 
 	if tableCleanup != nil {
-		tableCleanup()
+		// Dropping a shadow database with many tables is slow and does not affect the review result.
+		go func(cleanup func(), shadowDatabase string) {
+			cleanupStartedAt := time.Now()
+			cleanup()
+			slog.Info("mysql ddl shadow cleanup complete",
+				"db_connection_id", dbConnID,
+				"shadow_database", shadowDatabase,
+				"duration_ms", time.Since(cleanupStartedAt).Milliseconds(),
+			)
+		}(tableCleanup, tableShadow.database)
 	}
 	return items
 }
@@ -773,7 +803,7 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 	tableSchemaInfo *mysqlSchemaInfo,
 	tableShadowCloneErr error,
 	tableExistenceErr error,
-	tableShadowDB *string,
+	tableShadow **mysqlShadowSession,
 	tableCleanup *func(),
 	tableShadowPrepared *bool,
 	timings *mysqlShadowValidationTimings,
@@ -793,20 +823,20 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 			return target, "", nil, tableExistenceErr
 		}
 		if !*tableShadowPrepared {
-			shadowName, cleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, selectedDatabase, tableShadowCloneTables, tableSchemaInfo, timings)
+			session, cleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, selectedDatabase, tableShadowCloneTables, tableSchemaInfo, timings)
 			if err != nil {
 				return target, "", err, nil
 			}
-			*tableShadowDB = shadowName
+			*tableShadow = session
 			*tableCleanup = cleanup
 			*tableShadowPrepared = true
 		}
-		rewrittenSQL, _, _, err := rewriteMySQLDDLForShadow(stmt, *tableShadowDB)
+		rewrittenSQL, _, _, err := rewriteMySQLDDLForShadow(stmt, (*tableShadow).database)
 		if err != nil {
 			return target, "", err, nil
 		}
 		executeStartedAt := time.Now()
-		executeErr := executeShadowDDL(ctx, metaDB, *tableShadowDB, rewrittenSQL)
+		executeErr := (*tableShadow).exec(ctx, rewrittenSQL)
 		if timings != nil {
 			timings.executeDDL += time.Since(executeStartedAt)
 		}
@@ -826,19 +856,23 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 		if sourceDatabase == "" {
 			return target, "", fmt.Errorf("database_name is required for database validation"), nil
 		}
-		shadowName, cleanup, err := cloneMySQLDatabaseToShadow(ctx, readonlyDB, metaDB, sourceDatabase, timings)
+		session, cleanup, err := cloneMySQLDatabaseToShadow(ctx, readonlyDB, metaDB, sourceDatabase, timings)
 		if err != nil {
 			return target, "", err, nil
 		}
 		defer func() {
+			cleanupStartedAt := time.Now()
 			cleanup()
+			if timings != nil {
+				timings.cleanup += time.Since(cleanupStartedAt)
+			}
 		}()
-		rewrittenSQL, _, _, err := rewriteMySQLDDLForShadow(stmt, shadowName)
+		rewrittenSQL, _, _, err := rewriteMySQLDDLForShadow(stmt, session.database)
 		if err != nil {
 			return target, "", err, nil
 		}
 		executeStartedAt := time.Now()
-		executeErr := executeShadowDDL(ctx, metaDB, shadowName, rewrittenSQL)
+		executeErr := session.exec(ctx, rewrittenSQL)
 		if timings != nil {
 			timings.executeDDL += time.Since(executeStartedAt)
 		}
@@ -889,14 +923,14 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 	}
 }
 
-func cloneMySQLDatabaseToShadow(ctx context.Context, readonlyDB *sql.DB, metaDB *sqlx.DB, sourceDatabase string, timings *mysqlShadowValidationTimings) (string, func(), error) {
+func cloneMySQLDatabaseToShadow(ctx context.Context, readonlyDB *sql.DB, metaDB *sqlx.DB, sourceDatabase string, timings *mysqlShadowValidationTimings) (*mysqlShadowSession, func(), error) {
 	listTablesStartedAt := time.Now()
 	tables, err := listMySQLBaseTables(ctx, readonlyDB, sourceDatabase)
 	if timings != nil {
 		timings.listTables += time.Since(listTablesStartedAt)
 	}
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	cloneTables := make([]mysqlShadowCloneTable, 0, len(tables))
 	for _, tableName := range tables {
@@ -909,7 +943,9 @@ func cloneMySQLDatabaseToShadow(ctx context.Context, readonlyDB *sql.DB, metaDB 
 	return cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, sourceDatabase, cloneTables, nil, timings)
 }
 
-func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, metaDB *sqlx.DB, sourceDatabase string, tables []mysqlShadowCloneTable, schemaInfo *mysqlSchemaInfo, timings *mysqlShadowValidationTimings) (string, func(), error) {
+// cloneMySQLDatabaseTablesToShadow returns an open session on the new shadow database.
+// The cleanup closes the session and drops the database; it does not touch timings so callers may run it asynchronously.
+func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, metaDB *sqlx.DB, sourceDatabase string, tables []mysqlShadowCloneTable, schemaInfo *mysqlSchemaInfo, timings *mysqlShadowValidationTimings) (*mysqlShadowSession, func(), error) {
 	if schemaInfo == nil {
 		schemaInfoStartedAt := time.Now()
 		loaded, err := loadMySQLSchemaInfo(ctx, readonlyDB, sourceDatabase)
@@ -917,7 +953,7 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 			timings.schemaInfo += time.Since(schemaInfoStartedAt)
 		}
 		if err != nil {
-			return "", nil, err
+			return nil, nil, err
 		}
 		schemaInfo = loaded
 	}
@@ -929,14 +965,20 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 		timings.shadowCreate += time.Since(shadowCreateStartedAt)
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("create shadow database failed: %w", err)
+		return nil, nil, fmt.Errorf("create shadow database failed: %w", err)
+	}
+	dropSQL := "DROP DATABASE IF EXISTS " + quoteMySQLIdentifier(shadowName)
+	session, err := openMySQLShadowSession(ctx, metaDB, shadowName)
+	if err != nil {
+		_, _ = metaDB.ExecContext(context.Background(), dropSQL)
+		return nil, nil, fmt.Errorf("open shadow session failed: %w", err)
 	}
 	cleanup := func() {
-		cleanupStartedAt := time.Now()
-		_, _ = metaDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+quoteMySQLIdentifier(shadowName))
-		if timings != nil {
-			timings.cleanup += time.Since(cleanupStartedAt)
+		// Drop on the session itself to avoid borrowing another connection; fall back to the pool if it broke.
+		if err := session.exec(context.Background(), dropSQL); err != nil {
+			_, _ = metaDB.ExecContext(context.Background(), dropSQL)
 		}
+		session.close()
 	}
 
 	seen := make(map[string]bool, len(tables))
@@ -964,19 +1006,19 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 				continue
 			}
 			cleanup()
-			return "", nil, err
+			return nil, nil, err
 		}
 		cloneTableStartedAt := time.Now()
-		cloneErr := executeShadowDDL(ctx, metaDB, shadowName, createTableSQL)
+		cloneErr := session.exec(ctx, createTableSQL)
 		if timings != nil {
 			timings.cloneTables += time.Since(cloneTableStartedAt)
 		}
 		if cloneErr != nil {
 			cleanup()
-			return "", nil, fmt.Errorf("clone table %s failed: %w", tableName, cloneErr)
+			return nil, nil, fmt.Errorf("clone table %s failed: %w", tableName, cloneErr)
 		}
 	}
-	return shadowName, cleanup, nil
+	return session, cleanup, nil
 }
 
 func mysqlDDLShadowCloneTables(stmt sqlparse.ParsedStatement, selectedDatabase string) ([]mysqlShadowCloneTable, error) {
@@ -1060,7 +1102,7 @@ func mysqlDDLShadowCloneTablesForValidStatements(ctx context.Context, db *sql.DB
 		allChecks = append(allChecks, checks...)
 	}
 
-	schemaInfo, existence, metadataErr := loadMySQLDDLSourceMetadata(ctx, db, selectedDatabase, allChecks)
+	schemaInfo, existence, absent, metadataErr := loadMySQLDDLSourceMetadata(ctx, db, selectedDatabase, allChecks)
 	if metadataErr != nil {
 		for _, stmt := range statements {
 			if isMySQLTableScopedDDL(stmt) {
@@ -1080,7 +1122,13 @@ func mysqlDDLShadowCloneTablesForValidStatements(ctx context.Context, db *sql.DB
 		if err != nil {
 			return nil, validationErrors, nil, err
 		}
-		items = append(items, nextItems...)
+		for _, item := range nextItems {
+			// An optional table known to be absent would only cost a failing SHOW CREATE TABLE on the source.
+			if !item.required && absent[mysqlDDLMetadataKey(item.database, item.table)] {
+				continue
+			}
+			items = append(items, item)
+		}
 	}
 	if len(items) > 0 && schemaInfo == nil {
 		return items, validationErrors, nil, fmt.Errorf("target database %q does not exist", selectedDatabase)
@@ -1155,7 +1203,9 @@ func mysqlDDLTableExistenceChecks(stmt sqlparse.ParsedStatement, selectedDatabas
 	}
 }
 
-func loadMySQLDDLSourceMetadata(ctx context.Context, db *sql.DB, selectedDatabase string, checks []mysqlDDLTableExistenceCheck) (*mysqlSchemaInfo, map[string]bool, error) {
+// loadMySQLDDLSourceMetadata returns base-table existence per target, plus the targets whose
+// database exists but which have no object of any type (table or view) under that name.
+func loadMySQLDDLSourceMetadata(ctx context.Context, db *sql.DB, selectedDatabase string, checks []mysqlDDLTableExistenceCheck) (*mysqlSchemaInfo, map[string]bool, map[string]bool, error) {
 	type metadataTarget struct {
 		database string
 		table    string
@@ -1186,7 +1236,7 @@ func loadMySQLDDLSourceMetadata(ctx context.Context, db *sql.DB, selectedDatabas
 		addTarget(selectedDatabase, "")
 	}
 	if len(targets) == 0 {
-		return nil, map[string]bool{}, nil
+		return nil, map[string]bool{}, map[string]bool{}, nil
 	}
 
 	parts := make([]string, 0, len(targets))
@@ -1195,16 +1245,18 @@ func loadMySQLDDLSourceMetadata(ctx context.Context, db *sql.DB, selectedDatabas
 		parts = append(parts, `SELECT ? AS requested_database, ? AS requested_table,
 			(SELECT DEFAULT_CHARACTER_SET_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?) AS charset_name,
 			(SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?) AS collation_name,
-			EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE') AS table_exists`)
-		args = append(args, target.database, target.table, target.database, target.database, target.database, target.table)
+			EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE') AS table_exists,
+			EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?) AS object_exists`)
+		args = append(args, target.database, target.table, target.database, target.database, target.database, target.table, target.database, target.table)
 	}
 	rows, err := db.QueryContext(ctx, strings.Join(parts, " UNION ALL "), args...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
 	existence := make(map[string]bool, len(targets))
+	absent := make(map[string]bool, len(targets))
 	var selectedSchemaInfo *mysqlSchemaInfo
 	for rows.Next() {
 		var databaseName string
@@ -1212,18 +1264,23 @@ func loadMySQLDDLSourceMetadata(ctx context.Context, db *sql.DB, selectedDatabas
 		var charset sql.NullString
 		var collation sql.NullString
 		var exists bool
-		if err := rows.Scan(&databaseName, &tableName, &charset, &collation, &exists); err != nil {
-			return nil, nil, err
+		var objectExists bool
+		if err := rows.Scan(&databaseName, &tableName, &charset, &collation, &exists, &objectExists); err != nil {
+			return nil, nil, nil, err
 		}
 		existence[mysqlDDLMetadataKey(databaseName, tableName)] = exists
+		// A missing database must keep its SHOW CREATE TABLE so the review still reports it.
+		if charset.Valid && tableName != "" && !objectExists {
+			absent[mysqlDDLMetadataKey(databaseName, tableName)] = true
+		}
 		if databaseName == selectedDatabase && charset.Valid && collation.Valid {
 			selectedSchemaInfo = &mysqlSchemaInfo{charset: charset.String, collation: collation.String}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return selectedSchemaInfo, existence, nil
+	return selectedSchemaInfo, existence, absent, nil
 }
 
 func validateMySQLDDLTableExistenceFromMetadata(checks []mysqlDDLTableExistenceCheck, existence map[string]bool) error {
@@ -1368,34 +1425,41 @@ func sanitizeMySQLShadowValidationError(err error) string {
 	return message
 }
 
-func executeShadowDDL(ctx context.Context, metaDB *sqlx.DB, shadowDatabase, sqlText string) error {
+// mysqlShadowSession runs DDL inside one shadow database over a single connection,
+// so USE / foreign_key_checks setup is paid once per validation instead of per statement.
+type mysqlShadowSession struct {
+	conn     *sql.Conn
+	database string
+}
+
+func openMySQLShadowSession(ctx context.Context, metaDB *sqlx.DB, shadowDatabase string) (*mysqlShadowSession, error) {
 	conn, err := metaDB.Conn(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer conn.Close()
-
-	var originalDatabase sql.NullString
-	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&originalDatabase); err != nil {
-		return err
-	}
-	defer func() {
-		_, _ = conn.ExecContext(context.Background(), "SET foreign_key_checks = 1")
-		if originalDatabase.Valid && strings.TrimSpace(originalDatabase.String) != "" {
-			_, _ = conn.ExecContext(context.Background(), "USE "+quoteMySQLIdentifier(originalDatabase.String))
-		}
-	}()
-
+	session := &mysqlShadowSession{conn: conn, database: shadowDatabase}
 	if _, err := conn.ExecContext(ctx, "USE "+quoteMySQLIdentifier(shadowDatabase)); err != nil {
-		return err
+		session.close()
+		return nil, err
 	}
 	if _, err := conn.ExecContext(ctx, "SET foreign_key_checks = 0"); err != nil {
-		return err
+		session.close()
+		return nil, err
 	}
-	if _, err := conn.ExecContext(ctx, sqlText); err != nil {
-		return err
-	}
-	return nil
+	return session, nil
+}
+
+func (s *mysqlShadowSession) exec(ctx context.Context, sqlText string) error {
+	_, err := s.conn.ExecContext(ctx, sqlText)
+	return err
+}
+
+// close discards the connection instead of returning it to the pool: metaDB may be the
+// platform database, and a failed restore would leak foreign_key_checks = 0 or temporary
+// tables created by reviewed SQL into unrelated platform queries.
+func (s *mysqlShadowSession) close() {
+	_ = s.conn.Raw(func(any) error { return driver.ErrBadConn })
+	_ = s.conn.Close()
 }
 
 func rewriteMySQLDDLForShadow(stmt sqlparse.ParsedStatement, shadowDatabase string) (rewrittenSQL string, explicitDatabase string, needsClone bool, err error) {

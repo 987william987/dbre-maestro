@@ -250,9 +250,25 @@ func (r *DBMetadataRepo) MarkAccountSnapshotFailed(ctx context.Context, connecti
 	return err
 }
 
-func (r *DBMetadataRepo) FindObjectSnapshot(ctx context.Context, connectionID uint64, databaseName, schemaName, tableName string) (*model.DBObjectSnapshot, error) {
-	var item model.DBObjectSnapshot
-	err := r.db.GetContext(ctx, &item, `SELECT
+// DBObjectSnapshotKey identifies one table whose latest snapshot is requested.
+type DBObjectSnapshotKey struct {
+	DatabaseName string
+	SchemaName   string
+	TableName    string
+}
+
+// FindObjectSnapshots returns the latest snapshot for each key in one round trip.
+// The result is indexed like keys; a nil entry means no snapshot exists.
+func (r *DBMetadataRepo) FindObjectSnapshots(ctx context.Context, connectionID uint64, keys []DBObjectSnapshotKey) ([]*model.DBObjectSnapshot, error) {
+	results := make([]*model.DBObjectSnapshot, len(keys))
+	if len(keys) == 0 {
+		return results, nil
+	}
+	parts := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys)*5)
+	for index, key := range keys {
+		parts = append(parts, `(SELECT
+		? AS request_index,
 		id,
 		snapshot_at,
 		db_connection_id,
@@ -272,14 +288,23 @@ func (r *DBMetadataRepo) FindObjectSnapshot(ctx context.Context, connectionID ui
 	  AND schema_name = ?
 	  AND table_name = ?
 	ORDER BY snapshot_at DESC, id DESC
-	LIMIT 1`, connectionID, databaseName, schemaName, tableName)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+	LIMIT 1)`)
+		args = append(args, index, connectionID, key.DatabaseName, key.SchemaName, key.TableName)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("find db_object_snapshot %d %s.%s.%s: %w", connectionID, databaseName, schemaName, tableName, err)
+	var rows []struct {
+		RequestIndex int `db:"request_index"`
+		model.DBObjectSnapshot
 	}
-	return &item, nil
+	if err := r.db.SelectContext(ctx, &rows, strings.Join(parts, " UNION ALL "), args...); err != nil {
+		return nil, fmt.Errorf("find db_object_snapshots %d: %w", connectionID, err)
+	}
+	for index := range rows {
+		if rows[index].RequestIndex >= 0 && rows[index].RequestIndex < len(results) {
+			snapshot := rows[index].DBObjectSnapshot
+			results[rows[index].RequestIndex] = &snapshot
+		}
+	}
+	return results, nil
 }
 
 func (r *DBMetadataRepo) DeleteObjectSnapshotsForConnection(ctx context.Context, connectionID uint64) error {
