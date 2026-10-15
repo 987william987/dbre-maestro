@@ -166,7 +166,7 @@ func (f ticketMySQLProspectiveWorkspaceFactory) Create(ctx context.Context, conn
 		readonlyCleanup()
 		return nil, err
 	}
-	shadowSession, shadowCleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, database, cloneTables, nil, &mysqlShadowValidationTimings{})
+	shadowSession, shadowCleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, database, cloneTables, nil, false, &mysqlShadowValidationTimings{})
 	if err != nil {
 		readonlyCleanup()
 		return nil, err

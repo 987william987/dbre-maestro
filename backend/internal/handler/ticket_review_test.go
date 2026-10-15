@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -517,12 +518,10 @@ func TestPrepareMySQLShadowValidationUsesStatementSchemaForExistenceCheck(t *tes
 	}
 
 	handler := &TicketHandler{}
-	var tableShadow *mysqlShadowSession
-	var tableCleanup func()
-	tableShadowPrepared := false
+	tableShadow := &mysqlTableShadowState{}
 	_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(
 		context.Background(), db, nil, parsed.Statements[0], "app",
-		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], &tableShadow, &tableCleanup, &tableShadowPrepared, nil,
+		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], tableShadow, nil,
 	)
 	if prepErr != nil {
 		t.Fatalf("unexpected prepErr: %v", prepErr)
@@ -567,12 +566,10 @@ func TestPrepareMySQLShadowValidationSupportsRenameTable(t *testing.T) {
 	}
 
 	handler := &TicketHandler{}
-	var tableShadow *mysqlShadowSession
-	var tableCleanup func()
-	tableShadowPrepared := false
+	tableShadow := &mysqlTableShadowState{}
 	_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(
 		context.Background(), db, nil, parsed.Statements[0], "app",
-		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], &tableShadow, &tableCleanup, &tableShadowPrepared, nil,
+		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], tableShadow, nil,
 	)
 	if prepErr != nil {
 		t.Fatalf("unexpected prepErr: %v", prepErr)
@@ -1093,7 +1090,7 @@ func TestCloneMySQLDatabaseTablesToShadowSharesOneSession(t *testing.T) {
 	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
 
 	tables := []mysqlShadowCloneTable{{database: "app", table: "a", required: true}, {database: "app", table: "b", required: true}}
-	session, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, &mysqlShadowValidationTimings{})
+	session, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
 	if err != nil {
 		t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
 	}
@@ -1186,7 +1183,7 @@ func TestCloneMySQLDatabaseTablesToShadowOverlapsSourceReadsWithShadowCreates(t 
 	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
 
 	startedAt := time.Now()
-	_, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, &mysqlShadowValidationTimings{})
+	_, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
 	elapsed := time.Since(startedAt)
 	if err != nil {
 		t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
@@ -1220,7 +1217,7 @@ func TestCloneMySQLDatabaseTablesToShadowReportsFirstFailureInTableOrder(t *test
 		{database: "app", table: "a", required: true},
 		{database: "app", table: "b", required: true},
 	}
-	_, _, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, &mysqlShadowValidationTimings{})
+	_, _, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
 	if err == nil || !strings.HasPrefix(err.Error(), "clone table a failed:") {
 		t.Fatalf("err = %v, want the create failure of table a", err)
 	}
@@ -1255,7 +1252,7 @@ func TestShadowCleanupWarnsOnlyWhenDropFinallyFails(t *testing.T) {
 				retry.WillReturnResult(sqlmock.NewResult(0, 0))
 			}
 
-			session, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", nil, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, &mysqlShadowValidationTimings{})
+			session, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", nil, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
 			if err != nil {
 				t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
 			}
@@ -1269,5 +1266,108 @@ func TestShadowCleanupWarnsOnlyWhenDropFinallyFails(t *testing.T) {
 				t.Fatalf("warned = %v, want %v; log = %s", warned, tt.wantWarn, logged)
 			}
 		})
+	}
+}
+
+// A ticket selects one database but may rename tables in several. Cloning every table into one shadow
+// database made same-named tables (t_account in two databases) collide, failing all 101 statements.
+func TestCloneMySQLDatabaseTablesToShadowKeepsSourceDatabasesApart(t *testing.T) {
+	sourceDB, sourceMock, rawMetaDB, metaMock := newShadowCloneMocks(t)
+	for _, database := range []string{"app", "other"} {
+		sourceMock.ExpectQuery("SHOW CREATE TABLE `" + database + "`.`t_account`").
+			WillReturnRows(sqlmock.NewRows([]string{"Table", "Create Table"}).AddRow("t_account", "CREATE TABLE `t_account` (id int)"))
+	}
+	metaMock.ExpectExec("CREATE TABLE `t_account`").WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`CREATE DATABASE .shadow_other_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`USE .shadow_other_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec("CREATE TABLE `t_account`").WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_other_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+
+	tables := []mysqlShadowCloneTable{{database: "app", table: "t_account", required: true}, {database: "other", table: "t_account", required: true}}
+	_, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, true, &mysqlShadowValidationTimings{})
+	if err != nil {
+		t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
+	}
+	cleanup()
+	if err := metaMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each table must point at the shadow of its own source database, including both sides of a
+// cross-database RENAME, while unqualified names still belong to the selected database.
+func TestRewriteMySQLTableDDLForSessionMapsEachSourceDatabase(t *testing.T) {
+	session := &mysqlShadowSession{
+		database:       "shadow_app_1",
+		current:        "shadow_app_1",
+		separate:       true,
+		sourceDatabase: "app",
+		shadows:        map[string]string{"other": "shadow_other_1"},
+		created:        []string{"shadow_app_1", "shadow_other_1"},
+	}
+	for _, tt := range []struct {
+		sql  string
+		want string
+	}{
+		{sql: "RENAME TABLE t_account TO t_account_bak", want: "RENAME TABLE `shadow_app_1`.`t_account` TO `shadow_app_1`.`t_account_bak`"},
+		{sql: "RENAME TABLE other.t_account TO other.t_account_bak", want: "RENAME TABLE `shadow_other_1`.`t_account` TO `shadow_other_1`.`t_account_bak`"},
+		{sql: "RENAME TABLE app.t_order TO other.t_order", want: "RENAME TABLE `shadow_app_1`.`t_order` TO `shadow_other_1`.`t_order`"},
+		{sql: "DROP TABLE t_a, other.t_b", want: "DROP TABLE `shadow_app_1`.`t_a`, `shadow_other_1`.`t_b`"},
+	} {
+		parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, tt.sql)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tt.sql, err)
+		}
+		got, err := rewriteMySQLTableDDLForSession(context.Background(), parsed.Statements[0], "app", session)
+		if err != nil {
+			t.Fatalf("rewrite %q: %v", tt.sql, err)
+		}
+		if got != tt.want {
+			t.Fatalf("rewrite %q = %q, want %q", tt.sql, got, tt.want)
+		}
+	}
+}
+
+// A failed clone is retried, but only up to mysqlShadowCloneMaxAttempts per review; later statements
+// reuse the last error instead of paying the full clone time again.
+func TestPrepareMySQLShadowValidationLimitsCloneAttempts(t *testing.T) {
+	sourceDB, _, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer sourceDB.Close()
+	rawMetaDB, metaMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer rawMetaDB.Close()
+	metaMock.ExpectExec(`CREATE DATABASE`).WillReturnError(assertErr("first failure"))
+	metaMock.ExpectExec(`CREATE DATABASE`).WillReturnError(assertErr("second failure"))
+
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "RENAME TABLE a TO a_bak; RENAME TABLE b TO b_bak; RENAME TABLE c TO c_bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &TicketHandler{}
+	state := &mysqlTableShadowState{}
+	schemaInfo := &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}
+	var errs []string
+	for _, stmt := range parsed.Statements {
+		_, _, prepErr, _ := handler.prepareMySQLShadowValidation(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), stmt, "app", nil, schemaInfo, nil, nil, state, nil)
+		if prepErr == nil {
+			t.Fatalf("statement %d: prepErr = nil, want clone failure", stmt.Seq)
+		}
+		errs = append(errs, prepErr.Error())
+	}
+	want := []string{"create shadow database failed: first failure", "create shadow database failed: second failure", "create shadow database failed: second failure"}
+	if fmt.Sprint(errs) != fmt.Sprint(want) {
+		t.Fatalf("errors = %q, want %q", errs, want)
+	}
+	if state.attempts != mysqlShadowCloneMaxAttempts {
+		t.Fatalf("attempts = %d, want %d", state.attempts, mysqlShadowCloneMaxAttempts)
+	}
+	if err := metaMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	dbcore "github.com/dbre-maestro/maestro/internal/db"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
+	"github.com/dbre-maestro/maestro/internal/sqlparse"
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 )
@@ -53,6 +54,7 @@ func TestChangePlanIntegration(t *testing.T) {
 	}
 	defer shadowDB.Close()
 	verifyHybridReviewAgainstTargetMySQL(t, ctx, targetDB, shadowDB)
+	verifyCrossDatabaseTicketShadowValidation(t, ctx, targetDB, shadowDB)
 
 	ids := seedChangePlanActors(t, db)
 	key := []byte("01234567890123456789012345678901")
@@ -410,7 +412,7 @@ func (f *integrationProspectiveFactory) Create(ctx context.Context, _ uint64, da
 	if err != nil {
 		return nil, err
 	}
-	shadowSession, cleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, f.sourceDB.DB, f.shadowDB, database, cloneTables, nil, &mysqlShadowValidationTimings{})
+	shadowSession, cleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, f.sourceDB.DB, f.shadowDB, database, cloneTables, nil, false, &mysqlShadowValidationTimings{})
 	if err != nil {
 		return nil, err
 	}
@@ -644,5 +646,77 @@ func verifyChangePlanLifecycle(t *testing.T, ctx context.Context, db *sqlx.DB, p
 	}
 	if got := mustOwnedPlan(t, plans, withdrawPlan.ID, ids.submitter).Status; got != model.ChangePlanStatusActive {
 		t.Fatalf("withdraw conflict changed plan=%s", got)
+	}
+}
+
+// A ticket selects one database but may rename tables in several. Same-named tables from different
+// databases used to collide in a single shadow database, failing every statement of the review.
+func verifyCrossDatabaseTicketShadowValidation(t *testing.T, ctx context.Context, targetDB, shadowDB *sqlx.DB) {
+	t.Helper()
+	for _, statement := range []string{
+		"DROP DATABASE IF EXISTS xdb_one",
+		"DROP DATABASE IF EXISTS xdb_two",
+		"CREATE DATABASE xdb_one",
+		"CREATE DATABASE xdb_two",
+		"CREATE TABLE xdb_one.t_account (id BIGINT PRIMARY KEY, eth_address VARCHAR(64) NOT NULL)",
+		"CREATE TABLE xdb_two.t_account (id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL, KEY idx_user (user_id))",
+		"CREATE TABLE xdb_one.t_only (id BIGINT PRIMARY KEY)",
+		"CREATE TABLE xdb_two.t_extra (id BIGINT PRIMARY KEY)",
+	} {
+		if _, err := targetDB.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("prepare cross-database fixture %q: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = targetDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS xdb_one")
+		_, _ = targetDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS xdb_two")
+	})
+
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, strings.Join([]string{
+		"RENAME TABLE t_account TO t_account_bak",
+		"RENAME TABLE xdb_two.t_account TO xdb_two.t_account_bak",
+		"RENAME TABLE t_only TO xdb_two.t_only_moved",
+		"RENAME TABLE xdb_two.t_extra TO xdb_one.t_account_bak",
+	}, ";\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloneTables, existenceErrors, schemaInfo, err := mysqlDDLShadowCloneTablesForValidStatements(ctx, targetDB.DB, parsed.Statements, "xdb_one")
+	if err != nil {
+		t.Fatalf("collect clone tables: %v", err)
+	}
+	handler := &TicketHandler{}
+	state := &mysqlTableShadowState{}
+	for _, stmt := range parsed.Statements {
+		_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+		if prepErr != nil {
+			t.Fatalf("statement %d prepare error = %v, want cross-database clone to succeed", stmt.Seq, prepErr)
+		}
+		// The last statement moves a table from xdb_two onto xdb_one.t_account_bak, which statement 1 already created.
+		if stmt.Seq == len(parsed.Statements) {
+			if execErr == nil || !strings.Contains(execErr.Error(), "1050") {
+				t.Fatalf("statement %d exec error = %v, want table-exists conflict in xdb_one's shadow", stmt.Seq, execErr)
+			}
+			continue
+		}
+		if execErr != nil {
+			t.Fatalf("statement %d exec error = %v, want success", stmt.Seq, execErr)
+		}
+	}
+	if state.session == nil || len(state.session.created) != 2 {
+		t.Fatalf("shadow databases = %+v, want one per source database", state.session)
+	}
+	state.cleanup()
+
+	var remaining int
+	if err := shadowDB.GetContext(ctx, &remaining, `SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'shadow\\_%'`); err != nil {
+		t.Fatal(err)
+	}
+	var sourceTables int
+	if err := targetDB.GetContext(ctx, &sourceTables, `SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA IN ('xdb_one','xdb_two') AND TABLE_NAME IN ('t_account','t_only','t_extra')`); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 || sourceTables != 4 {
+		t.Fatalf("remaining shadow databases = %d, untouched source tables = %d; want 0 and 4", remaining, sourceTables)
 	}
 }
