@@ -108,3 +108,19 @@
 **Context：** 本次先只擴充白名單、不加審查，屬刻意延後。
 
 **Depends on / blocked by：** 無。
+
+---
+
+## 7. 多分頁共用 SSE 連線
+
+**What：** 每個平台分頁都會在 `frontend/src/app/layout/AppShell.tsx` 開一條 `/api/events/stream` SSE 長連線。改為同一瀏覽器的多個分頁只保留一條 SSE，例如用 `BroadcastChannel` 或 Web Locks 選出 leader 分頁負責連線，再把事件轉發給其他分頁。
+
+**Why：** HTTP/1.1 下 Chrome 對同一個 `host:port` 最多只開 6 條連線。開到 6 個以上分頁後，連線全被 SSE 佔住，新頁面的 document 請求會一直卡在 `(pending)`，看起來像整個平台掛掉。2026-10 本地 Vite dev server（HTTP/1.1）已實際發生。
+
+**Pros：** 不受分頁數影響；server 端的 SSE 連線數也跟著減少。
+
+**Cons：** 需要處理 leader 分頁關閉後的交接與重連，增加前端 realtime 層的複雜度。
+
+**Context：** 正式環境如果經 HTTP/2 入口，就不會受 6 條上限影響，所以這個問題主要出現在本地開發與 HTTP/1.1 部署。另一個較輕的替代方案是讓開發環境的 proxy 支援 HTTP/2。
+
+**Depends on / blocked by：** 無。
