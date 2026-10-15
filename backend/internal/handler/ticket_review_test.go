@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1145,6 +1146,83 @@ func TestLoadReviewTableMetadataUsesOneQueryForAllTables(t *testing.T) {
 		}
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newShadowCloneMocks(t *testing.T) (*sql.DB, sqlmock.Sqlmock, *sql.DB, sqlmock.Sqlmock) {
+	t.Helper()
+	sourceDB, sourceMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	t.Cleanup(func() { _ = sourceDB.Close() })
+	rawMetaDB, metaMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	t.Cleanup(func() { _ = rawMetaDB.Close() })
+	metaMock.ExpectExec(`CREATE DATABASE .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`USE .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`SET foreign_key_checks = 0`).WillReturnResult(sqlmock.NewResult(0, 0))
+	return sourceDB, sourceMock, rawMetaDB, metaMock
+}
+
+// Large DDL batches timed out because each table waited for its source read and its shadow create in turn.
+// Reads must overlap with creates while the source still sees one query at a time, in table order.
+func TestCloneMySQLDatabaseTablesToShadowOverlapsSourceReadsWithShadowCreates(t *testing.T) {
+	sourceDB, sourceMock, rawMetaDB, metaMock := newShadowCloneMocks(t)
+	const step = 100 * time.Millisecond
+	names := []string{"a", "b", "c", "d"}
+	tables := make([]mysqlShadowCloneTable, 0, len(names))
+	for _, name := range names {
+		tables = append(tables, mysqlShadowCloneTable{database: "app", table: name, required: true})
+		sourceMock.ExpectQuery("SHOW CREATE TABLE `app`.`" + name + "`").WillDelayFor(step).
+			WillReturnRows(sqlmock.NewRows([]string{"Table", "Create Table"}).AddRow(name, "CREATE TABLE `"+name+"` (id int)"))
+		metaMock.ExpectExec("CREATE TABLE `" + name + "`").WillDelayFor(step).WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+
+	startedAt := time.Now()
+	_, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, &mysqlShadowValidationTimings{})
+	elapsed := time.Since(startedAt)
+	if err != nil {
+		t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
+	}
+	cleanup()
+	// Serial work is 8 steps (800ms); overlapped work is about 5 steps (500ms).
+	if elapsed >= 7*step {
+		t.Fatalf("clone took %v, want reads overlapped with creates (< %v)", elapsed, 7*step)
+	}
+	if err := sourceMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	if err := metaMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Overlapping must not change which failure the review reports: a create failure on an earlier table
+// wins over a read failure already observed for a later table, and the shadow database is still dropped.
+func TestCloneMySQLDatabaseTablesToShadowReportsFirstFailureInTableOrder(t *testing.T) {
+	sourceDB, sourceMock, rawMetaDB, metaMock := newShadowCloneMocks(t)
+	sourceMock.ExpectQuery("SHOW CREATE TABLE `app`.`missing`").WillReturnError(assertErr("Error 1146 (42S02): Table 'app.missing' doesn't exist"))
+	sourceMock.ExpectQuery("SHOW CREATE TABLE `app`.`a`").
+		WillReturnRows(sqlmock.NewRows([]string{"Table", "Create Table"}).AddRow("a", "CREATE TABLE `a` (id int)"))
+	sourceMock.ExpectQuery("SHOW CREATE TABLE `app`.`b`").WillReturnError(assertErr("Error 1142: SELECT command denied"))
+	metaMock.ExpectExec("CREATE TABLE `a`").WillDelayFor(50 * time.Millisecond).WillReturnError(assertErr("Error 1050: Table 'a' already exists"))
+	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+
+	tables := []mysqlShadowCloneTable{
+		{database: "app", table: "missing", required: false},
+		{database: "app", table: "a", required: true},
+		{database: "app", table: "b", required: true},
+	}
+	_, _, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, &mysqlShadowValidationTimings{})
+	if err == nil || !strings.HasPrefix(err.Error(), "clone table a failed:") {
+		t.Fatalf("err = %v, want the create failure of table a", err)
+	}
+	if err := metaMock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
 }

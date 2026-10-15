@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dbre-maestro/maestro/internal/model"
@@ -982,6 +983,7 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 	}
 
 	seen := make(map[string]bool, len(tables))
+	clones := make([]mysqlShadowCloneTable, 0, len(tables))
 	for _, table := range tables {
 		tableDatabase := strings.TrimSpace(table.database)
 		if tableDatabase == "" {
@@ -996,29 +998,86 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 			continue
 		}
 		seen[key] = true
-		loadCreateTableStartedAt := time.Now()
-		createTableSQL, err := loadMySQLCreateTableSQL(ctx, readonlyDB, tableDatabase, tableName)
+		clones = append(clones, mysqlShadowCloneTable{database: tableDatabase, table: tableName, required: table.required})
+	}
+
+	// Reading the source and creating in the shadow overlap: one goroutine reads SHOW CREATE TABLE
+	// sequentially (source concurrency stays at one query) while this goroutine creates tables in order,
+	// so errors are still reported for the first failing table in sequence.
+	loaded, stopLoading := loadMySQLCreateTableSQLs(ctx, readonlyDB, clones)
+	for result := range loaded {
 		if timings != nil {
-			timings.loadCreateTable += time.Since(loadCreateTableStartedAt)
+			timings.loadCreateTable += result.duration
 		}
-		if err != nil {
-			if !table.required && isMySQLMissingTableError(err) {
+		if result.err != nil {
+			if !result.table.required && isMySQLMissingTableError(result.err) {
 				continue
 			}
+			stopLoading()
 			cleanup()
-			return nil, nil, err
+			return nil, nil, result.err
 		}
 		cloneTableStartedAt := time.Now()
-		cloneErr := session.exec(ctx, createTableSQL)
+		cloneErr := session.exec(ctx, result.createSQL)
 		if timings != nil {
 			timings.cloneTables += time.Since(cloneTableStartedAt)
 		}
 		if cloneErr != nil {
+			stopLoading()
 			cleanup()
-			return nil, nil, fmt.Errorf("clone table %s failed: %w", tableName, cloneErr)
+			return nil, nil, fmt.Errorf("clone table %s failed: %w", result.table.table, cloneErr)
 		}
 	}
 	return session, cleanup, nil
+}
+
+type mysqlLoadedCreateTable struct {
+	table     mysqlShadowCloneTable
+	createSQL string
+	err       error
+	duration  time.Duration
+}
+
+// loadMySQLCreateTableSQLs streams SHOW CREATE TABLE results in table order from a single goroutine.
+// stop ends loading early and returns only after the goroutine has exited; it is idempotent.
+func loadMySQLCreateTableSQLs(ctx context.Context, readonlyDB *sql.DB, tables []mysqlShadowCloneTable) (<-chan mysqlLoadedCreateTable, func()) {
+	results := make(chan mysqlLoadedCreateTable)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(results)
+		for _, table := range tables {
+			select {
+			case <-stopped:
+				return
+			default:
+			}
+			result := mysqlLoadedCreateTable{table: table}
+			startedAt := time.Now()
+			func() {
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						result.err = fmt.Errorf("load create table for %s panicked: %v", table.table, recovered)
+					}
+				}()
+				result.createSQL, result.err = loadMySQLCreateTableSQL(ctx, readonlyDB, table.database, table.table)
+			}()
+			result.duration = time.Since(startedAt)
+			select {
+			case results <- result:
+			case <-stopped:
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			close(stopped)
+			for range results {
+			}
+		})
+	}
+	return results, stop
 }
 
 func mysqlDDLShadowCloneTables(stmt sqlparse.ParsedStatement, selectedDatabase string) ([]mysqlShadowCloneTable, error) {

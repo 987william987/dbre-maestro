@@ -127,19 +127,16 @@
 
 ---
 
-## 8. MySQL DDL shadow 驗證：流水線複製與孤兒 shadow 庫清理
+## 8. 定期清理孤兒 shadow 資料庫
 
-**What：**
+**What：** 補一個背景任務，定期刪除超過一定時間仍存在的 `shadow_*` 資料庫。
 
-- 讓 shadow 複製的「讀目標端」和「寫 shadow 庫」同時進行。目標端維持單一連線、依序執行 `SHOW CREATE TABLE`，寫入 shadow 庫的 `CREATE TABLE` 交給另一個 goroutine。
-- 補一個背景任務，定期刪除超過一定時間仍存在的 `shadow_*` 資料庫。
+**Why：** 2026-10 為了避免大批 DDL 審查超過 45 秒逾時，shadow 庫改成在審查結果回應之後才在背景刪除。如果服務在刪除完成前重啟，這個 shadow 庫就會留在平台 DB 裡，目前沒有任何回收機制。
 
-**Why：** 一張 79 條 `RENAME TABLE` 的工單，審查時間超過 server 45 秒的 `WriteTimeout`，前端收到 502。2026-10 已經做了這些優化：共用 shadow session、跳過確定不存在的表、背景刪除 shadow 庫、列數與大小改成批次查詢。複製階段仍然是讀和寫串行。另外，shadow 庫改成在回應之後才刪除，如果服務在刪除前重啟，就會留下孤兒庫，目前沒有任何回收機制。
+**Pros：** 孤兒庫不會在平台 DB 裡越積越多。
 
-**Pros：** 複製階段的耗時接近讀、寫兩者中較慢的那一個，而且不增加目標端的並發。孤兒庫不會在平台 DB 裡越積越多。
+**Cons：** 必須準確辨識「已經沒有人在用」的 shadow 庫（例如名稱帶的建立時間已經超過 1 小時），避免刪到正在進行中的審查。
 
-**Cons：** 流水線需要處理 goroutine 之間的錯誤傳遞和取消。清理任務必須準確辨識「已經沒有人在用」的 shadow 庫，避免刪到正在進行中的審查。
-
-**Context：** 相關程式在 `backend/internal/handler/ticket_review.go`（`cloneMySQLDatabaseTablesToShadow`、`runMySQLDDLShadowValidation`）。建議先看生產環境 `mysql ddl shadow validation complete` log 裡的 `load_create_table_ms` 和 `clone_tables_ms`，確認流水線的效益是否值得。
+**Context：** shadow 庫的名稱格式見 `generateShadowDatabaseName`，背景刪除見 `runMySQLDDLShadowValidation`，兩者都在 `backend/internal/handler/ticket_review.go`。刪除結果會記在 `mysql ddl shadow cleanup complete` 這行 log。
 
 **Depends on / blocked by：** 無。
