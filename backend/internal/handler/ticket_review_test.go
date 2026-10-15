@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1224,5 +1226,48 @@ func TestCloneMySQLDatabaseTablesToShadowReportsFirstFailureInTableOrder(t *test
 	}
 	if err := metaMock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Nothing reclaims a shadow database whose drop failed, so operators must be able to find it in the
+// logs; a drop that succeeds on the pool retry must not raise a false alarm.
+func TestShadowCleanupWarnsOnlyWhenDropFinallyFails(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		retryErr error
+		wantWarn bool
+	}{
+		{name: "retry fails", retryErr: assertErr("Error 2013: Lost connection"), wantWarn: true},
+		{name: "retry succeeds", retryErr: nil, wantWarn: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			sourceDB, _, rawMetaDB, metaMock := newShadowCloneMocks(t)
+			metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnError(assertErr("Error 2013: Lost connection"))
+			retry := metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`)
+			if tt.retryErr != nil {
+				retry.WillReturnError(tt.retryErr)
+			} else {
+				retry.WillReturnResult(sqlmock.NewResult(0, 0))
+			}
+
+			session, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", nil, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, &mysqlShadowValidationTimings{})
+			if err != nil {
+				t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
+			}
+			cleanup()
+			if err := metaMock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+			logged := output.String()
+			warned := strings.Contains(logged, `"msg":"drop shadow database failed"`) && strings.Contains(logged, `"shadow_database":"`+session.database+`"`)
+			if warned != tt.wantWarn {
+				t.Fatalf("warned = %v, want %v; log = %s", warned, tt.wantWarn, logged)
+			}
+		})
 	}
 }
