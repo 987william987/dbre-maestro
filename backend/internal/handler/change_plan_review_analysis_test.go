@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/dbre-maestro/maestro/internal/sqlparse"
@@ -77,5 +78,53 @@ func TestAnalyzeMySQLChangePlanReviewFailsClosedWhenDependenciesCannotBeRead(t *
 	_, err := analyzeMySQLChangePlanReview([]changePlanReviewStatement{{ConnectionID: 7, DatabaseName: "app", Statement: sqlparse.ParsedStatement{Seq: 1, Kind: sqlparse.StatementKindUpdate}}})
 	if err == nil {
 		t.Fatal("expected missing AST dependency analysis to fail closed")
+	}
+}
+
+// Each change plan block targets one database: statements without a database name belong to it, and
+// any DDL or DML that changes or reads a table in another database must be split into its own block.
+func TestAnalyzeMySQLChangePlanReviewKeepsEachBlockInItsDatabase(t *testing.T) {
+	const blocked, prospective, real = changePlanReviewBlocked, changePlanReviewProspective, changePlanReviewReal
+	tests := []struct {
+		name   string
+		blocks [][2]string // {database, sql}
+		want   []changePlanReviewMode
+	}{
+		// Single block.
+		{name: "1 DDL without database", blocks: [][2]string{{"app", "ALTER TABLE users ADD COLUMN note INT; RENAME TABLE users TO users_bak"}}, want: []changePlanReviewMode{prospective, prospective}},
+		{name: "1 DDL qualified with the block database", blocks: [][2]string{{"app", "ALTER TABLE app.users ADD COLUMN note INT"}}, want: []changePlanReviewMode{prospective}},
+		{name: "2 DDL naming other databases", blocks: [][2]string{{"app", "ALTER TABLE other.users ADD COLUMN note INT; RENAME TABLE users TO other.users; DROP TABLE orders, other.orders"}}, want: []changePlanReviewMode{blocked, blocked, blocked}},
+		{name: "3 DDL referencing other databases", blocks: [][2]string{{"app", "CREATE TABLE users_copy LIKE other.users; CREATE TABLE child (pid INT, FOREIGN KEY (pid) REFERENCES other.parent(id)); ALTER TABLE child ADD CONSTRAINT fk_p FOREIGN KEY (pid) REFERENCES other.parent(id); CREATE TABLE users_copy2 LIKE users"}}, want: []changePlanReviewMode{blocked, blocked, blocked, prospective}},
+		{name: "4 DML without database", blocks: [][2]string{{"app", "UPDATE users SET active = 1; DELETE FROM orders WHERE id = 1"}}, want: []changePlanReviewMode{real, real}},
+		{name: "5 DML naming other databases", blocks: [][2]string{{"app", "INSERT INTO other.users VALUES (1); DELETE FROM other.orders WHERE id = 1"}}, want: []changePlanReviewMode{blocked, blocked}},
+		{name: "6 DML referencing other databases", blocks: [][2]string{{"app", "INSERT INTO users SELECT * FROM other.users; UPDATE users JOIN other.orders o ON o.uid = users.id SET users.active = 1"}}, want: []changePlanReviewMode{blocked, blocked}},
+		{name: "7 DDL and DML mixed", blocks: [][2]string{{"app", "ALTER TABLE users ADD COLUMN note INT; UPDATE users SET note = 1; UPDATE orders SET id = id; ALTER TABLE other.orders ADD COLUMN x INT; INSERT INTO users SELECT * FROM other.users"}}, want: []changePlanReviewMode{prospective, prospective, real, blocked, blocked}},
+		// Multiple blocks: the same rules hold per block, and one block's changes do not leak into another's database.
+		{name: "multi 1 and 4 without database", blocks: [][2]string{{"app", "ALTER TABLE users ADD COLUMN note INT"}, {"other", "UPDATE users SET active = 1; ALTER TABLE users ADD COLUMN flag INT; UPDATE users SET flag = 1"}}, want: []changePlanReviewMode{prospective, real, prospective, prospective}},
+		{name: "multi 2 and 3 DDL naming another block's database", blocks: [][2]string{{"app", "ALTER TABLE users ADD COLUMN note INT"}, {"other", "ALTER TABLE app.users ADD COLUMN flag INT; CREATE TABLE copy LIKE app.users"}}, want: []changePlanReviewMode{prospective, blocked, blocked}},
+		{name: "multi 5 and 6 DML naming another block's database", blocks: [][2]string{{"app", "ALTER TABLE users ADD COLUMN note INT"}, {"other", "UPDATE app.users SET note = 1; INSERT INTO users SELECT * FROM app.users"}}, want: []changePlanReviewMode{prospective, blocked, blocked}},
+		{name: "multi 7 mixed", blocks: [][2]string{{"app", "ALTER TABLE users ADD COLUMN note INT; UPDATE users SET note = 1"}, {"other", "UPDATE users SET active = 1; ALTER TABLE users DROP COLUMN active; ALTER TABLE app.users ADD COLUMN x INT"}}, want: []changePlanReviewMode{prospective, prospective, real, prospective, blocked}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			statements := make([]changePlanReviewStatement, 0)
+			for _, block := range tt.blocks {
+				statements = append(statements, mysqlChangePlanStatements(t, 7, block[0], block[1])...)
+			}
+			got, err := analyzeMySQLChangePlanReview(statements)
+			if err != nil {
+				t.Fatal(err)
+			}
+			modes := make([]changePlanReviewMode, 0, len(got))
+			for index, plan := range got {
+				modes = append(modes, plan.Mode)
+				if plan.Mode == blocked && plan.ReasonCode != "cross_database_dependency_unsupported" {
+					t.Errorf("statement %d reason = %q, want cross_database_dependency_unsupported", index+1, plan.ReasonCode)
+				}
+			}
+			if fmt.Sprint(modes) != fmt.Sprint(tt.want) {
+				t.Fatalf("modes = %v, want %v", modes, tt.want)
+			}
+		})
 	}
 }

@@ -1314,6 +1314,10 @@ func TestRewriteMySQLTableDDLForSessionMapsEachSourceDatabase(t *testing.T) {
 		{sql: "RENAME TABLE other.t_account TO other.t_account_bak", want: "RENAME TABLE `shadow_other_1`.`t_account` TO `shadow_other_1`.`t_account_bak`"},
 		{sql: "RENAME TABLE app.t_order TO other.t_order", want: "RENAME TABLE `shadow_app_1`.`t_order` TO `shadow_other_1`.`t_order`"},
 		{sql: "DROP TABLE t_a, other.t_b", want: "DROP TABLE `shadow_app_1`.`t_a`, `shadow_other_1`.`t_b`"},
+		// Referenced tables are cloned into their own database's shadow, so the reference must follow.
+		{sql: "CREATE TABLE app.tb1 LIKE other.tb2", want: "CREATE TABLE `shadow_app_1`.`tb1` LIKE `shadow_other_1`.`tb2`"},
+		{sql: "CREATE TABLE child (pid INT, FOREIGN KEY (pid) REFERENCES other.parent(id))", want: "CREATE TABLE `shadow_app_1`.`child` (`pid` INT,CONSTRAINT FOREIGN KEY (`pid`) REFERENCES `shadow_other_1`.`parent`(`id`))"},
+		{sql: "ALTER TABLE other.child ADD CONSTRAINT fk_p FOREIGN KEY (pid) REFERENCES parent(id)", want: "ALTER TABLE `shadow_other_1`.`child` ADD CONSTRAINT `fk_p` FOREIGN KEY (`pid`) REFERENCES `shadow_app_1`.`parent`(`id`)"},
 	} {
 		parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, tt.sql)
 		if err != nil {
@@ -1369,5 +1373,38 @@ func TestPrepareMySQLShadowValidationLimitsCloneAttempts(t *testing.T) {
 	}
 	if err := metaMock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Change plan DML is validated with EXPLAIN in the shadow; every table (and db.table.column reference)
+// must point at its own database's shadow, while unqualified names belong to the block's database.
+func TestRewriteMySQLDMLForSessionMapsEachSourceDatabase(t *testing.T) {
+	session := &mysqlShadowSession{
+		database:       "shadow_app_1",
+		current:        "shadow_app_1",
+		separate:       true,
+		sourceDatabase: "app",
+		shadows:        map[string]string{"b": "shadow_b_1", "c": "shadow_c_1"},
+		created:        []string{"shadow_app_1", "shadow_b_1", "shadow_c_1"},
+	}
+	for _, tt := range []struct {
+		sql  string
+		want string
+	}{
+		{sql: "INSERT INTO b.test SELECT id FROM c.tset", want: "INSERT INTO `shadow_b_1`.`test` SELECT `id` FROM `shadow_c_1`.`tset`"},
+		{sql: "UPDATE accounts SET active = 1", want: "UPDATE `shadow_app_1`.`accounts` SET `active`=1"},
+		{sql: "DELETE FROM b.test WHERE b.test.id = 1", want: "DELETE FROM `shadow_b_1`.`test` WHERE `shadow_b_1`.`test`.`id`=1"},
+	} {
+		parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, tt.sql)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tt.sql, err)
+		}
+		got, err := rewriteMySQLDMLForSession(context.Background(), parsed.Statements[0], "app", session)
+		if err != nil {
+			t.Fatalf("rewrite %q: %v", tt.sql, err)
+		}
+		if got != tt.want {
+			t.Fatalf("rewrite %q = %q, want %q", tt.sql, got, tt.want)
+		}
 	}
 }

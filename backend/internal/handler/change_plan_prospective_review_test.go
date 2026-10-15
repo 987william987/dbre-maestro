@@ -29,7 +29,9 @@ func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement 
 	}
 	if node, ok := statement.AST.(tidbast.Node); ok && w.shadowSchema != "" {
 		// Mirror the real workspace, which rewrites table names in the shared AST to the shadow schema.
-		node.Accept(&mysqlShadowTableRewriter{shadowDatabase: w.shadowSchema})
+		collector := &mysqlShadowNameCollector{}
+		node.Accept(collector)
+		_ = pointMySQLTablesAtShadow(ctx, collector.tables, nil, "", &mysqlShadowSession{database: w.shadowSchema})
 	}
 	return nil
 }
@@ -135,7 +137,7 @@ func TestRewriteMySQLDMLForShadowRewritesPhysicalTablesButNotCTEName(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	rewritten, err := rewriteMySQLDMLForShadow(parsed.Statements[0], "shadow_app")
+	rewritten, err := rewriteMySQLDMLForSession(context.Background(), parsed.Statements[0], "app", &mysqlShadowSession{database: "shadow_app"})
 	if err != nil {
 		t.Fatal(err)
 	}

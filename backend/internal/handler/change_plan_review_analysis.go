@@ -69,6 +69,10 @@ func classifyMySQLChangePlanStatement(input changePlanReviewStatement, states ma
 		if !isChangePlanDDL(statement.Kind) {
 			return changePlanStatementReviewPlan{}, fmt.Errorf("unsupported MySQL statement %d", statement.Seq)
 		}
+		// Each block targets one database; work on another database belongs in its own block, as for DML.
+		if mysqlDDLNamesOtherDatabase(statement, input.DatabaseName) {
+			return changePlanStatementReviewPlan{Mode: changePlanReviewBlocked, ScanRowsConfidence: changePlanScanRowsNA, ReasonCode: "cross_database_dependency_unsupported"}, nil
+		}
 		return changePlanStatementReviewPlan{Mode: changePlanReviewProspective, ScanRowsConfidence: changePlanScanRowsNA, ReasonCode: "ddl_changes_prospective_state"}, nil
 	}
 
@@ -124,6 +128,21 @@ func applyMySQLChangePlanMutation(input changePlanReviewStatement, states map[st
 			}
 		}
 	}
+}
+
+// mysqlDDLNamesOtherDatabase reports whether a table-scoped DDL changes or references (LIKE source,
+// foreign key parent) a table qualified with a database other than the block's.
+func mysqlDDLNamesOtherDatabase(statement sqlparse.ParsedStatement, database string) bool {
+	node, ok := statement.AST.(tidbast.StmtNode)
+	if !ok || node == nil {
+		return false
+	}
+	for _, table := range append(mysqlDDLShadowTargetTables(node), mysqlDDLShadowReferenceTables(node)...) {
+		if table != nil && table.Schema.O != "" && !strings.EqualFold(table.Schema.O, database) {
+			return true
+		}
+	}
+	return false
 }
 
 func isChangePlanDML(kind sqlparse.StatementKind) bool {
