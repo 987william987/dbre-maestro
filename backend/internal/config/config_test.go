@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,8 +31,8 @@ func TestLoadUsesDefaultPoolProfiles(t *testing.T) {
 	if got := cfg.PoolProfiles[pool.ProfileScopedPGQuery]; got != pool.DefaultConfigForProfile(pool.ProfileScopedPGQuery) {
 		t.Fatalf("scoped pg query config = %#v, want %#v", got, pool.DefaultConfigForProfile(pool.ProfileScopedPGQuery))
 	}
-	if got := cfg.PoolProfiles[pool.ProfileShadowValidation]; got != pool.DefaultConfigForProfile(pool.ProfileShadowValidation) {
-		t.Fatalf("shadow validation pool config = %#v, want %#v", got, pool.DefaultConfigForProfile(pool.ProfileShadowValidation))
+	if got := cfg.PoolProfiles[pool.ProfileShadowTarget]; got != pool.DefaultConfigForProfile(pool.ProfileShadowTarget) {
+		t.Fatalf("shadow validation pool config = %#v, want %#v", got, pool.DefaultConfigForProfile(pool.ProfileShadowTarget))
 	}
 }
 
@@ -420,4 +421,86 @@ func TestLoadRejectsNonHTTPSOIDCBearerIssuer(t *testing.T) {
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() accepted an http issuer")
 	}
+}
+
+// shadow_target opens connections to every reviewed target database and shadow_meta to the shared
+// Meta DB, so their sizes are capped: a typo such as 80 must stop startup instead of flooding them.
+func TestLoadCapsShadowPoolSizes(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+		check   func(*testing.T, *Config)
+	}{
+		{name: "defaults", check: func(t *testing.T, cfg *Config) {
+			if got := cfg.PoolProfiles[pool.ProfileShadowTarget].MaxOpenConns; got != 1 {
+				t.Fatalf("shadow_target max open = %d, want 1", got)
+			}
+			if got := cfg.PoolProfiles[pool.ProfileShadowMeta].MaxOpenConns; got != 4 {
+				t.Fatalf("shadow_meta max open = %d, want 4", got)
+			}
+		}},
+		{name: "at the caps", env: map[string]string{"DB_POOL_SHADOW_TARGET_MAX_OPEN": "8", "DB_POOL_SHADOW_META_MAX_OPEN": "16"}, check: func(t *testing.T, cfg *Config) {
+			if cfg.PoolProfiles[pool.ProfileShadowTarget].MaxOpenConns != 8 || cfg.PoolProfiles[pool.ProfileShadowMeta].MaxOpenConns != 16 {
+				t.Fatalf("pool sizes = %+v / %+v, want 8 / 16", cfg.PoolProfiles[pool.ProfileShadowTarget], cfg.PoolProfiles[pool.ProfileShadowMeta])
+			}
+		}},
+		{name: "target above cap", env: map[string]string{"DB_POOL_SHADOW_TARGET_MAX_OPEN": "9"}, wantErr: "DB_POOL_SHADOW_TARGET_MAX_OPEN must be at most 8"},
+		{name: "meta above cap", env: map[string]string{"DB_POOL_SHADOW_META_MAX_OPEN": "17"}, wantErr: "DB_POOL_SHADOW_META_MAX_OPEN must be at most 16"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			cfg, err := Load()
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Load() error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			tt.check(t, cfg)
+		})
+	}
+}
+
+// shadow_target was named shadow_validation; deployments that still set DB_POOL_SHADOW_VALIDATION_*
+// must keep their sizes (and limits), while the new name wins when both are set.
+func TestLoadReadsLegacyShadowValidationPoolVariables(t *testing.T) {
+	t.Run("legacy only", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("DB_POOL_SHADOW_VALIDATION_MAX_OPEN", "3")
+		t.Setenv("DB_POOL_SHADOW_VALIDATION_MAX_IDLE", "2")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if got := cfg.PoolProfiles[pool.ProfileShadowTarget]; got.MaxOpenConns != 3 || got.MaxIdleConns != 2 {
+			t.Fatalf("shadow_target = %+v, want max open 3 / idle 2 from legacy variables", got)
+		}
+	})
+	t.Run("new name wins", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("DB_POOL_SHADOW_VALIDATION_MAX_OPEN", "3")
+		t.Setenv("DB_POOL_SHADOW_TARGET_MAX_OPEN", "5")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if got := cfg.PoolProfiles[pool.ProfileShadowTarget].MaxOpenConns; got != 5 {
+			t.Fatalf("shadow_target max open = %d, want 5 from DB_POOL_SHADOW_TARGET_MAX_OPEN", got)
+		}
+	})
+	t.Run("legacy above cap names the legacy variable", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("DB_POOL_SHADOW_VALIDATION_MAX_OPEN", "9")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DB_POOL_SHADOW_VALIDATION_MAX_OPEN must be at most 8") {
+			t.Fatalf("Load() error = %v, want legacy variable over cap", err)
+		}
+	})
 }

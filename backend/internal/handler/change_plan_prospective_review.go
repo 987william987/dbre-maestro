@@ -2,14 +2,12 @@ package handler
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	mysqlDriver "github.com/go-sql-driver/mysql"
-	"github.com/jmoiron/sqlx"
 	tidbast "github.com/pingcap/tidb/pkg/parser/ast"
 
 	"github.com/dbre-maestro/maestro/internal/sqlparse"
@@ -166,12 +164,12 @@ func (f ticketMySQLProspectiveWorkspaceFactory) Create(ctx context.Context, conn
 		readonlyCleanup()
 		return nil, err
 	}
-	shadowDatabase, shadowCleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, database, cloneTables, nil, &mysqlShadowValidationTimings{})
+	shadowSession, shadowCleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, database, cloneTables, nil, true, &mysqlShadowValidationTimings{})
 	if err != nil {
 		readonlyCleanup()
 		return nil, err
 	}
-	return &ticketMySQLProspectiveWorkspace{metaDB: metaDB, shadowDatabase: shadowDatabase, cleanup: func() { shadowCleanup(); readonlyCleanup() }}, nil
+	return &ticketMySQLProspectiveWorkspace{shadowSession: shadowSession, cleanup: func() { shadowCleanup(); readonlyCleanup() }}, nil
 }
 
 func mysqlProspectiveCloneTables(statements []changePlanReviewStatement, database string) ([]mysqlShadowCloneTable, error) {
@@ -193,25 +191,41 @@ func mysqlProspectiveCloneTables(statements []changePlanReviewStatement, databas
 }
 
 type ticketMySQLProspectiveWorkspace struct {
-	metaDB         *sqlx.DB
-	shadowDatabase string
-	cleanup        func()
+	shadowSession *mysqlShadowSession
+	cleanup       func()
 }
 
+// ApplyDDL and ValidateDML resolve each table to the shadow of the database it names; unqualified
+// tables belong to the block's database. Both run on the session with that database's shadow as
+// default, matching how the block executes for real.
 func (w *ticketMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement sqlparse.ParsedStatement) error {
-	rewritten, _, _, err := rewriteMySQLDDLForShadow(statement, w.shadowDatabase)
+	session := w.shadowSession
+	var rewritten string
+	var err error
+	if isMySQLTableScopedDDL(statement) {
+		rewritten, err = rewriteMySQLTableDDLForSession(ctx, statement, session.sourceDatabase, session)
+	} else {
+		rewritten, _, _, err = rewriteMySQLDDLForShadow(statement, session.database)
+	}
 	if err != nil {
 		return err
 	}
-	return executeShadowDDL(ctx, w.metaDB, w.shadowDatabase, rewritten)
+	if err := session.use(ctx, session.database); err != nil {
+		return err
+	}
+	return session.exec(ctx, rewritten)
 }
 
 func (w *ticketMySQLProspectiveWorkspace) ValidateDML(ctx context.Context, statement sqlparse.ParsedStatement) error {
-	rewritten, err := rewriteMySQLDMLForShadow(statement, w.shadowDatabase)
+	session := w.shadowSession
+	rewritten, err := rewriteMySQLDMLForSession(ctx, statement, session.sourceDatabase, session)
 	if err != nil {
 		return err
 	}
-	return executeShadowExplain(ctx, w.metaDB, w.shadowDatabase, rewritten)
+	if err := session.use(ctx, session.database); err != nil {
+		return err
+	}
+	return session.explain(ctx, rewritten)
 }
 
 func (w *ticketMySQLProspectiveWorkspace) Close() {
@@ -231,60 +245,47 @@ func (v mysqlCTENameCollector) Enter(node tidbast.Node) (tidbast.Node, bool) {
 }
 func (v mysqlCTENameCollector) Leave(node tidbast.Node) (tidbast.Node, bool) { return node, true }
 
-type mysqlShadowTableRewriter struct {
-	shadowDatabase string
-	cteNames       map[string]struct{}
+// mysqlShadowNameCollector gathers the physical table names of a DML statement (CTE names are not
+// tables) and the columns written as db.table.column, whose database must follow the table.
+type mysqlShadowNameCollector struct {
+	cteNames map[string]struct{}
+	tables   []*tidbast.TableName
+	columns  []*tidbast.ColumnName
 }
 
-func (v *mysqlShadowTableRewriter) Enter(node tidbast.Node) (tidbast.Node, bool) {
-	if table, ok := node.(*tidbast.TableName); ok {
-		if table.Schema.O == "" {
-			if _, isCTE := v.cteNames[strings.ToLower(table.Name.O)]; isCTE {
+func (v *mysqlShadowNameCollector) Enter(node tidbast.Node) (tidbast.Node, bool) {
+	switch name := node.(type) {
+	case *tidbast.TableName:
+		if name.Schema.O == "" {
+			if _, isCTE := v.cteNames[strings.ToLower(name.Name.O)]; isCTE {
 				return node, false
 			}
 		}
-		table.Schema = tidbast.NewCIStr(v.shadowDatabase)
+		v.tables = append(v.tables, name)
+	case *tidbast.ColumnName:
+		if name.Schema.O != "" {
+			v.columns = append(v.columns, name)
+		}
 	}
 	return node, false
 }
-func (v *mysqlShadowTableRewriter) Leave(node tidbast.Node) (tidbast.Node, bool) { return node, true }
+func (v *mysqlShadowNameCollector) Leave(node tidbast.Node) (tidbast.Node, bool) { return node, true }
 
-func rewriteMySQLDMLForShadow(statement sqlparse.ParsedStatement, shadowDatabase string) (string, error) {
+func rewriteMySQLDMLForSession(ctx context.Context, statement sqlparse.ParsedStatement, selectedDatabase string, session *mysqlShadowSession) (string, error) {
 	node, ok := statement.AST.(tidbast.StmtNode)
 	if !ok || node == nil || !isChangePlanDML(statement.Kind) {
 		return "", fmt.Errorf("mysql dml AST is unavailable")
 	}
 	cteNames := make(mysqlCTENameCollector)
 	node.Accept(cteNames)
-	node.Accept(&mysqlShadowTableRewriter{shadowDatabase: shadowDatabase, cteNames: cteNames})
+	collector := &mysqlShadowNameCollector{cteNames: cteNames}
+	node.Accept(collector)
+	if err := pointMySQLTablesAtShadow(ctx, collector.tables, collector.columns, selectedDatabase, session); err != nil {
+		return "", err
+	}
 	rewritten := restoreMySQLNode(node)
 	if rewritten == "" {
 		return "", fmt.Errorf("rewrite MySQL DML for shadow failed")
 	}
 	return rewritten, nil
-}
-
-func executeShadowExplain(ctx context.Context, metaDB *sqlx.DB, shadowDatabase, sqlText string) error {
-	conn, err := metaDB.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	var originalDatabase sql.NullString
-	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&originalDatabase); err != nil {
-		return err
-	}
-	defer func() {
-		if originalDatabase.Valid && strings.TrimSpace(originalDatabase.String) != "" {
-			_, _ = conn.ExecContext(context.Background(), "USE "+quoteMySQLIdentifier(originalDatabase.String))
-		}
-	}()
-	if _, err := conn.ExecContext(ctx, "USE "+quoteMySQLIdentifier(shadowDatabase)); err != nil {
-		return err
-	}
-	rows, err := conn.QueryContext(ctx, "EXPLAIN "+sqlText)
-	if err != nil {
-		return err
-	}
-	return rows.Close()
 }

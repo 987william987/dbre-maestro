@@ -4,6 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
+
+	sqlmock "github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestLoadSQLEditorAdminAppTimeoutDefaultsWhenSettingsUnavailable(t *testing.T) {
@@ -99,5 +102,91 @@ func TestAdminPostgresStatementRejectsUnsupportedMetaCommand(t *testing.T) {
 	}
 	if got, err := adminPostgresStatement("mysql", `\l`); err != nil || got != `\l` {
 		t.Fatalf("MySQL statement = %q, %v", got, err)
+	}
+}
+
+// The admin app timeout only cancels the Go context; without a matching session timeout the
+// database keeps running the statement after the request has already returned a timeout.
+func TestSetAdminSessionTimeoutAppliesAdminTimeoutOnDatabase(t *testing.T) {
+	tests := []struct {
+		dbType string
+		want   string
+	}{
+		{dbType: "mysql", want: "SET SESSION max_execution_time = 5000"},
+		{dbType: "postgres", want: "SET statement_timeout = 5000"},
+		{dbType: "postgresql", want: "SET statement_timeout = 5000"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.dbType, func(t *testing.T) {
+			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+			if err != nil {
+				t.Fatalf("sqlmock.New: %v", err)
+			}
+			defer db.Close()
+			mock.ExpectExec(tt.want).WillReturnResult(sqlmock.NewResult(0, 0))
+			conn, err := db.Conn(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := setAdminSessionTimeout(context.Background(), conn, tt.dbType, 5*time.Second); err != nil {
+				t.Fatalf("setAdminSessionTimeout() error = %v", err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Cancelling the Go context only drops the client side; MySQL keeps running DML/DDL (and SELECTs
+// if max_execution_time was not applied), so an admin timeout must also kill the database thread.
+func TestKillAdminStatementAfterTimeout(t *testing.T) {
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	canceled, cancelCanceled := context.WithCancel(context.Background())
+	cancelCanceled()
+	query := activeSQLQuery{UserID: 1, ConnectionID: 12, DBType: "mysql", MySQLThreadID: 12557597}
+
+	tests := []struct {
+		name        string
+		ctx         context.Context
+		queryID     string
+		register    bool
+		userStopped bool
+		wantKill    bool
+	}{
+		{name: "timeout without query execution id kills thread", ctx: expired, wantKill: true},
+		{name: "timeout with registered query kills thread", ctx: expired, queryID: "q1", register: true, wantKill: true},
+		{name: "timeout after user stop does not kill twice", ctx: expired, queryID: "q1", register: true, userStopped: true, wantKill: false},
+		{name: "user cancel is not a timeout", ctx: canceled, wantKill: false},
+		{name: "finished statement is not killed", ctx: context.Background(), wantKill: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := newActiveSQLQueryRegistry()
+			if tt.register {
+				registry.register(tt.queryID, query)
+			}
+			if tt.userStopped {
+				registry.cancel(tt.queryID, query.UserID)
+			}
+			var killed []uint64
+			killAdminStatementAfterTimeout(tt.ctx, registry, tt.queryID, query, func(_ context.Context, q activeSQLQuery) error {
+				killed = append(killed, q.MySQLThreadID)
+				return nil
+			})
+			if tt.wantKill && (len(killed) != 1 || killed[0] != query.MySQLThreadID) {
+				t.Fatalf("killed=%v, want thread %d killed once", killed, query.MySQLThreadID)
+			}
+			if !tt.wantKill && len(killed) != 0 {
+				t.Fatalf("killed=%v, want no kill", killed)
+			}
+			if tt.register {
+				if _, stillActive := registry.cancelAny(tt.queryID); stillActive {
+					t.Fatalf("query %q still registered after timeout handling", tt.queryID)
+				}
+			}
+		})
 	}
 }

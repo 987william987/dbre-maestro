@@ -28,6 +28,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 - 修正 SQL Editor 離開頁面時的 render loop，以及 Filter Columns 無反應問題。
 - 補齊 routed page 的 success、error、mutation、redirect 與已知回歸 coverage。
 - 清查舊前端測試；沒有刪除仍具獨立意圖的案例，只合併重複的 AppShell route fixtures。
+- 2026-10-15 MySQL SQL Review shadow validation 加速與修正：101 條跨 database `RENAME` 由逾時（45s，502／500）降至約 12.6 秒。複製 table 結構改為單一連線連續處理並與讀取來源重疊、跳過已確認不存在的 table、背景刪除 shadow、table metadata 批次查詢；普通工單每個來源 database 各用一個 shadow，`LIKE`／FK 引用一併改寫；複製失敗最多重試 2 次；shadow 連線不再跨操作持有，連線池上限 1 下多 block 與多人同時 review 不會卡死；連線池拆為 `DB_POOL_SHADOW_META_*`（平台 Meta DB，預設 4、上限 16）與 `DB_POOL_SHADOW_TARGET_*`（目標端，預設 1、上限 8；舊名 `DB_POOL_SHADOW_VALIDATION_*` 仍相容）。行為變更：Change Plan block 內的 DDL 指定其他 database 時與 DML 一樣以 `cross_database_dependency_unsupported` 阻擋。完整矩陣見 [SQL Review 資料庫解析測試矩陣](reference/sql-review-database-resolution-test-matrix.md)；孤兒 shadow 的人工清理見 [排查文件](how-to/troubleshoot-operations.md) 第 10 節。
 - MySQL DDL shadow validation 已具備 credential-aware readonly connection pool；功能旗標 `DB_SHADOW_READONLY_POOL_ENABLED` 預設關閉，需先在 Testnet 啟用並觀察 timing 後再推至 Production。
 - 前端已支援 Light／Dark／System，並以 semantic tokens 統一路由頁面、共用 UI、圖表與一般 CodeMirror editor；Admin Query Console 刻意維持固定 one-dark。
 - 色彩主題已支援 Default／Ocean／Forest／Amber／Amethyst，與 Light／Dark／System 獨立保存並可任意組合。
