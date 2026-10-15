@@ -6,10 +6,10 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dbre-maestro/maestro/internal/model"
@@ -753,7 +753,7 @@ func (h *TicketHandler) openShadowValidationReadonlyDB(ctx context.Context, dbCo
 	key := pool.CredentialPoolKey{
 		ConnectionID: dbConnID,
 		Role:         model.DBCredentialRoleReadonly,
-		Profile:      pool.ProfileShadowValidation,
+		Profile:      pool.ProfileShadowTarget,
 	}
 	db, stats, err := h.shadowReadonlyPool.GetOrCreate(ctx, key,
 		func(resolveCtx context.Context) (pool.CredentialPoolDescriptor, error) {
@@ -772,7 +772,7 @@ func (h *TicketHandler) openShadowValidationReadonlyDB(ctx context.Context, dbCo
 			return pool.CredentialPoolDescriptor{Driver: driver, DSN: dsn}, nil
 		},
 		func(openCtx context.Context, descriptor pool.CredentialPoolDescriptor) (pool.CredentialPoolOpenResult, error) {
-			db, err := pool.Open(descriptor.Driver, descriptor.DSN, pool.ProfileShadowValidation)
+			db, err := pool.Open(descriptor.Driver, descriptor.DSN, pool.ProfileShadowTarget)
 			if err != nil {
 				return pool.CredentialPoolOpenResult{}, err
 			}
@@ -999,15 +999,7 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 	session.schemaInfo = *schemaInfo
 	session.shadows = map[string]string{}
 	session.created = []string{shadowName}
-	cleanup := func() {
-		// Drop on the session itself to avoid borrowing another connection; fall back to the pool if it broke.
-		for _, name := range session.created {
-			if err := session.exec(context.Background(), "DROP DATABASE IF EXISTS "+quoteMySQLIdentifier(name)); err != nil {
-				dropShadowDatabase(metaDB, name)
-			}
-		}
-		session.close()
-	}
+	cleanup := session.dropAll
 
 	seen := make(map[string]bool, len(tables))
 	clones := make([]mysqlShadowCloneTable, 0, len(tables))
@@ -1061,6 +1053,8 @@ func cloneMySQLDatabaseTablesToShadow(ctx context.Context, readonlyDB *sql.DB, m
 			return nil, nil, fmt.Errorf("clone table %s failed: %w", result.table.table, cloneErr)
 		}
 	}
+	// Release the clone connection before returning: callers run statements one connection at a time.
+	session.endBurst()
 	return session, cleanup, nil
 }
 
@@ -1560,12 +1554,15 @@ func sanitizeMySQLShadowValidationError(err error) string {
 	return message
 }
 
-// mysqlShadowSession runs DDL inside shadow databases over a single connection,
-// so USE / foreign_key_checks setup is paid once per validation instead of per statement.
+// mysqlShadowSession runs SQL inside shadow databases. It holds a connection only while cloning
+// (begin..endBurst), so the clone pays USE / foreign_key_checks setup once; every later operation
+// takes its own connection and discards it. A review therefore never holds one connection while
+// waiting for another, which would deadlock against the shadow pool's MaxOpenConns.
 // database is the shadow of the source database the session was opened for. With separate
 // databases, every other source database gets its own shadow database on first use, so
 // same-named tables from different source databases cannot collide.
 type mysqlShadowSession struct {
+	metaDB   *sqlx.DB
 	conn     *sql.Conn
 	database string
 	current  string
@@ -1578,25 +1575,75 @@ type mysqlShadowSession struct {
 }
 
 func openMySQLShadowSession(ctx context.Context, metaDB *sqlx.DB, shadowDatabase string) (*mysqlShadowSession, error) {
-	conn, err := metaDB.Conn(ctx)
+	session := &mysqlShadowSession{metaDB: metaDB, database: shadowDatabase, current: shadowDatabase}
+	conn, err := session.openConn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	session := &mysqlShadowSession{conn: conn, database: shadowDatabase, current: shadowDatabase}
-	if _, err := conn.ExecContext(ctx, "USE "+quoteMySQLIdentifier(shadowDatabase)); err != nil {
-		session.close()
-		return nil, err
-	}
-	if _, err := conn.ExecContext(ctx, "SET foreign_key_checks = 0"); err != nil {
-		session.close()
-		return nil, err
-	}
+	session.conn = conn
 	return session, nil
 }
 
+// openConn takes a pool connection prepared for shadow DDL: the current shadow database as
+// default and foreign_key_checks off.
+func (s *mysqlShadowSession) openConn(ctx context.Context) (*sql.Conn, error) {
+	conn, err := s.metaDB.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, statement := range []string{"USE " + quoteMySQLIdentifier(s.current), "SET foreign_key_checks = 0"} {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			discardMySQLShadowConn(conn)
+			return nil, err
+		}
+	}
+	return conn, nil
+}
+
+// discardMySQLShadowConn closes the connection instead of returning it to the pool: metaDB may be
+// the platform database, and a failed restore would leak foreign_key_checks = 0 or temporary
+// tables created by reviewed SQL into unrelated platform queries.
+func discardMySQLShadowConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	_ = conn.Close()
+}
+
+// endBurst releases the clone connection; later operations open their own.
+func (s *mysqlShadowSession) endBurst() {
+	if s.conn != nil {
+		discardMySQLShadowConn(s.conn)
+		s.conn = nil
+	}
+}
+
+// withConn runs fn on the clone connection during the burst, otherwise on a fresh connection.
+func (s *mysqlShadowSession) withConn(ctx context.Context, fn func(*sql.Conn) error) error {
+	if s.conn != nil {
+		return fn(s.conn)
+	}
+	conn, err := s.openConn(ctx)
+	if err != nil {
+		return err
+	}
+	defer discardMySQLShadowConn(conn)
+	return fn(conn)
+}
+
 func (s *mysqlShadowSession) exec(ctx context.Context, sqlText string) error {
-	_, err := s.conn.ExecContext(ctx, sqlText)
-	return err
+	return s.withConn(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, sqlText)
+		return err
+	})
+}
+
+func (s *mysqlShadowSession) explain(ctx context.Context, sqlText string) error {
+	return s.withConn(ctx, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx, "EXPLAIN "+sqlText)
+		if err != nil {
+			return err
+		}
+		return rows.Close()
+	})
 }
 
 // shadowFor returns the shadow database standing in for sourceDatabase, creating it on first use.
@@ -1607,7 +1654,7 @@ func (s *mysqlShadowSession) shadowFor(ctx context.Context, sourceDatabase strin
 	if shadow, ok := s.shadows[sourceDatabase]; ok {
 		return shadow, nil
 	}
-	shadow := generateUniqueShadowDatabaseName(sourceDatabase, s.created)
+	shadow := generateShadowDatabaseName(sourceDatabase)
 	createSQL := fmt.Sprintf("CREATE DATABASE %s CHARACTER SET %s COLLATE %s", quoteMySQLIdentifier(shadow), quoteMySQLIdentifier(s.schemaInfo.charset), quoteMySQLIdentifier(s.schemaInfo.collation))
 	if err := s.exec(ctx, createSQL); err != nil {
 		return "", fmt.Errorf("create shadow database failed: %w", err)
@@ -1617,24 +1664,37 @@ func (s *mysqlShadowSession) shadowFor(ctx context.Context, sourceDatabase strin
 	return shadow, nil
 }
 
-// use switches the default database; unqualified names (such as cloned CREATE TABLE output) resolve against it.
+// use sets the default database; unqualified names (such as cloned CREATE TABLE output) resolve against it.
 func (s *mysqlShadowSession) use(ctx context.Context, shadowDatabase string) error {
 	if s.current == shadowDatabase {
 		return nil
 	}
-	if err := s.exec(ctx, "USE "+quoteMySQLIdentifier(shadowDatabase)); err != nil {
-		return err
+	if s.conn != nil {
+		if _, err := s.conn.ExecContext(ctx, "USE "+quoteMySQLIdentifier(shadowDatabase)); err != nil {
+			return err
+		}
 	}
 	s.current = shadowDatabase
 	return nil
 }
 
-// close discards the connection instead of returning it to the pool: metaDB may be the
-// platform database, and a failed restore would leak foreign_key_checks = 0 or temporary
-// tables created by reviewed SQL into unrelated platform queries.
-func (s *mysqlShadowSession) close() {
-	_ = s.conn.Raw(func(any) error { return driver.ErrBadConn })
-	_ = s.conn.Close()
+// dropAll removes every shadow database the session created. During a burst it drops on the clone
+// connection, then releases it before retrying failures on the pool, so it never waits on itself.
+func (s *mysqlShadowSession) dropAll() {
+	remaining := s.created
+	if s.conn != nil {
+		failed := make([]string, 0)
+		for _, name := range s.created {
+			if _, err := s.conn.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+quoteMySQLIdentifier(name)); err != nil {
+				failed = append(failed, name)
+			}
+		}
+		remaining = failed
+	}
+	s.endBurst()
+	for _, name := range remaining {
+		dropShadowDatabase(s.metaDB, name)
+	}
 }
 
 func rewriteMySQLDDLForShadow(stmt sqlparse.ParsedStatement, shadowDatabase string) (rewrittenSQL string, explicitDatabase string, needsClone bool, err error) {
@@ -1842,19 +1902,24 @@ func mysqlDatabaseExists(ctx context.Context, db *sql.DB, databaseName string) (
 }
 
 func generateShadowDatabaseName(seed string) string {
-	return formatShadowDatabaseName(seed, time.Now().UTC().UnixMilli())
+	return formatShadowDatabaseName(seed, nextShadowDatabaseMillis())
 }
 
-// generateUniqueShadowDatabaseName avoids reusing a name already created in this session: two source
-// databases sharing a 20-character prefix would otherwise collide when created within one millisecond.
-func generateUniqueShadowDatabaseName(seed string, used []string) string {
-	millis := time.Now().UTC().UnixMilli()
+var lastShadowDatabaseMillis atomic.Int64
+
+// nextShadowDatabaseMillis returns a strictly increasing millisecond timestamp, so concurrent reviews
+// (or two source databases sharing a 20-character prefix) never generate the same shadow database
+// name within this process. The platform runs as a single replica.
+func nextShadowDatabaseMillis() int64 {
 	for {
-		name := formatShadowDatabaseName(seed, millis)
-		if !slices.Contains(used, name) {
-			return name
+		last := lastShadowDatabaseMillis.Load()
+		next := time.Now().UTC().UnixMilli()
+		if next <= last {
+			next = last + 1
 		}
-		millis++
+		if lastShadowDatabaseMillis.CompareAndSwap(last, next) {
+			return next
+		}
 	}
 }
 

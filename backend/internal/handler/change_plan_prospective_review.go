@@ -225,11 +225,7 @@ func (w *ticketMySQLProspectiveWorkspace) ValidateDML(ctx context.Context, state
 	if err := session.use(ctx, session.database); err != nil {
 		return err
 	}
-	rows, err := session.conn.QueryContext(ctx, "EXPLAIN "+rewritten)
-	if err != nil {
-		return err
-	}
-	return rows.Close()
+	return session.explain(ctx, rewritten)
 }
 
 func (w *ticketMySQLProspectiveWorkspace) Close() {

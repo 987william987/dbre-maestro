@@ -23,9 +23,10 @@
    - 為工單選擇的 database 建立 shadow database。
    - 由單一 goroutine 依序在目標端 `SHOW CREATE TABLE`。
    - 每張 table 依其來源 database 切到對應的 shadow database（第一次遇到時才建立），再 `CREATE TABLE`。
+   - 複製期間連續使用同一條平台 shadow 連線，結束後立即關閉該連線。
    - 複製失敗時，同一次 review 最多嘗試 2 次，之後的 statement 沿用該錯誤。
 3. `rewriteMySQLTableDDLForSession`：把目標 table 與被引用的 table 改寫成各自 database 的 shadow（未指定 database 的 table 用工單選擇的 database）。
-4. 切回工單選擇的 database 對應的 shadow，執行改寫後的 DDL。
+4. 每條 statement 各自取一條新連線，以工單選擇的 database 對應的 shadow 為預設 database 執行改寫後的 DDL，用完即關閉。任何時刻一次 review 最多使用一條平台 shadow 連線。
 5. 回應後在背景刪除本次建立的所有 shadow database。
 
 ### 普通工單 DML（目標端 EXPLAIN）
@@ -103,6 +104,33 @@ block database 一律為 `xdb_one`。
 
 `verifyReviewDatabaseMatrixAgainstMySQL` 結束時確認所有 shadow database（含普通工單與 Change Plan 的）都已刪除。
 
+## 連線池上限與多人同時審查
+
+平台 shadow 連線池（`DB_POOL_SHADOW_META_MAX_OPEN`）由所有使用者共用。一次 review 若在持有連線時又等待另一條，會在連線用完時卡住，並連帶阻塞其他人的 review。整合測試 `verifyShadowReviewUnderPoolLimit` 以 `SetMaxOpenConns` 模擬上限，每個情境 15 秒逾時（卡住即失敗）：
+
+| 上限 | 情境 | 實際 SQL | 預期結果 |
+|---|---|---|---|
+| 1 | Change Plan 1 個 block（對照組） | block `xdb_one`：`ALTER TABLE t_account ADD COLUMN a1 INT` | 通過 |
+| 1 | Change Plan 2 個 block | 上述 block，加上 block `xdb_two`：`ALTER TABLE t_account ADD COLUMN a2 INT` | 通過 |
+| 1 | Change Plan 3 個 block | 上述 2 個 block，加上 block `xdb_three`：`ALTER TABLE t_account ADD COLUMN a3 INT` | 通過 |
+| 1 | 工單 table DDL 加資料庫層級 DDL | `ALTER TABLE t_only ADD COLUMN note INT; CREATE DATABASE xdb_created_by_ticket` | 通過 |
+| 2 | Change Plan 2 個 block | 同上 | 通過 |
+| 2 | Change Plan 3 個 block | 同上 | 通過 |
+| 2 | 工單 table DDL 加資料庫層級 DDL | 同上 | 通過 |
+| 1 | 6 個 review 同時進行 | 3 個 3-block Change Plan 與 3 張上述工單並行 | 全部通過 |
+| 2 | 6 個 review 同時進行 | 同上 | 全部通過 |
+
+修正前（review 全程持有同一條連線），上限 1 的 2-block Change Plan 與工單、上限 2 的 3-block Change Plan 都會卡住直到逾時；同時進行的 review 也曾因同一毫秒產生相同 shadow database 名稱而失敗（MySQL 錯誤 1007）。現在 shadow database 名稱的時間戳在程序內嚴格遞增。
+
+相關單元測試：
+
+| 測試 | 驗證內容 |
+|---|---|
+| `TestCloneMySQLDatabaseTablesToShadowUsesOneConnectionAndReleasesIt` | 複製期間只設定一次 `USE`／`foreign_key_checks`，複製結束時已關閉連線 |
+| `TestShadowDropAllReleasesCloneConnectionBeforeRetrying` | 上限 1 時，複製失敗後的刪除會先釋放複製連線再重試，2 秒內完成；仍失敗時記錄 `drop shadow database failed` |
+| `TestDropShadowDatabaseWarnsOnlyOnFailure` | 刪除失敗才記錄 warn，成功不誤報 |
+| `TestGenerateShadowDatabaseNameIsUniqueUnderConcurrency` | 500 個並行產生的同一 database shadow 名稱互不重複，且符合 `shadow_<seed>_<13 位毫秒>` 格式 |
+
 ## 單元測試
 
 單元測試不連資料庫，驗證改寫結果與分類規則，執行快速，適合在每次修改時跑。
@@ -162,13 +190,13 @@ Change Plan prospective DML 使用。block database 為 `app`。
 
 ```bash
 # 單元測試
-cd backend && go test ./internal/handler -run 'MapsEachSourceDatabase|KeepsEachBlockInItsDatabase|KeepsSourceDatabasesApart|LimitsCloneAttempts|SkipsOnlyKnownAbsentOptionalTables'
+cd backend && go test ./internal/handler -run 'MapsEachSourceDatabase|KeepsEachBlockInItsDatabase|KeepsSourceDatabasesApart|LimitsCloneAttempts|SkipsOnlyKnownAbsentOptionalTables|UsesOneConnectionAndReleasesIt|ReleasesCloneConnectionBeforeRetrying|WarnsOnlyOnFailure|IsUniqueUnderConcurrency'
 
 # 真實 MySQL 整合測試（需要 Docker；會啟動並自動刪除臨時容器）
 make test-change-plan-integration
 ```
 
-整合測試位於 `backend/internal/handler/change_plan_integration_test.go` 的 `verifyCrossDatabaseTicketShadowValidation` 與 `verifyReviewDatabaseMatrixAgainstMySQL`，由 `TestChangePlanIntegration` 呼叫。
+整合測試位於 `backend/internal/handler/change_plan_integration_test.go` 的 `verifyCrossDatabaseTicketShadowValidation`、`verifyReviewDatabaseMatrixAgainstMySQL` 與 `verifyShadowReviewUnderPoolLimit`，由 `TestChangePlanIntegration` 呼叫。
 
 ## 已知邊界
 
