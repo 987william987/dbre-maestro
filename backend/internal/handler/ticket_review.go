@@ -1457,27 +1457,45 @@ func mysqlAlterTableReferenceExistenceChecks(ddl *tidbast.AlterTableStmt, select
 }
 
 func mysqlCreateTableReferenceClones(ddl *tidbast.CreateTableStmt, selectedDatabase string) []mysqlShadowCloneTable {
-	items := make([]mysqlShadowCloneTable, 0)
+	return mysqlShadowCloneTablesForNames(mysqlCreateTableReferenceTables(ddl), selectedDatabase)
+}
+
+func mysqlAlterTableReferenceClones(ddl *tidbast.AlterTableStmt, selectedDatabase string) []mysqlShadowCloneTable {
+	return mysqlShadowCloneTablesForNames(mysqlAlterTableReferenceTables(ddl), selectedDatabase)
+}
+
+func mysqlShadowCloneTablesForNames(tables []*tidbast.TableName, selectedDatabase string) []mysqlShadowCloneTable {
+	items := make([]mysqlShadowCloneTable, 0, len(tables))
+	for _, table := range tables {
+		items = append(items, mysqlShadowCloneTableForName(table, selectedDatabase, true))
+	}
+	return items
+}
+
+// mysqlCreateTableReferenceTables lists the foreign key parent tables of a CREATE TABLE.
+func mysqlCreateTableReferenceTables(ddl *tidbast.CreateTableStmt) []*tidbast.TableName {
+	tables := make([]*tidbast.TableName, 0)
 	for _, column := range ddl.Cols {
 		if column == nil {
 			continue
 		}
 		for _, option := range column.Options {
 			if option != nil && option.Refer != nil && option.Refer.Table != nil {
-				items = append(items, mysqlShadowCloneTableForName(option.Refer.Table, selectedDatabase, true))
+				tables = append(tables, option.Refer.Table)
 			}
 		}
 	}
 	for _, constraint := range ddl.Constraints {
 		if constraint != nil && constraint.Refer != nil && constraint.Refer.Table != nil {
-			items = append(items, mysqlShadowCloneTableForName(constraint.Refer.Table, selectedDatabase, true))
+			tables = append(tables, constraint.Refer.Table)
 		}
 	}
-	return items
+	return tables
 }
 
-func mysqlAlterTableReferenceClones(ddl *tidbast.AlterTableStmt, selectedDatabase string) []mysqlShadowCloneTable {
-	items := make([]mysqlShadowCloneTable, 0)
+// mysqlAlterTableReferenceTables lists the foreign key parent tables an ALTER TABLE adds.
+func mysqlAlterTableReferenceTables(ddl *tidbast.AlterTableStmt) []*tidbast.TableName {
+	tables := make([]*tidbast.TableName, 0)
 	for _, spec := range ddl.Specs {
 		if spec == nil {
 			continue
@@ -1488,20 +1506,37 @@ func mysqlAlterTableReferenceClones(ddl *tidbast.AlterTableStmt, selectedDatabas
 			}
 			for _, option := range column.Options {
 				if option != nil && option.Refer != nil && option.Refer.Table != nil {
-					items = append(items, mysqlShadowCloneTableForName(option.Refer.Table, selectedDatabase, true))
+					tables = append(tables, option.Refer.Table)
 				}
 			}
 		}
 		if spec.Constraint != nil && spec.Constraint.Refer != nil && spec.Constraint.Refer.Table != nil {
-			items = append(items, mysqlShadowCloneTableForName(spec.Constraint.Refer.Table, selectedDatabase, true))
+			tables = append(tables, spec.Constraint.Refer.Table)
 		}
 		for _, constraint := range spec.NewConstraints {
 			if constraint != nil && constraint.Refer != nil && constraint.Refer.Table != nil {
-				items = append(items, mysqlShadowCloneTableForName(constraint.Refer.Table, selectedDatabase, true))
+				tables = append(tables, constraint.Refer.Table)
 			}
 		}
 	}
-	return items
+	return tables
+}
+
+// mysqlDDLShadowReferenceTables lists the tables a table-scoped DDL only reads (the LIKE source and
+// foreign key parents). They are cloned into the shadow, so references must point there too.
+func mysqlDDLShadowReferenceTables(node tidbast.StmtNode) []*tidbast.TableName {
+	switch ddl := node.(type) {
+	case *tidbast.CreateTableStmt:
+		tables := make([]*tidbast.TableName, 0)
+		if ddl.ReferTable != nil {
+			tables = append(tables, ddl.ReferTable)
+		}
+		return append(tables, mysqlCreateTableReferenceTables(ddl)...)
+	case *tidbast.AlterTableStmt:
+		return mysqlAlterTableReferenceTables(ddl)
+	default:
+		return nil
+	}
 }
 
 func isMySQLMissingTableError(err error) bool {
@@ -1662,15 +1697,26 @@ func mysqlDDLShadowTargetTables(node tidbast.StmtNode) []*tidbast.TableName {
 	return tables
 }
 
-// rewriteMySQLTableDDLForSession points every target table at the shadow database of its own source
-// database (unqualified names belong to selectedDatabase), so cross-database statements keep their meaning.
+// rewriteMySQLTableDDLForSession points every target and referenced table at the shadow database of
+// its own source database (unqualified names belong to selectedDatabase), so cross-database statements
+// keep their meaning.
 func rewriteMySQLTableDDLForSession(ctx context.Context, stmt sqlparse.ParsedStatement, selectedDatabase string, session *mysqlShadowSession) (string, error) {
 	node, ok := stmt.AST.(tidbast.StmtNode)
 	if !ok || node == nil {
 		return "", fmt.Errorf("mysql ddl AST is unavailable")
 	}
-	tables := mysqlDDLShadowTargetTables(node)
-	shadows := make([]string, len(tables))
+	tables := append(mysqlDDLShadowTargetTables(node), mysqlDDLShadowReferenceTables(node)...)
+	if err := pointMySQLTablesAtShadow(ctx, tables, nil, selectedDatabase, session); err != nil {
+		return "", err
+	}
+	return restoreMySQLNode(node), nil
+}
+
+// pointMySQLTablesAtShadow resolves every name to the shadow of its own source database before
+// changing any of them, so a failure leaves the shared AST untouched. Columns only carry a database
+// when written as db.table.column; unqualified tables belong to selectedDatabase.
+func pointMySQLTablesAtShadow(ctx context.Context, tables []*tidbast.TableName, columns []*tidbast.ColumnName, selectedDatabase string, session *mysqlShadowSession) error {
+	tableShadows := make([]string, len(tables))
 	for index, table := range tables {
 		sourceDatabase := table.Schema.O
 		if strings.TrimSpace(sourceDatabase) == "" {
@@ -1678,14 +1724,25 @@ func rewriteMySQLTableDDLForSession(ctx context.Context, stmt sqlparse.ParsedSta
 		}
 		shadow, err := session.shadowFor(ctx, sourceDatabase)
 		if err != nil {
-			return "", err
+			return err
 		}
-		shadows[index] = shadow
+		tableShadows[index] = shadow
+	}
+	columnShadows := make([]string, len(columns))
+	for index, column := range columns {
+		shadow, err := session.shadowFor(ctx, column.Schema.O)
+		if err != nil {
+			return err
+		}
+		columnShadows[index] = shadow
 	}
 	for index, table := range tables {
-		table.Schema = tidbast.NewCIStr(shadows[index])
+		table.Schema = tidbast.NewCIStr(tableShadows[index])
 	}
-	return restoreMySQLNode(node), nil
+	for index, column := range columns {
+		column.Schema = tidbast.NewCIStr(columnShadows[index])
+	}
+	return nil
 }
 
 func restoreMySQLNode(node tidbast.StmtNode) string {
