@@ -8,7 +8,7 @@
 make test-change-plan-integration
 ```
 
-測試會啟動彼此隔離的 MySQL 8 Meta DB 與 target DB，並在結束時移除 containers、network 與 volumes。涵蓋 DML-only trusted Review、CREATE／ALTER 後 DML、INSERT SELECT、JOIN、DROP／RENAME 阻擋、多 target workspace 隔離與 cleanup，以及 submit transaction rollback／concurrency、permission／scope revoke、Stage barrier 與 execution precheck failure 零 execution。Lifecycle fixture 另驗證 child execution failure 收斂、剩餘 child 收尾、Admin Retry、executing child Withdraw conflict、failure continuation、concurrent coordinator 與最終 DB constraint 不再接受 `blocked/cancelled`。
+測試會啟動彼此隔離的 MySQL 8 Meta DB 與 target DB，並在結束時移除 containers、network 與 volumes。涵蓋 DML-only trusted Review、CREATE／ALTER 後 DML、INSERT SELECT、JOIN、DROP／RENAME 阻擋、多 target workspace 隔離與 cleanup、block 內跨 database 阻擋、shadow 連線池上限 1／2 下的多 block 與多人同時 review（不得卡死），以及 submit transaction rollback／concurrency、permission／scope revoke、Stage barrier 與 execution precheck failure 零 execution。Lifecycle fixture 另驗證 child execution failure 收斂、剩餘 child 收尾、Admin Retry、executing child Withdraw conflict、failure continuation、concurrent coordinator 與最終 DB constraint 不再接受 `blocked/cancelled`。
 
 ## Testnet 驗收紀錄
 
@@ -32,7 +32,7 @@ Audit／notification／application log reference：
 1. 設定 `CHANGE_PLAN_CREATION_ENABLED=false` 並重新部署。
 2. 以 `POST /api/change-plans/preview` 驗證 DML-only、CREATE -> DML、ALTER -> DML、DROP／RENAME 後引用、INSERT SELECT／JOIN 與多 target。此時 Create／Update／draft Submit 必須回傳 `503` 與 `change_plan_creation_disabled`。
 3. 對相同未受 Schema 變更影響的 DML，比較 Single Ticket SQL Review 與 Change Plan `real / trusted` 結果；statement status、message 與 scan rows 應一致。
-4. 對 prospective DML 確認 `scan_rows=null`、`untrusted` 且 UI 明示執行前會重新 Review。DROP／RENAME 後無效引用必須在提交前阻擋並定位原 SQL block。
+4. 對 prospective DML 確認 `scan_rows=null`、`untrusted` 且 UI 明示執行前會重新 Review。DROP／RENAME 後無效引用必須在提交前阻擋並定位原 SQL block；block 內指定其他 database 的 SQL（例如在 `a` 的 block 寫 `ALTER TABLE b.t`）必須以 `cross_database_dependency_unsupported` 阻擋。
 5. 確認 Preview 後 target DB 沒有新表／新欄位，temporary shadow schema 已清除，log 不含 credential 或完整敏感 SQL。
 
 ## 第二階段：啟用建立

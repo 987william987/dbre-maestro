@@ -94,7 +94,8 @@ DB Connection credential 分角色：
 | `exec` | Ticket execute |
 | `metadata` | Metadata object scan |
 | `scoped_pg_query` | PostgreSQL scoped query |
-| `shadow_validation` | MySQL DDL shadow validation |
+| `shadow_target` | MySQL shadow validation 讀取審查目標端（舊稱 `shadow_validation`） |
+| `shadow_meta` | MySQL shadow validation 在平台 Meta DB 建立與使用 shadow 庫 |
 
 每個 profile 都有獨立 `DB_POOL_*` env。調整後需要重啟 Pod。
 

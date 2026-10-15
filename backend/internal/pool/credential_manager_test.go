@@ -23,7 +23,7 @@ func newCredentialPoolTestDB(t *testing.T) *sql.DB {
 
 func TestCredentialPoolManagerReusesSameIdentity(t *testing.T) {
 	manager := NewCredentialPoolManager()
-	key := CredentialPoolKey{ConnectionID: 7, Role: "readonly", Profile: ProfileShadowValidation}
+	key := CredentialPoolKey{ConnectionID: 7, Role: "readonly", Profile: ProfileShadowTarget}
 	var opens atomic.Int32
 	resolve := func(context.Context) (CredentialPoolDescriptor, error) {
 		return CredentialPoolDescriptor{Driver: "mysql", DSN: "readonly:secret@tcp(db:3306)/"}, nil
@@ -58,8 +58,8 @@ func TestCredentialPoolManagerSeparatesRolesAndReplacesChangedCredential(t *test
 			return CredentialPoolDescriptor{Driver: "mysql", DSN: dsn}, nil
 		}
 	}
-	readonly := CredentialPoolKey{ConnectionID: 8, Role: "readonly", Profile: ProfileShadowValidation}
-	readwrite := CredentialPoolKey{ConnectionID: 8, Role: "readwrite", Profile: ProfileShadowValidation}
+	readonly := CredentialPoolKey{ConnectionID: 8, Role: "readonly", Profile: ProfileShadowTarget}
+	readwrite := CredentialPoolKey{ConnectionID: 8, Role: "readwrite", Profile: ProfileShadowTarget}
 
 	first, _, _ := manager.GetOrCreate(context.Background(), readonly, resolve("old"), open)
 	second, _, _ := manager.GetOrCreate(context.Background(), readwrite, resolve("old"), open)
@@ -71,7 +71,7 @@ func TestCredentialPoolManagerSeparatesRolesAndReplacesChangedCredential(t *test
 
 func TestCredentialPoolManagerCoalescesConcurrentCreation(t *testing.T) {
 	manager := NewCredentialPoolManager()
-	key := CredentialPoolKey{ConnectionID: 9, Role: "readonly", Profile: ProfileShadowValidation}
+	key := CredentialPoolKey{ConnectionID: 9, Role: "readonly", Profile: ProfileShadowTarget}
 	var opens atomic.Int32
 	start := make(chan struct{})
 	open := func(context.Context, CredentialPoolDescriptor) (CredentialPoolOpenResult, error) {
@@ -103,7 +103,7 @@ func TestCredentialPoolManagerCoalescesConcurrentCreation(t *testing.T) {
 
 func TestCredentialPoolManagerInvalidationDuringCreationRetries(t *testing.T) {
 	manager := NewCredentialPoolManager()
-	key := CredentialPoolKey{ConnectionID: 10, Role: "readonly", Profile: ProfileShadowValidation}
+	key := CredentialPoolKey{ConnectionID: 10, Role: "readonly", Profile: ProfileShadowTarget}
 	var opens atomic.Int32
 	started := make(chan struct{})
 	resume := make(chan struct{})
@@ -136,7 +136,7 @@ func TestCredentialPoolManagerInvalidationDuringCreationRetries(t *testing.T) {
 
 func TestCredentialPoolManagerDoesNotCacheOpenFailure(t *testing.T) {
 	manager := NewCredentialPoolManager()
-	key := CredentialPoolKey{ConnectionID: 11, Role: "readonly", Profile: ProfileShadowValidation}
+	key := CredentialPoolKey{ConnectionID: 11, Role: "readonly", Profile: ProfileShadowTarget}
 	resolve := func(context.Context) (CredentialPoolDescriptor, error) {
 		return CredentialPoolDescriptor{Driver: "mysql", DSN: "same"}, nil
 	}
@@ -160,7 +160,7 @@ func TestCredentialPoolManagerDoesNotCacheOpenFailure(t *testing.T) {
 
 func TestCredentialPoolManagerInvalidatePreventsReuse(t *testing.T) {
 	manager := NewCredentialPoolManager()
-	key := CredentialPoolKey{ConnectionID: 12, Role: "readonly", Profile: ProfileShadowValidation}
+	key := CredentialPoolKey{ConnectionID: 12, Role: "readonly", Profile: ProfileShadowTarget}
 	resolve := func(context.Context) (CredentialPoolDescriptor, error) {
 		return CredentialPoolDescriptor{Driver: "mysql", DSN: "same"}, nil
 	}

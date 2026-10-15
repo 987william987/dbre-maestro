@@ -286,3 +286,38 @@ func TestCheckRedisSensitiveKeyPrefixes(t *testing.T) {
 		}
 	})
 }
+
+// Redis tickets are the only write path for Redis. The whitelist must cover the
+// inverse of every "add" command (ZADD/ZREM, SADD/SREM, HSET/HDEL ...) so that
+// operators can undo data fixes, while still rejecting server-level commands.
+func TestCheckRedisTicketCommand(t *testing.T) {
+	allowed := []string{
+		"SET k v", "DEL k", "HSET k f v", "LPUSH k v", "SADD k m", "ZADD k 1 m", "EXPIRE k 60",
+		"ZREM arc:vol:rank 607934548822458626 685566250243326210", "SREM k m", "HDEL k f1 f2", "RPUSH k v", "UNLINK k1 k2",
+		"INCR k", "DECR k", "INCRBY k 5", "DECRBY k 5", "HINCRBY k f 1", "ZINCRBY k 1 m",
+		"SETEX k 60 v", "SETNX k v", "MSET k1 v1 k2 v2", "HSETNX k f v",
+		"PEXPIRE k 1000", "EXPIREAT k 1760000000", "PERSIST k",
+		"LREM k 0 v", "LSET k 0 v", "LPOP k", "RPOP k 2",
+		"ZREMRANGEBYSCORE k 0 100", "ZREMRANGEBYRANK k 0 10", "LTRIM k 0 99", "RENAME k k2",
+		"XADD s * f v", "XDEL s 1-0", "XTRIM s MAXLEN 1000",
+		"zrem k m",
+	}
+	for _, cmdLine := range allowed {
+		if err := CheckRedisTicketCommand(cmdLine); err != nil {
+			t.Errorf("CheckRedisTicketCommand(%q) error = %v, want nil", cmdLine, err)
+		}
+	}
+
+	rejected := []string{
+		// Server-level or unbounded commands must never reach the readwrite credential.
+		"FLUSHDB", "FLUSHALL", "CONFIG SET maxmemory 0", "KEYS *", "EVAL \"return 1\" 0", "SHUTDOWN",
+		// Missing arguments would fail at execution time; reject them at review instead.
+		"ZREM k", "SREM k", "HDEL k", "UNLINK", "INCR", "INCRBY k", "HINCRBY k f",
+		"SETEX k 60", "MSET k1 v1 k2", "LPOP k 1 extra", "LTRIM k 0", "RENAME k", "XADD s * f", "XTRIM s MAXLEN",
+	}
+	for _, cmdLine := range rejected {
+		if err := CheckRedisTicketCommand(cmdLine); err == nil {
+			t.Errorf("CheckRedisTicketCommand(%q) error = nil, want rejection", cmdLine)
+		}
+	}
+}

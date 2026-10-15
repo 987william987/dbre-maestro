@@ -130,6 +130,38 @@ var redisTicketAllowedCommands = map[string]struct{}{
 	"SADD":   {},
 	"ZADD":   {},
 	"EXPIRE": {},
+
+	"ZREM":   {},
+	"SREM":   {},
+	"HDEL":   {},
+	"RPUSH":  {},
+	"UNLINK": {},
+
+	"INCR":     {},
+	"DECR":     {},
+	"INCRBY":   {},
+	"DECRBY":   {},
+	"HINCRBY":  {},
+	"ZINCRBY":  {},
+	"SETEX":    {},
+	"SETNX":    {},
+	"MSET":     {},
+	"HSETNX":   {},
+	"PEXPIRE":  {},
+	"EXPIREAT": {},
+	"PERSIST":  {},
+	"LREM":     {},
+	"LSET":     {},
+	"LPOP":     {},
+	"RPOP":     {},
+
+	"ZREMRANGEBYSCORE": {},
+	"ZREMRANGEBYRANK":  {},
+	"LTRIM":            {},
+	"RENAME":           {},
+	"XADD":             {},
+	"XDEL":             {},
+	"XTRIM":            {},
 }
 
 // CheckRedisReadOnly returns an error if the command is not in the read-only whitelist.
@@ -490,6 +522,94 @@ func validateRedisTicketArity(cmd string, argCount int) error {
 	case "EXPIRE":
 		if argCount != 2 {
 			return fmt.Errorf("EXPIRE requires key and seconds")
+		}
+	case "ZREM", "SREM", "HDEL":
+		if argCount < 2 {
+			return fmt.Errorf("%s requires key plus one or more members", cmd)
+		}
+	case "RPUSH":
+		if argCount < 2 {
+			return fmt.Errorf("RPUSH requires key plus one or more values")
+		}
+	case "UNLINK":
+		if argCount < 1 {
+			return fmt.Errorf("UNLINK requires at least one key")
+		}
+	case "INCR", "DECR", "PERSIST":
+		if argCount != 1 {
+			return fmt.Errorf("%s requires exactly one key", cmd)
+		}
+	case "INCRBY", "DECRBY":
+		if argCount != 2 {
+			return fmt.Errorf("%s requires key and increment", cmd)
+		}
+	case "HINCRBY":
+		if argCount != 3 {
+			return fmt.Errorf("HINCRBY requires key, field and increment")
+		}
+	case "ZINCRBY":
+		if argCount != 3 {
+			return fmt.Errorf("ZINCRBY requires key, increment and member")
+		}
+	case "SETEX":
+		if argCount != 3 {
+			return fmt.Errorf("SETEX requires key, seconds and value")
+		}
+	case "SETNX":
+		if argCount != 2 {
+			return fmt.Errorf("SETNX requires key and value")
+		}
+	case "MSET":
+		if argCount < 2 || argCount%2 != 0 {
+			return fmt.Errorf("MSET requires one or more key/value pairs")
+		}
+	case "HSETNX":
+		if argCount != 3 {
+			return fmt.Errorf("HSETNX requires key, field and value")
+		}
+	case "PEXPIRE":
+		if argCount != 2 {
+			return fmt.Errorf("PEXPIRE requires key and milliseconds")
+		}
+	case "EXPIREAT":
+		if argCount != 2 {
+			return fmt.Errorf("EXPIREAT requires key and unix timestamp")
+		}
+	case "LREM":
+		if argCount != 3 {
+			return fmt.Errorf("LREM requires key, count and value")
+		}
+	case "LSET":
+		if argCount != 3 {
+			return fmt.Errorf("LSET requires key, index and value")
+		}
+	case "LPOP", "RPOP":
+		if argCount < 1 || argCount > 2 {
+			return fmt.Errorf("%s requires key and optional count", cmd)
+		}
+	case "ZREMRANGEBYSCORE":
+		if argCount != 3 {
+			return fmt.Errorf("ZREMRANGEBYSCORE requires key, min and max")
+		}
+	case "ZREMRANGEBYRANK", "LTRIM":
+		if argCount != 3 {
+			return fmt.Errorf("%s requires key, start and stop", cmd)
+		}
+	case "RENAME":
+		if argCount != 2 {
+			return fmt.Errorf("RENAME requires key and newkey")
+		}
+	case "XADD":
+		if argCount < 4 {
+			return fmt.Errorf("XADD requires key, id and one or more field/value pairs")
+		}
+	case "XDEL":
+		if argCount < 2 {
+			return fmt.Errorf("XDEL requires key plus one or more ids")
+		}
+	case "XTRIM":
+		if argCount < 3 {
+			return fmt.Errorf("XTRIM requires key, strategy and threshold")
 		}
 	}
 	return nil

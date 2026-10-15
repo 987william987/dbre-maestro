@@ -259,7 +259,7 @@ func main() {
 
 	pool.SetProfileConfigs(cfg.PoolProfiles)
 
-	shadowValidationRawDB, err := pool.Open("mysql", cfg.DBDSN, pool.ProfileShadowValidation)
+	shadowValidationRawDB, err := pool.Open("mysql", cfg.DBDSN, pool.ProfileShadowMeta)
 	if err != nil {
 		slog.Error("shadow validation db open failed", "err", err)
 		os.Exit(1)

@@ -13,6 +13,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
+	"github.com/dbre-maestro/maestro/internal/sqlparse"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -46,6 +47,7 @@ type ChangePlanHandler struct {
 	getUser          func(context.Context, uint64) (*model.User, error)
 	getPermissions   func(context.Context, uint64) ([]string, error)
 	reviewSQL        func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem
+	reviewTables     func(context.Context, uint64, string, sqlparse.ParsedStatement) []ticketReviewTableMetadata
 	prospective      mysqlProspectiveWorkspaceFactory
 	tickets          *TicketHandler
 	creationDisabled bool
@@ -80,7 +82,7 @@ func NewChangePlanHandler(plans *repository.ChangePlanRepo, users *repository.Us
 	h := &ChangePlanHandler{plans: plans, canAccess: func(ctx context.Context, userID, connectionID uint64) (bool, error) {
 		return userCanAccessConnection(ctx, users, userID, connectionID)
 	}, getConnection: connections.GetByID, listRules: rules.List, audit: audit.Log, users: users,
-		reviewSQL: tickets.runTicketSQLReviewWithType, prospective: ticketMySQLProspectiveWorkspaceFactory{handler: tickets}, tickets: tickets,
+		reviewSQL: tickets.runTicketSQLReviewWithType, reviewTables: tickets.loadMySQLStatementReviewTables, prospective: ticketMySQLProspectiveWorkspaceFactory{handler: tickets}, tickets: tickets,
 		getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys}
 	for _, opt := range opts {
 		opt(h)
