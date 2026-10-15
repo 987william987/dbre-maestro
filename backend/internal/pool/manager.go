@@ -20,7 +20,8 @@ const (
 	ProfileExec              Profile = "exec"
 	ProfileMetadata          Profile = "metadata"
 	ProfileScopedPGQuery     Profile = "scoped_pg_query"
-	ProfileShadowValidation  Profile = "shadow_validation"
+	ProfileShadowTarget      Profile = "shadow_target"
+	ProfileShadowMeta        Profile = "shadow_meta"
 	ProfileSessionOperations Profile = "session_operations"
 )
 
@@ -56,9 +57,18 @@ var defaultProfileConfigs = map[Profile]ProfileConfig{
 		ConnMaxLifetime: 2 * time.Minute,
 		ConnMaxIdleTime: 1 * time.Minute,
 	},
-	ProfileShadowValidation: {
+	ProfileShadowTarget: {
 		MaxOpenConns:    1,
 		MaxIdleConns:    1,
+		ConnMaxLifetime: 2 * time.Minute,
+		ConnMaxIdleTime: 1 * time.Minute,
+	},
+	// Platform-side pool where reviews create and use shadow databases. It is separate from
+	// ProfileShadowTarget (which reads the review's target database) so concurrent reviews can
+	// be raised here without adding connections to target databases.
+	ProfileShadowMeta: {
+		MaxOpenConns:    4,
+		MaxIdleConns:    2,
 		ConnMaxLifetime: 2 * time.Minute,
 		ConnMaxIdleTime: 1 * time.Minute,
 	},

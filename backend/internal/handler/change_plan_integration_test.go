@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	dbcore "github.com/dbre-maestro/maestro/internal/db"
 	"github.com/dbre-maestro/maestro/internal/model"
@@ -59,6 +60,7 @@ func TestChangePlanIntegration(t *testing.T) {
 	verifyHybridReviewAgainstTargetMySQL(t, ctx, targetDB, shadowDB)
 	verifyCrossDatabaseTicketShadowValidation(t, ctx, targetDB, shadowDB)
 	verifyReviewDatabaseMatrixAgainstMySQL(t, ctx, targetDB, shadowDB)
+	verifyShadowReviewUnderPoolLimit(t, ctx, targetDB)
 
 	ids := seedChangePlanActors(t, db)
 	key := []byte("01234567890123456789012345678901")
@@ -861,5 +863,116 @@ func verifyReviewDatabaseMatrixAgainstMySQL(t *testing.T, ctx context.Context, t
 	}
 	if remaining != 0 {
 		t.Fatalf("remaining shadow databases = %d, want 0", remaining)
+	}
+}
+
+// verifyShadowReviewUnderPoolLimit runs reviews against a shadow pool capped like
+// DB_POOL_SHADOW_META_MAX_OPEN (as low as 1). A review must never need more shadow connections
+// than the cap at once, or it waits on itself until the request is cancelled.
+func verifyShadowReviewUnderPoolLimit(t *testing.T, ctx context.Context, targetDB *sqlx.DB) {
+	t.Helper()
+	if _, err := targetDB.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS xdb_three"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := targetDB.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS xdb_three.t_account (id BIGINT PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = targetDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS xdb_three") })
+
+	limitedShadowDB := func(t *testing.T, maxOpen int) *sqlx.DB {
+		t.Helper()
+		db, err := sqlx.Connect("mysql", os.Getenv("CHANGE_PLAN_IT_SHADOW_DSN"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.SetMaxOpenConns(maxOpen)
+		db.SetMaxIdleConns(maxOpen)
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	changePlan := func(shadow *sqlx.DB, blocks [][2]string) error {
+		statements := make([]changePlanReviewStatement, 0)
+		for _, block := range blocks {
+			statements = append(statements, mysqlChangePlanStatements(t, 1, block[0], block[1])...)
+		}
+		plans, err := analyzeMySQLChangePlanReview(statements)
+		if err != nil {
+			return err
+		}
+		reviewCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		startedAt := time.Now()
+		if _, err := runMySQLProspectiveReview(reviewCtx, statements, plans, &integrationProspectiveFactory{sourceDB: targetDB, shadowDB: shadow}); err != nil {
+			return fmt.Errorf("%d blocks: review failed after %v: %w", len(blocks), time.Since(startedAt).Round(time.Millisecond), err)
+		}
+		return nil
+	}
+	ticketMixedDDL := func(shadow *sqlx.DB) error {
+		parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "ALTER TABLE t_only ADD COLUMN note INT;\nCREATE DATABASE xdb_created_by_ticket")
+		if err != nil {
+			return err
+		}
+		reviewCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		cloneTables, existenceErrors, schemaInfo, err := mysqlDDLShadowCloneTablesForValidStatements(reviewCtx, targetDB.DB, parsed.Statements, "xdb_one")
+		if err != nil {
+			return err
+		}
+		state := &mysqlTableShadowState{}
+		defer func() {
+			if state.cleanup != nil {
+				state.cleanup()
+			}
+		}()
+		startedAt := time.Now()
+		for _, stmt := range parsed.Statements {
+			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(reviewCtx, targetDB.DB, shadow, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+			if prepErr != nil || execErr != nil {
+				return fmt.Errorf("%q failed after %v: prepare = %v, execute = %v", stmt.RawSQL, time.Since(startedAt).Round(time.Millisecond), prepErr, execErr)
+			}
+		}
+		return nil
+	}
+	mustPass := func(t *testing.T, maxOpen int, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("max_open=%d: %v", maxOpen, err)
+		}
+	}
+
+	oneBlock := [][2]string{{"xdb_one", "ALTER TABLE t_account ADD COLUMN a1 INT"}}
+	twoBlocks := [][2]string{{"xdb_one", "ALTER TABLE t_account ADD COLUMN a1 INT"}, {"xdb_two", "ALTER TABLE t_account ADD COLUMN a2 INT"}}
+	threeBlocks := append(append([][2]string{}, twoBlocks...), [2]string{"xdb_three", "ALTER TABLE t_account ADD COLUMN a3 INT"})
+	t.Run("max_open=1 change plan 1 block (control)", func(t *testing.T) { mustPass(t, 1, changePlan(limitedShadowDB(t, 1), oneBlock)) })
+	t.Run("max_open=1 change plan 2 blocks", func(t *testing.T) { mustPass(t, 1, changePlan(limitedShadowDB(t, 1), twoBlocks)) })
+	t.Run("max_open=1 change plan 3 blocks", func(t *testing.T) { mustPass(t, 1, changePlan(limitedShadowDB(t, 1), threeBlocks)) })
+	t.Run("max_open=1 ticket table DDL with CREATE DATABASE", func(t *testing.T) { mustPass(t, 1, ticketMixedDDL(limitedShadowDB(t, 1))) })
+	t.Run("max_open=2 change plan 2 blocks", func(t *testing.T) { mustPass(t, 2, changePlan(limitedShadowDB(t, 2), twoBlocks)) })
+	t.Run("max_open=2 change plan 3 blocks", func(t *testing.T) { mustPass(t, 2, changePlan(limitedShadowDB(t, 2), threeBlocks)) })
+	t.Run("max_open=2 ticket table DDL with CREATE DATABASE", func(t *testing.T) { mustPass(t, 2, ticketMixedDDL(limitedShadowDB(t, 2))) })
+	// Many users review at once: every review shares the capped pool and must still finish.
+	for _, maxOpen := range []int{1, 2} {
+		maxOpen := maxOpen
+		t.Run(fmt.Sprintf("max_open=%d six concurrent reviews", maxOpen), func(t *testing.T) {
+			shadow := limitedShadowDB(t, maxOpen)
+			errs := make(chan error, 6)
+			var wg sync.WaitGroup
+			for index := 0; index < 6; index++ {
+				wg.Add(1)
+				go func(index int) {
+					defer wg.Done()
+					if index%2 == 0 {
+						errs <- changePlan(shadow, threeBlocks)
+					} else {
+						errs <- ticketMixedDDL(shadow)
+					}
+				}(index)
+			}
+			wg.Wait()
+			close(errs)
+			for err := range errs {
+				mustPass(t, maxOpen, err)
+			}
+		})
 	}
 }

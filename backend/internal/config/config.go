@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -109,11 +110,12 @@ func Load() (*Config, error) {
 			CIDRDenylist:  netguard.SplitCSV(os.Getenv("DB_CONNECTION_CIDR_DENYLIST")),
 		},
 		PoolProfiles: map[pool.Profile]pool.ProfileConfig{
-			pool.ProfileQuery:            pool.DefaultConfigForProfile(pool.ProfileQuery),
-			pool.ProfileExec:             pool.DefaultConfigForProfile(pool.ProfileExec),
-			pool.ProfileMetadata:         pool.DefaultConfigForProfile(pool.ProfileMetadata),
-			pool.ProfileScopedPGQuery:    pool.DefaultConfigForProfile(pool.ProfileScopedPGQuery),
-			pool.ProfileShadowValidation: pool.DefaultConfigForProfile(pool.ProfileShadowValidation),
+			pool.ProfileQuery:         pool.DefaultConfigForProfile(pool.ProfileQuery),
+			pool.ProfileExec:          pool.DefaultConfigForProfile(pool.ProfileExec),
+			pool.ProfileMetadata:      pool.DefaultConfigForProfile(pool.ProfileMetadata),
+			pool.ProfileScopedPGQuery: pool.DefaultConfigForProfile(pool.ProfileScopedPGQuery),
+			pool.ProfileShadowTarget:  pool.DefaultConfigForProfile(pool.ProfileShadowTarget),
+			pool.ProfileShadowMeta:    pool.DefaultConfigForProfile(pool.ProfileShadowMeta),
 		},
 	}
 	c.MFAEnforcement = defaultMFAEnforcement(c.AppEnv)
@@ -330,43 +332,51 @@ func loadPoolProfileConfig(c *Config) error {
 		pool.ProfileExec,
 		pool.ProfileMetadata,
 		pool.ProfileScopedPGQuery,
-		pool.ProfileShadowValidation,
+		pool.ProfileShadowTarget,
+		pool.ProfileShadowMeta,
 	}
 
 	for _, profile := range profiles {
 		config := c.PoolProfiles[profile]
+		maxOpenKey := poolEnvKeyWithLegacy(profile, "MAX_OPEN")
+		maxIdleKey := poolEnvKeyWithLegacy(profile, "MAX_IDLE")
+		maxLifetimeKey := poolEnvKeyWithLegacy(profile, "CONN_MAX_LIFETIME")
+		maxIdleTimeKey := poolEnvKeyWithLegacy(profile, "CONN_MAX_IDLE_TIME")
 
-		maxOpen, err := getEnvInt(poolEnvKey(profile, "MAX_OPEN"), config.MaxOpenConns)
+		maxOpen, err := getEnvInt(maxOpenKey, config.MaxOpenConns)
 		if err != nil {
 			return err
 		}
-		maxIdle, err := getEnvInt(poolEnvKey(profile, "MAX_IDLE"), config.MaxIdleConns)
+		maxIdle, err := getEnvInt(maxIdleKey, config.MaxIdleConns)
 		if err != nil {
 			return err
 		}
-		maxLifetime, err := getEnvDuration(poolEnvKey(profile, "CONN_MAX_LIFETIME"), config.ConnMaxLifetime)
+		maxLifetime, err := getEnvDuration(maxLifetimeKey, config.ConnMaxLifetime)
 		if err != nil {
 			return err
 		}
-		maxIdleTime, err := getEnvDuration(poolEnvKey(profile, "CONN_MAX_IDLE_TIME"), config.ConnMaxIdleTime)
+		maxIdleTime, err := getEnvDuration(maxIdleTimeKey, config.ConnMaxIdleTime)
 		if err != nil {
 			return err
 		}
 
 		if maxOpen <= 0 {
-			return fmt.Errorf("%s must be greater than 0", poolEnvKey(profile, "MAX_OPEN"))
+			return fmt.Errorf("%s must be greater than 0", maxOpenKey)
+		}
+		if limit, ok := poolMaxOpenLimits[profile]; ok && maxOpen > limit {
+			return fmt.Errorf("%s must be at most %d", maxOpenKey, limit)
 		}
 		if maxIdle <= 0 {
-			return fmt.Errorf("%s must be greater than 0", poolEnvKey(profile, "MAX_IDLE"))
+			return fmt.Errorf("%s must be greater than 0", maxIdleKey)
 		}
 		if maxIdle > maxOpen {
-			return fmt.Errorf("%s cannot be greater than %s", poolEnvKey(profile, "MAX_IDLE"), poolEnvKey(profile, "MAX_OPEN"))
+			return fmt.Errorf("%s cannot be greater than %s", maxIdleKey, maxOpenKey)
 		}
 		if maxLifetime <= 0 {
-			return fmt.Errorf("%s must be greater than 0", poolEnvKey(profile, "CONN_MAX_LIFETIME"))
+			return fmt.Errorf("%s must be greater than 0", maxLifetimeKey)
 		}
 		if maxIdleTime <= 0 {
-			return fmt.Errorf("%s must be greater than 0", poolEnvKey(profile, "CONN_MAX_IDLE_TIME"))
+			return fmt.Errorf("%s must be greater than 0", maxIdleTimeKey)
 		}
 
 		c.PoolProfiles[profile] = pool.ProfileConfig{
@@ -382,6 +392,37 @@ func loadPoolProfileConfig(c *Config) error {
 
 func poolEnvKey(profile pool.Profile, suffix string) string {
 	return "DB_POOL_" + strings.ToUpper(string(profile)) + "_" + suffix
+}
+
+// poolMaxOpenLimits caps pools whose size multiplies load on a shared database: shadow_target opens
+// connections to each reviewed target database, shadow_meta to the platform Meta DB.
+var poolMaxOpenLimits = map[pool.Profile]int{
+	pool.ProfileShadowTarget: 8,
+	pool.ProfileShadowMeta:   16,
+}
+
+// legacyPoolEnvProfiles keeps the environment prefix of renamed profiles readable, so existing
+// deployments that still set the old variables keep their pool sizes.
+var legacyPoolEnvProfiles = map[pool.Profile]pool.Profile{
+	pool.ProfileShadowTarget: "shadow_validation",
+}
+
+// poolEnvKeyWithLegacy returns the variable to read: the current name, or the legacy name when only that one is set.
+func poolEnvKeyWithLegacy(profile pool.Profile, suffix string) string {
+	key := poolEnvKey(profile, suffix)
+	legacy, ok := legacyPoolEnvProfiles[profile]
+	if !ok {
+		return key
+	}
+	if _, set := os.LookupEnv(key); set {
+		return key
+	}
+	legacyKey := poolEnvKey(legacy, suffix)
+	if _, set := os.LookupEnv(legacyKey); !set {
+		return key
+	}
+	slog.Warn("deprecated environment variable", "variable", legacyKey, "replacement", key)
+	return legacyKey
 }
 
 func getEnvInt(key string, fallback int) (int, error) {

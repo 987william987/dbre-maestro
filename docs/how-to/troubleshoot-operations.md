@@ -213,7 +213,7 @@ MySQL DDL 審查與 change plan 預檢，會在 Meta DB（`DB_DSN` 指向的 MyS
 
 - **部署或重啟剛好發生在 DDL 審查回應之後的幾秒內**：為了避免大批 DDL 超過 45 秒逾時，table 類 DDL 審查會先回傳結果，再在背景刪除 shadow 庫。收到 SIGTERM 時，server 只會等待進行中的 HTTP request，不會等待背景刪除；刪除還沒完成就會留下孤兒。這是最主要的來源。
 - **審查進行到一半，process 當機或被 OOM kill**：所有 shadow 路徑都會受影響，包括 table DDL、`ALTER/DROP DATABASE`、`CREATE DATABASE`，以及 change plan 預檢。
-- **刪除時 Meta DB 連線失敗**：會先用審查使用的連線刪除，失敗後再改用連線池重試一次；兩次都失敗就放棄，並留下 warn log `drop shadow database failed`，其中 `shadow_database` 欄位就是需要人工刪除的庫名。`mysql ddl shadow cleanup complete` 這行 log 只代表刪除流程跑完了，不代表 shadow 庫真的已經刪掉。
+- **刪除時 Meta DB 連線失敗**：審查正常結束後，shadow 庫由連線池刪除一次；複製表結構失敗時，會先用複製用的連線刪除，失敗再釋放該連線並改用連線池重試。最後仍失敗就放棄，並留下 warn log `drop shadow database failed`，其中 `shadow_database` 欄位就是需要人工刪除的庫名。`mysql ddl shadow cleanup complete` 這行 log 只代表刪除流程跑完了，不代表 shadow 庫真的已經刪掉。
 
 前兩種情境不會留下 log，只能用下方的查詢找出來；第三種可以直接搜尋 `drop shadow database failed`。
 

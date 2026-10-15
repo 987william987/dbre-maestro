@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1061,11 +1063,11 @@ func TestMySQLDDLShadowCloneTablesSkipsOnlyKnownAbsentOptionalTables(t *testing.
 	}
 }
 
-// Shadow validation used to pay USE / SET foreign_key_checks on a fresh connection for every DDL.
-// Clone and statement execution must share one session; sqlmock fails on any repeated setup.
-// The connection must then be discarded, never returned to the (possibly platform) pool with
-// foreign_key_checks = 0 or temporary tables still attached.
-func TestCloneMySQLDatabaseTablesToShadowSharesOneSession(t *testing.T) {
+// Shadow validation used to pay USE / SET foreign_key_checks on a fresh connection for every table.
+// The clone must reuse one connection (sqlmock fails on any repeated setup), then discard it before
+// returning: holding it across the review deadlocked against the shadow pool's MaxOpenConns, and
+// returning it to the (possibly platform) pool would leak foreign_key_checks = 0.
+func TestCloneMySQLDatabaseTablesToShadowUsesOneConnectionAndReleasesIt(t *testing.T) {
 	sourceDB, sourceMock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock.New: %v", err)
@@ -1085,26 +1087,17 @@ func TestCloneMySQLDatabaseTablesToShadowSharesOneSession(t *testing.T) {
 			WillReturnRows(sqlmock.NewRows([]string{"Table", "Create Table"}).AddRow(table, "CREATE TABLE `"+table+"` (id int)"))
 		metaMock.ExpectExec("CREATE TABLE `" + table + "`").WillReturnResult(sqlmock.NewResult(0, 0))
 	}
-	metaMock.ExpectExec(`RENAME TABLE`).WillReturnResult(sqlmock.NewResult(0, 0))
-	metaMock.ExpectExec(`RENAME TABLE`).WillReturnResult(sqlmock.NewResult(0, 0))
-	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
 
 	tables := []mysqlShadowCloneTable{{database: "app", table: "a", required: true}, {database: "app", table: "b", required: true}}
-	session, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
+	session, _, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
 	if err != nil {
 		t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
 	}
-	for _, statement := range []string{"RENAME TABLE a TO a_bak", "RENAME TABLE b TO b_bak"} {
-		if err := session.exec(context.Background(), statement); err != nil {
-			t.Fatalf("session.exec(%q) error = %v", statement, err)
-		}
+	if session.conn != nil {
+		t.Fatal("clone returned while still holding its connection")
 	}
-	if open := rawMetaDB.Stats().OpenConnections; open != 1 {
-		t.Fatalf("open connections before cleanup = %d, want 1 shared session", open)
-	}
-	cleanup()
 	if open := rawMetaDB.Stats().OpenConnections; open != 0 {
-		t.Fatalf("open connections after cleanup = %d, want 0 (session connection discarded)", open)
+		t.Fatalf("open connections after clone = %d, want 0 (clone connection discarded)", open)
 	}
 	if err := sourceMock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -1180,15 +1173,13 @@ func TestCloneMySQLDatabaseTablesToShadowOverlapsSourceReadsWithShadowCreates(t 
 			WillReturnRows(sqlmock.NewRows([]string{"Table", "Create Table"}).AddRow(name, "CREATE TABLE `"+name+"` (id int)"))
 		metaMock.ExpectExec("CREATE TABLE `" + name + "`").WillDelayFor(step).WillReturnResult(sqlmock.NewResult(0, 0))
 	}
-	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
 
 	startedAt := time.Now()
-	_, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
+	_, _, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
 	elapsed := time.Since(startedAt)
 	if err != nil {
 		t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
 	}
-	cleanup()
 	// Serial work is 8 steps (800ms); overlapped work is about 5 steps (500ms).
 	if elapsed >= 7*step {
 		t.Fatalf("clone took %v, want reads overlapped with creates (< %v)", elapsed, 7*step)
@@ -1226,44 +1217,84 @@ func TestCloneMySQLDatabaseTablesToShadowReportsFirstFailureInTableOrder(t *test
 	}
 }
 
-// Nothing reclaims a shadow database whose drop failed, so operators must be able to find it in the
-// logs; a drop that succeeds on the pool retry must not raise a false alarm.
-func TestShadowCleanupWarnsOnlyWhenDropFinallyFails(t *testing.T) {
+// When a clone fails, its shadow databases are dropped on the clone connection; failures are retried
+// on the pool only after that connection is released. With the pool capped at one connection, retrying
+// first would wait on itself forever. A drop that still fails must be logged: nothing reclaims it.
+func TestShadowDropAllReleasesCloneConnectionBeforeRetrying(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	rawMetaDB, metaMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer rawMetaDB.Close()
+	rawMetaDB.SetMaxOpenConns(1)
+	metaMock.ExpectExec(`USE .shadow_app_1.`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`SET foreign_key_checks = 0`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec("DROP DATABASE IF EXISTS `shadow_app_1`").WillReturnError(assertErr("Error 2013: Lost connection"))
+
+	session, err := openMySQLShadowSession(context.Background(), sqlx.NewDb(rawMetaDB, "sqlmock"), "shadow_app_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.created = []string{"shadow_app_1"}
+	done := make(chan struct{})
+	go func() {
+		session.dropAll()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dropAll waited on its own clone connection")
+	}
+	if session.conn != nil {
+		t.Fatal("dropAll kept the clone connection")
+	}
+	logged := output.String()
+	if !strings.Contains(logged, `"msg":"drop shadow database failed"`) || !strings.Contains(logged, `"shadow_database":"shadow_app_1"`) {
+		t.Fatalf("log = %s, want a warning naming the undropped shadow database", logged)
+	}
+	if err := metaMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A drop on the pool that succeeds must not raise a false alarm.
+func TestDropShadowDatabaseWarnsOnlyOnFailure(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
-		retryErr error
+		dropErr  error
 		wantWarn bool
 	}{
-		{name: "retry fails", retryErr: assertErr("Error 2013: Lost connection"), wantWarn: true},
-		{name: "retry succeeds", retryErr: nil, wantWarn: false},
+		{name: "fails", dropErr: assertErr("Error 1044: Access denied"), wantWarn: true},
+		{name: "succeeds", wantWarn: false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var output bytes.Buffer
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
-
-			sourceDB, _, rawMetaDB, metaMock := newShadowCloneMocks(t)
-			metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnError(assertErr("Error 2013: Lost connection"))
-			retry := metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`)
-			if tt.retryErr != nil {
-				retry.WillReturnError(tt.retryErr)
-			} else {
-				retry.WillReturnResult(sqlmock.NewResult(0, 0))
-			}
-
-			session, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", nil, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, false, &mysqlShadowValidationTimings{})
+			rawMetaDB, metaMock, err := sqlmock.New()
 			if err != nil {
-				t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
+				t.Fatalf("sqlmock.New: %v", err)
 			}
-			cleanup()
+			defer rawMetaDB.Close()
+			drop := metaMock.ExpectExec("DROP DATABASE IF EXISTS `shadow_app_1`")
+			if tt.dropErr != nil {
+				drop.WillReturnError(tt.dropErr)
+			} else {
+				drop.WillReturnResult(sqlmock.NewResult(0, 0))
+			}
+			dropShadowDatabase(sqlx.NewDb(rawMetaDB, "sqlmock"), "shadow_app_1")
+			if warned := strings.Contains(output.String(), `"msg":"drop shadow database failed"`); warned != tt.wantWarn {
+				t.Fatalf("warned = %v, want %v; log = %s", warned, tt.wantWarn, output.String())
+			}
 			if err := metaMock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)
-			}
-			logged := output.String()
-			warned := strings.Contains(logged, `"msg":"drop shadow database failed"`) && strings.Contains(logged, `"shadow_database":"`+session.database+`"`)
-			if warned != tt.wantWarn {
-				t.Fatalf("warned = %v, want %v; log = %s", warned, tt.wantWarn, logged)
 			}
 		})
 	}
@@ -1281,15 +1312,15 @@ func TestCloneMySQLDatabaseTablesToShadowKeepsSourceDatabasesApart(t *testing.T)
 	metaMock.ExpectExec(`CREATE DATABASE .shadow_other_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
 	metaMock.ExpectExec(`USE .shadow_other_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
 	metaMock.ExpectExec("CREATE TABLE `t_account`").WillReturnResult(sqlmock.NewResult(0, 0))
-	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
-	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_other_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
 
 	tables := []mysqlShadowCloneTable{{database: "app", table: "t_account", required: true}, {database: "other", table: "t_account", required: true}}
-	_, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, true, &mysqlShadowValidationTimings{})
+	session, _, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, true, &mysqlShadowValidationTimings{})
 	if err != nil {
 		t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
 	}
-	cleanup()
+	if len(session.created) != 2 || !strings.HasPrefix(session.created[0], "shadow_app_") || !strings.HasPrefix(session.created[1], "shadow_other_") {
+		t.Fatalf("created shadow databases = %v, want one for app and one for other", session.created)
+	}
 	if err := metaMock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
@@ -1406,5 +1437,34 @@ func TestRewriteMySQLDMLForSessionMapsEachSourceDatabase(t *testing.T) {
 		if got != tt.want {
 			t.Fatalf("rewrite %q = %q, want %q", tt.sql, got, tt.want)
 		}
+	}
+}
+
+// Concurrent reviews of the same database used to get identical shadow names within one millisecond,
+// so the second CREATE DATABASE failed with "database exists". Names must be unique per process and
+// keep the shadow_<seed>_<13-digit millis> format operators match on.
+func TestGenerateShadowDatabaseNameIsUniqueUnderConcurrency(t *testing.T) {
+	const count = 500
+	names := make(chan string, count)
+	var wg sync.WaitGroup
+	for index := 0; index < count; index++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			names <- generateShadowDatabaseName("xdb_one")
+		}()
+	}
+	wg.Wait()
+	close(names)
+	seen := make(map[string]bool, count)
+	format := regexp.MustCompile(`^shadow_xdb_one_[0-9]{13}$`)
+	for name := range names {
+		if seen[name] {
+			t.Fatalf("duplicate shadow database name %q", name)
+		}
+		if !format.MatchString(name) {
+			t.Fatalf("shadow database name %q does not match the documented format", name)
+		}
+		seen[name] = true
 	}
 }
