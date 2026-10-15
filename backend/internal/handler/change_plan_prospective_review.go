@@ -166,12 +166,12 @@ func (f ticketMySQLProspectiveWorkspaceFactory) Create(ctx context.Context, conn
 		readonlyCleanup()
 		return nil, err
 	}
-	shadowDatabase, shadowCleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, database, cloneTables, nil, &mysqlShadowValidationTimings{})
+	shadowSession, shadowCleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, readonlyDB, metaDB, database, cloneTables, nil, &mysqlShadowValidationTimings{})
 	if err != nil {
 		readonlyCleanup()
 		return nil, err
 	}
-	return &ticketMySQLProspectiveWorkspace{metaDB: metaDB, shadowDatabase: shadowDatabase, cleanup: func() { shadowCleanup(); readonlyCleanup() }}, nil
+	return &ticketMySQLProspectiveWorkspace{metaDB: metaDB, shadowSession: shadowSession, shadowDatabase: shadowSession.database, cleanup: func() { shadowCleanup(); readonlyCleanup() }}, nil
 }
 
 func mysqlProspectiveCloneTables(statements []changePlanReviewStatement, database string) ([]mysqlShadowCloneTable, error) {
@@ -194,6 +194,7 @@ func mysqlProspectiveCloneTables(statements []changePlanReviewStatement, databas
 
 type ticketMySQLProspectiveWorkspace struct {
 	metaDB         *sqlx.DB
+	shadowSession  *mysqlShadowSession
 	shadowDatabase string
 	cleanup        func()
 }
@@ -203,7 +204,7 @@ func (w *ticketMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statemen
 	if err != nil {
 		return err
 	}
-	return executeShadowDDL(ctx, w.metaDB, w.shadowDatabase, rewritten)
+	return w.shadowSession.exec(ctx, rewritten)
 }
 
 func (w *ticketMySQLProspectiveWorkspace) ValidateDML(ctx context.Context, statement sqlparse.ParsedStatement) error {

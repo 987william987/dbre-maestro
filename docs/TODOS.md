@@ -124,3 +124,22 @@
 **Context：** 正式環境如果經 HTTP/2 入口，就不會受 6 條上限影響，所以這個問題主要出現在本地開發與 HTTP/1.1 部署。另一個較輕的替代方案是讓開發環境的 proxy 支援 HTTP/2。
 
 **Depends on / blocked by：** 無。
+
+---
+
+## 8. MySQL DDL shadow 驗證：流水線複製與孤兒 shadow 庫清理
+
+**What：**
+
+- 讓 shadow 複製的「讀目標端」和「寫 shadow 庫」同時進行。目標端維持單一連線、依序執行 `SHOW CREATE TABLE`，寫入 shadow 庫的 `CREATE TABLE` 交給另一個 goroutine。
+- 補一個背景任務，定期刪除超過一定時間仍存在的 `shadow_*` 資料庫。
+
+**Why：** 一張 79 條 `RENAME TABLE` 的工單，審查時間超過 server 45 秒的 `WriteTimeout`，前端收到 502。2026-10 已經做了這些優化：共用 shadow session、跳過確定不存在的表、背景刪除 shadow 庫、列數與大小改成批次查詢。複製階段仍然是讀和寫串行。另外，shadow 庫改成在回應之後才刪除，如果服務在刪除前重啟，就會留下孤兒庫，目前沒有任何回收機制。
+
+**Pros：** 複製階段的耗時接近讀、寫兩者中較慢的那一個，而且不增加目標端的並發。孤兒庫不會在平台 DB 裡越積越多。
+
+**Cons：** 流水線需要處理 goroutine 之間的錯誤傳遞和取消。清理任務必須準確辨識「已經沒有人在用」的 shadow 庫，避免刪到正在進行中的審查。
+
+**Context：** 相關程式在 `backend/internal/handler/ticket_review.go`（`cloneMySQLDatabaseTablesToShadow`、`runMySQLDDLShadowValidation`）。建議先看生產環境 `mysql ddl shadow validation complete` log 裡的 `load_create_table_ms` 和 `clone_tables_ms`，確認流水線的效益是否值得。
+
+**Depends on / blocked by：** 無。

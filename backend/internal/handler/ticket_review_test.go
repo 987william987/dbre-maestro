@@ -160,11 +160,11 @@ func TestLoadReviewTableMetadataUsesDataAndIndexSize(t *testing.T) {
 	defer db.Close()
 
 	mock.ExpectQuery(`SELECT[\s\S]+FROM db_object_snapshots`).
-		WithArgs(uint64(7), "app", "app", "orders").
+		WithArgs(0, uint64(7), "app", "app", "orders").
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "snapshot_at", "db_connection_id", "connection_name_snapshot", "engine", "cluster_name", "node_name",
+			"request_index", "id", "snapshot_at", "db_connection_id", "connection_name_snapshot", "engine", "cluster_name", "node_name",
 			"database_name", "schema_name", "table_name", "row_count", "data_size_bytes", "index_size_bytes",
-		}).AddRow(1, time.Now(), 7, "mysql", "mysql", nil, nil, "app", "app", "orders", 123, 200, 300))
+		}).AddRow(0, 1, time.Now(), 7, "mysql", "mysql", nil, nil, "app", "app", "orders", 123, 200, 300))
 
 	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "ALTER TABLE orders ADD COLUMN note text")
 	if err != nil {
@@ -189,11 +189,11 @@ func TestLoadMySQLStatementReviewTablesForDropTable(t *testing.T) {
 	defer db.Close()
 
 	mock.ExpectQuery(`SELECT[\s\S]+FROM db_object_snapshots`).
-		WithArgs(uint64(7), "app", "app", "orders_bak").
+		WithArgs(0, uint64(7), "app", "app", "orders_bak").
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "snapshot_at", "db_connection_id", "connection_name_snapshot", "engine", "cluster_name", "node_name",
+			"request_index", "id", "snapshot_at", "db_connection_id", "connection_name_snapshot", "engine", "cluster_name", "node_name",
 			"database_name", "schema_name", "table_name", "row_count", "data_size_bytes", "index_size_bytes",
-		}).AddRow(1, time.Now(), 7, "mysql", "mysql", nil, nil, "app", "app", "orders_bak", 123, 200, 300))
+		}).AddRow(0, 1, time.Now(), 7, "mysql", "mysql", nil, nil, "app", "app", "orders_bak", 123, 200, 300))
 
 	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "DROP TABLE orders_bak")
 	if err != nil {
@@ -330,14 +330,14 @@ func TestMySQLDDLShadowCloneTablesForValidStatementsSkipsInvalidStatementDepende
 
 	mock.ExpectQuery(`(?s)SELECT .*information_schema\.SCHEMATA.*UNION ALL.*UNION ALL`).
 		WithArgs(
-			"app", "aaa", "app", "app", "app", "aaa",
-			"app", "config_infod", "app", "app", "app", "config_infod",
-			"app", "config_info", "app", "app", "app", "config_info",
+			"app", "aaa", "app", "app", "app", "aaa", "app", "aaa",
+			"app", "config_infod", "app", "app", "app", "config_infod", "app", "config_infod",
+			"app", "config_info", "app", "app", "app", "config_info", "app", "config_info",
 		).
-		WillReturnRows(sqlmock.NewRows([]string{"requested_database", "requested_table", "charset_name", "collation_name", "table_exists"}).
-			AddRow("app", "aaa", "utf8mb4", "utf8mb4_unicode_ci", false).
-			AddRow("app", "config_infod", "utf8mb4", "utf8mb4_unicode_ci", false).
-			AddRow("app", "config_info", "utf8mb4", "utf8mb4_unicode_ci", true))
+		WillReturnRows(sqlmock.NewRows([]string{"requested_database", "requested_table", "charset_name", "collation_name", "table_exists", "object_exists"}).
+			AddRow("app", "aaa", "utf8mb4", "utf8mb4_unicode_ci", false, false).
+			AddRow("app", "config_infod", "utf8mb4", "utf8mb4_unicode_ci", false, false).
+			AddRow("app", "config_info", "utf8mb4", "utf8mb4_unicode_ci", true, true))
 
 	got, validationErrors, _, err := mysqlDDLShadowCloneTablesForValidStatements(context.Background(), db, parsed.Statements, "app")
 	if err != nil {
@@ -497,12 +497,12 @@ func TestPrepareMySQLShadowValidationUsesStatementSchemaForExistenceCheck(t *tes
 
 	mock.ExpectQuery(`(?s)SELECT .*information_schema\.SCHEMATA.*UNION ALL`).
 		WithArgs(
-			"other_db", "t", "other_db", "other_db", "other_db", "t",
-			"app", "", "app", "app", "app", "",
+			"other_db", "t", "other_db", "other_db", "other_db", "t", "other_db", "t",
+			"app", "", "app", "app", "app", "", "app", "",
 		).
-		WillReturnRows(sqlmock.NewRows([]string{"requested_database", "requested_table", "charset_name", "collation_name", "table_exists"}).
-			AddRow("other_db", "t", "utf8mb4", "utf8mb4_unicode_ci", false).
-			AddRow("app", "", "utf8mb4", "utf8mb4_unicode_ci", false))
+		WillReturnRows(sqlmock.NewRows([]string{"requested_database", "requested_table", "charset_name", "collation_name", "table_exists", "object_exists"}).
+			AddRow("other_db", "t", "utf8mb4", "utf8mb4_unicode_ci", false, false).
+			AddRow("app", "", "utf8mb4", "utf8mb4_unicode_ci", false, false))
 
 	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "ALTER TABLE other_db.t DROP INDEX idx_a")
 	if err != nil {
@@ -514,12 +514,12 @@ func TestPrepareMySQLShadowValidationUsesStatementSchemaForExistenceCheck(t *tes
 	}
 
 	handler := &TicketHandler{}
-	var tableShadowDB string
+	var tableShadow *mysqlShadowSession
 	var tableCleanup func()
 	tableShadowPrepared := false
 	_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(
 		context.Background(), db, nil, parsed.Statements[0], "app",
-		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], &tableShadowDB, &tableCleanup, &tableShadowPrepared, nil,
+		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], &tableShadow, &tableCleanup, &tableShadowPrepared, nil,
 	)
 	if prepErr != nil {
 		t.Fatalf("unexpected prepErr: %v", prepErr)
@@ -547,12 +547,12 @@ func TestPrepareMySQLShadowValidationSupportsRenameTable(t *testing.T) {
 
 	mock.ExpectQuery(`(?s)SELECT .*information_schema\.SCHEMATA.*UNION ALL`).
 		WithArgs(
-			"app", "t_old", "app", "app", "app", "t_old",
-			"app", "t_new", "app", "app", "app", "t_new",
+			"app", "t_old", "app", "app", "app", "t_old", "app", "t_old",
+			"app", "t_new", "app", "app", "app", "t_new", "app", "t_new",
 		).
-		WillReturnRows(sqlmock.NewRows([]string{"requested_database", "requested_table", "charset_name", "collation_name", "table_exists"}).
-			AddRow("app", "t_old", "utf8mb4", "utf8mb4_unicode_ci", false).
-			AddRow("app", "t_new", "utf8mb4", "utf8mb4_unicode_ci", false))
+		WillReturnRows(sqlmock.NewRows([]string{"requested_database", "requested_table", "charset_name", "collation_name", "table_exists", "object_exists"}).
+			AddRow("app", "t_old", "utf8mb4", "utf8mb4_unicode_ci", false, false).
+			AddRow("app", "t_new", "utf8mb4", "utf8mb4_unicode_ci", false, false))
 
 	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "RENAME TABLE t_old TO t_new")
 	if err != nil {
@@ -564,12 +564,12 @@ func TestPrepareMySQLShadowValidationSupportsRenameTable(t *testing.T) {
 	}
 
 	handler := &TicketHandler{}
-	var tableShadowDB string
+	var tableShadow *mysqlShadowSession
 	var tableCleanup func()
 	tableShadowPrepared := false
 	_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(
 		context.Background(), db, nil, parsed.Statements[0], "app",
-		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], &tableShadowDB, &tableCleanup, &tableShadowPrepared, nil,
+		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], &tableShadow, &tableCleanup, &tableShadowPrepared, nil,
 	)
 	if prepErr != nil {
 		t.Fatalf("unexpected prepErr: %v", prepErr)
@@ -1011,5 +1011,140 @@ func TestWorkflowResolutionAutoExecutionDoesNotRequireExecutorAfterSubmitterExcl
 				t.Fatalf("submitter still appears in approval candidates: %#v", resolution.ApprovalUserIDs)
 			}
 		})
+	}
+}
+
+// Large RENAME batches used to issue a failing SHOW CREATE TABLE on the source for every new name.
+// The existence query already proves those names are free, so only the old tables are cloned;
+// a missing target database or a view occupying the name must still be cloned so the review keeps failing.
+func TestMySQLDDLShadowCloneTablesSkipsOnlyKnownAbsentOptionalTables(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "RENAME TABLE a TO a_bak; RENAME TABLE b TO missing_db.b_bak; RENAME TABLE c TO c_view")
+	if err != nil {
+		t.Fatalf("parse SQL: %v", err)
+	}
+	mock.ExpectQuery(`(?s)SELECT .*information_schema\.SCHEMATA.*object_exists`).
+		WillReturnRows(sqlmock.NewRows([]string{"requested_database", "requested_table", "charset_name", "collation_name", "table_exists", "object_exists"}).
+			AddRow("app", "a", "utf8mb4", "utf8mb4_unicode_ci", true, true).
+			AddRow("app", "a_bak", "utf8mb4", "utf8mb4_unicode_ci", false, false).
+			AddRow("app", "b", "utf8mb4", "utf8mb4_unicode_ci", true, true).
+			AddRow("missing_db", "b_bak", nil, nil, false, false).
+			AddRow("app", "c", "utf8mb4", "utf8mb4_unicode_ci", true, true).
+			AddRow("app", "c_view", "utf8mb4", "utf8mb4_unicode_ci", false, true))
+
+	got, validationErrors, _, err := mysqlDDLShadowCloneTablesForValidStatements(context.Background(), db, parsed.Statements, "app")
+	if err != nil {
+		t.Fatalf("mysqlDDLShadowCloneTablesForValidStatements() error = %v", err)
+	}
+	if len(validationErrors) != 0 {
+		t.Fatalf("validationErrors = %v, want none", validationErrors)
+	}
+	want := []mysqlShadowCloneTable{
+		{database: "app", table: "a", required: true},
+		{database: "app", table: "b", required: true},
+		{database: "missing_db", table: "b_bak", required: false},
+		{database: "app", table: "c", required: true},
+		{database: "app", table: "c_view", required: false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got = %#v, want %#v", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("got[%d] = %#v, want %#v", index, got[index], want[index])
+		}
+	}
+}
+
+// Shadow validation used to pay USE / SET foreign_key_checks on a fresh connection for every DDL.
+// Clone and statement execution must share one session; sqlmock fails on any repeated setup.
+// The connection must then be discarded, never returned to the (possibly platform) pool with
+// foreign_key_checks = 0 or temporary tables still attached.
+func TestCloneMySQLDatabaseTablesToShadowSharesOneSession(t *testing.T) {
+	sourceDB, sourceMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer sourceDB.Close()
+	rawMetaDB, metaMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer rawMetaDB.Close()
+
+	metaMock.ExpectExec(`CREATE DATABASE .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`USE .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`SET foreign_key_checks = 0`).WillReturnResult(sqlmock.NewResult(0, 0))
+	for _, table := range []string{"a", "b"} {
+		sourceMock.ExpectQuery("SHOW CREATE TABLE `app`.`" + table + "`").
+			WillReturnRows(sqlmock.NewRows([]string{"Table", "Create Table"}).AddRow(table, "CREATE TABLE `"+table+"` (id int)"))
+		metaMock.ExpectExec("CREATE TABLE `" + table + "`").WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+	metaMock.ExpectExec(`RENAME TABLE`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`RENAME TABLE`).WillReturnResult(sqlmock.NewResult(0, 0))
+	metaMock.ExpectExec(`DROP DATABASE IF EXISTS .shadow_app_\d+.`).WillReturnResult(sqlmock.NewResult(0, 0))
+
+	tables := []mysqlShadowCloneTable{{database: "app", table: "a", required: true}, {database: "app", table: "b", required: true}}
+	session, cleanup, err := cloneMySQLDatabaseTablesToShadow(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), "app", tables, &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}, &mysqlShadowValidationTimings{})
+	if err != nil {
+		t.Fatalf("cloneMySQLDatabaseTablesToShadow() error = %v", err)
+	}
+	for _, statement := range []string{"RENAME TABLE a TO a_bak", "RENAME TABLE b TO b_bak"} {
+		if err := session.exec(context.Background(), statement); err != nil {
+			t.Fatalf("session.exec(%q) error = %v", statement, err)
+		}
+	}
+	if open := rawMetaDB.Stats().OpenConnections; open != 1 {
+		t.Fatalf("open connections before cleanup = %d, want 1 shared session", open)
+	}
+	cleanup()
+	if open := rawMetaDB.Stats().OpenConnections; open != 0 {
+		t.Fatalf("open connections after cleanup = %d, want 0 (session connection discarded)", open)
+	}
+	if err := sourceMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	if err := metaMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Snapshot lookups were one query per table; a 79-table batch must cost one round trip,
+// and a table referenced by several statements must still annotate each of them.
+func TestLoadReviewTableMetadataUsesOneQueryForAllTables(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`(?s)FROM db_object_snapshots.*UNION ALL.*FROM db_object_snapshots`).
+		WithArgs(0, uint64(7), "app", "app", "orders", 1, uint64(7), "app", "app", "users").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"request_index", "id", "snapshot_at", "db_connection_id", "connection_name_snapshot", "engine", "cluster_name", "node_name",
+			"database_name", "schema_name", "table_name", "row_count", "data_size_bytes", "index_size_bytes",
+		}).AddRow(1, 2, time.Now(), 7, "mysql", "mysql", nil, nil, "app", "app", "users", 9, 10, 20))
+
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "ALTER TABLE orders ADD COLUMN a int; ALTER TABLE users ADD COLUMN b int; ALTER TABLE users ADD COLUMN c int")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &TicketHandler{tickets: repository.NewTicketRepo(sqlx.NewDb(db, "sqlmock"))}
+	metadata := handler.loadReviewTableMetadata(context.Background(), 7, sqlparse.DialectMySQL, parsed.Statements, "app")
+	if len(metadata[1]) != 1 || metadata[1][0].rowCount != nil {
+		t.Fatalf("orders metadata = %+v, want table without snapshot", metadata[1])
+	}
+	for _, seq := range []int{2, 3} {
+		if len(metadata[seq]) != 1 || metadata[seq][0].rowCount == nil || *metadata[seq][0].rowCount != 9 || *metadata[seq][0].dataSizeBytes != 30 {
+			t.Fatalf("statement %d metadata = %+v, want users with 9 rows and 30 bytes", seq, metadata[seq])
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
