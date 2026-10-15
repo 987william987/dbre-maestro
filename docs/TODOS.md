@@ -86,3 +86,25 @@
 **驗收：** 同 database 不同 table 不會出現在輸出；可精準對應的筆數不一致時不可建立 rollback ticket；相同 table 並行寫入 fixture 能證明不會被錯誤歸屬，或在無法證明時明確 fail closed；既有原工單執行結果不受 rollback generation 成敗影響。
 
 **Depends on / blocked by：** transaction-level 方案需先確認 Aurora/MySQL binlog、GTID 設定及 my2sql 可提供的 metadata；在此之前維持 beta 與 DBA 人工核對要求。
+
+---
+
+## 6. 補上 Redis 工單的影響範圍審查
+
+**What：** Redis 工單建單前檢測目前只做命令白名單與參數個數檢查（`backend/internal/sqlreview/redis_check.go` 的 `CheckRedisTicketCommand`），不看實際資料。需要為大範圍命令補上類似 DDL 審查「資料表列數／大小」的影響範圍資訊：
+
+- `ZREMRANGEBYSCORE`／`ZREMRANGEBYRANK`：顯示 `ZCARD` 與預估刪除數（`ZCOUNT`／rank 區間）。
+- `LTRIM`：顯示 `LLEN` 與預估移除數。
+- `XTRIM`：顯示 `XLEN` 與預估移除數。
+- `DEL`／`UNLINK`：顯示 key 型別、元素數與 `MEMORY USAGE`，提示大 key。
+- `RENAME`：檢查目標 key 是否已存在，避免無聲覆蓋。
+
+**Why：** 2026-10 白名單擴充到 P0／P1／P2 命令後，單一命令就可能刪除大量元素或覆蓋既有 key，審批者目前只看得到命令文字。
+
+**Pros：** 審批者能判斷實際影響；高風險命令可設定門檻後轉為 warning 或 error。
+
+**Cons：** 審查時要用 readonly credential 連線 Redis，增加建單延遲；大 key 的 `MEMORY USAGE` 本身也有成本，需要設定 `SAMPLES`。
+
+**Context：** 本次先只擴充白名單、不加審查，屬刻意延後。
+
+**Depends on / blocked by：** 無。
