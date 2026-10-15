@@ -198,6 +198,16 @@ executing
   -> completed
 ```
 
+建單前檢測只允許下列命令（白名單與參數個數檢查，定義於 `backend/internal/sqlreview/redis_check.go`），尚未檢查實際影響範圍：
+
+- 字串／key：`SET`、`SETEX`、`SETNX`、`MSET`、`INCR`、`DECR`、`INCRBY`、`DECRBY`、`DEL`、`UNLINK`、`RENAME`
+- 過期時間：`EXPIRE`、`PEXPIRE`、`EXPIREAT`、`PERSIST`
+- Hash：`HSET`、`HSETNX`、`HDEL`、`HINCRBY`
+- List：`LPUSH`、`RPUSH`、`LPOP`、`RPOP`、`LREM`、`LSET`、`LTRIM`
+- Set：`SADD`、`SREM`
+- Sorted Set：`ZADD`、`ZREM`、`ZINCRBY`、`ZREMRANGEBYSCORE`、`ZREMRANGEBYRANK`
+- Stream：`XADD`、`XDEL`、`XTRIM`
+
 ### Query Access
 
 `query_access` 採審批即生效，不進 execution：
