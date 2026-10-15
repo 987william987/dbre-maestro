@@ -88,7 +88,8 @@ DBRE Maestro 把這些能力集中在同一個工作台裡，並用 RBAC、DB Sc
 - `exec`：Ticket execute
 - `metadata`：background metadata scan
 - `scoped_pg_query`：PostgreSQL 跨 database 臨時查詢
-- `shadow_validation`：MySQL DDL shadow validation
+- `shadow_target`：MySQL shadow validation 讀取審查目標端
+- `shadow_meta`：MySQL shadow validation 在平台 Meta DB 建立與使用 shadow 庫
 
 這樣做的目的是避免長查詢、工單執行與背景掃描互相搶同一組連線。
 

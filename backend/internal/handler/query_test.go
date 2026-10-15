@@ -17,6 +17,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -504,6 +505,45 @@ func TestKillMySQLQueryFallsBackToKillQuery(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
+// A thread that already ended (e.g. max_execution_time fired before the admin timeout kill) is not a
+// kill failure: stop retrying other kill methods and report success instead of logging failures.
+func TestKillMySQLQueryTreatsUnknownThreadAsEnded(t *testing.T) {
+	unknownThread := &mysqlDriver.MySQLError{Number: 1094, Message: "Unknown thread id: 12345"}
+	missingRoutine := &mysqlDriver.MySQLError{Number: 1305, Message: "PROCEDURE mysql.rds_kill_query does not exist"}
+	tests := []struct {
+		name   string
+		expect func(sqlmock.Sqlmock)
+	}{
+		{name: "rds", expect: func(mock sqlmock.Sqlmock) {
+			mock.ExpectExec(`CALL mysql\.rds_kill_query\(\?\)`).WithArgs(uint64(12345)).WillReturnError(unknownThread)
+		}},
+		{name: "self-managed mysql", expect: func(mock sqlmock.Sqlmock) {
+			mock.ExpectExec(`CALL mysql\.rds_kill_query\(\?\)`).WithArgs(uint64(12345)).WillReturnError(missingRoutine)
+			mock.ExpectExec(`CALL mysql\.rds_kill\(\?\)`).WithArgs(uint64(12345)).WillReturnError(missingRoutine)
+			mock.ExpectExec(`KILL QUERY 12345`).WillReturnError(unknownThread)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			killDB, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatalf("sqlmock.New: %v", err)
+			}
+			defer killDB.Close()
+			tt.expect(mock)
+			opener := func(context.Context) (*sql.DB, string, func(), error) {
+				return killDB, model.DBCredentialRoleReadwrite, func() {}, nil
+			}
+			if err := killMySQLQuery(context.Background(), &model.DBConnection{ID: 12, Name: "mysql-nonprod"}, 12345, "SELECT * FROM t_order", opener); err != nil {
+				t.Fatalf("killMySQLQuery() error = %v, want nil for an already-ended thread", err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("sql expectations: %v", err)
+			}
+		})
 	}
 }
 

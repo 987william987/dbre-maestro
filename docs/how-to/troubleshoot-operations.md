@@ -205,6 +205,42 @@ make reset-mfa USERNAME=<username>
 
 執行後該使用者所有 session 會被撤銷，下一次登入會重新進入 MFA setup。
 
+## 10. Meta DB 殘留孤兒 shadow 資料庫
+
+MySQL DDL 審查與 change plan 預檢，會在 Meta DB（`DB_DSN` 指向的 MySQL）上臨時建立 shadow 資料庫，在裡面試跑 DDL。shadow 庫只放空表結構，不含資料，審查結束後就會刪除。平台沒有自動回收機制，因為下列情境的發生機率很低，遇到時人工刪除即可。
+
+可能產生孤兒的情境：
+
+- **部署或重啟剛好發生在 DDL 審查回應之後的幾秒內**：為了避免大批 DDL 超過 45 秒逾時，table 類 DDL 審查會先回傳結果，再在背景刪除 shadow 庫。收到 SIGTERM 時，server 只會等待進行中的 HTTP request，不會等待背景刪除；刪除還沒完成就會留下孤兒。這是最主要的來源。
+- **審查進行到一半，process 當機或被 OOM kill**：所有 shadow 路徑都會受影響，包括 table DDL、`ALTER/DROP DATABASE`、`CREATE DATABASE`，以及 change plan 預檢。
+- **刪除時 Meta DB 連線失敗**：審查正常結束後，shadow 庫由連線池刪除一次；複製表結構失敗時，會先用複製用的連線刪除，失敗再釋放該連線並改用連線池重試。最後仍失敗就放棄，並留下 warn log `drop shadow database failed`，其中 `shadow_database` 欄位就是需要人工刪除的庫名。`mysql ddl shadow cleanup complete` 這行 log 只代表刪除流程跑完了，不代表 shadow 庫真的已經刪掉。
+
+前兩種情境不會留下 log，只能用下方的查詢找出來；第三種可以直接搜尋 `drop shadow database failed`。
+
+影響：只會佔用 Meta DB 的少量空間。shadow 庫名稱每次都不同，不會影響後續審查，也不會碰到外部的目標 DB。
+
+### 識別與人工刪除
+
+shadow 庫名稱由 `generateShadowDatabaseName` 產生，格式為 `shadow_<來源資料庫名稱，最多 20 字元>_<13 位 UTC 毫秒時間戳>`，例如 `shadow_acme_cms_1760500000000`。正常的 shadow 庫最多只存在幾十秒。
+
+1. 在 Meta DB 列出 shadow 庫與建立時間（`FROM_UNIXTIME` 以目前 session 的時區顯示）：
+
+   ```sql
+   SELECT SCHEMA_NAME,
+          FROM_UNIXTIME(CAST(SUBSTRING_INDEX(SCHEMA_NAME, '_', -1) AS UNSIGNED) / 1000) AS created_at
+   FROM information_schema.SCHEMATA
+   WHERE SCHEMA_NAME REGEXP '^shadow_.{1,20}_[0-9]{13}$'
+   ORDER BY created_at;
+   ```
+
+2. 只刪除建立時間超過 1 小時的項目。逐一確認名稱，不要用萬用字元批次刪除，也不要刪除平台本身使用的資料庫（例如 `maestro`）：
+
+   ```sql
+   DROP DATABASE `shadow_acme_cms_1760500000000`;
+   ```
+
+3. 再執行一次步驟 1，確認已經沒有超過 1 小時的 shadow 庫。
+
 ## Verification
 
 排查完成後至少確認：

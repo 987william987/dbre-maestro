@@ -47,7 +47,7 @@ func TestConfigForProfile(t *testing.T) {
 			},
 		},
 		{
-			profile: ProfileShadowValidation,
+			profile: ProfileShadowTarget,
 			want: ProfileConfig{
 				MaxOpenConns:    1,
 				MaxIdleConns:    1,

@@ -45,6 +45,7 @@
 - [SQL Editor](reference/sql-editor.md)
 - [Scheduled SQL Reports](reference/scheduled-sql-reports.md)
 - [Tickets](reference/tickets.md)
+- [SQL Review 資料庫解析測試矩陣](reference/sql-review-database-resolution-test-matrix.md)
 - [MySQL Rollback](reference/mysql-rollback.md)
 - [MySQL Binlog Export](reference/mysql-binlog-export.md)
 - [Workflow Rules](reference/workflow-rules.md)

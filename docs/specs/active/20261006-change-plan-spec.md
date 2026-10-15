@@ -275,7 +275,7 @@ SQL 語法與 statement 數量沒有有限的排列總數；本節窮舉的是�
 | FK referenced table | Shadow 必須包含 referenced schema；無法證明時阻擋 |
 | Trigger | EXPLAIN 看不到 trigger 成本與副作用；第一版不宣稱覆蓋，須 warning 或依既有 unsupported policy 阻擋 |
 | View 或其底層 table 受前序變更 | 第一版若不能完整解析 view dependency，阻擋而非降級通過 |
-| 跨 database DDL／DML dependency | 第一版不建立跨 database prospective workspace；無法證明完整依賴時阻擋 |
+| 跨 database DDL／DML dependency | 第一版不建立跨 database prospective workspace。每個 block 只處理自己的 database：未指定 database 的 table 屬於 block 的 database；DDL 的目標表、`LIKE` 來源表、FK referenced table，或 DML 讀寫的任何 table，只要指定其他 database 就阻擋（`cross_database_dependency_unsupported`）。跨 database 的變更須拆成各自 database 的 block |
 
 #### 與後序 DDL 的順序
 

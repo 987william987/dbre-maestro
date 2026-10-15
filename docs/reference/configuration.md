@@ -178,14 +178,31 @@ TO 'maestro_migration'@'%';
 | `DB_POOL_SCOPED_PG_QUERY_CONN_MAX_LIFETIME` | `2m` |
 | `DB_POOL_SCOPED_PG_QUERY_CONN_MAX_IDLE_TIME` | `1m` |
 
-### Shadow Validation
+### Shadow Target（審查讀取目標端）
 
-| 變數 | 預設 |
-|---|---|
-| `DB_POOL_SHADOW_VALIDATION_MAX_OPEN` | `1` |
-| `DB_POOL_SHADOW_VALIDATION_MAX_IDLE` | `1` |
-| `DB_POOL_SHADOW_VALIDATION_CONN_MAX_LIFETIME` | `2m` |
-| `DB_POOL_SHADOW_VALIDATION_CONN_MAX_IDLE_TIME` | `1m` |
+| 變數 | 預設 | 上限 |
+|---|---|---|
+| `DB_POOL_SHADOW_TARGET_MAX_OPEN` | `1` | `8` |
+| `DB_POOL_SHADOW_TARGET_MAX_IDLE` | `1` | |
+| `DB_POOL_SHADOW_TARGET_CONN_MAX_LIFETIME` | `2m` | |
+| `DB_POOL_SHADOW_TARGET_CONN_MAX_IDLE_TIME` | `1m` | |
+
+`shadow_target` 是 shadow validation 讀取**目標端**（`SHOW CREATE TABLE`、存在性檢查）的連線池，依 DB connection 與 credential 分開計算。維持 `1` 可確保每個目標端同時最多只有一條審查用連線。
+
+此 profile 舊稱 `shadow_validation`。未設定 `DB_POOL_SHADOW_TARGET_*` 時，仍會讀取舊的 `DB_POOL_SHADOW_VALIDATION_*`，並在啟動時記錄 deprecation warning；兩者都設定時以新名稱為準。請改用新名稱。
+
+### Shadow Meta（平台 Meta DB 上的 shadow 庫）
+
+| 變數 | 預設 | 上限 |
+|---|---|---|
+| `DB_POOL_SHADOW_META_MAX_OPEN` | `4` | `16` |
+| `DB_POOL_SHADOW_META_MAX_IDLE` | `2` | |
+| `DB_POOL_SHADOW_META_CONN_MAX_LIFETIME` | `2m` | |
+| `DB_POOL_SHADOW_META_CONN_MAX_IDLE_TIME` | `1m` | |
+
+`MAX_OPEN` 超過上限時，服務啟動會失敗並指出變數名稱。
+
+`shadow_meta` 是平台在 Meta DB（`DB_DSN`）上建立與使用 `shadow_*` 暫存 database 的連線池，全平台共用。每次 review 同一時間最多只使用一條連線：複製 table 結構時連續使用同一條，之後每條 statement 各自取用並在用完後關閉，不會在持有連線時再等待另一條。因此 `MAX_OPEN` 只決定可同時進行的 shadow 操作數；超過時其他 review 會排隊等待，不會互相卡死。調高此值不會增加目標端連線數。
 
 `DB_SHADOW_READONLY_POOL_ENABLED` 預設為 `false`。設為 `true` 時，MySQL DDL shadow validation 會依 DB connection 與 readonly credential 重用來源連線；不影響 SQL Editor、Metadata、Export 或工單正式執行使用的 pool。
 
@@ -417,7 +434,8 @@ DB_POOL_QUERY_MAX_IDLE=5
 DB_POOL_EXEC_MAX_OPEN=3
 DB_POOL_METADATA_MAX_OPEN=1
 DB_POOL_SCOPED_PG_QUERY_MAX_OPEN=2
-DB_POOL_SHADOW_VALIDATION_MAX_OPEN=1
+DB_POOL_SHADOW_TARGET_MAX_OPEN=1
+DB_POOL_SHADOW_META_MAX_OPEN=4
 
 DB_CONNECTION_HOST_POLICY_ENFORCEMENT=warn
 DB_CONNECTION_HOST_ALLOWLIST=*.rds.amazonaws.com,*.cache.amazonaws.com,*.db.example.com

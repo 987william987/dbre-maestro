@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
+	"github.com/dbre-maestro/maestro/internal/sqlparse"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -352,6 +354,33 @@ func TestChangePlanHybridPreviewReturnsRealSchemaTableMetadata(t *testing.T) {
 	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"INSERT INTO events VALUES(1)"}`))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"table_name":"events"`) || !strings.Contains(rec.Body.String(), `"row_count":585`) || !strings.Contains(rec.Body.String(), `"data_size_bytes":6442450944`) {
 		t.Fatalf("real-schema table metadata missing: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// DDL is validated on a shadow workspace that rewrites the statement AST to the shadow schema, but reviewers
+// still need the real table's size (e.g. before dropping a 795 GB table), so the lookup must target the real schema.
+func TestChangePlanHybridPreviewReturnsTableMetadataForProspectiveDDL(t *testing.T) {
+	h, factory := hybridPreviewTestHandler(&fakeChangePlanStore{})
+	factory.shadowSchema = "maestro_shadow_app"
+	rows, size := int64(11871140101), int64(854579609600)
+	var lookups []string
+	h.reviewTables = func(_ context.Context, connectionID uint64, database string, stmt sqlparse.ParsedStatement) []ticketReviewTableMetadata {
+		var tables []ticketReviewTableMetadata
+		for _, target := range mysqlReviewTableTargets(stmt, database) {
+			lookups = append(lookups, fmt.Sprintf("%d:%s.%s", connectionID, target.schema, target.table))
+			if target.schema == "app" && target.table == "t_index_price_bak" {
+				tables = append(tables, ticketReviewTableMetadata{DatabaseName: target.database, SchemaName: target.schema, TableName: target.table, RowCount: &rows, DataSizeBytes: &size})
+			}
+		}
+		return tables
+	}
+	rec := httptest.NewRecorder()
+	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"DROP TABLE t_index_price_bak"}`))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"review_mode":"prospective"`) || !strings.Contains(rec.Body.String(), `"row_count":11871140101`) || !strings.Contains(rec.Body.String(), `"data_size_bytes":854579609600`) {
+		t.Fatalf("prospective DDL table metadata missing (lookups=%v): %d %s", lookups, rec.Code, rec.Body.String())
+	}
+	if len(lookups) != 1 || lookups[0] != "2:app.t_index_price_bak" {
+		t.Fatalf("table metadata lookups=%v, want the real schema app.t_index_price_bak on connection 2", lookups)
 	}
 }
 
