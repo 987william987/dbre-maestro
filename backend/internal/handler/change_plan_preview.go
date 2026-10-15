@@ -299,6 +299,15 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 				return nil, blockPreviewError(422, plan.ReasonCode, "change plan contains an unsupported or invalid object dependency", mysqlLocators[index].source.blockPosition)
 			}
 		}
+		// Resolve real-schema table metadata first: prospective review rewrites the statement AST to the shadow schema.
+		tablesByInput := make([][]ticketReviewTableMetadata, len(mysqlInputs))
+		if h.reviewTables != nil {
+			for index, input := range mysqlInputs {
+				if plans[index].Mode != changePlanReviewReal || !isChangePlanDML(input.Statement.Kind) {
+					tablesByInput[index] = h.reviewTables(ctx, input.ConnectionID, input.DatabaseName, input.Statement)
+				}
+			}
+		}
 		prospectiveResults, err := runMySQLProspectiveReview(ctx, mysqlInputs, plans, h.prospective)
 		if err != nil {
 			index := 0
@@ -346,6 +355,8 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 					}
 				}
 				statement.ScanRows = &scanRows
+			} else {
+				statement.Tables = tablesByInput[index]
 			}
 			sqlHash := sha256.Sum256([]byte(mysqlInputs[index].Statement.RawSQL))
 			snapshot := model.ChangePlanReviewSnapshot{

@@ -93,6 +93,8 @@ DDL / DML / Redis 工單在提交前，應先經過 `POST /api/tickets/review`�
 
 Change Plan 是 DDL／DML child tickets 上層的 Stage 編排資源，不是新的 ticket type。提交前會依原始 SQL 順序執行 Hybrid Review：未受上游 Schema 變更影響的 DML 使用真實資料庫 Review；依賴新 Schema 的 DML 使用 prospective shadow 驗證並標記 `scan_rows untrusted`。
 
+每個 SQL block 只處理自己的 database：未指定 database 的 table 屬於 block 的 database。DDL 的目標表、`LIKE` 來源表、FK referenced table，或 DML 讀寫的任何 table，只要指定其他 database，Preview 會以 `cross_database_dependency_unsupported` 阻擋；跨 database 的變更須拆成各自 database 的 block。
+
 提交成功後，所有 child tickets 會在單一 Meta DB transaction 中建立，並各自沿用普通工單的 workflow、reviewer、executor、audit 與通知。前置 Stage 未完成時，後續 child ticket 可以審批但不能執行；需要 execution precheck 的 DML 會在 Stage 可執行時以真實 Schema 再 Review。precheck 失敗會 block Plan，且不建立 execution record。
 
 `CHANGE_PLAN_CREATION_ENABLED=false` 只禁止新 Plan 的建立、draft 修改與提交；Preview、既有 Plan 查詢／取消、Coordinator 收斂與 child ticket execution gate 繼續運作。Single Ticket、Redis、Query Access、SQL Export 與 Sensitive Query Access 流程不經過 Change Plan。
@@ -197,6 +199,16 @@ executing
   -> failed
   -> completed
 ```
+
+建單前檢測只允許下列命令（白名單與參數個數檢查，定義於 `backend/internal/sqlreview/redis_check.go`），尚未檢查實際影響範圍：
+
+- 字串／key：`SET`、`SETEX`、`SETNX`、`MSET`、`INCR`、`DECR`、`INCRBY`、`DECRBY`、`DEL`、`UNLINK`、`RENAME`
+- 過期時間：`EXPIRE`、`PEXPIRE`、`EXPIREAT`、`PERSIST`
+- Hash：`HSET`、`HSETNX`、`HDEL`、`HINCRBY`
+- List：`LPUSH`、`RPUSH`、`LPOP`、`RPOP`、`LREM`、`LSET`、`LTRIM`
+- Set：`SADD`、`SREM`
+- Sorted Set：`ZADD`、`ZREM`、`ZINCRBY`、`ZREMRANGEBYSCORE`、`ZREMRANGEBYRANK`
+- Stream：`XADD`、`XDEL`、`XTRIM`
 
 ### Query Access
 
@@ -368,6 +380,17 @@ MySQL DDL review 目前會額外做 shadow validation，目的不是替代正式
 - 以 MySQL 為主
 - 聚焦 database / table 等常見 DDL
 - 不處理 stored procedure、trigger、event 等複雜物件
+
+Database 的決定方式：
+
+- SQL 未指定 database 的 table，屬於工單選擇的 database。
+- SQL 指定 database 的 table（包含 `LIKE` 來源表與 FK referenced table），以 SQL 寫的 database 為準。一張工單可以在 SQL 中指定多個 database，每個來源 database 各自對應一個 shadow database，不同 database 的同名 table 不會互相衝突。
+- 被引用的 table 只複製空結構，不複製資料。
+- 若複製 shadow 結構失敗，同一次 review 最多重試到總共 2 次，之後的 statement 直接沿用該錯誤。
+
+MySQL DML 工單不使用 shadow，而是以工單選擇的 database 為預設 database，在目標端執行 `EXPLAIN`；SQL 指定的 database 照常解析。
+
+完整的情境、實際 SQL 與預期結果見 [SQL Review 資料庫解析測試矩陣](sql-review-database-resolution-test-matrix.md)。
 
 若平台 validation database 權限未配置，review result 會回報 shadow validation unavailable，而不是直接把底層錯誤細節暴露到前端。
 

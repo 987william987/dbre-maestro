@@ -4,8 +4,10 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,10 +15,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	dbcore "github.com/dbre-maestro/maestro/internal/db"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
+	"github.com/dbre-maestro/maestro/internal/sqlparse"
+	"github.com/dbre-maestro/maestro/internal/sqlreview"
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 )
@@ -53,6 +58,9 @@ func TestChangePlanIntegration(t *testing.T) {
 	}
 	defer shadowDB.Close()
 	verifyHybridReviewAgainstTargetMySQL(t, ctx, targetDB, shadowDB)
+	verifyCrossDatabaseTicketShadowValidation(t, ctx, targetDB, shadowDB)
+	verifyReviewDatabaseMatrixAgainstMySQL(t, ctx, targetDB, shadowDB)
+	verifyShadowReviewUnderPoolLimit(t, ctx, targetDB)
 
 	ids := seedChangePlanActors(t, db)
 	key := []byte("01234567890123456789012345678901")
@@ -410,12 +418,12 @@ func (f *integrationProspectiveFactory) Create(ctx context.Context, _ uint64, da
 	if err != nil {
 		return nil, err
 	}
-	shadowName, cleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, f.sourceDB.DB, f.shadowDB, database, cloneTables, nil, &mysqlShadowValidationTimings{})
+	shadowSession, cleanup, err := cloneMySQLDatabaseTablesToShadow(ctx, f.sourceDB.DB, f.shadowDB, database, cloneTables, nil, true, &mysqlShadowValidationTimings{})
 	if err != nil {
 		return nil, err
 	}
-	f.shadowNames = append(f.shadowNames, shadowName)
-	return &ticketMySQLProspectiveWorkspace{metaDB: f.shadowDB, shadowDatabase: shadowName, cleanup: cleanup}, nil
+	f.shadowNames = append(f.shadowNames, shadowSession.database)
+	return &ticketMySQLProspectiveWorkspace{shadowSession: shadowSession, cleanup: cleanup}, nil
 }
 
 func verifyHybridReviewAgainstTargetMySQL(t *testing.T, ctx context.Context, db, shadowDB *sqlx.DB) {
@@ -644,5 +652,327 @@ func verifyChangePlanLifecycle(t *testing.T, ctx context.Context, db *sqlx.DB, p
 	}
 	if got := mustOwnedPlan(t, plans, withdrawPlan.ID, ids.submitter).Status; got != model.ChangePlanStatusActive {
 		t.Fatalf("withdraw conflict changed plan=%s", got)
+	}
+}
+
+// A ticket selects one database but may rename tables in several. Same-named tables from different
+// databases used to collide in a single shadow database, failing every statement of the review.
+func verifyCrossDatabaseTicketShadowValidation(t *testing.T, ctx context.Context, targetDB, shadowDB *sqlx.DB) {
+	t.Helper()
+	for _, statement := range []string{
+		"DROP DATABASE IF EXISTS xdb_one",
+		"DROP DATABASE IF EXISTS xdb_two",
+		"CREATE DATABASE xdb_one",
+		"CREATE DATABASE xdb_two",
+		"CREATE TABLE xdb_one.t_account (id BIGINT PRIMARY KEY, eth_address VARCHAR(64) NOT NULL)",
+		"CREATE TABLE xdb_two.t_account (id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL, KEY idx_user (user_id))",
+		"CREATE TABLE xdb_one.t_only (id BIGINT PRIMARY KEY)",
+		"CREATE TABLE xdb_two.t_extra (id BIGINT PRIMARY KEY)",
+	} {
+		if _, err := targetDB.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("prepare cross-database fixture %q: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = targetDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS xdb_one")
+		_, _ = targetDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS xdb_two")
+	})
+
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, strings.Join([]string{
+		"RENAME TABLE t_account TO t_account_bak",
+		"RENAME TABLE xdb_two.t_account TO xdb_two.t_account_bak",
+		"RENAME TABLE t_only TO xdb_two.t_only_moved",
+		"RENAME TABLE xdb_two.t_extra TO xdb_one.t_account_bak",
+	}, ";\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloneTables, existenceErrors, schemaInfo, err := mysqlDDLShadowCloneTablesForValidStatements(ctx, targetDB.DB, parsed.Statements, "xdb_one")
+	if err != nil {
+		t.Fatalf("collect clone tables: %v", err)
+	}
+	handler := &TicketHandler{}
+	state := &mysqlTableShadowState{}
+	for _, stmt := range parsed.Statements {
+		_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+		if prepErr != nil {
+			t.Fatalf("statement %d prepare error = %v, want cross-database clone to succeed", stmt.Seq, prepErr)
+		}
+		// The last statement moves a table from xdb_two onto xdb_one.t_account_bak, which statement 1 already created.
+		if stmt.Seq == len(parsed.Statements) {
+			if execErr == nil || !strings.Contains(execErr.Error(), "1050") {
+				t.Fatalf("statement %d exec error = %v, want table-exists conflict in xdb_one's shadow", stmt.Seq, execErr)
+			}
+			continue
+		}
+		if execErr != nil {
+			t.Fatalf("statement %d exec error = %v, want success", stmt.Seq, execErr)
+		}
+	}
+	if state.session == nil || len(state.session.created) != 2 {
+		t.Fatalf("shadow databases = %+v, want one per source database", state.session)
+	}
+	state.cleanup()
+
+	var remaining int
+	if err := shadowDB.GetContext(ctx, &remaining, `SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'shadow\\_%'`); err != nil {
+		t.Fatal(err)
+	}
+	var sourceTables int
+	if err := targetDB.GetContext(ctx, &sourceTables, `SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA IN ('xdb_one','xdb_two') AND TABLE_NAME IN ('t_account','t_only','t_extra')`); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 || sourceTables != 4 {
+		t.Fatalf("remaining shadow databases = %d, untouched source tables = %d; want 0 and 4", remaining, sourceTables)
+	}
+}
+
+// verifyReviewDatabaseMatrixAgainstMySQL covers how reviews pick databases, on the xdb_one / xdb_two
+// fixture: unqualified names belong to the selected database (ticket) or block database (change plan),
+// tickets may name and reference other databases, and change plan blocks stay within their database.
+func verifyReviewDatabaseMatrixAgainstMySQL(t *testing.T, ctx context.Context, targetDB, shadowDB *sqlx.DB) {
+	t.Helper()
+	runTicketDDL := func(sqlText string) *mysqlTableShadowState {
+		t.Helper()
+		parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, sqlText)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cloneTables, existenceErrors, schemaInfo, err := mysqlDDLShadowCloneTablesForValidStatements(ctx, targetDB.DB, parsed.Statements, "xdb_one")
+		if err != nil {
+			t.Fatalf("%q: collect clone tables: %v", sqlText, err)
+		}
+		state := &mysqlTableShadowState{}
+		for _, stmt := range parsed.Statements {
+			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+			if prepErr != nil || execErr != nil {
+				if state.cleanup != nil {
+					state.cleanup()
+				}
+				t.Fatalf("ticket DDL %q: prepare = %v, execute = %v", stmt.RawSQL, prepErr, execErr)
+			}
+		}
+		return state
+	}
+	shadowHasColumn := func(database, table, column string) bool {
+		t.Helper()
+		var count int
+		if err := shadowDB.GetContext(ctx, &count, `SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`, database, table, column); err != nil {
+			t.Fatal(err)
+		}
+		return count == 1
+	}
+
+	// Ticket DDL 1-3: shadow validation per source database.
+	state := runTicketDDL("ALTER TABLE t_only ADD COLUMN note INT")
+	if !shadowHasColumn(state.session.database, "t_only", "note") || len(state.session.created) != 1 {
+		t.Fatalf("ticket DDL 1: unqualified table must change xdb_one's shadow only; shadows = %v", state.session.created)
+	}
+	state.cleanup()
+	state = runTicketDDL("RENAME TABLE xdb_two.t_extra TO xdb_two.t_extra_bak; ALTER TABLE xdb_two.t_account ADD COLUMN z INT")
+	if len(state.session.created) != 2 || !shadowHasColumn(state.session.shadows["xdb_two"], "t_account", "z") {
+		t.Fatalf("ticket DDL 2: xdb_two tables must change in xdb_two's shadow; shadows = %v", state.session.created)
+	}
+	state.cleanup()
+	state = runTicketDDL("CREATE TABLE t_like_two LIKE xdb_two.t_account; CREATE TABLE t_child (aid BIGINT, FOREIGN KEY (aid) REFERENCES xdb_two.t_account(id))")
+	if !shadowHasColumn(state.session.database, "t_like_two", "user_id") || shadowHasColumn(state.session.database, "t_like_two", "eth_address") {
+		t.Fatal("ticket DDL 3: LIKE xdb_two.t_account must copy xdb_two's definition, not xdb_one's same-named table")
+	}
+	state.cleanup()
+
+	// Ticket DML 4-6: EXPLAIN on the target with the selected database as default, as openTicketSQLDB does.
+	explainDB, err := sql.Open("mysql", strings.Replace(os.Getenv("CHANGE_PLAN_IT_TARGET_DSN"), ")/?", ")/xdb_one?", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer explainDB.Close()
+	for _, statement := range []string{
+		"UPDATE t_only SET id = id WHERE id = 1",                                       // 4
+		"DELETE FROM t_only WHERE id = 1",                                              // 4
+		"INSERT INTO xdb_two.t_extra VALUES (9)",                                       // 5
+		"DELETE FROM xdb_two.t_account WHERE id = 1",                                   // 5
+		"INSERT INTO xdb_two.t_extra SELECT id FROM t_only",                            // 6
+		"UPDATE xdb_two.t_account a JOIN t_only o ON o.id = a.id SET a.user_id = o.id", // 6
+	} {
+		if _, err := sqlreview.CheckExplainWithStats(ctx, explainDB, statement, 1000); err != nil {
+			t.Fatalf("ticket DML %q: %v", statement, err)
+		}
+	}
+	if _, err := sqlreview.CheckExplainWithStats(ctx, explainDB, "INSERT INTO t_extra VALUES (1)", 1000); err == nil {
+		t.Fatal("ticket DML: unqualified t_extra must resolve to xdb_one, where it does not exist")
+	}
+
+	// Change plan: blocks stay within their database; same-named tables in two blocks do not interfere.
+	runChangePlan := func(blocks [][2]string) ([]changePlanStatementReviewPlan, []changePlanProspectiveResult, error) {
+		t.Helper()
+		statements := make([]changePlanReviewStatement, 0)
+		for _, block := range blocks {
+			statements = append(statements, mysqlChangePlanStatements(t, 1, block[0], block[1])...)
+		}
+		plans, err := analyzeMySQLChangePlanReview(statements)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for index, plan := range plans {
+			if plan.Mode == changePlanReviewBlocked {
+				return plans, nil, fmt.Errorf("statement %d blocked: %s", index+1, plan.ReasonCode)
+			}
+		}
+		results, err := runMySQLProspectiveReview(ctx, statements, plans, &integrationProspectiveFactory{sourceDB: targetDB, shadowDB: shadowDB})
+		return plans, results, err
+	}
+	// Single block 1, 4 and 7: the DML after the DDL only validates against the changed shadow (note exists only there).
+	_, results, err := runChangePlan([][2]string{{"xdb_one", "ALTER TABLE t_only ADD COLUMN note INT; UPDATE t_only SET note = 1; CREATE TABLE t_copy LIKE t_account; UPDATE t_account SET eth_address = ''"}})
+	if err != nil || len(results) != 4 || results[1].Status != changePlanProspectiveValidated || results[3].Status != changePlanProspectiveSkipped {
+		t.Fatalf("change plan single block: results = %+v, err = %v", results, err)
+	}
+	// Single block 2, 3, 5 and 6: naming or referencing another database is blocked before any shadow work.
+	for _, statement := range []string{
+		"ALTER TABLE xdb_two.t_extra ADD COLUMN x INT",
+		"CREATE TABLE t_copy LIKE xdb_two.t_account",
+		"CREATE TABLE t_child (aid BIGINT, FOREIGN KEY (aid) REFERENCES xdb_two.t_account(id))",
+		"INSERT INTO xdb_two.t_extra VALUES (1)",
+		"INSERT INTO t_only SELECT id FROM xdb_two.t_extra",
+	} {
+		if _, _, err := runChangePlan([][2]string{{"xdb_one", statement}}); err == nil || !strings.Contains(err.Error(), "cross_database_dependency_unsupported") {
+			t.Fatalf("change plan %q: err = %v, want cross_database_dependency_unsupported", statement, err)
+		}
+	}
+	// Multiple blocks: each block's t_account changes in its own database's shadow.
+	_, results, err = runChangePlan([][2]string{
+		{"xdb_one", "ALTER TABLE t_account ADD COLUMN a1 INT; UPDATE t_account SET a1 = 1"},
+		{"xdb_two", "ALTER TABLE t_account ADD COLUMN a2 INT; UPDATE t_account SET a2 = 2"},
+	})
+	if err != nil || len(results) != 4 {
+		t.Fatalf("change plan multi block: results = %+v, err = %v", results, err)
+	}
+	_, _, err = runChangePlan([][2]string{
+		{"xdb_one", "ALTER TABLE t_account ADD COLUMN a1 INT"},
+		{"xdb_two", "ALTER TABLE t_account ADD COLUMN a2 INT; UPDATE t_account SET a1 = 1"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "a1") {
+		t.Fatalf("change plan multi block: xdb_two must not see xdb_one's a1 column; err = %v", err)
+	}
+	if _, _, err := runChangePlan([][2]string{{"xdb_one", "ALTER TABLE t_account ADD COLUMN a1 INT"}, {"xdb_two", "UPDATE xdb_one.t_account SET a1 = 1"}}); err == nil || !strings.Contains(err.Error(), "cross_database_dependency_unsupported") {
+		t.Fatalf("change plan multi block: cross-block DML err = %v, want cross_database_dependency_unsupported", err)
+	}
+
+	var remaining int
+	if err := shadowDB.GetContext(ctx, &remaining, `SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'shadow\\_%'`); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("remaining shadow databases = %d, want 0", remaining)
+	}
+}
+
+// verifyShadowReviewUnderPoolLimit runs reviews against a shadow pool capped like
+// DB_POOL_SHADOW_META_MAX_OPEN (as low as 1). A review must never need more shadow connections
+// than the cap at once, or it waits on itself until the request is cancelled.
+func verifyShadowReviewUnderPoolLimit(t *testing.T, ctx context.Context, targetDB *sqlx.DB) {
+	t.Helper()
+	if _, err := targetDB.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS xdb_three"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := targetDB.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS xdb_three.t_account (id BIGINT PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = targetDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS xdb_three") })
+
+	limitedShadowDB := func(t *testing.T, maxOpen int) *sqlx.DB {
+		t.Helper()
+		db, err := sqlx.Connect("mysql", os.Getenv("CHANGE_PLAN_IT_SHADOW_DSN"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.SetMaxOpenConns(maxOpen)
+		db.SetMaxIdleConns(maxOpen)
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	changePlan := func(shadow *sqlx.DB, blocks [][2]string) error {
+		statements := make([]changePlanReviewStatement, 0)
+		for _, block := range blocks {
+			statements = append(statements, mysqlChangePlanStatements(t, 1, block[0], block[1])...)
+		}
+		plans, err := analyzeMySQLChangePlanReview(statements)
+		if err != nil {
+			return err
+		}
+		reviewCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		startedAt := time.Now()
+		if _, err := runMySQLProspectiveReview(reviewCtx, statements, plans, &integrationProspectiveFactory{sourceDB: targetDB, shadowDB: shadow}); err != nil {
+			return fmt.Errorf("%d blocks: review failed after %v: %w", len(blocks), time.Since(startedAt).Round(time.Millisecond), err)
+		}
+		return nil
+	}
+	ticketMixedDDL := func(shadow *sqlx.DB) error {
+		parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, "ALTER TABLE t_only ADD COLUMN note INT;\nCREATE DATABASE xdb_created_by_ticket")
+		if err != nil {
+			return err
+		}
+		reviewCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		cloneTables, existenceErrors, schemaInfo, err := mysqlDDLShadowCloneTablesForValidStatements(reviewCtx, targetDB.DB, parsed.Statements, "xdb_one")
+		if err != nil {
+			return err
+		}
+		state := &mysqlTableShadowState{}
+		defer func() {
+			if state.cleanup != nil {
+				state.cleanup()
+			}
+		}()
+		startedAt := time.Now()
+		for _, stmt := range parsed.Statements {
+			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(reviewCtx, targetDB.DB, shadow, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+			if prepErr != nil || execErr != nil {
+				return fmt.Errorf("%q failed after %v: prepare = %v, execute = %v", stmt.RawSQL, time.Since(startedAt).Round(time.Millisecond), prepErr, execErr)
+			}
+		}
+		return nil
+	}
+	mustPass := func(t *testing.T, maxOpen int, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("max_open=%d: %v", maxOpen, err)
+		}
+	}
+
+	oneBlock := [][2]string{{"xdb_one", "ALTER TABLE t_account ADD COLUMN a1 INT"}}
+	twoBlocks := [][2]string{{"xdb_one", "ALTER TABLE t_account ADD COLUMN a1 INT"}, {"xdb_two", "ALTER TABLE t_account ADD COLUMN a2 INT"}}
+	threeBlocks := append(append([][2]string{}, twoBlocks...), [2]string{"xdb_three", "ALTER TABLE t_account ADD COLUMN a3 INT"})
+	t.Run("max_open=1 change plan 1 block (control)", func(t *testing.T) { mustPass(t, 1, changePlan(limitedShadowDB(t, 1), oneBlock)) })
+	t.Run("max_open=1 change plan 2 blocks", func(t *testing.T) { mustPass(t, 1, changePlan(limitedShadowDB(t, 1), twoBlocks)) })
+	t.Run("max_open=1 change plan 3 blocks", func(t *testing.T) { mustPass(t, 1, changePlan(limitedShadowDB(t, 1), threeBlocks)) })
+	t.Run("max_open=1 ticket table DDL with CREATE DATABASE", func(t *testing.T) { mustPass(t, 1, ticketMixedDDL(limitedShadowDB(t, 1))) })
+	t.Run("max_open=2 change plan 2 blocks", func(t *testing.T) { mustPass(t, 2, changePlan(limitedShadowDB(t, 2), twoBlocks)) })
+	t.Run("max_open=2 change plan 3 blocks", func(t *testing.T) { mustPass(t, 2, changePlan(limitedShadowDB(t, 2), threeBlocks)) })
+	t.Run("max_open=2 ticket table DDL with CREATE DATABASE", func(t *testing.T) { mustPass(t, 2, ticketMixedDDL(limitedShadowDB(t, 2))) })
+	// Many users review at once: every review shares the capped pool and must still finish.
+	for _, maxOpen := range []int{1, 2} {
+		maxOpen := maxOpen
+		t.Run(fmt.Sprintf("max_open=%d six concurrent reviews", maxOpen), func(t *testing.T) {
+			shadow := limitedShadowDB(t, maxOpen)
+			errs := make(chan error, 6)
+			var wg sync.WaitGroup
+			for index := 0; index < 6; index++ {
+				wg.Add(1)
+				go func(index int) {
+					defer wg.Done()
+					if index%2 == 0 {
+						errs <- changePlan(shadow, threeBlocks)
+					} else {
+						errs <- ticketMixedDDL(shadow)
+					}
+				}(index)
+			}
+			wg.Wait()
+			close(errs)
+			for err := range errs {
+				mustPass(t, maxOpen, err)
+			}
+		})
 	}
 }

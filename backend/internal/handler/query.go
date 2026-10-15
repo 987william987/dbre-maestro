@@ -26,6 +26,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/sqlreview"
 	"github.com/dbre-maestro/maestro/internal/timeutil"
 	"github.com/go-chi/chi/v5"
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -1249,6 +1250,8 @@ func killMySQLQuery(ctx context.Context, conn *model.DBConnection, threadID uint
 			"sql", truncate(statement, 500),
 		)
 		return nil
+	} else if isMySQLUnknownThreadError(err) {
+		return logMySQLThreadAlreadyEnded(conn, threadID, "mysql.rds_kill_query", killCredentialRole, statement)
 	} else {
 		slog.Warn("sql editor mysql query kill failed",
 			"connection_id", conn.ID,
@@ -1263,7 +1266,9 @@ func killMySQLQuery(ctx context.Context, conn *model.DBConnection, threadID uint
 
 	killConnCtx, cancelKillConn := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelKillConn()
-	if _, err := killDB.ExecContext(killConnCtx, "CALL mysql.rds_kill(?)", threadID); err != nil {
+	if _, err := killDB.ExecContext(killConnCtx, "CALL mysql.rds_kill(?)", threadID); isMySQLUnknownThreadError(err) {
+		return logMySQLThreadAlreadyEnded(conn, threadID, "mysql.rds_kill", killCredentialRole, statement)
+	} else if err != nil {
 		slog.Warn("sql editor mysql connection kill failed",
 			"connection_id", conn.ID,
 			"connection_name", conn.Name,
@@ -1287,7 +1292,9 @@ func killMySQLQuery(ctx context.Context, conn *model.DBConnection, threadID uint
 
 	killQueryCtx, cancelKillQuery := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelKillQuery()
-	if _, err := killDB.ExecContext(killQueryCtx, fmt.Sprintf("KILL QUERY %d", threadID)); err != nil {
+	if _, err := killDB.ExecContext(killQueryCtx, fmt.Sprintf("KILL QUERY %d", threadID)); isMySQLUnknownThreadError(err) {
+		return logMySQLThreadAlreadyEnded(conn, threadID, "mysql.kill_query", killCredentialRole, statement)
+	} else if err != nil {
 		slog.Warn("sql editor mysql query kill failed",
 			"connection_id", conn.ID,
 			"connection_name", conn.Name,
@@ -1304,6 +1311,24 @@ func killMySQLQuery(ctx context.Context, conn *model.DBConnection, threadID uint
 		"connection_name", conn.Name,
 		"mysql_thread_id", threadID,
 		"method", "mysql.kill_query",
+		"kill_credential_role", killCredentialRole,
+		"sql", truncate(statement, 500),
+	)
+	return nil
+}
+
+// isMySQLUnknownThreadError reports MySQL error 1094: the thread is already gone, so there is nothing left to kill.
+func isMySQLUnknownThreadError(err error) bool {
+	var mysqlErr *mysqlDriver.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1094
+}
+
+func logMySQLThreadAlreadyEnded(conn *model.DBConnection, threadID uint64, method, killCredentialRole, statement string) error {
+	slog.Info("sql editor mysql query already ended",
+		"connection_id", conn.ID,
+		"connection_name", conn.Name,
+		"mysql_thread_id", threadID,
+		"method", method,
 		"kill_credential_role", killCredentialRole,
 		"sql", truncate(statement, 500),
 	)
