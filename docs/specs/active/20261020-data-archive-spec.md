@@ -1,6 +1,6 @@
 # Data Archive（資料歸檔）規格
 
-> 狀態：Draft（已通過 plan-eng-review，2026-10-20）；尚未開始實作
+> 狀態：In progress；D1 已完成（2026-10-20），D2 起尚未實作
 > UI route：`/dba-tools/data-archive`
 > 工具：Percona Toolkit `pt-archiver` 3.7.1（與 pt-osc 同一個已鎖定 checksum 的 tarball）
 
@@ -368,7 +368,7 @@ D9 驗收（D6–D8 完成後）
 | D3 | task／run／event repository、OCC、`active_source_key` 與 `dest_owner_key` unique、startup interrupt |
 | D4 | adapter 與 runner：`purge`、Stop／sentinel／forced kill、`--run-time`、why-quit 對照、輸出保存、instance 並行鎖 |
 | D5 | scheduler、重驗、`skipped` 紀錄、schema hash 更新 |
-| D6 | 前端頁面、Settings 區塊、i18n、routed page 測試 |
+| D6 | 前端頁面、i18n、routed page 測試（Settings 旗標與 readiness 區塊已於 D1 完成：前端 Settings 以明確欄位組 payload，未同步欄位會在每次儲存時把旗標重設為關閉） |
 | D7 | `move_same_instance`：`--bulk-insert`、`L=1`、`TMPDIR` |
 | D8 | `move_cross_instance`：雙邊 Scope、dest defaults file、dest instance 鎖 |
 | D9 | nonprod 百萬列驗收與文件同步 |

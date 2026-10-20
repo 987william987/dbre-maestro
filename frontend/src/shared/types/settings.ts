@@ -59,6 +59,8 @@ export type PlatformSettings = {
   ddl_ghost_enabled: boolean
   ddl_ptosc_enabled: boolean
   online_ddl_tools?: Record<'gh-ost' | 'pt-osc', { available: boolean; version?: string }>
+  data_archive_enabled: boolean
+  data_archive_tool?: { available: boolean; version?: string }
 }
 
 export type ApprovalWorkflowType =

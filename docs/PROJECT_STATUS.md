@@ -11,7 +11,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 前端 ESLint 已導入 type-aware 設定，涵蓋 `tsconfig.app.json` 與 `tsconfig.node.json`。
 - `npm run lint`：0 errors、0 warnings。
-- `npm test`：42 test files、414 tests 全部通過。
+- `npm test`：42 test files、418 tests 全部通過（2026-10-20 Data Archive D1 後）。
 - `npm run build`：通過；Vite 仍有既有的單一 chunk 超過 500 kB warning。
 - 所有 30 個 render routes 已達到目前功能階段對應的 routed page 最低整合測試標準。
 - `/`、`/settings`、`/sql-review-rules` 與 catch-all redirect 已有 route coverage。
@@ -66,6 +66,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 - DDL Online Execution O8 本機 gate 已完成：隔離 MySQL 8 source/replica fixture 真實驗證 gh-ost／pt-osc 的 cut-over、小表／65,536-row copy、concurrent DML、Pause／Resume、Cancel/artifacts、credential/network failure 與 charset safety。pt-osc 固定 `--charset utf8mb4`、`--force` 與 `--recursion-method=none`；ASCII identifiers、中文／英文 metadata、utf8mb4 中文／emoji row data 及 latin1 table 保真均已通過。非 ASCII identifiers 與 metadata emoji 尚未保證支援；Aurora Testnet checklist 尚未執行，功能仍不得標為完整 Implemented。
 - Online DDL process isolation 已補強：gh-ost throttle/socket/panic 與 pt-osc pause/config 使用每個 process 的獨立 work directory；現行單 replica application 以正規化 readwrite endpoint/port 串行同一 MySQL server 的 Dry run 與正式 run，避免多工單、重複 connection 或多 statement 的 tool files、replication client 與 database artifacts 互相干擾。多 application replica 前必須改為 Meta DB lease。
 - DDL Online Execution 第一版不在 Lark 卡片顯示 mode、progress 或 tool status；既有收件、stage 與簡單工單狀態維持不變，後續需求已移至工程待辦。
+- Data Archive（pt-archiver 資料歸檔）D1 foundation 已完成：外部工具安全執行 helper 抽成共用 `internal/toolexec`（onlineddl 行為不變）；runtime image 安裝 pt-archiver 3.7.1；migration 101 建立 task／run／event table 並授予 dba `data_archive.read`／`data_archive.execute`；Settings 新增預設關閉的 `data_archive_enabled` 與 pt-archiver readiness，`GET /api/dba-tools/data-archive/readiness` 已註冊。實測 `--bulk-insert` 會改壞二進位欄位，搬移模式將拒絕含二進位欄位的 table。任務、執行與頁面從 D2 開始，見 [Data Archive 規格](specs/active/20261020-data-archive-spec.md)。
 
 ## 已知限制與尚未接入項目
 

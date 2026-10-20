@@ -16,6 +16,7 @@ import (
 
 	"github.com/dbre-maestro/maestro/internal/binlogexport"
 	"github.com/dbre-maestro/maestro/internal/config"
+	"github.com/dbre-maestro/maestro/internal/dataarchive"
 	"github.com/dbre-maestro/maestro/internal/db"
 	"github.com/dbre-maestro/maestro/internal/handler"
 	"github.com/dbre-maestro/maestro/internal/job"
@@ -403,7 +404,9 @@ func main() {
 		handler.WithSettingsHandlerAppEnv(cfg.AppEnv),
 		handler.WithSettingsHandlerLarkCallbackReloader(larkCardCallbackManager),
 		handler.WithSettingsHandlerOnlineDDLAdapters(handler.OnlineDDLToolAdapters()),
+		handler.WithSettingsHandlerPTArchiverPath(dataarchive.BinaryPath),
 	)
+	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dataarchive.BinaryPath)
 	dbMetadataH := handler.NewDBMetadataHandler(dbMetadataRepo, dbConnRepo, settingsRepo)
 	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo)
 	sessionManagementService := sessionmanagement.NewService(sessionmanagement.NewAWSDiscoverer(), dbConnectionHostPolicy)
@@ -558,6 +561,13 @@ func main() {
 			r.With(middleware.RequirePermission("table_schemas.read")).Get("/sync/jobs/{id}", tableSchemaH.GetSyncJob)
 			r.With(middleware.RequirePermission("table_schemas.sync")).Post("/sync/jobs/{id}/cancel", tableSchemaH.CancelSyncJob)
 			r.With(middleware.RequirePermission("table_schemas.sync")).Post("/sync/jobs/{id}/retry", tableSchemaH.RetrySyncJob)
+		})
+
+		r.Route("/dba-tools/data-archive", func(r chi.Router) {
+			r.Use(requireAuth)
+			r.Use(middleware.RequireActiveUser(userRepo))
+			r.Use(middleware.InjectPermissions(userRepo))
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/readiness", dataArchiveH.Readiness)
 		})
 
 		r.Route("/db-connections", func(r chi.Router) {
