@@ -32,7 +32,8 @@ RUN apk --no-cache add ca-certificates curl tar \
     && curl -fsSL -o /tmp/percona-toolkit.tar.gz "https://github.com/percona/percona-toolkit/archive/refs/tags/v${PERCONA_TOOLKIT_VERSION}.tar.gz" \
     && echo "${PERCONA_TOOLKIT_SHA256}  /tmp/percona-toolkit.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/percona-toolkit.tar.gz -C /tmp \
-    && install -m 0755 "/tmp/percona-toolkit-${PERCONA_TOOLKIT_VERSION}/bin/pt-online-schema-change" /out/pt-online-schema-change
+    && install -m 0755 "/tmp/percona-toolkit-${PERCONA_TOOLKIT_VERSION}/bin/pt-online-schema-change" /out/pt-online-schema-change \
+    && install -m 0755 "/tmp/percona-toolkit-${PERCONA_TOOLKIT_VERSION}/bin/pt-archiver" /out/pt-archiver
 
 FROM alpine:3.20 AS runtime-base
 RUN apk --no-cache add ca-certificates wget perl perl-dbi perl-dbd-mysql
@@ -41,6 +42,7 @@ COPY --from=builder /app/maestro .
 COPY --from=my2sql-builder /out/my2sql /usr/local/bin/my2sql
 COPY --from=online-ddl-tools /out/gh-ost /usr/local/bin/gh-ost
 COPY --from=online-ddl-tools /out/pt-online-schema-change /usr/local/bin/pt-online-schema-change
+COPY --from=online-ddl-tools /out/pt-archiver /usr/local/bin/pt-archiver
 COPY migrations/ ./migrations/
 EXPOSE 8080
 ENTRYPOINT ["./maestro"]
