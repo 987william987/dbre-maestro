@@ -110,6 +110,7 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     db_metadata_cron_timezone: 'Asia/Taipei',
     ddl_ghost_enabled: false,
     ddl_ptosc_enabled: false,
+    data_archive_enabled: false,
     ...overrides,
   }
 }
@@ -183,6 +184,7 @@ describe('SettingsPage', () => {
     const settings = makeSettings({
       ddl_ghost_enabled: false,
       online_ddl_tools: { 'gh-ost': { available: true, version: '1.1.6' }, 'pt-osc': { available: false } },
+      data_archive_tool: { available: true, version: '3.7.1' },
     })
     mockedGetSettings.mockResolvedValue(settings)
     mockedPatchSettings.mockResolvedValue({ ...settings, ddl_ghost_enabled: true })
@@ -210,6 +212,33 @@ describe('SettingsPage', () => {
       ddl_ptosc_enabled: false,
     })))
     expect(screen.getByText('可用 · 1.1.6')).toBeInTheDocument()
+  })
+
+  // The save payload is built from explicit form fields; a field the form forgets
+  // would be sent as missing and silently turn Data Archive off on every save.
+  it('從其他 section 儲存時保留已啟用的資料歸檔旗標', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings({ data_archive_enabled: true })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue(settings)
+    mockSettingsDependencies()
+    renderSettingsPageSection('workflow')
+    expect(await screen.findByText('工作流程安全例外')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({ data_archive_enabled: true })))
+  })
+
+  it('query execution 顯示 pt-archiver readiness 並可切換資料歸檔', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings({ data_archive_enabled: false, data_archive_tool: { available: true, version: '3.7.1' } })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue({ ...settings, data_archive_enabled: true })
+    mockSettingsDependencies()
+    renderSettingsPageSection('query-execution')
+    expect(await screen.findByText('可用 · pt-archiver 3.7.1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: '啟用資料歸檔' }))
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({ data_archive_enabled: true })))
   })
 
   it('共用 save handler 失敗時在 integrations route 顯示錯誤', async () => {

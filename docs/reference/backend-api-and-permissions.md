@@ -63,6 +63,8 @@
 | `db_sessions.loop_kill` | 建立與停止有期限、受 kill 數量限制的 Session Management loop-kill job |
 | `table_schemas.read` | 進入 Table Schemas，並在後續階段預覽及下載 scoped MySQL table schema |
 | `table_schemas.sync` | 在後續階段預覽、建立、取消與重試 scoped MySQL table schema sync job |
+| `data_archive.read` | 查看資料歸檔 readiness；後續階段可查看 scoped 歸檔任務、run 與日誌 |
+| `data_archive.execute` | 後續階段建立、修改、執行與停止 scoped pt-archiver 歸檔任務 |
 
 ## Admin / All Permissions 工程規範
 
@@ -243,6 +245,14 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | `POST /api/dba-tools/table-schemas/sync/jobs/{id}/cancel` | `table_schemas.sync` |
 | `POST /api/dba-tools/table-schemas/sync/jobs/{id}/retry` | `table_schemas.sync` |
 
+### Data Archive
+
+規格見 [Data Archive 規格](../specs/active/20261020-data-archive-spec.md)。目前只完成 D1 foundation，任務與執行 API 尚未註冊。
+
+| API | Gate |
+|---|---|
+| `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output |
+
 ### Scheduled SQL Reports
 
 | API | Gate | 備註 |
@@ -345,7 +355,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 |---|---|
 | `GET /api/audit-logs` | `requireAuditLogsRead` |
 | `GET /api/audit-logs/export` | `requireAuditLogsWrite` |
-| `GET /api/settings` | `requireSettingsRead` | 回傳 Online DDL enablement，並以 `online_ddl_tools` 顯示 image 內 gh-ost／pt-osc readiness 與 canonical version；不回傳 binary path 或 raw command output |
+| `GET /api/settings` | `requireSettingsRead` | 回傳 Online DDL enablement，並以 `online_ddl_tools` 顯示 image 內 gh-ost／pt-osc readiness 與 canonical version；`data_archive_enabled` 與 `data_archive_tool` 顯示資料歸檔旗標與 pt-archiver readiness；不回傳 binary path 或 raw command output |
 | `GET /api/settings/db-connections` | `requireSettingsRead` |
 | `GET /api/settings/users` | `requireSettingsRead` |
 | `GET /api/settings/approval-resolution` | `requireSettingsRead` |

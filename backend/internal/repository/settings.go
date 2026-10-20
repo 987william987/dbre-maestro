@@ -70,6 +70,7 @@ const (
 	settingDBMetadataCronTimezone          = "db_metadata_cron_timezone"
 	settingDDLGhostEnabled                 = "ddl_ghost_enabled"
 	settingDDLPTOSCEnabled                 = "ddl_ptosc_enabled"
+	settingDataArchiveEnabled              = "data_archive_enabled"
 )
 
 type SettingsRepo struct {
@@ -496,6 +497,13 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	if ptoscEnabled != nil {
 		settings.DDLPTOSCEnabled = *ptoscEnabled
 	}
+	dataArchiveEnabled, err := r.getBool(ctx, settingDataArchiveEnabled)
+	if err != nil {
+		return nil, err
+	}
+	if dataArchiveEnabled != nil {
+		settings.DataArchiveEnabled = *dataArchiveEnabled
+	}
 	return settings, nil
 }
 
@@ -673,6 +681,9 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 		return err
 	}
 	if err := upsertBool(ctx, tx, settingDDLPTOSCEnabled, settings.DDLPTOSCEnabled); err != nil {
+		return err
+	}
+	if err := upsertBool(ctx, tx, settingDataArchiveEnabled, settings.DataArchiveEnabled); err != nil {
 		return err
 	}
 	if settings.WorkflowRules != nil {
