@@ -24,6 +24,7 @@
 - SQL Editor active query registry：確保 cancel request 能找到原查詢所在 pod 與 DB backend identifier。
 - SSE event broker：加入跨 pod event distribution，避免不同 pod 的 client 收不到事件。
 - Ticket scheduler、Scheduled SQL Report、DB Metadata inventory/object jobs：確認具備 leader election、distributed lock 或可重入設計，避免同一輪工作重複執行。
+- Data Archive scheduler 與 runner：`ClaimDue` 排程觸發與 instance／全平台並行鎖（in-process 判斷）都假設單一 process；多副本前需改為 Meta DB lease 或 distributed lock，避免重複觸發或同一台 MySQL 同時跑兩個歸檔。
 - Migration：改由獨立 Job 執行，application containers 設定 `RUN_MIGRATIONS_ON_STARTUP=false`。
 
 **Why：** 單副本下 process-local 狀態與 background jobs 都在同一個 server 內，行為可預期。直接增加 replica 會讓 stop/cancel 找不到狀態、SSE 遺失事件、排程重複執行，並可能讓多個 pod 同時搶 migration。
@@ -124,3 +125,40 @@
 **Context：** 正式環境如果經 HTTP/2 入口，就不會受 6 條上限影響，所以這個問題主要出現在本地開發與 HTTP/1.1 部署。另一個較輕的替代方案是讓開發環境的 proxy 支援 HTTP/2。
 
 **Depends on / blocked by：** 無。
+
+---
+
+## 8. DBA tool 全域通知渠道
+
+**What：** 為 Data Archive、Binlog Export、Table Schema Sync 等 DBA 背景任務提供全域的 Lark 通知渠道設定，任務失敗、被跳過或強制終止時發送通知。
+
+**Why：** Data Archive 支援排程，半夜失敗或因重驗被跳過時沒有人會知道；目前所有 DBA 背景 worker 都不發通知。
+
+**Pros：** 一次補齊所有 DBA 背景任務的失敗可見性，不必各功能各自實作。
+
+**Cons：** 需要設計收件人（個人／群組）、通知條件與防洗版（例如同一任務連續失敗只通知一次）。
+
+**Context：** 2026-10-20 Data Archive 規格審查時決定第一版不發通知，之後另做全域設定。可沿用 `backend/internal/handler/notification_routing.go` 的 `NotificationRouter` 與 `backend/internal/notification/dispatcher.go` 的 Lark dispatcher。
+
+**Depends on / blocked by：** Data Archive D5（排程）完成後最有價值。
+
+---
+
+## 9. 重新評估「歸檔到檔案／S3」
+
+**What：** 若之後需要把歸檔資料保存到 S3，重新選擇做法，不要直接沿用 pt-archiver `--file`。
+
+**Why：** 2026-10-20 Data Archive 規格審查時，因以下問題從範圍移除 `export_s3`：
+
+- pt-archiver 3.7.1 開啟 `--file` 後一律 `binmode $archive_fh, ":utf8"`（原始碼約第 6987 行），BLOB／VARBINARY 等二進位欄位會被重新編碼而損壞。
+- `--file` 在開始時決定檔名並以 append 開檔，無法依時間或大小切檔。
+- 串流到 S3 需要自行處理 pipe 關閉順序、上傳失敗時的 EPIPE 與 process 清理，否則容易卡死。
+- 匯出不是增量的，排程重跑會重複匯出整張表。
+
+**Pros：** 保留這次的調查結論，之後重新討論時不必重踩。
+
+**Cons：** 無。
+
+**Context：** 可評估 Aurora MySQL 原生的 `SELECT ... INTO OUTFILE S3`（資料不經過平台、需設定 IAM role 與 `aws_default_s3_role`），搭配凍結的 PK 上界做增量匯出；或先用 Data Archive 的 move 模式搬到 archive table，再另外匯出。規格見 `docs/specs/active/20261020-data-archive-spec.md`。
+
+**Depends on / blocked by：** Data Archive 搬移模式完成後再評估。
