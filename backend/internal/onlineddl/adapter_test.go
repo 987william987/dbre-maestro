@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/dbre-maestro/maestro/internal/toolexec"
 )
 
 func toolRequest(mode string) ToolRequest {
@@ -245,7 +247,7 @@ func TestAdapterBoundsOutputAndMapsFailures(t *testing.T) {
 }
 
 func TestLimitedBufferKeepsLatestProgressAfterTruncation(t *testing.T) {
-	buffer := &limitedBuffer{limit: 64 * 1024}
+	buffer := toolexec.NewTailBuffer(64 * 1024)
 	_, _ = buffer.Write([]byte("Copy: 12029000/18440576 65.2%; ETA: 2732s\n"))
 	_, _ = buffer.Write([]byte(strings.Repeat("x", 70*1024)))
 	_, _ = buffer.Write([]byte("\nCopy: 18440576/18440576 100.0%; ETA: due\n# Done\n"))
