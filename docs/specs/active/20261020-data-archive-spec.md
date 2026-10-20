@@ -53,6 +53,17 @@
 
 pt-archiver 3.7.1 沒有 `--max-load` 與 pause file；`--max-lag`／`--check-replica-lag` 依賴 binlog replication，無法量測 Aurora replica lag。**已知風險**：Aurora 上沒有自動 lag 保護，DBA 需以 `--limit`、`--txn-size`、`--sleep`／`--sleep-coef`、`--run-time` 與人工 Stop 控制負載。
 
+### D1 實測結果：`--bulk-insert` 與二進位欄位（2026-10-20）
+
+以 runtime image 內的 pt-archiver 3.7.1 對隔離 MySQL 8.0（`--local-infile=1`）實測，參數同規格（`--bulk-insert --charset utf8mb4 --commit-each`）：
+
+| 欄位 | `--bulk-insert` | 逐列 INSERT（不加 `--bulk-insert`） |
+|---|---|---|
+| `VARCHAR` utf8mb4（中文、日文、emoji、tab、反斜線） | 逐位元組相同 | 逐位元組相同 |
+| `BLOB`、`VARBINARY`、`BINARY`、`BIT` | **損壞**：被當成 Latin-1 再編碼為 UTF-8，例如 `0x80FF00` → `0xC280C3BF00` | 逐位元組相同 |
+
+結論：搬移模式拒絕含二進位欄位的 source table。不改用逐列 INSERT 作為替代，因為逐列 INSERT 遇到重複 PK 會報錯，失去強制中斷後自動接續的能力。
+
 ### 為什麼搬移模式使用 `--bulk-insert` 且不加 `--ignore`
 
 - pt-archiver 每批先 commit dest（原始碼第 7427 行）再 commit source（第 7431 行）；`--bulk-insert` 另外強制使用 bulk delete，確保 insert 成功後才刪除 source。因此不會出現「dest 沒寫進去、source 已刪除」。
@@ -145,7 +156,7 @@ Credential 一律使用 Connection 的 `readwrite` role（`DBConnectionRepo.Reso
    - dest 有 PRIMARY KEY 或 UNIQUE KEY。
    - dest 的 `@@local_infile = 1`。
    - 建立任務或更換 dest 時：dest 必須為空（`SELECT 1 FROM dest LIMIT 1` 無結果），且未被其他未刪除任務指定為 dest。
-   - 若 D1 驗證二進位欄位會被 `--bulk-insert` 改壞：source 含 `BINARY`、`VARBINARY`、`BLOB` 系列、`BIT` 或 binary collation 欄位時拒絕。
+   - source 含 `BINARY`、`VARBINARY`、`BLOB` 系列、`BIT` 或 binary collation 欄位時拒絕（D1 實測 `--bulk-insert` 會改壞這些欄位，見「D1 實測結果」）。
 6. 執行 `pt-archiver ... --dry-run`，擷取它會執行的 SELECT／INSERT／DELETE 語句。
 7. 在 readonly endpoint 對 dry-run 印出的第一批 SELECT 執行 `EXPLAIN`，回傳 `key`、`type`、`rows`；`type = ALL` 時顯示警告但不阻擋。
 8. 產生 10 分鐘、只能使用一次的 token，綁定 actor、完整 request 正規化後的 hash、source／dest `CREATE TABLE` 的 hash。
@@ -413,6 +424,7 @@ Integration 比照 `backend/Dockerfile` 的 `online-ddl-integration` target 新�
 - 不支援沒有 PRIMARY KEY 的 source table，不支援 MySQL 5.7 以下。
 - dest 必須在建立任務時為空，無法接手既有的 archive table。
 - dest 需開啟 `local_infile`。
+- 搬移模式不支援含二進位欄位（`BLOB`、`VARBINARY`、`BINARY`、`BIT`、binary collation）的 table；`purge` 不受影響。
 - 搬移模式依賴 `LOAD DATA LOCAL` 略過重複 PK 才能自動接續；dest 的獨佔性由平台保證，若有人在平台外手動寫入 dest，同 PK 的 source 列可能被略過後刪除。
 
 ## 檔案參考
