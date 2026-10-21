@@ -252,6 +252,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | API | Gate |
 |---|---|
 | `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output |
+| `GET /api/dba-tools/data-archive/connections`、`/connections/{connectionID}/databases`、`/connections/{connectionID}/tables?database=`、`/connections/{connectionID}/indexes?database=&table=` | `data_archive.read` + DB Scope；任務表單用的 MySQL metadata（不需 Table Schema 權限）；indexes 回傳各 index 是否 unique 與欄位 |
 | `POST /api/dba-tools/data-archive/preview` | `data_archive.execute` + source（跨實例時含 dest）DB Scope；功能旗標關閉或 pt-archiver 不可用回 409。以 readonly credential 檢查 MySQL 8.0、PK、WHERE 標準化與 dest 相容性，以 readwrite credential 執行 `pt-archiver --dry-run`，回傳標準化條件、dry-run 語句、第一批 SELECT 的 EXPLAIN、整體預估列數與 10 分鐘一次性 token；驗證失敗回 422 與 stable code。帶 `task_id` 時為修改既有任務：dest 未變更不要求為空；dest 已被其他任務佔用回 `dest_owned` |
 | `GET /api/dba-tools/data-archive/tasks` | `data_archive.read`；只列 source 與 dest 都在 DB Scope 內的任務 |
 | `POST /api/dba-tools/data-archive/tasks` | `data_archive.execute`；重跑 preview 檢查並消耗綁定同一定義的 preview token；排程錯誤（`invalid_schedule`）不消耗 token；dest 被佔用回 409 |

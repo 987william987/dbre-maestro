@@ -210,6 +210,16 @@ func expectArchiveTable(mock sqlmock.Sqlmock, database, table string, version st
 		WillReturnRows(sqlmock.NewRows([]string{"t", "d"}).AddRow(table, "CREATE TABLE `"+table+"` (`id` bigint) ENGINE=InnoDB"))
 }
 
+// expectArchiveTableOnly expects InspectTable without the server query.
+func expectArchiveTableOnly(mock sqlmock.Sqlmock, database, table string) {
+	mock.ExpectQuery(`information_schema.COLUMNS`).WithArgs(database, table).
+		WillReturnRows(sqlmock.NewRows([]string{"n", "dt", "ct", "cs", "co"}).AddRow("id", "bigint", "bigint", "", "").AddRow("status", "int", "int", "", ""))
+	mock.ExpectQuery(`information_schema.STATISTICS`).WithArgs(database, table).
+		WillReturnRows(sqlmock.NewRows([]string{"i", "c", "nu"}).AddRow("PRIMARY", "id", 0))
+	mock.ExpectQuery("SHOW CREATE TABLE").
+		WillReturnRows(sqlmock.NewRows([]string{"t", "d"}).AddRow(table, "CREATE TABLE `"+table+"` (`id` bigint) ENGINE=InnoDB"))
+}
+
 var explainColumns = []string{"id", "select_type", "table", "type", "key", "rows", "Extra"}
 
 func expectArchiveExplains(mock sqlmock.Sqlmock, firstType string) {
