@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -36,7 +37,21 @@ func (fakeArchiveResolver) ResolveCredential(conn *model.DBConnection, role stri
 	return &resolved, "rw-secret", nil
 }
 
+type fakeArchiveStore struct {
+	tasks map[uint64]*model.DataArchiveTask
+	owned bool
+}
+
+func (f *fakeArchiveStore) GetTask(_ context.Context, id uint64) (*model.DataArchiveTask, error) {
+	return f.tasks[id], nil
+}
+
+func (f *fakeArchiveStore) DestOwnedByOtherTask(context.Context, uint64, string, string, uint64) (bool, error) {
+	return f.owned, nil
+}
+
 type archiveHarness struct {
+	store   *fakeArchiveStore
 	handler *DataArchiveHandler
 	dbs     map[uint64]sqlmock.Sqlmock
 	allowed map[uint64]bool
@@ -45,7 +60,7 @@ type archiveHarness struct {
 
 func newArchiveHarness(t *testing.T, enabled bool) *archiveHarness {
 	t.Helper()
-	harness := &archiveHarness{dbs: map[uint64]sqlmock.Sqlmock{}, allowed: map[uint64]bool{1: true, 2: true}}
+	harness := &archiveHarness{dbs: map[uint64]sqlmock.Sqlmock{}, allowed: map[uint64]bool{1: true, 2: true, 3: true}, store: &fakeArchiveStore{tasks: map[uint64]*model.DataArchiveTask{}}}
 	sqlDBs := map[uint64]*sql.DB{}
 	for _, id := range []uint64{1, 2} {
 		db, mock, err := sqlmock.New()
@@ -74,6 +89,7 @@ func newArchiveHarness(t *testing.T, enabled bool) *archiveHarness {
 			return []string{"SELECT /*!40001 SQL_NO_CACHE */ `id` FROM `app`.`orders` FORCE INDEX(`PRIMARY`) WHERE (`status`=5) ORDER BY `id` LIMIT 5000", "DELETE FROM `app`.`orders` WHERE (`id` = ?)"}, nil
 		},
 		previews: dataarchive.NewPreviewTokenStore(),
+		store:    harness.store,
 	}
 	return harness
 }
@@ -156,6 +172,36 @@ func TestDataArchivePreviewWarnsOnFullScan(t *testing.T) {
 	}
 }
 
+const moveSameBody = `{"mode":"move_same_instance","source":{"connection_id":1,"database":"app","table":"orders"},"dest":{"connection_id":1,"database":"archive","table":"orders"},"where":"status = 5"%s}`
+
+func expectNonEmptyDest(h *archiveHarness) {
+	expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 1)
+	expectArchiveTable(h.dbs[1], "archive", "orders", "8.0.39", 1)
+	h.dbs[1].ExpectQuery("SELECT 1 FROM `archive`.`orders` LIMIT 1").WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
+}
+
+func existingMoveTask(id uint64, sourceConnection, destConnection uint64, destTable string) *model.DataArchiveTask {
+	database := "archive"
+	return &model.DataArchiveTask{ID: id, Mode: "move_same_instance", SourceConnectionID: sourceConnection, SourceDatabase: "app", SourceTable: "orders",
+		DestConnectionID: &destConnection, DestDatabase: &database, DestTable: &destTable}
+}
+
+// Editing a task keeps archiving into the rows it already moved, so its own
+// non-empty destination must not block the preview.
+func TestDataArchivePreviewEditKeepsOwnDestination(t *testing.T) {
+	h := newArchiveHarness(t, true)
+	h.store.tasks[5] = existingMoveTask(5, 1, 1, "Orders")
+	expectNonEmptyDest(h)
+	expectArchiveExplains(h.dbs[1], "range")
+	rec, body := h.preview(t, fmt.Sprintf(moveSameBody, `,"task_id":5`))
+	if rec.Code != http.StatusOK || body["preview_token"] == "" {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if check := body["dest_check"].(map[string]any); check["empty"] != false {
+		t.Fatalf("dest_check=%v", check)
+	}
+}
+
 // Each rejection stops before pt-archiver runs or a token is issued.
 func TestDataArchivePreviewRejections(t *testing.T) {
 	cases := []struct {
@@ -181,6 +227,21 @@ func TestDataArchivePreviewRejections(t *testing.T) {
 			h.dbs[1].ExpectQuery("SELECT 1 FROM `archive`.`orders` LIMIT 1").WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
 		}, `{"mode":"move_same_instance","source":{"connection_id":1,"database":"app","table":"orders"},"dest":{"connection_id":1,"database":"archive","table":"orders"},"where":"status = 5"}`,
 			http.StatusUnprocessableEntity, dataarchive.DestNotEmpty},
+		{"dest owned by another task", func(h *archiveHarness) {
+			h.store.owned = true
+			expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 1)
+			expectArchiveTable(h.dbs[1], "archive", "orders", "8.0.39", 1)
+			h.dbs[1].ExpectQuery("SELECT 1 FROM `archive`.`orders` LIMIT 1").WillReturnRows(sqlmock.NewRows([]string{"1"}))
+		}, fmt.Sprintf(moveSameBody, ""), http.StatusUnprocessableEntity, "dest_owned"},
+		{"edit to a different non-empty destination", func(h *archiveHarness) {
+			h.store.tasks[5] = existingMoveTask(5, 1, 1, "orders_2025")
+			expectNonEmptyDest(h)
+		}, fmt.Sprintf(moveSameBody, `,"task_id":5`), http.StatusUnprocessableEntity, dataarchive.DestNotEmpty},
+		{"edit task outside scope", func(h *archiveHarness) {
+			h.store.tasks[6] = existingMoveTask(6, 1, 3, "orders")
+			h.allowed[3] = false
+		}, fmt.Sprintf(moveSameBody, `,"task_id":6`), http.StatusNotFound, "task_not_found"},
+		{"edit missing task", func(*archiveHarness) {}, fmt.Sprintf(moveSameBody, `,"task_id":99`), http.StatusNotFound, "task_not_found"},
 		{"dest scope denied", func(h *archiveHarness) {
 			h.allowed[2] = false
 			expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 1)
