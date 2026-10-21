@@ -64,6 +64,10 @@ pt-archiver 3.7.1 沒有 `--max-load` 與 pause file；`--max-lag`／`--check-re
 
 結論：搬移模式拒絕含二進位欄位的 source table。不改用逐列 INSERT 作為替代，因為逐列 INSERT 遇到重複 PK 會報錯，失去強制中斷後自動接續的能力。
 
+### D2 實測結果：`--primary-key-only` 會忽略指定的 index（2026-10-21）
+
+以真實 pt-archiver 3.7.1 `--dry-run` 驗證：`purge` 模式加上 `--primary-key-only` 時，即使 source DSN 指定 `i=idx_ct`，第一批 SELECT 仍為 `FORCE INDEX(PRIMARY) ... ORDER BY id`；搬移模式（沒有 `--primary-key-only`）則正確使用 `FORCE INDEX(idx_ct) ... ORDER BY created_time,status`。推測原因是 pt-archiver 遞增的 index 欄位必須在 SELECT 欄位內。**待 D4 integration 驗證**：purge 指定 index 時改用 `--columns <PK 欄位 + index 欄位>` 取代 `--primary-key-only`，確認 dry-run 改走指定 index。在此之前，preview 的 EXPLAIN 會如實顯示實際使用的 index。
+
 ### 為什麼搬移模式使用 `--bulk-insert` 且不加 `--ignore`
 
 - pt-archiver 每批先 commit dest（原始碼第 7427 行）再 commit source（第 7431 行）；`--bulk-insert` 另外強制使用 bulk delete，確保 insert 成功後才刪除 source。因此不會出現「dest 沒寫進去、source 已刪除」。
