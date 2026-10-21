@@ -1,6 +1,6 @@
 # Data Archive（資料歸檔）規格
 
-> 狀態：In progress；D1 已完成（2026-10-20），D2 起尚未實作
+> 狀態：In progress；D1（2026-10-20）、D2（2026-10-21）已完成，D3 起尚未實作
 > UI route：`/dba-tools/data-archive`
 > 工具：Percona Toolkit `pt-archiver` 3.7.1（與 pt-osc 同一個已鎖定 checksum 的 tarball）
 
@@ -369,7 +369,7 @@ D9 驗收（D6–D8 完成後）
 |---|---|
 | D1 | 抽出 `internal/toolexec`（獨立 commit，onlineddl 測試不改即過）；兩個 Dockerfile 安裝 `pt-archiver`；migration 101；權限 seed；Settings 旗標與 readiness；route skeleton；以真實 binary 驗證 `--bulk-insert` 對二進位欄位的影響，結論寫回本規格 |
 | D2 | WHERE validator 與標準化、dest 檢查、`--dry-run`、EXPLAIN、preview token |
-| D3 | task／run／event repository、OCC、`active_source_key` 與 `dest_owner_key` unique、startup interrupt |
+| D3 | task／run／event repository、OCC、`active_source_key` 與 `dest_owner_key` unique、startup interrupt；preview 補上「dest 已被其他任務佔用」檢查，以及修改任務且 dest 未變更時不要求 dest 為空（D2 的 preview 目前一律以建立任務處理） |
 | D4 | adapter 與 runner：`purge`、Stop／sentinel／forced kill、`--run-time`、why-quit 對照、輸出保存、instance 並行鎖 |
 | D5 | scheduler、重驗、`skipped` 紀錄、schema hash 更新 |
 | D6 | 前端頁面、i18n、routed page 測試（Settings 旗標與 readiness 區塊已於 D1 完成：前端 Settings 以明確欄位組 payload，未同步欄位會在每次儲存時把旗標重設為關閉） |
