@@ -26,6 +26,8 @@ const (
 	DestNoUniqueKey         = "dest_no_unique_key"
 	DestLocalInfileDisabled = "dest_local_infile_disabled"
 	DestNotEmpty            = "dest_not_empty"
+	SourceIndexNotFound     = "source_index_not_found"
+	SourceIndexNotUnique    = "source_index_not_unique"
 )
 
 type Queryer interface {
@@ -41,13 +43,73 @@ type Column struct {
 	Collation    string `json:"collation,omitempty"`
 }
 
+type Index struct {
+	Name    string   `json:"name"`
+	Unique  bool     `json:"unique"`
+	Columns []string `json:"columns"`
+}
+
 type TableInfo struct {
 	Database          string   `json:"database"`
 	Table             string   `json:"table"`
 	Columns           []Column `json:"columns"`
 	PrimaryKey        []string `json:"primary_key"`
 	HasUniqueKey      bool     `json:"has_unique_key"`
+	Indexes           []Index  `json:"indexes"`
 	CreateTableSHA256 string   `json:"create_table_sha256"`
+}
+
+func (t *TableInfo) index(name string) *Index {
+	for i := range t.Indexes {
+		if strings.EqualFold(t.Indexes[i].Name, name) {
+			return &t.Indexes[i]
+		}
+	}
+	return nil
+}
+
+// CheckSourceIndex validates the index pt-archiver ascends. Move modes need a
+// unique index: --bulk-delete removes every matching row between the first and
+// last key of a chunk, and with duplicate keys at a chunk boundary that can
+// include rows the chunk never fetched, so never inserted into the destination.
+// Purge only deletes rows matching the condition either way.
+func CheckSourceIndex(mode Mode, table *TableInfo, index string) error {
+	if strings.TrimSpace(index) == "" {
+		return nil
+	}
+	found := table.index(index)
+	if found == nil {
+		return &ValidationError{Code: SourceIndexNotFound, Message: fmt.Sprintf("index %s does not exist on the source table", index)}
+	}
+	if mode.IsMove() && !found.Unique {
+		return &ValidationError{Code: SourceIndexNotUnique, Message: fmt.Sprintf("move modes need a PRIMARY or UNIQUE index; %s is not unique", index)}
+	}
+	return nil
+}
+
+// PurgeColumns returns the columns to fetch when a purge ascends a chosen
+// index. pt-archiver ignores i= under --primary-key-only, because the ascended
+// columns must be selected; --columns with the key and index columns makes the
+// index take effect.
+func PurgeColumns(table *TableInfo, index string) ([]string, error) {
+	found := table.index(index)
+	if found == nil {
+		return nil, &ValidationError{Code: SourceIndexNotFound, Message: fmt.Sprintf("index %s does not exist on the source table", index)}
+	}
+	columns := append([]string(nil), table.PrimaryKey...)
+	for _, column := range found.Columns {
+		seen := false
+		for _, existing := range columns {
+			if strings.EqualFold(existing, column) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			columns = append(columns, column)
+		}
+	}
+	return columns, nil
 }
 
 func (t *TableInfo) ColumnNames() []string {
@@ -103,21 +165,29 @@ FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER 
 	if len(info.Columns) == 0 {
 		return nil, nil
 	}
-	keyRows, err := q.QueryContext(ctx, `SELECT s.INDEX_NAME, s.COLUMN_NAME FROM information_schema.STATISTICS s
-WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? AND s.NON_UNIQUE = 0 ORDER BY s.INDEX_NAME, s.SEQ_IN_INDEX`, database, table)
+	keyRows, err := q.QueryContext(ctx, `SELECT s.INDEX_NAME, s.COLUMN_NAME, s.NON_UNIQUE FROM information_schema.STATISTICS s
+WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? ORDER BY s.INDEX_NAME, s.SEQ_IN_INDEX`, database, table)
 	if err != nil {
 		return nil, fmt.Errorf("inspect keys: %w", err)
 	}
 	for keyRows.Next() {
 		var index, column string
-		if err := keyRows.Scan(&index, &column); err != nil {
+		var nonUnique int
+		if err := keyRows.Scan(&index, &column, &nonUnique); err != nil {
 			keyRows.Close()
 			return nil, fmt.Errorf("inspect keys: %w", err)
 		}
-		info.HasUniqueKey = true
+		if nonUnique == 0 {
+			info.HasUniqueKey = true
+		}
 		if index == "PRIMARY" {
 			info.PrimaryKey = append(info.PrimaryKey, column)
 		}
+		if n := len(info.Indexes); n == 0 || info.Indexes[n-1].Name != index {
+			info.Indexes = append(info.Indexes, Index{Name: index, Unique: nonUnique == 0})
+		}
+		last := &info.Indexes[len(info.Indexes)-1]
+		last.Columns = append(last.Columns, column)
 	}
 	err = keyRows.Err()
 	keyRows.Close()

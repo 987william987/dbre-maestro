@@ -96,6 +96,11 @@ func (h *DataArchiveHandler) revalidateTask(ctx context.Context, task *model.Dat
 	if _, err := dataarchive.NormalizeWhere(task.WhereClause, task.SourceTable, sourceTable.ColumnNames()); err != nil {
 		return schemaError(err)
 	}
+	if task.SourceIndex != nil {
+		if err := dataarchive.CheckSourceIndex(dataarchive.Mode(task.Mode), sourceTable, *task.SourceIndex); err != nil {
+			return schemaError(err)
+		}
+	}
 	var destSHA *string
 	if task.DestConnectionID != nil {
 		if err := dataarchive.CheckMoveDest(dataarchive.MoveDestCheck{

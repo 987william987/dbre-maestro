@@ -283,6 +283,10 @@ func (h *DataArchiveHandler) validateArchive(w http.ResponseWriter, r *http.Requ
 		writeDataArchiveFailure(w, err, "")
 		return nil, false
 	}
+	if err := dataarchive.CheckSourceIndex(req.Mode, v.sourceTable, req.Source.Index); err != nil {
+		writeDataArchiveFailure(w, err, "")
+		return nil, false
+	}
 	if v.where, err = dataarchive.NormalizeWhere(req.Where, req.Source.Table, v.sourceTable.ColumnNames()); err != nil {
 		writeDataArchiveFailure(w, err, "")
 		return nil, false
@@ -369,6 +373,12 @@ func (h *DataArchiveHandler) Preview(w http.ResponseWriter, r *http.Request) {
 		Source:  dataarchive.Endpoint{Host: sourceCredential.Host, Port: sourceCredential.Port, Database: req.Source.Database, Table: req.Source.Table, Index: req.Source.Index},
 		Where:   v.where,
 		Options: req.Options,
+	}
+	if req.Mode == dataarchive.ModePurge && req.Source.Index != "" {
+		if inv.Columns, err = dataarchive.PurgeColumns(v.sourceTable, req.Source.Index); err != nil {
+			writeDataArchiveFailure(w, err, "")
+			return
+		}
 	}
 	var destCredential *dataarchive.Credential
 	if req.Mode.IsMove() {

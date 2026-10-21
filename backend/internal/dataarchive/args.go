@@ -90,10 +90,13 @@ type Endpoint struct {
 
 // Invocation describes one pt-archiver process.
 type Invocation struct {
-	Mode         Mode
-	Source       Endpoint
-	Dest         *Endpoint
-	Where        string // already normalized by NormalizeWhere
+	Mode   Mode
+	Source Endpoint
+	Dest   *Endpoint
+	Where  string // already normalized by NormalizeWhere
+	// Columns, for purge only, replaces --primary-key-only when an index is
+	// chosen; see PurgeColumns.
+	Columns      []string
 	Options      Options
 	SentinelPath string
 	PIDPath      string
@@ -161,7 +164,18 @@ func BuildArgs(inv Invocation) ([]string, error) {
 		args = append(args, "--pid", inv.PIDPath)
 	}
 	if inv.Mode == ModePurge {
-		args = append(args, "--purge", "--primary-key-only", "--bulk-delete")
+		args = append(args, "--purge")
+		if len(inv.Columns) == 0 {
+			args = append(args, "--primary-key-only")
+		} else {
+			for _, column := range inv.Columns {
+				if !validDSNValue(column) {
+					return nil, &ValidationError{Code: InvalidIdentifier, Message: fmt.Sprintf("%q cannot be used in --columns", column)}
+				}
+			}
+			args = append(args, "--columns", strings.Join(inv.Columns, ","))
+		}
+		args = append(args, "--bulk-delete")
 	} else {
 		dest, err := dsn(*inv.Dest, true)
 		if err != nil {

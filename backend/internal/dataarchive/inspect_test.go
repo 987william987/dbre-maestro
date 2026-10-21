@@ -2,6 +2,7 @@ package dataarchive
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -135,12 +136,15 @@ func TestInspectServerAndTable(t *testing.T) {
 			AddRow("id", "bigint", "bigint unsigned", "", "").
 			AddRow("note", "varchar", "varchar(64)", "utf8mb4", "utf8mb4_0900_ai_ci"))
 	mock.ExpectQuery(`FROM information_schema.STATISTICS`).WithArgs("app", "orders").
-		WillReturnRows(sqlmock.NewRows([]string{"i", "c"}).AddRow("PRIMARY", "id"))
+		WillReturnRows(sqlmock.NewRows([]string{"i", "c", "nu"}).AddRow("PRIMARY", "id", 0).AddRow("idx_ct", "created_time", 1).AddRow("idx_ct", "status", 1))
 	mock.ExpectQuery("SHOW CREATE TABLE `app`.`orders`").
 		WillReturnRows(sqlmock.NewRows([]string{"t", "ddl"}).AddRow("orders", "CREATE TABLE `orders` (`id` bigint) ENGINE=InnoDB AUTO_INCREMENT=5"))
 	table, err := InspectTable(ctx, db, "app", "orders")
 	if err != nil || table == nil || len(table.Columns) != 2 || len(table.PrimaryKey) != 1 || !table.HasUniqueKey || len(table.CreateTableSHA256) != 64 {
 		t.Fatalf("table=%+v err=%v", table, err)
+	}
+	if len(table.Indexes) != 2 || table.Indexes[1].Name != "idx_ct" || table.Indexes[1].Unique || len(table.Indexes[1].Columns) != 2 {
+		t.Fatalf("indexes=%+v", table.Indexes)
 	}
 
 	mock.ExpectQuery(`FROM information_schema.COLUMNS`).WithArgs("app", "missing").
@@ -159,5 +163,39 @@ func TestInspectServerAndTable(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Move modes delete each chunk by key range; on a non-unique index a range can
+// cover rows the chunk never fetched or inserted, so only unique indexes are
+// allowed there. Purge deletes matching rows either way.
+func TestCheckSourceIndex(t *testing.T) {
+	table := &TableInfo{PrimaryKey: []string{"id"}, Indexes: []Index{
+		{Name: "PRIMARY", Unique: true, Columns: []string{"id"}},
+		{Name: "idx_ct", Columns: []string{"created_time", "status"}},
+		{Name: "uk_order_no", Unique: true, Columns: []string{"order_no"}},
+	}}
+	cases := []struct {
+		mode  Mode
+		index string
+		code  string
+	}{
+		{ModePurge, "", ""},
+		{ModePurge, "idx_ct", ""},
+		{ModePurge, "IDX_CT", ""},
+		{ModeMoveSameInstance, "uk_order_no", ""},
+		{ModeMoveCrossInstance, "PRIMARY", ""},
+		{ModeMoveSameInstance, "idx_ct", SourceIndexNotUnique},
+		{ModeMoveCrossInstance, "idx_ct", SourceIndexNotUnique},
+		{ModePurge, "idx_missing", SourceIndexNotFound},
+	}
+	for _, tc := range cases {
+		if code := previewCode(CheckSourceIndex(tc.mode, table, tc.index)); code != tc.code {
+			t.Fatalf("CheckSourceIndex(%s, %q)=%q, want %q", tc.mode, tc.index, code, tc.code)
+		}
+	}
+	columns, err := PurgeColumns(table, "idx_ct")
+	if err != nil || strings.Join(columns, ",") != "id,created_time,status" {
+		t.Fatalf("columns=%v err=%v", columns, err)
 	}
 }
