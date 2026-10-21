@@ -260,3 +260,17 @@ func TestDataArchiveITScopedList(t *testing.T) {
 		t.Fatalf("empty scope: total=%d", total)
 	}
 }
+
+// Recording re-checked schema hashes must not look like an edit: the version
+// stays, so a user holding the task open can still save it.
+func TestDataArchiveITUpdateSchemaHashes(t *testing.T) {
+	repo, ctx := dataArchiveITRepo(t), context.Background()
+	task, _ := repo.CreateTask(ctx, moveTaskInput("a", "orders"))
+	if err := repo.UpdateSchemaHashes(ctx, task.ID, "src-2", ptr("dst-2")); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := repo.GetTask(ctx, task.ID)
+	if got.SourceSchemaSHA256 != "src-2" || *got.DestSchemaSHA256 != "dst-2" || got.Version != task.Version {
+		t.Fatalf("task=%+v", got)
+	}
+}

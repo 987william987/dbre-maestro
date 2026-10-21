@@ -198,6 +198,14 @@ AND NOT EXISTS (SELECT 1 FROM data_archive_runs r WHERE r.task_id = t.id AND r.a
 	return ErrDataArchiveVersionConflict
 }
 
+// UpdateSchemaHashes records table schemas that passed a re-check after DDL,
+// so later runs do not repeat the check. It does not bump the task version:
+// the archive definition itself is unchanged.
+func (r *DataArchiveRepo) UpdateSchemaHashes(ctx context.Context, id uint64, sourceSHA string, destSHA *string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE data_archive_tasks SET source_schema_sha256 = ?, dest_schema_sha256 = ? WHERE id = ? AND deleted_at IS NULL`, sourceSHA, destSHA, id)
+	return err
+}
+
 // DataArchiveRunInput describes a run to enqueue or record as skipped.
 type DataArchiveRunInput struct {
 	TaskID      uint64

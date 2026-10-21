@@ -31,6 +31,11 @@ type dataArchiveStore interface {
 	SetTaskActive(context.Context, uint64, uint, bool, *time.Time, uint64) (*model.DataArchiveTask, error)
 	DeleteTask(context.Context, uint64, uint) error
 	ListRunsForTask(context.Context, uint64, uint) ([]model.DataArchiveRun, error)
+	UpdateSchemaHashes(context.Context, uint64, string, *string) error
+	CreateRun(context.Context, repository.DataArchiveRunInput) (*model.DataArchiveRun, error)
+	GetRun(context.Context, uint64) (*model.DataArchiveRun, error)
+	ListEvents(context.Context, uint64, uint64, uint) ([]model.DataArchiveRunEvent, error)
+	RequestStop(context.Context, uint64, uint64) (bool, error)
 }
 
 // DataArchiveHandler serves /api/dba-tools/data-archive.
