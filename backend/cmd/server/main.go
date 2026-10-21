@@ -273,6 +273,7 @@ func main() {
 	binlogExportRepo := repository.NewMySQLBinlogExportRepo(metaDB, cfg.EncryptionKey)
 	sessionLoopJobRepo := repository.NewSessionLoopJobRepo(metaDB, cfg.EncryptionKey)
 	tableSchemaSyncRepo := repository.NewTableSchemaSyncRepo(metaDB)
+	dataArchiveRepo := repository.NewDataArchiveRepo(metaDB)
 	auditRepo := repository.NewAuditRepo(metaDB)
 	queryAccessRepo := repository.NewQueryAccessRepo(metaDB)
 	recoveries, err := ticketRepo.RecoverExecutingTickets(context.Background())
@@ -406,7 +407,7 @@ func main() {
 		handler.WithSettingsHandlerOnlineDDLAdapters(handler.OnlineDDLToolAdapters()),
 		handler.WithSettingsHandlerPTArchiverPath(dataarchive.BinaryPath),
 	)
-	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataarchive.BinaryPath)
+	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, dataarchive.BinaryPath)
 	dbMetadataH := handler.NewDBMetadataHandler(dbMetadataRepo, dbConnRepo, settingsRepo)
 	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo)
 	sessionManagementService := sessionmanagement.NewService(sessionmanagement.NewAWSDiscoverer(), dbConnectionHostPolicy)

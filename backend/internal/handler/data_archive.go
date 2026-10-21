@@ -22,6 +22,11 @@ type dataArchiveSettingsReader interface {
 	Get(context.Context) (*model.PlatformSettings, error)
 }
 
+type dataArchiveStore interface {
+	GetTask(context.Context, uint64) (*model.DataArchiveTask, error)
+	DestOwnedByOtherTask(context.Context, uint64, string, string, uint64) (bool, error)
+}
+
 // DataArchiveHandler serves /api/dba-tools/data-archive.
 // See docs/specs/active/20261020-data-archive-spec.md.
 type DataArchiveHandler struct {
@@ -34,9 +39,10 @@ type DataArchiveHandler struct {
 	readiness    func(context.Context, string) dataarchive.Readiness
 	dryRun       func(context.Context, string, dataarchive.Invocation, dataarchive.Credential, *dataarchive.Credential) ([]string, error)
 	previews     *dataarchive.PreviewTokenStore
+	store        dataArchiveStore
 }
 
-func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repository.DBConnectionRepo, users *repository.UserRepo, toolPath string) *DataArchiveHandler {
+func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repository.DBConnectionRepo, users *repository.UserRepo, store *repository.DataArchiveRepo, toolPath string) *DataArchiveHandler {
 	return &DataArchiveHandler{
 		settings: settings,
 		toolPath: toolPath,
@@ -49,6 +55,7 @@ func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repos
 		readiness:    dataarchive.ToolReadiness,
 		dryRun:       dataarchive.DryRun,
 		previews:     dataarchive.NewPreviewTokenStore(),
+		store:        store,
 	}
 }
 
@@ -92,6 +99,8 @@ type dataArchiveTarget struct {
 }
 
 type dataArchivePreviewRequest struct {
+	// TaskID is set when previewing a change to an existing task.
+	TaskID  uint64              `json:"task_id,omitempty"`
 	Mode    dataarchive.Mode    `json:"mode"`
 	Source  dataArchiveTarget   `json:"source"`
 	Dest    *dataArchiveTarget  `json:"dest,omitempty"`
@@ -212,6 +221,13 @@ func (h *DataArchiveHandler) Preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var existing *model.DataArchiveTask
+	if req.TaskID != 0 {
+		var found bool
+		if existing, found = h.scopedTask(w, r, req.TaskID); !found {
+			return
+		}
+	}
 	source, ok := h.openScoped(w, r, req.Source.ConnectionID, "source")
 	if !ok {
 		return
@@ -276,11 +292,20 @@ func (h *DataArchiveHandler) Preview(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		// Preview currently serves task creation, which always takes the
-		// destination over; editing an existing task arrives with the task API.
+		owned, err := h.store.DestOwnedByOtherTask(ctx, req.Dest.ConnectionID, req.Dest.Database, req.Dest.Table, req.TaskID)
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "check destination owner failed")
+			return
+		}
+		if owned {
+			dataArchiveError(w, http.StatusUnprocessableEntity, "dest_owned", "destination table already belongs to another archive task")
+			return
+		}
+		// A task keeps archiving into the rows it already wrote; only a task that
+		// takes a destination over (new task or changed destination) needs it empty.
 		if err := dataarchive.CheckMoveDest(dataarchive.MoveDestCheck{
 			SameServer: req.Mode == dataarchive.ModeMoveSameInstance, Server: destServer,
-			Source: sourceTable, Dest: destTable, DestIsEmpty: empty, RequireEmpty: true,
+			Source: sourceTable, Dest: destTable, DestIsEmpty: empty, RequireEmpty: !keepsDestination(existing, req.Dest),
 		}); err != nil {
 			writeDataArchiveFailure(w, err, "")
 			return
@@ -322,6 +347,46 @@ func (h *DataArchiveHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	}
 	response.PreviewToken, response.ExpiresAt = token, expiresAt
 	jsonOK(w, response)
+}
+
+// scopedTask loads a task the caller may see: both its connections must be in
+// the caller's DB scope. Anything else is reported as not found.
+func (h *DataArchiveHandler) scopedTask(w http.ResponseWriter, r *http.Request, id uint64) (*model.DataArchiveTask, bool) {
+	task, err := h.store.GetTask(r.Context(), id)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load archive task failed")
+		return nil, false
+	}
+	if task != nil {
+		connections := []uint64{task.SourceConnectionID}
+		if task.DestConnectionID != nil {
+			connections = append(connections, *task.DestConnectionID)
+		}
+		for _, connectionID := range connections {
+			allowed, err := h.canAccess(r.Context(), middleware.UserIDFromCtx(r.Context()), connectionID)
+			if err != nil {
+				dataArchiveError(w, http.StatusInternalServerError, "scope_check_failed", "database scope check failed")
+				return nil, false
+			}
+			if !allowed {
+				task = nil
+				break
+			}
+		}
+	}
+	if task == nil {
+		dataArchiveError(w, http.StatusNotFound, "task_not_found", "archive task not found")
+		return nil, false
+	}
+	return task, true
+}
+
+func keepsDestination(task *model.DataArchiveTask, dest *dataArchiveTarget) bool {
+	if task == nil || task.DestConnectionID == nil || task.DestDatabase == nil || task.DestTable == nil || dest == nil {
+		return false
+	}
+	return repository.DataArchiveTableKey(*task.DestConnectionID, *task.DestDatabase, *task.DestTable) ==
+		repository.DataArchiveTableKey(dest.ConnectionID, dest.Database, dest.Table)
 }
 
 // dataArchivePreviewFingerprint binds a preview token to the normalized request
