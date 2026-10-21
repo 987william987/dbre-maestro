@@ -407,7 +407,7 @@ func main() {
 		handler.WithSettingsHandlerOnlineDDLAdapters(handler.OnlineDDLToolAdapters()),
 		handler.WithSettingsHandlerPTArchiverPath(dataarchive.BinaryPath),
 	)
-	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, dataarchive.BinaryPath)
+	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, auditRepo, dataarchive.BinaryPath)
 	dbMetadataH := handler.NewDBMetadataHandler(dbMetadataRepo, dbConnRepo, settingsRepo)
 	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo)
 	sessionManagementService := sessionmanagement.NewService(sessionmanagement.NewAWSDiscoverer(), dbConnectionHostPolicy)
@@ -570,6 +570,13 @@ func main() {
 			r.Use(middleware.InjectPermissions(userRepo))
 			r.With(middleware.RequirePermission("data_archive.read")).Get("/readiness", dataArchiveH.Readiness)
 			r.With(middleware.RequirePermission("data_archive.execute")).Post("/preview", dataArchiveH.Preview)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/tasks", dataArchiveH.ListTasks)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks", dataArchiveH.CreateTask)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/tasks/{id}", dataArchiveH.GetTask)
+			r.With(middleware.RequirePermission("data_archive.execute")).Put("/tasks/{id}", dataArchiveH.UpdateTask)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks/{id}/activate", dataArchiveH.SetTaskActive(true))
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks/{id}/deactivate", dataArchiveH.SetTaskActive(false))
+			r.With(middleware.RequirePermission("data_archive.execute")).Delete("/tasks/{id}", dataArchiveH.DeleteTask)
 		})
 
 		r.Route("/db-connections", func(r chi.Router) {

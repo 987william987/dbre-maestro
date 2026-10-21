@@ -12,11 +12,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/dbre-maestro/maestro/internal/dataarchive"
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/dbre-maestro/maestro/internal/tableschema"
 )
 
@@ -38,8 +40,47 @@ func (fakeArchiveResolver) ResolveCredential(conn *model.DBConnection, role stri
 }
 
 type fakeArchiveStore struct {
-	tasks map[uint64]*model.DataArchiveTask
-	owned bool
+	tasks       map[uint64]*model.DataArchiveTask
+	owned       bool
+	created     []repository.DataArchiveTaskInput
+	updated     []repository.DataArchiveTaskInput
+	listedScope []uint64
+	activeCalls []*time.Time
+	storeErr    error
+}
+
+func (f *fakeArchiveStore) CreateTask(_ context.Context, in repository.DataArchiveTaskInput) (*model.DataArchiveTask, error) {
+	if f.storeErr != nil {
+		return nil, f.storeErr
+	}
+	f.created = append(f.created, in)
+	return &model.DataArchiveTask{ID: 11, Name: in.Name, Mode: in.Mode, WhereClause: in.WhereClause, ScheduleType: in.ScheduleType, NextRunAt: in.NextRunAt, Version: 1}, nil
+}
+
+func (f *fakeArchiveStore) UpdateTask(_ context.Context, id uint64, _ uint, in repository.DataArchiveTaskInput) (*model.DataArchiveTask, error) {
+	if f.storeErr != nil {
+		return nil, f.storeErr
+	}
+	f.updated = append(f.updated, in)
+	return &model.DataArchiveTask{ID: id, Name: in.Name, Mode: in.Mode, Version: 2}, nil
+}
+
+func (f *fakeArchiveStore) ListTasksScoped(_ context.Context, ids []uint64, _, _ uint) ([]model.DataArchiveTask, uint64, error) {
+	f.listedScope = ids
+	return []model.DataArchiveTask{}, 0, nil
+}
+
+func (f *fakeArchiveStore) SetTaskActive(_ context.Context, id uint64, _ uint, active bool, next *time.Time, _ uint64) (*model.DataArchiveTask, error) {
+	f.activeCalls = append(f.activeCalls, next)
+	task := *f.tasks[id]
+	task.IsActive, task.NextRunAt = active, next
+	return &task, nil
+}
+
+func (f *fakeArchiveStore) DeleteTask(context.Context, uint64, uint) error { return f.storeErr }
+
+func (f *fakeArchiveStore) ListRunsForTask(context.Context, uint64, uint) ([]model.DataArchiveRun, error) {
+	return []model.DataArchiveRun{}, nil
 }
 
 func (f *fakeArchiveStore) GetTask(_ context.Context, id uint64) (*model.DataArchiveTask, error) {
@@ -90,6 +131,7 @@ func newArchiveHarness(t *testing.T, enabled bool) *archiveHarness {
 		},
 		previews: dataarchive.NewPreviewTokenStore(),
 		store:    harness.store,
+		closeDB:  func(*sql.DB) {},
 	}
 	return harness
 }
