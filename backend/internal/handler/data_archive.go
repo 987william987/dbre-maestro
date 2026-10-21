@@ -25,24 +25,33 @@ type dataArchiveSettingsReader interface {
 type dataArchiveStore interface {
 	GetTask(context.Context, uint64) (*model.DataArchiveTask, error)
 	DestOwnedByOtherTask(context.Context, uint64, string, string, uint64) (bool, error)
+	CreateTask(context.Context, repository.DataArchiveTaskInput) (*model.DataArchiveTask, error)
+	UpdateTask(context.Context, uint64, uint, repository.DataArchiveTaskInput) (*model.DataArchiveTask, error)
+	ListTasksScoped(context.Context, []uint64, uint, uint) ([]model.DataArchiveTask, uint64, error)
+	SetTaskActive(context.Context, uint64, uint, bool, *time.Time, uint64) (*model.DataArchiveTask, error)
+	DeleteTask(context.Context, uint64, uint) error
+	ListRunsForTask(context.Context, uint64, uint) ([]model.DataArchiveRun, error)
 }
 
 // DataArchiveHandler serves /api/dba-tools/data-archive.
 // See docs/specs/active/20261020-data-archive-spec.md.
 type DataArchiveHandler struct {
-	settings     dataArchiveSettingsReader
-	toolPath     string
-	resolver     tableschema.CredentialResolver
-	canAccess    func(context.Context, uint64, uint64) (bool, error)
-	get          func(context.Context, uint64) (*model.DBConnection, error)
-	openReadonly func(context.Context, tableschema.CredentialResolver, *model.DBConnection) (*sql.DB, error)
-	readiness    func(context.Context, string) dataarchive.Readiness
-	dryRun       func(context.Context, string, dataarchive.Invocation, dataarchive.Credential, *dataarchive.Credential) ([]string, error)
-	previews     *dataarchive.PreviewTokenStore
-	store        dataArchiveStore
+	settings        dataArchiveSettingsReader
+	toolPath        string
+	resolver        tableschema.CredentialResolver
+	canAccess       func(context.Context, uint64, uint64) (bool, error)
+	get             func(context.Context, uint64) (*model.DBConnection, error)
+	openReadonly    func(context.Context, tableschema.CredentialResolver, *model.DBConnection) (*sql.DB, error)
+	readiness       func(context.Context, string) dataarchive.Readiness
+	dryRun          func(context.Context, string, dataarchive.Invocation, dataarchive.Credential, *dataarchive.Credential) ([]string, error)
+	previews        *dataarchive.PreviewTokenStore
+	store           dataArchiveStore
+	listConnections func(context.Context, uint64) ([]model.DBConnection, error)
+	closeDB         func(*sql.DB)
+	logAudit        func(context.Context, repository.AuditEntry) error
 }
 
-func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repository.DBConnectionRepo, users *repository.UserRepo, store *repository.DataArchiveRepo, toolPath string) *DataArchiveHandler {
+func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repository.DBConnectionRepo, users *repository.UserRepo, store *repository.DataArchiveRepo, audit *repository.AuditRepo, toolPath string) *DataArchiveHandler {
 	return &DataArchiveHandler{
 		settings: settings,
 		toolPath: toolPath,
@@ -56,6 +65,11 @@ func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repos
 		dryRun:       dataarchive.DryRun,
 		previews:     dataarchive.NewPreviewTokenStore(),
 		store:        store,
+		listConnections: func(ctx context.Context, userID uint64) ([]model.DBConnection, error) {
+			return listAccessibleConnections(ctx, connections, users, userID)
+		},
+		logAudit: audit.Log,
+		closeDB:  func(db *sql.DB) { _ = db.Close() },
 	}
 }
 
@@ -173,6 +187,154 @@ func (h *DataArchiveHandler) credential(connection *model.DBConnection) (dataarc
 	return dataarchive.Credential{Host: resolved.Host, Port: uint16(resolved.Port), User: resolved.Username, Password: password}, nil
 }
 
+// validatedArchive is an archive definition that passed every preview check.
+type validatedArchive struct {
+	req          dataArchivePreviewRequest
+	where        string
+	existing     *model.DataArchiveTask
+	source       *scopedArchiveConnection
+	dest         *scopedArchiveConnection
+	sourceServer dataarchive.ServerInfo
+	sourceTable  *dataarchive.TableInfo
+	destCheck    *dataArchiveDestCheck
+	destTable    *dataarchive.TableInfo
+	fingerprint  string
+	closers      []func()
+}
+
+func (v *validatedArchive) close() {
+	for _, closer := range v.closers {
+		closer()
+	}
+}
+
+// validateArchive runs every check shared by preview, create and update. It
+// writes the error response itself and returns false on failure. The
+// fingerprint it computes is what a preview token is bound to.
+func (h *DataArchiveHandler) validateArchive(w http.ResponseWriter, r *http.Request, req dataArchivePreviewRequest) (*validatedArchive, bool) {
+	if !req.Mode.Valid() {
+		dataArchiveError(w, http.StatusUnprocessableEntity, dataarchive.InvalidMode, "unknown archive mode")
+		return nil, false
+	}
+	if (req.Dest != nil) != req.Mode.IsMove() {
+		dataArchiveError(w, http.StatusUnprocessableEntity, dataarchive.InvalidMode, "destination is required for move modes only")
+		return nil, false
+	}
+	if req.Mode == dataarchive.ModeMoveSameInstance && req.Dest.ConnectionID != req.Source.ConnectionID {
+		dataArchiveError(w, http.StatusUnprocessableEntity, dataarchive.InvalidMode, "move_same_instance requires the destination on the source connection")
+		return nil, false
+	}
+	if req.Mode == dataarchive.ModeMoveCrossInstance && req.Dest.ConnectionID == req.Source.ConnectionID {
+		dataArchiveError(w, http.StatusUnprocessableEntity, dataarchive.InvalidMode, "move_cross_instance requires a different destination connection")
+		return nil, false
+	}
+	req.Options = req.Options.WithDefaults()
+	if err := req.Options.Validate(); err != nil {
+		writeDataArchiveFailure(w, err, "")
+		return nil, false
+	}
+	ctx := r.Context()
+	settings, err := h.settings.Get(ctx)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load settings failed")
+		return nil, false
+	}
+	if !settings.DataArchiveEnabled {
+		dataArchiveError(w, http.StatusConflict, "data_archive_disabled", "data archive is disabled in settings")
+		return nil, false
+	}
+	if !h.readiness(ctx, h.toolPath).Available {
+		dataArchiveError(w, http.StatusConflict, "tool_unavailable", "pt-archiver is not available in this image")
+		return nil, false
+	}
+
+	v := &validatedArchive{req: req}
+	ok := false
+	defer func() {
+		if !ok {
+			v.close()
+		}
+	}()
+	if req.TaskID != 0 {
+		var found bool
+		if v.existing, found = h.scopedTask(w, r, req.TaskID); !found {
+			return nil, false
+		}
+	}
+	var opened bool
+	if v.source, opened = h.openScoped(w, r, req.Source.ConnectionID, "source"); !opened {
+		return nil, false
+	}
+	v.closers = append(v.closers, func() { h.closeDB(v.source.db) })
+	if v.sourceServer, err = dataarchive.InspectServer(ctx, v.source.db); err != nil {
+		writeDataArchiveFailure(w, err, "inspect source server failed")
+		return nil, false
+	}
+	if v.sourceTable, err = dataarchive.InspectTable(ctx, v.source.db, req.Source.Database, req.Source.Table); err != nil {
+		writeDataArchiveFailure(w, err, "inspect source table failed")
+		return nil, false
+	}
+	if err := dataarchive.CheckSource(v.sourceServer, v.sourceTable); err != nil {
+		writeDataArchiveFailure(w, err, "")
+		return nil, false
+	}
+	if v.where, err = dataarchive.NormalizeWhere(req.Where, req.Source.Table, v.sourceTable.ColumnNames()); err != nil {
+		writeDataArchiveFailure(w, err, "")
+		return nil, false
+	}
+
+	destSchemaSHA := ""
+	if req.Mode.IsMove() {
+		v.dest = v.source
+		if req.Mode == dataarchive.ModeMoveCrossInstance {
+			if v.dest, opened = h.openScoped(w, r, req.Dest.ConnectionID, "dest"); !opened {
+				return nil, false
+			}
+			v.closers = append(v.closers, func() { h.closeDB(v.dest.db) })
+		}
+		destServer, err := dataarchive.InspectServer(ctx, v.dest.db)
+		if err != nil {
+			writeDataArchiveFailure(w, err, "inspect destination server failed")
+			return nil, false
+		}
+		if v.destTable, err = dataarchive.InspectTable(ctx, v.dest.db, req.Dest.Database, req.Dest.Table); err != nil {
+			writeDataArchiveFailure(w, err, "inspect destination table failed")
+			return nil, false
+		}
+		empty := false
+		if v.destTable != nil {
+			if empty, err = dataarchive.TableIsEmpty(ctx, v.dest.db, req.Dest.Database, req.Dest.Table); err != nil {
+				writeDataArchiveFailure(w, err, "check destination rows failed")
+				return nil, false
+			}
+		}
+		owned, err := h.store.DestOwnedByOtherTask(ctx, req.Dest.ConnectionID, req.Dest.Database, req.Dest.Table, req.TaskID)
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "check destination owner failed")
+			return nil, false
+		}
+		if owned {
+			dataArchiveError(w, http.StatusUnprocessableEntity, "dest_owned", "destination table already belongs to another archive task")
+			return nil, false
+		}
+		// A task keeps archiving into the rows it already wrote; only a task that
+		// takes a destination over (new task or changed destination) needs it empty.
+		if err := dataarchive.CheckMoveDest(dataarchive.MoveDestCheck{
+			SameServer: req.Mode == dataarchive.ModeMoveSameInstance, Server: destServer,
+			Source: v.sourceTable, Dest: v.destTable, DestIsEmpty: empty, RequireEmpty: !keepsDestination(v.existing, req.Dest),
+		}); err != nil {
+			writeDataArchiveFailure(w, err, "")
+			return nil, false
+		}
+		destSchemaSHA = v.destTable.CreateTableSHA256
+		v.destCheck = &dataArchiveDestCheck{Compatible: true, Empty: empty, LocalInfile: destServer.LocalInfile, UniqueKey: v.destTable.HasUniqueKey, Version: destServer.Version}
+	}
+	v.req = req
+	v.fingerprint = dataArchivePreviewFingerprint(req, v.where, v.sourceTable.CreateTableSHA256, destSchemaSHA)
+	ok = true
+	return v, true
+}
+
 // POST /dba-tools/data-archive/preview
 func (h *DataArchiveHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	var req dataArchivePreviewRequest
@@ -182,78 +344,17 @@ func (h *DataArchiveHandler) Preview(w http.ResponseWriter, r *http.Request) {
 		dataArchiveError(w, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
-	if !req.Mode.Valid() {
-		dataArchiveError(w, http.StatusUnprocessableEntity, dataarchive.InvalidMode, "unknown archive mode")
-		return
-	}
-	if (req.Dest != nil) != req.Mode.IsMove() {
-		dataArchiveError(w, http.StatusUnprocessableEntity, dataarchive.InvalidMode, "destination is required for move modes only")
-		return
-	}
-	if req.Mode == dataarchive.ModeMoveSameInstance && req.Dest.ConnectionID != req.Source.ConnectionID {
-		dataArchiveError(w, http.StatusUnprocessableEntity, dataarchive.InvalidMode, "move_same_instance requires the destination on the source connection")
-		return
-	}
-	if req.Mode == dataarchive.ModeMoveCrossInstance && req.Dest.ConnectionID == req.Source.ConnectionID {
-		dataArchiveError(w, http.StatusUnprocessableEntity, dataarchive.InvalidMode, "move_cross_instance requires a different destination connection")
-		return
-	}
-	req.Options = req.Options.WithDefaults()
-	if err := req.Options.Validate(); err != nil {
-		writeDataArchiveFailure(w, err, "")
-		return
-	}
-
 	ctx, cancel := context.WithTimeout(r.Context(), dataArchivePreviewTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
-	settings, err := h.settings.Get(ctx)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load settings failed")
-		return
-	}
-	if !settings.DataArchiveEnabled {
-		dataArchiveError(w, http.StatusConflict, "data_archive_disabled", "data archive is disabled in settings")
-		return
-	}
-	if !h.readiness(ctx, h.toolPath).Available {
-		dataArchiveError(w, http.StatusConflict, "tool_unavailable", "pt-archiver is not available in this image")
-		return
-	}
-
-	var existing *model.DataArchiveTask
-	if req.TaskID != 0 {
-		var found bool
-		if existing, found = h.scopedTask(w, r, req.TaskID); !found {
-			return
-		}
-	}
-	source, ok := h.openScoped(w, r, req.Source.ConnectionID, "source")
+	v, ok := h.validateArchive(w, r, req)
 	if !ok {
 		return
 	}
-	defer source.db.Close()
-	sourceServer, err := dataarchive.InspectServer(ctx, source.db)
-	if err != nil {
-		writeDataArchiveFailure(w, err, "inspect source server failed")
-		return
-	}
-	sourceTable, err := dataarchive.InspectTable(ctx, source.db, req.Source.Database, req.Source.Table)
-	if err != nil {
-		writeDataArchiveFailure(w, err, "inspect source table failed")
-		return
-	}
-	if err := dataarchive.CheckSource(sourceServer, sourceTable); err != nil {
-		writeDataArchiveFailure(w, err, "")
-		return
-	}
-	where, err := dataarchive.NormalizeWhere(req.Where, req.Source.Table, sourceTable.ColumnNames())
-	if err != nil {
-		writeDataArchiveFailure(w, err, "")
-		return
-	}
+	defer v.close()
+	req = v.req
 
-	sourceCredential, err := h.credential(source.connection)
+	sourceCredential, err := h.credential(v.source.connection)
 	if err != nil {
 		writeDataArchiveFailure(w, err, "")
 		return
@@ -261,86 +362,38 @@ func (h *DataArchiveHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	inv := dataarchive.Invocation{
 		Mode:    req.Mode,
 		Source:  dataarchive.Endpoint{Host: sourceCredential.Host, Port: sourceCredential.Port, Database: req.Source.Database, Table: req.Source.Table, Index: req.Source.Index},
-		Where:   where,
+		Where:   v.where,
 		Options: req.Options,
 	}
-	response := dataArchivePreviewResponse{NormalizedWhere: where, Options: req.Options, SourceVersion: sourceServer.Version, Warnings: []string{}}
 	var destCredential *dataarchive.Credential
-	destSchemaSHA := ""
 	if req.Mode.IsMove() {
-		dest := source
-		if req.Mode == dataarchive.ModeMoveCrossInstance {
-			if dest, ok = h.openScoped(w, r, req.Dest.ConnectionID, "dest"); !ok {
-				return
-			}
-			defer dest.db.Close()
-		}
-		destServer, err := dataarchive.InspectServer(ctx, dest.db)
-		if err != nil {
-			writeDataArchiveFailure(w, err, "inspect destination server failed")
-			return
-		}
-		destTable, err := dataarchive.InspectTable(ctx, dest.db, req.Dest.Database, req.Dest.Table)
-		if err != nil {
-			writeDataArchiveFailure(w, err, "inspect destination table failed")
-			return
-		}
-		empty := false
-		if destTable != nil {
-			if empty, err = dataarchive.TableIsEmpty(ctx, dest.db, req.Dest.Database, req.Dest.Table); err != nil {
-				writeDataArchiveFailure(w, err, "check destination rows failed")
-				return
-			}
-		}
-		owned, err := h.store.DestOwnedByOtherTask(ctx, req.Dest.ConnectionID, req.Dest.Database, req.Dest.Table, req.TaskID)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "check destination owner failed")
-			return
-		}
-		if owned {
-			dataArchiveError(w, http.StatusUnprocessableEntity, "dest_owned", "destination table already belongs to another archive task")
-			return
-		}
-		// A task keeps archiving into the rows it already wrote; only a task that
-		// takes a destination over (new task or changed destination) needs it empty.
-		if err := dataarchive.CheckMoveDest(dataarchive.MoveDestCheck{
-			SameServer: req.Mode == dataarchive.ModeMoveSameInstance, Server: destServer,
-			Source: sourceTable, Dest: destTable, DestIsEmpty: empty, RequireEmpty: !keepsDestination(existing, req.Dest),
-		}); err != nil {
-			writeDataArchiveFailure(w, err, "")
-			return
-		}
-		credential, err := h.credential(dest.connection)
+		credential, err := h.credential(v.dest.connection)
 		if err != nil {
 			writeDataArchiveFailure(w, err, "")
 			return
 		}
 		destCredential = &credential
 		inv.Dest = &dataarchive.Endpoint{Host: credential.Host, Port: credential.Port, Database: req.Dest.Database, Table: req.Dest.Table}
-		destSchemaSHA = destTable.CreateTableSHA256
-		response.DestCheck = &dataArchiveDestCheck{Compatible: true, Empty: empty, LocalInfile: destServer.LocalInfile, UniqueKey: destTable.HasUniqueKey, Version: destServer.Version}
 	}
-
+	response := dataArchivePreviewResponse{NormalizedWhere: v.where, Options: req.Options, SourceVersion: v.sourceServer.Version, Warnings: []string{}, DestCheck: v.destCheck}
 	statements, err := h.dryRun(ctx, h.toolPath, inv, sourceCredential, destCredential)
 	if err != nil {
 		writeDataArchiveFailure(w, err, "pt-archiver dry-run failed")
 		return
 	}
 	response.DryRunStatements = statements
-	if response.Explain, err = dataarchive.ExplainSelect(ctx, source.db, statements[0]); err != nil {
+	if response.Explain, err = dataarchive.ExplainSelect(ctx, v.source.db, statements[0]); err != nil {
 		writeDataArchiveFailure(w, err, "explain first batch failed")
 		return
 	}
-	if response.Estimate, err = dataarchive.EstimateMatchingRows(ctx, source.db, req.Source.Database, req.Source.Table, where); err != nil {
+	if response.Estimate, err = dataarchive.EstimateMatchingRows(ctx, v.source.db, req.Source.Database, req.Source.Table, v.where); err != nil {
 		writeDataArchiveFailure(w, err, "estimate matching rows failed")
 		return
 	}
 	if strings.EqualFold(response.Explain.AccessType, "ALL") {
 		response.Warnings = append(response.Warnings, "full_table_scan")
 	}
-
-	fingerprint := dataArchivePreviewFingerprint(req, where, sourceTable.CreateTableSHA256, destSchemaSHA)
-	token, expiresAt, err := h.previews.Issue(middleware.UserIDFromCtx(ctx), fingerprint)
+	token, expiresAt, err := h.previews.Issue(middleware.UserIDFromCtx(ctx), v.fingerprint)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "issue preview token failed")
 		return
