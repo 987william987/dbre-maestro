@@ -33,6 +33,19 @@ func (h *archiveHarness) call(t *testing.T, method, path string, handler http.Ha
 	return rec, decoded
 }
 
+func (h *archiveHarness) callWithParam(t *testing.T, path string, handler http.HandlerFunc, key, value string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	route := chi.NewRouteContext()
+	route.URLParams.Add(key, value)
+	ctx := context.WithValue(context.WithValue(req.Context(), middleware.CtxUserID, uint64(7)), chi.RouteCtxKey, route)
+	rec := httptest.NewRecorder()
+	handler(rec, req.WithContext(ctx))
+	var decoded map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &decoded)
+	return rec, decoded
+}
+
 // previewToken runs a real preview for purgeBody and returns its token.
 func (h *archiveHarness) previewToken(t *testing.T) string {
 	t.Helper()
