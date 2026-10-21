@@ -406,7 +406,7 @@ func main() {
 		handler.WithSettingsHandlerOnlineDDLAdapters(handler.OnlineDDLToolAdapters()),
 		handler.WithSettingsHandlerPTArchiverPath(dataarchive.BinaryPath),
 	)
-	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dataarchive.BinaryPath)
+	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataarchive.BinaryPath)
 	dbMetadataH := handler.NewDBMetadataHandler(dbMetadataRepo, dbConnRepo, settingsRepo)
 	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo)
 	sessionManagementService := sessionmanagement.NewService(sessionmanagement.NewAWSDiscoverer(), dbConnectionHostPolicy)
@@ -568,6 +568,7 @@ func main() {
 			r.Use(middleware.RequireActiveUser(userRepo))
 			r.Use(middleware.InjectPermissions(userRepo))
 			r.With(middleware.RequirePermission("data_archive.read")).Get("/readiness", dataArchiveH.Readiness)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/preview", dataArchiveH.Preview)
 		})
 
 		r.Route("/db-connections", func(r chi.Router) {

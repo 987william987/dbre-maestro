@@ -247,11 +247,12 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 
 ### Data Archive
 
-規格見 [Data Archive 規格](../specs/active/20261020-data-archive-spec.md)。目前只完成 D1 foundation，任務與執行 API 尚未註冊。
+規格見 [Data Archive 規格](../specs/active/20261020-data-archive-spec.md)。目前完成 D1 foundation 與 D2 preview，任務與執行 API 尚未註冊。
 
 | API | Gate |
 |---|---|
 | `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output |
+| `POST /api/dba-tools/data-archive/preview` | `data_archive.execute` + source（跨實例時含 dest）DB Scope；功能旗標關閉或 pt-archiver 不可用回 409。以 readonly credential 檢查 MySQL 8.0、PK、WHERE 標準化與 dest 相容性，以 readwrite credential 執行 `pt-archiver --dry-run`，回傳標準化條件、dry-run 語句、第一批 SELECT 的 EXPLAIN、整體預估列數與 10 分鐘一次性 token；驗證失敗回 422 與 stable code |
 
 ### Scheduled SQL Reports
 

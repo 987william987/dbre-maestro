@@ -1,14 +1,22 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"testing"
 
+	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	"github.com/dbre-maestro/maestro/internal/dataarchive"
+	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/tableschema"
 )
 
 type fakeDataArchiveSettings struct {
@@ -20,11 +28,197 @@ func (f fakeDataArchiveSettings) Get(context.Context) (*model.PlatformSettings, 
 	return f.settings, f.err
 }
 
+type fakeArchiveResolver struct{}
+
+func (fakeArchiveResolver) ResolveCredential(conn *model.DBConnection, role string) (*model.DBConnection, string, error) {
+	resolved := *conn
+	resolved.Host, resolved.Username = conn.Name+"-writer.example", "rw-"+role
+	return &resolved, "rw-secret", nil
+}
+
+type archiveHarness struct {
+	handler *DataArchiveHandler
+	dbs     map[uint64]sqlmock.Sqlmock
+	allowed map[uint64]bool
+	dryRuns []dataarchive.Invocation
+}
+
+func newArchiveHarness(t *testing.T, enabled bool) *archiveHarness {
+	t.Helper()
+	harness := &archiveHarness{dbs: map[uint64]sqlmock.Sqlmock{}, allowed: map[uint64]bool{1: true, 2: true}}
+	sqlDBs := map[uint64]*sql.DB{}
+	for _, id := range []uint64{1, 2} {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		sqlDBs[id], harness.dbs[id] = db, mock
+	}
+	harness.handler = &DataArchiveHandler{
+		settings:  fakeDataArchiveSettings{settings: &model.PlatformSettings{DataArchiveEnabled: enabled}},
+		toolPath:  "/usr/local/bin/pt-archiver",
+		resolver:  fakeArchiveResolver{},
+		canAccess: func(_ context.Context, _ uint64, id uint64) (bool, error) { return harness.allowed[id], nil },
+		get: func(_ context.Context, id uint64) (*model.DBConnection, error) {
+			return &model.DBConnection{ID: id, Name: map[uint64]string{1: "app", 2: "archive"}[id], DBType: "mysql", Port: 3306}, nil
+		},
+		openReadonly: func(_ context.Context, _ tableschema.CredentialResolver, conn *model.DBConnection) (*sql.DB, error) {
+			return sqlDBs[conn.ID], nil
+		},
+		readiness: func(context.Context, string) dataarchive.Readiness {
+			return dataarchive.Readiness{Available: true, Version: "3.7.1"}
+		},
+		dryRun: func(_ context.Context, _ string, inv dataarchive.Invocation, _ dataarchive.Credential, _ *dataarchive.Credential) ([]string, error) {
+			harness.dryRuns = append(harness.dryRuns, inv)
+			return []string{"SELECT /*!40001 SQL_NO_CACHE */ `id` FROM `app`.`orders` FORCE INDEX(`PRIMARY`) WHERE (`status`=5) ORDER BY `id` LIMIT 5000", "DELETE FROM `app`.`orders` WHERE (`id` = ?)"}, nil
+		},
+		previews: dataarchive.NewPreviewTokenStore(),
+	}
+	return harness
+}
+
+func expectArchiveTable(mock sqlmock.Sqlmock, database, table string, version string, localInfile int) {
+	mock.ExpectQuery(`SELECT VERSION\(\), @@local_infile, @@server_uuid`).
+		WillReturnRows(sqlmock.NewRows([]string{"v", "li", "u"}).AddRow(version, localInfile, "uuid"))
+	mock.ExpectQuery(`information_schema.COLUMNS`).WithArgs(database, table).
+		WillReturnRows(sqlmock.NewRows([]string{"n", "dt", "ct", "cs", "co"}).
+			AddRow("id", "bigint", "bigint", "", "").
+			AddRow("status", "int", "int", "", ""))
+	mock.ExpectQuery(`information_schema.STATISTICS`).WithArgs(database, table).
+		WillReturnRows(sqlmock.NewRows([]string{"i", "c"}).AddRow("PRIMARY", "id"))
+	mock.ExpectQuery("SHOW CREATE TABLE").
+		WillReturnRows(sqlmock.NewRows([]string{"t", "d"}).AddRow(table, "CREATE TABLE `"+table+"` (`id` bigint) ENGINE=InnoDB"))
+}
+
+var explainColumns = []string{"id", "select_type", "table", "type", "key", "rows", "Extra"}
+
+func expectArchiveExplains(mock sqlmock.Sqlmock, firstType string) {
+	mock.ExpectQuery(`EXPLAIN SELECT /\*!40001 SQL_NO_CACHE \*/`).
+		WillReturnRows(sqlmock.NewRows(explainColumns).AddRow(1, "SIMPLE", "orders", firstType, "PRIMARY", "5000", nil))
+	mock.ExpectQuery(regexp.QuoteMeta("EXPLAIN SELECT 1 FROM `app`.`orders` WHERE (`status`=5)")).
+		WillReturnRows(sqlmock.NewRows(explainColumns).AddRow(1, "SIMPLE", "orders", "ALL", nil, "1000000", nil))
+}
+
+func (h *archiveHarness) preview(t *testing.T, body string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/dba-tools/data-archive/preview", bytes.NewBufferString(body))
+	req = req.WithContext(context.WithValue(req.Context(), middleware.CtxUserID, uint64(7)))
+	rec := httptest.NewRecorder()
+	h.handler.Preview(rec, req)
+	var decoded map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &decoded)
+	return rec, decoded
+}
+
+const purgeBody = `{"mode":"purge","source":{"connection_id":1,"database":"app","table":"orders"},"where":"status = 5"}`
+
+// A successful preview is the only way to obtain a token; it must show the
+// condition as it will run, the real first-batch plan, and send pt-archiver
+// the normalized condition without any credential in the invocation.
+func TestDataArchivePreviewPurge(t *testing.T) {
+	h := newArchiveHarness(t, true)
+	expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 0)
+	expectArchiveExplains(h.dbs[1], "range")
+	rec, body := h.preview(t, purgeBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if body["preview_token"] == "" || body["normalized_where"] != "`status`=5" {
+		t.Fatalf("body=%v", body)
+	}
+	explain := body["explain"].(map[string]any)
+	estimate := body["estimate"].(map[string]any)
+	if explain["key"] != "PRIMARY" || explain["type"] != "range" || estimate["estimated_rows"] != float64(1000000) {
+		t.Fatalf("explain=%v estimate=%v", explain, estimate)
+	}
+	if warnings := body["warnings"].([]any); len(warnings) != 0 {
+		t.Fatalf("warnings=%v", warnings)
+	}
+	if len(h.dryRuns) != 1 || h.dryRuns[0].Where != "`status`=5" || h.dryRuns[0].Source.Host != "app-writer.example" || h.dryRuns[0].Options.Limit != 5000 {
+		t.Fatalf("dry-run invocation=%+v", h.dryRuns)
+	}
+	if strings.Contains(rec.Body.String(), "rw-secret") {
+		t.Fatal("password leaked into preview response")
+	}
+	if err := h.dbs[1].ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDataArchivePreviewWarnsOnFullScan(t *testing.T) {
+	h := newArchiveHarness(t, true)
+	expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 0)
+	expectArchiveExplains(h.dbs[1], "ALL")
+	rec, body := h.preview(t, purgeBody)
+	if rec.Code != http.StatusOK || len(body["warnings"].([]any)) != 1 || body["warnings"].([]any)[0] != "full_table_scan" {
+		t.Fatalf("status=%d body=%v", rec.Code, body)
+	}
+}
+
+// Each rejection stops before pt-archiver runs or a token is issued.
+func TestDataArchivePreviewRejections(t *testing.T) {
+	cases := []struct {
+		name   string
+		setup  func(*archiveHarness)
+		body   string
+		status int
+		code   string
+	}{
+		{"feature disabled", func(h *archiveHarness) {
+			h.handler.settings = fakeDataArchiveSettings{settings: &model.PlatformSettings{}}
+		}, purgeBody, http.StatusConflict, "data_archive_disabled"},
+		{"tool unavailable", func(h *archiveHarness) {
+			h.handler.readiness = func(context.Context, string) dataarchive.Readiness { return dataarchive.Readiness{} }
+		}, purgeBody, http.StatusConflict, "tool_unavailable"},
+		{"source scope denied", func(h *archiveHarness) { h.allowed[1] = false }, purgeBody, http.StatusForbidden, "source_scope_denied"},
+		{"always-true condition", func(h *archiveHarness) { expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 0) },
+			`{"mode":"purge","source":{"connection_id":1,"database":"app","table":"orders"},"where":"1=1"}`, http.StatusUnprocessableEntity, dataarchive.WhereNoColumn},
+		{"mysql 5.7 source", func(h *archiveHarness) { expectArchiveTable(h.dbs[1], "app", "orders", "5.7.44", 0) }, purgeBody, http.StatusUnprocessableEntity, dataarchive.MySQLVersionUnsupported},
+		{"dest not empty", func(h *archiveHarness) {
+			expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 1)
+			expectArchiveTable(h.dbs[1], "archive", "orders", "8.0.39", 1)
+			h.dbs[1].ExpectQuery("SELECT 1 FROM `archive`.`orders` LIMIT 1").WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
+		}, `{"mode":"move_same_instance","source":{"connection_id":1,"database":"app","table":"orders"},"dest":{"connection_id":1,"database":"archive","table":"orders"},"where":"status = 5"}`,
+			http.StatusUnprocessableEntity, dataarchive.DestNotEmpty},
+		{"dest scope denied", func(h *archiveHarness) {
+			h.allowed[2] = false
+			expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 1)
+		}, `{"mode":"move_cross_instance","source":{"connection_id":1,"database":"app","table":"orders"},"dest":{"connection_id":2,"database":"archive","table":"orders"},"where":"status = 5"}`,
+			http.StatusForbidden, "dest_scope_denied"},
+		{"same instance mode with other connection", func(*archiveHarness) {},
+			`{"mode":"move_same_instance","source":{"connection_id":1,"database":"app","table":"orders"},"dest":{"connection_id":2,"database":"archive","table":"orders"},"where":"status = 5"}`,
+			http.StatusUnprocessableEntity, dataarchive.InvalidMode},
+		{"invalid option", func(*archiveHarness) {},
+			`{"mode":"purge","source":{"connection_id":1,"database":"app","table":"orders"},"where":"status = 5","options":{"limit":50000}}`,
+			http.StatusUnprocessableEntity, dataarchive.InvalidOption},
+		{"dry-run failure", func(h *archiveHarness) {
+			expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 0)
+			h.handler.dryRun = func(context.Context, string, dataarchive.Invocation, dataarchive.Credential, *dataarchive.Credential) ([]string, error) {
+				return nil, &dataarchive.ValidationError{Code: dataarchive.DryRunFailed, Message: "Access denied"}
+			}
+		}, purgeBody, http.StatusUnprocessableEntity, dataarchive.DryRunFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newArchiveHarness(t, true)
+			tc.setup(h)
+			rec, body := h.preview(t, tc.body)
+			if rec.Code != tc.status || body["code"] != tc.code {
+				t.Fatalf("status=%d code=%v body=%s; want %d %s", rec.Code, body["code"], rec.Body.String(), tc.status, tc.code)
+			}
+			if _, issued := body["preview_token"]; issued {
+				t.Fatal("token issued on a rejected preview")
+			}
+		})
+	}
+}
+
 // The archive page uses readiness to decide whether tasks may be created; it must
 // reflect the feature flag and report a missing binary as unavailable.
 func TestDataArchiveReadinessReflectsFlagAndTool(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
-		h := NewDataArchiveHandler(fakeDataArchiveSettings{settings: &model.PlatformSettings{DataArchiveEnabled: enabled}}, "")
+		h := &DataArchiveHandler{settings: fakeDataArchiveSettings{settings: &model.PlatformSettings{DataArchiveEnabled: enabled}}, readiness: dataarchive.ToolReadiness}
 		rec := httptest.NewRecorder()
 		h.Readiness(rec, httptest.NewRequest(http.MethodGet, "/api/dba-tools/data-archive/readiness", nil))
 		if rec.Code != http.StatusOK {
@@ -46,7 +240,7 @@ func TestDataArchiveReadinessReflectsFlagAndTool(t *testing.T) {
 }
 
 func TestDataArchiveReadinessSettingsError(t *testing.T) {
-	h := NewDataArchiveHandler(fakeDataArchiveSettings{err: errors.New("db down")}, "")
+	h := &DataArchiveHandler{settings: fakeDataArchiveSettings{err: errors.New("db down")}, readiness: dataarchive.ToolReadiness}
 	rec := httptest.NewRecorder()
 	h.Readiness(rec, httptest.NewRequest(http.MethodGet, "/api/dba-tools/data-archive/readiness", nil))
 	if rec.Code != http.StatusInternalServerError {
