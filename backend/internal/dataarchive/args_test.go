@@ -92,3 +92,23 @@ func TestBuildArgsRejectsUnsafeInput(t *testing.T) {
 		})
 	}
 }
+
+// With a chosen index, purge must select the key and index columns instead of
+// --primary-key-only, or pt-archiver silently ascends PRIMARY.
+func TestBuildArgsPurgeWithIndex(t *testing.T) {
+	inv := purgeInvocation()
+	inv.Source.Index = "idx_ct"
+	inv.Columns = []string{"id", "created_time", "status"}
+	args, err := BuildArgs(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(args, " ")
+	if !strings.Contains(got, "--purge --columns id,created_time,status --bulk-delete") || strings.Contains(got, "--primary-key-only") || !strings.Contains(got, ",i=idx_ct") {
+		t.Fatalf("args=%s", got)
+	}
+	inv.Columns = []string{"id", "a,b"}
+	if _, err := BuildArgs(inv); previewCode(err) != InvalidIdentifier {
+		t.Fatalf("column with comma err=%v", err)
+	}
+}

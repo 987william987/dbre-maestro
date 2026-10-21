@@ -64,9 +64,10 @@ pt-archiver 3.7.1 沒有 `--max-load` 與 pause file；`--max-lag`／`--check-re
 
 結論：搬移模式拒絕含二進位欄位的 source table。不改用逐列 INSERT 作為替代，因為逐列 INSERT 遇到重複 PK 會報錯，失去強制中斷後自動接續的能力。
 
-### D2 實測結果：`--primary-key-only` 會忽略指定的 index（2026-10-21）
+### 指定 index 的規則（D2 發現、D4 實測，2026-10-21）
 
-以真實 pt-archiver 3.7.1 `--dry-run` 驗證：`purge` 模式加上 `--primary-key-only` 時，即使 source DSN 指定 `i=idx_ct`，第一批 SELECT 仍為 `FORCE INDEX(PRIMARY) ... ORDER BY id`；搬移模式（沒有 `--primary-key-only`）則正確使用 `FORCE INDEX(idx_ct) ... ORDER BY created_time,status`。推測原因是 pt-archiver 遞增的 index 欄位必須在 SELECT 欄位內。**待 D4 integration 驗證**：purge 指定 index 時改用 `--columns <PK 欄位 + index 欄位>` 取代 `--primary-key-only`，確認 dry-run 改走指定 index。在此之前，preview 的 EXPLAIN 會如實顯示實際使用的 index。
+- `purge` 加上 `--primary-key-only` 時，source DSN 的 `i=<index>` 會被忽略，第一批 SELECT 仍為 `FORCE INDEX(PRIMARY) ... ORDER BY id`。D4 以真實 pt-archiver 驗證：改用 `--columns <PK 欄位 + index 欄位>` 取代 `--primary-key-only` 後，SELECT 改走 `FORCE INDEX(<index>)`，20,000 列中符合條件的 2,001 列全數刪除、其他列不動。runner 在每次執行前從即時 schema 組出這組欄位；index 已不存在則該次 run 失敗。
+- `--bulk-delete` 以「本批第一列到最後一列的 index 範圍 + 使用者條件 + `LIMIT n`」刪除（原始碼約第 6788–6800 行），沒有 `ORDER BY`。index 非 unique 時，邊界上相同 key 的列可能落在範圍內卻沒被本批讀取。`purge` 只會刪到符合條件的列，沒有正確性問題；搬移模式則可能刪掉未被 insert 的列。因此**搬移模式只允許 PRIMARY 或 UNIQUE index**，非 unique 在 preview 回 `source_index_not_unique`；未指定 index 時 pt-archiver 預設使用 PRIMARY。
 
 ### 為什麼搬移模式使用 `--bulk-insert` 且不加 `--ignore`
 

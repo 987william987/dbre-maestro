@@ -126,12 +126,13 @@ func purgeRun(id uint64, sourceConnection uint64) *model.DataArchiveRun {
 }
 
 type runnerHarness struct {
-	runner    *Runner
-	store     *memoryRunStore
-	processes []*fakeRunProcess
-	requests  []ProcessRequest
-	mu        sync.Mutex
-	newProc   func() *fakeRunProcess
+	runner      *Runner
+	store       *memoryRunStore
+	processes   []*fakeRunProcess
+	requests    []ProcessRequest
+	mu          sync.Mutex
+	newProc     func() *fakeRunProcess
+	expectTable func(sqlmock.Sqlmock)
 }
 
 // newRunnerHarness maps connection IDs to server UUIDs, as if each connection
@@ -149,6 +150,9 @@ func newRunnerHarness(t *testing.T, store *memoryRunStore, serverUUIDs map[uint6
 			return nil, err
 		}
 		mock.ExpectQuery(`SELECT VERSION`).WillReturnRows(sqlmock.NewRows([]string{"v", "l", "u"}).AddRow("8.0.39", 1, serverUUIDs[conn.ID]))
+		if h.expectTable != nil {
+			h.expectTable(mock)
+		}
 		mock.ExpectClose()
 		return db, nil
 	}
@@ -329,5 +333,27 @@ func TestRunnerShutdownKillsWithoutFinishing(t *testing.T) {
 	}
 	if _, finished := store.results[1]; finished {
 		t.Fatal("run finished during shutdown")
+	}
+}
+
+// The index columns are read from the live schema at run time, so the purge
+// ascends the chosen index rather than PRIMARY.
+func TestRunnerPurgeWithIndexSelectsIndexColumns(t *testing.T) {
+	run := purgeRun(1, 10)
+	index := "idx_ct"
+	snapshot, _ := json.Marshal(model.DataArchiveTask{ID: 1, Mode: "purge", SourceConnectionID: 10, SourceDatabase: "app", SourceTable: "orders", SourceIndex: &index, WhereClause: "`status`=5"})
+	run.TaskSnapshot = snapshot
+	store := newMemoryRunStore(run)
+	h := newRunnerHarness(t, store, map[uint64]string{10: "a"})
+	h.expectTable = func(mock sqlmock.Sqlmock) {
+		mock.ExpectQuery(`information_schema.COLUMNS`).WillReturnRows(sqlmock.NewRows([]string{"n", "dt", "ct", "cs", "co"}).AddRow("id", "bigint", "bigint", "", "").AddRow("created_time", "bigint", "bigint", "", ""))
+		mock.ExpectQuery(`information_schema.STATISTICS`).WillReturnRows(sqlmock.NewRows([]string{"i", "c", "nu"}).AddRow("PRIMARY", "id", 0).AddRow("idx_ct", "created_time", 1).AddRow("idx_ct", "status", 1))
+		mock.ExpectQuery("SHOW CREATE TABLE").WillReturnRows(sqlmock.NewRows([]string{"t", "d"}).AddRow("orders", "CREATE TABLE `orders` (`id` bigint) ENGINE=InnoDB"))
+	}
+	h.runner.poll(context.Background())
+	h.process(t, 0).finish(ProcessResult{WhyQuit: "Exiting because there are no more rows."})
+	h.runner.wg.Wait()
+	if got := h.requests[0].Invocation.Columns; len(got) != 3 || got[0] != "id" || got[1] != "created_time" || got[2] != "status" {
+		t.Fatalf("columns=%v", got)
 	}
 }

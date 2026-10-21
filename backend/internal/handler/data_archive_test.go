@@ -177,7 +177,7 @@ func expectArchiveTable(mock sqlmock.Sqlmock, database, table string, version st
 			AddRow("id", "bigint", "bigint", "", "").
 			AddRow("status", "int", "int", "", ""))
 	mock.ExpectQuery(`information_schema.STATISTICS`).WithArgs(database, table).
-		WillReturnRows(sqlmock.NewRows([]string{"i", "c"}).AddRow("PRIMARY", "id"))
+		WillReturnRows(sqlmock.NewRows([]string{"i", "c", "nu"}).AddRow("PRIMARY", "id", 0))
 	mock.ExpectQuery("SHOW CREATE TABLE").
 		WillReturnRows(sqlmock.NewRows([]string{"t", "d"}).AddRow(table, "CREATE TABLE `"+table+"` (`id` bigint) ENGINE=InnoDB"))
 }
@@ -317,6 +317,13 @@ func TestDataArchivePreviewRejections(t *testing.T) {
 			h.allowed[3] = false
 		}, fmt.Sprintf(moveSameBody, `,"task_id":6`), http.StatusNotFound, "task_not_found"},
 		{"edit missing task", func(*archiveHarness) {}, fmt.Sprintf(moveSameBody, `,"task_id":99`), http.StatusNotFound, "task_not_found"},
+		{"move on non-unique index", func(h *archiveHarness) {
+			h.dbs[1].ExpectQuery(`SELECT VERSION\(\), @@local_infile, @@server_uuid`).WillReturnRows(sqlmock.NewRows([]string{"v", "li", "u"}).AddRow("8.0.39", 1, "uuid"))
+			h.dbs[1].ExpectQuery(`information_schema.COLUMNS`).WillReturnRows(sqlmock.NewRows([]string{"n", "dt", "ct", "cs", "co"}).AddRow("id", "bigint", "bigint", "", "").AddRow("status", "int", "int", "", ""))
+			h.dbs[1].ExpectQuery(`information_schema.STATISTICS`).WillReturnRows(sqlmock.NewRows([]string{"i", "c", "nu"}).AddRow("PRIMARY", "id", 0).AddRow("idx_status", "status", 1))
+			h.dbs[1].ExpectQuery("SHOW CREATE TABLE").WillReturnRows(sqlmock.NewRows([]string{"t", "d"}).AddRow("orders", "CREATE TABLE `orders` (`id` bigint) ENGINE=InnoDB"))
+		}, `{"mode":"move_same_instance","source":{"connection_id":1,"database":"app","table":"orders","index":"idx_status"},"dest":{"connection_id":1,"database":"archive","table":"orders"},"where":"status = 5"}`,
+			http.StatusUnprocessableEntity, dataarchive.SourceIndexNotUnique},
 		{"dest scope denied", func(h *archiveHarness) {
 			h.allowed[2] = false
 			expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 1)

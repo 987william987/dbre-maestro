@@ -138,14 +138,30 @@ func (r *Runner) tryStart(ctx context.Context, run model.DataArchiveRun) {
 		r.failUnclaimed(ctx, run.ID, err.Error())
 		return
 	}
-	source, err := r.resolve(ctx, task.SourceConnectionID)
+	// A purge on a chosen index fetches the key and index columns; they are
+	// read from the live schema so a changed index cannot go unnoticed.
+	inspectSource := func(*sql.DB) error { return nil }
+	if inv.Mode == ModePurge && inv.Source.Index != "" {
+		inspectSource = func(db *sql.DB) error {
+			table, err := InspectTable(ctx, db, inv.Source.Database, inv.Source.Table)
+			if err != nil {
+				return err
+			}
+			if table == nil {
+				return fmt.Errorf("source table no longer exists")
+			}
+			inv.Columns, err = PurgeColumns(table, inv.Source.Index)
+			return err
+		}
+	}
+	source, err := r.resolve(ctx, task.SourceConnectionID, inspectSource)
 	if err != nil {
 		r.failUnclaimed(ctx, run.ID, "source: "+err.Error())
 		return
 	}
 	var dest *resolvedSide
 	if task.DestConnectionID != nil {
-		side, err := r.resolve(ctx, *task.DestConnectionID)
+		side, err := r.resolve(ctx, *task.DestConnectionID, func(*sql.DB) error { return nil })
 		if err != nil {
 			r.failUnclaimed(ctx, run.ID, "destination: "+err.Error())
 			return
@@ -186,7 +202,7 @@ func (r *Runner) tryStart(ctx context.Context, run model.DataArchiveRun) {
 
 // resolve returns the readwrite credential and the writer's @@server_uuid,
 // which identifies the physical MySQL server behind any endpoint alias.
-func (r *Runner) resolve(ctx context.Context, connectionID uint64) (resolvedSide, error) {
+func (r *Runner) resolve(ctx context.Context, connectionID uint64, inspect func(*sql.DB) error) (resolvedSide, error) {
 	connection, err := r.getConnection(ctx, connectionID)
 	if err != nil {
 		return resolvedSide{}, err
@@ -205,6 +221,9 @@ func (r *Runner) resolve(ctx context.Context, connectionID uint64) (resolvedSide
 	defer db.Close()
 	server, err := InspectServer(ctx, db)
 	if err != nil {
+		return resolvedSide{}, err
+	}
+	if err := inspect(db); err != nil {
 		return resolvedSide{}, err
 	}
 	return resolvedSide{
