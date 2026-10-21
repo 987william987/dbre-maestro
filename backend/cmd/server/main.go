@@ -430,13 +430,12 @@ func main() {
 	go binlogExportWorker.Start(context.Background())
 	go sessionLoopWorker.Start(context.Background())
 	go tableSchemaSyncWorker.Start(context.Background())
-	// No pt-archiver process survives a restart; close the runs it left behind.
-	// The runner that claims queued runs is added in Data Archive D4.
-	if interrupted, err := dataArchiveRepo.InterruptActiveRuns(context.Background()); err != nil {
-		slog.Error("data archive startup interrupt failed", "err", err)
-	} else if interrupted > 0 {
-		slog.Warn("data archive runs interrupted by restart", "count", interrupted)
-	}
+	dataArchiveCtx, cancelDataArchive := context.WithCancel(context.Background())
+	dataArchiveDone := make(chan struct{})
+	go func() {
+		defer close(dataArchiveDone)
+		dataarchive.NewRunner(dataArchiveRepo, dataarchive.BinaryPath, dbConnRepo.GetByID, dbConnRepo).Start(dataArchiveCtx)
+	}()
 	go changePlanCoordinator.Start(context.Background())
 
 	r := chi.NewRouter()
@@ -856,11 +855,17 @@ func main() {
 	}()
 	larkCardCallbackManager.Stop()
 	cancelOnlineDDL()
+	cancelDataArchive()
 	ticketH.CancelActiveExecutionsForShutdown(ctx)
 	select {
 	case <-onlineDDLDone:
 	case <-ctx.Done():
 		slog.Warn("online ddl runner shutdown timed out")
+	}
+	select {
+	case <-dataArchiveDone:
+	case <-ctx.Done():
+		slog.Warn("data archive runner shutdown timed out")
 	}
 	if err := <-shutdownErr; err != nil {
 		slog.Warn("server shutdown failed", "err", err)
