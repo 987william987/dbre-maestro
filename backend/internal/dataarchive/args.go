@@ -145,7 +145,7 @@ func BuildArgs(inv Invocation) ([]string, error) {
 	args := []string{"--source", source, "--where", inv.Where,
 		"--limit", strconv.Itoa(options.Limit), "--commit-each", "--charset", "utf8mb4",
 		"--statistics", "--why-quit", "--progress", strconv.Itoa(options.ProgressEvery),
-		"--no-version-check", "--no-safe-auto-increment"}
+		"--no-version-check", "--no-safe-auto-increment", "--no-buffer-stdout"}
 	if options.SleepSeconds != nil {
 		args = append(args, "--sleep", strconv.Itoa(*options.SleepSeconds))
 	} else {

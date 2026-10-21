@@ -22,7 +22,7 @@ func TestBuildArgsPurgeDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(args, " ")
-	want := "--source h=writer.example,P=3306,D=app,t=orders,F=/w/source.cnf --where `status`=5 --limit 5000 --commit-each --charset utf8mb4 --statistics --why-quit --progress 10000 --no-version-check --no-safe-auto-increment --sleep-coef 0.1 --purge --primary-key-only --bulk-delete"
+	want := "--source h=writer.example,P=3306,D=app,t=orders,F=/w/source.cnf --where `status`=5 --limit 5000 --commit-each --charset utf8mb4 --statistics --why-quit --progress 10000 --no-version-check --no-safe-auto-increment --no-buffer-stdout --sleep-coef 0.1 --purge --primary-key-only --bulk-delete"
 	if got != want {
 		t.Fatalf("args=\n%s\nwant\n%s", got, want)
 	}
