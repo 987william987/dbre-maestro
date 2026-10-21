@@ -328,16 +328,18 @@ func (h *DataArchiveHandler) SetTaskActive(active bool) http.HandlerFunc {
 	}
 }
 
-// DELETE /dba-tools/data-archive/tasks/{id}
+// DELETE /dba-tools/data-archive/tasks/{id}?version=
 func (h *DataArchiveHandler) DeleteTask(w http.ResponseWriter, r *http.Request) {
 	id, ok := dataArchivePathID(w, r)
 	if !ok {
 		return
 	}
-	var req dataArchiveVersionRequest
-	if !decodeDataArchiveJSON(w, r, &req) {
+	version, err := strconv.ParseUint(r.URL.Query().Get("version"), 10, 32)
+	if err != nil || version == 0 {
+		dataArchiveError(w, http.StatusBadRequest, "invalid_request", "version query parameter is required")
 		return
 	}
+	req := dataArchiveVersionRequest{Version: uint(version)}
 	task, ok := h.scopedTask(w, r, id)
 	if !ok {
 		return

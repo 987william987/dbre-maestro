@@ -1,6 +1,6 @@
 # Data Archive（資料歸檔）規格
 
-> 狀態：In progress；D1（2026-10-20）、D2–D5（2026-10-21）已完成，D6 起尚未實作
+> 狀態：In progress；D1（2026-10-20）、D2–D6（2026-10-21）已完成；D7、D8 已併入 D3–D4 完成；D9 nonprod 驗收與瀏覽器 QA 尚未執行
 > UI route：`/dba-tools/data-archive`
 > 工具：Percona Toolkit `pt-archiver` 3.7.1（與 pt-osc 同一個已鎖定 checksum 的 tarball）
 

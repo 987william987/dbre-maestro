@@ -259,7 +259,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | `GET /api/dba-tools/data-archive/tasks/{id}` | `data_archive.read`；回傳任務與最近 20 筆 run |
 | `PUT /api/dba-tools/data-archive/tasks/{id}` | `data_archive.execute`；需 `version`（OCC，衝突回 409 `version_conflict`）與以 `task_id` 取得的 preview token |
 | `POST /api/dba-tools/data-archive/tasks/{id}/activate`、`/deactivate` | `data_archive.execute`；需 `version`；cron 任務啟用時計算下次執行時間，停用時清除 |
-| `DELETE /api/dba-tools/data-archive/tasks/{id}` | `data_archive.execute`；需 `version`；有 queued／running run 時回 409 `task_busy`；soft delete 並釋放 dest |
+| `DELETE /api/dba-tools/data-archive/tasks/{id}?version=` | `data_archive.execute`；需 `version` query 參數；有 queued／running run 時回 409 `task_busy`；soft delete 並釋放 dest |
 | `POST /api/dba-tools/data-archive/tasks/{id}/runs` | `data_archive.execute`；重驗功能旗標、工具、連線、MySQL 8.0 與表結構（hash 變動時重檢條件與 dest 相容性並更新 hash）後建立 queued run；同一張 source 已有非終態 run 回 409 `source_busy` |
 | `GET /api/dba-tools/data-archive/runs/{id}`、`/runs/{id}/events` | `data_archive.read`；可見範圍跟隨所屬任務 |
 | `POST /api/dba-tools/data-archive/runs/{id}/stop` | `data_archive.execute`；queued run 直接結束為 `stopped`，running run 改為 `stop_requested`；非 active 回 409 `run_not_active` |

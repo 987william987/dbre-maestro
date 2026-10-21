@@ -201,7 +201,7 @@ func TestDataArchiveDeleteAndActivate(t *testing.T) {
 	cron := "30 2 * * *"
 	h.store.tasks[5] = &model.DataArchiveTask{ID: 5, Mode: "purge", SourceConnectionID: 1, SourceDatabase: "app", SourceTable: "orders", ScheduleType: "cron", CronExpression: &cron, Timezone: "UTC"}
 	h.store.storeErr = repository.ErrDataArchiveTaskBusy
-	if rec, body := h.call(t, http.MethodDelete, "/tasks/5", h.handler.DeleteTask, "5", `{"version":1}`); rec.Code != http.StatusConflict || body["code"] != "task_busy" {
+	if rec, body := h.call(t, http.MethodDelete, "/tasks/5?version=1", h.handler.DeleteTask, "5", ""); rec.Code != http.StatusConflict || body["code"] != "task_busy" {
 		t.Fatalf("delete busy status=%d body=%v", rec.Code, body)
 	}
 	h.store.storeErr = nil
