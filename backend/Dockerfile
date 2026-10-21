@@ -54,4 +54,11 @@ FROM runtime-base AS online-ddl-integration
 COPY --from=online-ddl-integration-builder /out/onlineddl-integration.test /app/onlineddl-integration.test
 ENTRYPOINT ["/app/onlineddl-integration.test"]
 
+FROM builder AS data-archive-integration-builder
+RUN go test -tags=integration -c -o /out/dataarchive-integration.test ./internal/dataarchive
+
+FROM runtime-base AS data-archive-integration
+COPY --from=data-archive-integration-builder /out/dataarchive-integration.test /app/dataarchive-integration.test
+ENTRYPOINT ["/app/dataarchive-integration.test"]
+
 FROM runtime-base AS runtime

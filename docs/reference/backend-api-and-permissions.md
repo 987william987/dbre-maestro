@@ -247,7 +247,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 
 ### Data Archive
 
-規格見 [Data Archive 規格](../specs/active/20261020-data-archive-spec.md)。目前完成 D1 foundation、D2 preview 與 D3 任務／run API；手動執行只會建立 queued run，實際執行 pt-archiver 的 runner 於 D4 加入。所有任務與 run 對 source／dest 雙邊套用 DB Scope，不在 scope 內一律回 404。
+規格見 [Data Archive 規格](../specs/active/20261020-data-archive-spec.md)。目前完成 D1 foundation、D2 preview 與 D3 任務／run API；手動執行建立 queued run 後，由 runner 依同一台 MySQL（`@@server_uuid`）一個、全平台兩個的限制執行 pt-archiver。所有任務與 run 對 source／dest 雙邊套用 DB Scope，不在 scope 內一律回 404。
 
 | API | Gate |
 |---|---|
