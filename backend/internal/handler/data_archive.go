@@ -36,6 +36,9 @@ type dataArchiveStore interface {
 	GetRun(context.Context, uint64) (*model.DataArchiveRun, error)
 	ListEvents(context.Context, uint64, uint64, uint) ([]model.DataArchiveRunEvent, error)
 	RequestStop(context.Context, uint64, uint64) (bool, error)
+	CreateSkippedRun(context.Context, repository.DataArchiveRunInput, string) (*model.DataArchiveRun, error)
+	ListDueTasks(context.Context, time.Time, uint) ([]model.DataArchiveTask, error)
+	ClaimDueTask(context.Context, uint64, time.Time, *time.Time) (bool, error)
 }
 
 // DataArchiveHandler serves /api/dba-tools/data-archive.
@@ -53,6 +56,9 @@ type DataArchiveHandler struct {
 	store           dataArchiveStore
 	listConnections func(context.Context, uint64) ([]model.DBConnection, error)
 	closeDB         func(*sql.DB)
+	getUser         func(context.Context, uint64) (*model.User, error)
+	getPermissions  func(context.Context, uint64) ([]string, error)
+	now             func() time.Time
 	logAudit        func(context.Context, repository.AuditEntry) error
 }
 
@@ -73,8 +79,11 @@ func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repos
 		listConnections: func(ctx context.Context, userID uint64) ([]model.DBConnection, error) {
 			return listAccessibleConnections(ctx, connections, users, userID)
 		},
-		logAudit: audit.Log,
-		closeDB:  func(db *sql.DB) { _ = db.Close() },
+		logAudit:       audit.Log,
+		closeDB:        func(db *sql.DB) { _ = db.Close() },
+		getUser:        users.GetByID,
+		getPermissions: users.GetEffectivePermissionKeys,
+		now:            time.Now,
 	}
 }
 

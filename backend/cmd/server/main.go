@@ -436,6 +436,7 @@ func main() {
 		defer close(dataArchiveDone)
 		dataarchive.NewRunner(dataArchiveRepo, dataarchive.BinaryPath, dbConnRepo.GetByID, dbConnRepo).Start(dataArchiveCtx)
 	}()
+	go handler.RunDataArchiveScheduler(dataArchiveCtx, dataArchiveH)
 	go changePlanCoordinator.Start(context.Background())
 
 	r := chi.NewRouter()

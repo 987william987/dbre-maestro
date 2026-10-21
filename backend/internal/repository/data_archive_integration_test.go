@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/jmoiron/sqlx"
@@ -272,5 +273,50 @@ func TestDataArchiveITUpdateSchemaHashes(t *testing.T) {
 	got, _ := repo.GetTask(ctx, task.ID)
 	if got.SourceSchemaSHA256 != "src-2" || *got.DestSchemaSHA256 != "dst-2" || got.Version != task.Version {
 		t.Fatalf("task=%+v", got)
+	}
+}
+
+// Each due time fires once: a second scheduler pass (or a second replica,
+// later) reading the same next_run_at loses the claim.
+func TestDataArchiveITDueTasksClaimOnce(t *testing.T) {
+	repo, ctx := dataArchiveITRepo(t), context.Background()
+	due := time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
+	input := moveTaskInput("cron", "orders")
+	input.ScheduleType, input.CronExpression, input.NextRunAt = "cron", ptr("0 3 * * *"), &due
+	task, err := repo.CreateTask(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notDue := moveTaskInput("later", "orders_later")
+	later := due.Add(time.Hour)
+	notDue.ScheduleType, notDue.CronExpression, notDue.NextRunAt = "cron", ptr("0 4 * * *"), &later
+	if _, err := repo.CreateTask(ctx, notDue); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := repo.ListDueTasks(ctx, due.Add(time.Minute), 10)
+	if err != nil || len(tasks) != 1 || tasks[0].ID != task.ID {
+		t.Fatalf("due=%v err=%v", tasks, err)
+	}
+	next := due.Add(24 * time.Hour)
+	if claimed, err := repo.ClaimDueTask(ctx, task.ID, *tasks[0].NextRunAt, &next); !claimed || err != nil {
+		t.Fatalf("claim=%v err=%v", claimed, err)
+	}
+	if claimed, _ := repo.ClaimDueTask(ctx, task.ID, *tasks[0].NextRunAt, &next); claimed {
+		t.Fatal("same due time claimed twice")
+	}
+	got, _ := repo.GetTask(ctx, task.ID)
+	if !got.NextRunAt.Equal(next) || got.Version != task.Version {
+		t.Fatalf("task=%+v", got)
+	}
+	if tasks, _ := repo.ListDueTasks(ctx, due.Add(time.Minute), 10); len(tasks) != 0 {
+		t.Fatalf("still due after claim: %v", tasks)
+	}
+	// Deactivated tasks are not due.
+	_, _ = repo.SetTaskActive(ctx, task.ID, task.Version, false, nil, 7)
+	tasks, _ = repo.ListDueTasks(ctx, next.Add(time.Minute), 10)
+	for _, due := range tasks {
+		if due.ID == task.ID {
+			t.Fatalf("inactive task %d is due", task.ID)
+		}
 	}
 }
