@@ -110,3 +110,45 @@ func (b *TailBuffer) Write(p []byte) (int, error) {
 }
 func (b *TailBuffer) String() string  { b.mu.Lock(); defer b.mu.Unlock(); return b.buffer.String() }
 func (b *TailBuffer) Truncated() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.truncated }
+
+// HeadTailBuffer keeps the first and last limit bytes of a stream. The head
+// holds what a tool prints at start (options, DSNs, statements); the tail
+// holds the final progress, statistics and errors.
+type HeadTailBuffer struct {
+	head  []byte
+	tail  *TailBuffer
+	limit int
+	total int
+	mu    sync.Mutex
+}
+
+func NewHeadTailBuffer(limit int) *HeadTailBuffer {
+	return &HeadTailBuffer{limit: limit, tail: NewTailBuffer(limit)}
+}
+
+func (b *HeadTailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	if room := b.limit - len(b.head); room > 0 {
+		take := p
+		if len(take) > room {
+			take = take[:room]
+		}
+		b.head = append(b.head, take...)
+	}
+	b.total += len(p)
+	b.mu.Unlock()
+	return b.tail.Write(p)
+}
+
+// Head returns the first bytes written. Tail returns the last bytes, or ""
+// when everything already fits in Head.
+func (b *HeadTailBuffer) Head() string { b.mu.Lock(); defer b.mu.Unlock(); return string(b.head) }
+func (b *HeadTailBuffer) Tail() string {
+	b.mu.Lock()
+	total := b.total
+	b.mu.Unlock()
+	if total <= b.limit {
+		return ""
+	}
+	return b.tail.String()
+}

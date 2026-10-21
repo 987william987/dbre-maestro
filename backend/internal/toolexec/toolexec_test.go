@@ -90,3 +90,22 @@ func TestTerminateProcessGroupKillsChildren(t *testing.T) {
 		t.Fatalf("terminate exited group: %v", err)
 	}
 }
+
+// Long archive runs print far more than we store; the start (options) and the
+// end (statistics, exit reason) are what an operator needs afterwards.
+func TestHeadTailBufferKeepsStartAndEnd(t *testing.T) {
+	small := NewHeadTailBuffer(16)
+	_, _ = small.Write([]byte("short output"))
+	if small.Head() != "short output" || small.Tail() != "" {
+		t.Fatalf("small head=%q tail=%q", small.Head(), small.Tail())
+	}
+	big := NewHeadTailBuffer(16)
+	_, _ = big.Write([]byte("Source: h=db,D=app\n"))
+	for i := 0; i < 1000; i++ {
+		_, _ = big.Write([]byte("progress line\n"))
+	}
+	_, _ = big.Write([]byte("Exiting because\n"))
+	if big.Head() != "Source: h=db,D=a" || big.Tail() != "Exiting because\n" {
+		t.Fatalf("big head=%q tail=%q", big.Head(), big.Tail())
+	}
+}
