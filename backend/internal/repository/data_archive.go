@@ -206,6 +206,29 @@ func (r *DataArchiveRepo) UpdateSchemaHashes(ctx context.Context, id uint64, sou
 	return err
 }
 
+// ListDueTasks returns active cron tasks whose next run time has passed.
+func (r *DataArchiveRepo) ListDueTasks(ctx context.Context, now time.Time, limit uint) ([]model.DataArchiveTask, error) {
+	tasks := []model.DataArchiveTask{}
+	err := r.db.SelectContext(ctx, &tasks, `SELECT * FROM data_archive_tasks
+WHERE deleted_at IS NULL AND is_active = 1 AND schedule_type = 'cron' AND next_run_at IS NOT NULL AND next_run_at <= ?
+ORDER BY next_run_at, id LIMIT ?`, now.UTC(), limit)
+	return tasks, err
+}
+
+// ClaimDueTask moves a due task's next run time forward if it still equals
+// the value the scheduler read, so each due time triggers at most once. It
+// does not bump the task version: a schedule tick must not invalidate an edit
+// the user has open.
+func (r *DataArchiveRepo) ClaimDueTask(ctx context.Context, id uint64, current time.Time, next *time.Time) (bool, error) {
+	var nextUTC *time.Time
+	if next != nil {
+		value := next.UTC()
+		nextUTC = &value
+	}
+	return execChanged(r.db.ExecContext(ctx, `UPDATE data_archive_tasks SET next_run_at = ?
+WHERE id = ? AND deleted_at IS NULL AND is_active = 1 AND next_run_at = ?`, nextUTC, id, current.UTC()))
+}
+
 // DataArchiveRunInput describes a run to enqueue or record as skipped.
 type DataArchiveRunInput struct {
 	TaskID      uint64

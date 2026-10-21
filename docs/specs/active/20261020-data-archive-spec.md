@@ -1,6 +1,6 @@
 # Data Archive（資料歸檔）規格
 
-> 狀態：In progress；D1（2026-10-20）、D2–D4（2026-10-21）已完成，D5 起尚未實作
+> 狀態：In progress；D1（2026-10-20）、D2–D5（2026-10-21）已完成，D6 起尚未實作
 > UI route：`/dba-tools/data-archive`
 > 工具：Percona Toolkit `pt-archiver` 3.7.1（與 pt-osc 同一個已鎖定 checksum 的 tarball）
 
@@ -323,7 +323,8 @@ pt-archiver 3.7.1 在「沒有更多資料、時間到、sentinel、重試次數
   2. 對象使用者仍為 active，且仍有 `data_archive.execute`。
   3. 對象使用者對 source（與 dest）的 DB Scope 仍有效；Connection 存在且為 MySQL 8.0 以上。
   4. source／dest `CREATE TABLE` 的 hash 與保存值一致；不一致時重跑 dest 相容檢查（不含「dest 必須為空」），通過則更新保存的 hash，不通過則跳過。
-- 重驗失敗或同 source 已有非終態 run：建立 `skipped` run 並寫入 `skip_reason`，不重試，等下一次排程。
+- 重驗失敗或同 source 已有非終態 run：建立 `skipped` run 並寫入 `skip_reason`，不重試，等下一次排程。`skip_reason` 為 `user_inactive`、`permission_revoked`、`scope_revoked`、`source_busy`、`revalidation_failed`，或重驗回傳的 stable code（例如 `data_archive_disabled`、`tool_unavailable`、`schema_incompatible`）。
+- 伺服器停機期間錯過的多個到期時間只補跑一次：claim 時直接把 `next_run_at` 推到「現在之後」的下一個 cron 時間；claim 不調整任務 `version`，避免排程觸發讓使用者正在編輯的任務產生 OCC 衝突。
 - `schedule_type = once` 的任務只有手動執行，沒有 `next_run_at`。
 
 ## API

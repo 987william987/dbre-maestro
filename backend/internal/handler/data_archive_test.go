@@ -50,6 +50,27 @@ type fakeArchiveStore struct {
 	hashUpdates []string
 	runInputs   []repository.DataArchiveRunInput
 	runs        map[uint64]*model.DataArchiveRun
+	due         []model.DataArchiveTask
+	claims      []*time.Time
+	claimLost   bool
+	skipped     []string
+}
+
+func (f *fakeArchiveStore) ListDueTasks(context.Context, time.Time, uint) ([]model.DataArchiveTask, error) {
+	return f.due, nil
+}
+
+func (f *fakeArchiveStore) ClaimDueTask(_ context.Context, _ uint64, _ time.Time, next *time.Time) (bool, error) {
+	if f.claimLost {
+		return false, nil
+	}
+	f.claims = append(f.claims, next)
+	return true, nil
+}
+
+func (f *fakeArchiveStore) CreateSkippedRun(_ context.Context, _ repository.DataArchiveRunInput, reason string) (*model.DataArchiveRun, error) {
+	f.skipped = append(f.skipped, reason)
+	return &model.DataArchiveRun{Status: model.DataArchiveRunSkipped, SkipReason: &reason}, nil
 }
 
 func (f *fakeArchiveStore) CreateTask(_ context.Context, in repository.DataArchiveTaskInput) (*model.DataArchiveTask, error) {
@@ -165,6 +186,13 @@ func newArchiveHarness(t *testing.T, enabled bool) *archiveHarness {
 		previews: dataarchive.NewPreviewTokenStore(),
 		store:    harness.store,
 		closeDB:  func(*sql.DB) {},
+		getUser: func(_ context.Context, id uint64) (*model.User, error) {
+			return &model.User{ID: id, IsActive: true}, nil
+		},
+		getPermissions: func(context.Context, uint64) ([]string, error) {
+			return []string{"data_archive.read", "data_archive.execute"}, nil
+		},
+		now: func() time.Time { return time.Date(2026, 10, 21, 3, 0, 30, 0, time.UTC) },
 	}
 	return harness
 }
