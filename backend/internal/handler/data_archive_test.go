@@ -47,6 +47,9 @@ type fakeArchiveStore struct {
 	listedScope []uint64
 	activeCalls []*time.Time
 	storeErr    error
+	hashUpdates []string
+	runInputs   []repository.DataArchiveRunInput
+	runs        map[uint64]*model.DataArchiveRun
 }
 
 func (f *fakeArchiveStore) CreateTask(_ context.Context, in repository.DataArchiveTaskInput) (*model.DataArchiveTask, error) {
@@ -79,6 +82,36 @@ func (f *fakeArchiveStore) SetTaskActive(_ context.Context, id uint64, _ uint, a
 
 func (f *fakeArchiveStore) DeleteTask(context.Context, uint64, uint) error { return f.storeErr }
 
+func (f *fakeArchiveStore) UpdateSchemaHashes(_ context.Context, id uint64, source string, _ *string) error {
+	f.hashUpdates = append(f.hashUpdates, fmt.Sprintf("%d:%s", id, source))
+	return nil
+}
+
+func (f *fakeArchiveStore) CreateRun(_ context.Context, in repository.DataArchiveRunInput) (*model.DataArchiveRun, error) {
+	if f.storeErr != nil {
+		return nil, f.storeErr
+	}
+	f.runInputs = append(f.runInputs, in)
+	return &model.DataArchiveRun{ID: 21, TaskID: in.TaskID, Status: model.DataArchiveRunQueued}, nil
+}
+
+func (f *fakeArchiveStore) GetRun(_ context.Context, id uint64) (*model.DataArchiveRun, error) {
+	return f.runs[id], nil
+}
+
+func (f *fakeArchiveStore) ListEvents(context.Context, uint64, uint64, uint) ([]model.DataArchiveRunEvent, error) {
+	return []model.DataArchiveRunEvent{}, nil
+}
+
+func (f *fakeArchiveStore) RequestStop(_ context.Context, id, _ uint64) (bool, error) {
+	run := f.runs[id]
+	if run == nil || (run.Status != model.DataArchiveRunQueued && run.Status != model.DataArchiveRunRunning) {
+		return false, nil
+	}
+	run.Status = model.DataArchiveRunStopRequested
+	return true, nil
+}
+
 func (f *fakeArchiveStore) ListRunsForTask(context.Context, uint64, uint) ([]model.DataArchiveRun, error) {
 	return []model.DataArchiveRun{}, nil
 }
@@ -101,7 +134,7 @@ type archiveHarness struct {
 
 func newArchiveHarness(t *testing.T, enabled bool) *archiveHarness {
 	t.Helper()
-	harness := &archiveHarness{dbs: map[uint64]sqlmock.Sqlmock{}, allowed: map[uint64]bool{1: true, 2: true, 3: true}, store: &fakeArchiveStore{tasks: map[uint64]*model.DataArchiveTask{}}}
+	harness := &archiveHarness{dbs: map[uint64]sqlmock.Sqlmock{}, allowed: map[uint64]bool{1: true, 2: true, 3: true}, store: &fakeArchiveStore{tasks: map[uint64]*model.DataArchiveTask{}, runs: map[uint64]*model.DataArchiveRun{}}}
 	sqlDBs := map[uint64]*sql.DB{}
 	for _, id := range []uint64{1, 2} {
 		db, mock, err := sqlmock.New()

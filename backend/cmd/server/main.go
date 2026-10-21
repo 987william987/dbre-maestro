@@ -430,6 +430,13 @@ func main() {
 	go binlogExportWorker.Start(context.Background())
 	go sessionLoopWorker.Start(context.Background())
 	go tableSchemaSyncWorker.Start(context.Background())
+	// No pt-archiver process survives a restart; close the runs it left behind.
+	// The runner that claims queued runs is added in Data Archive D4.
+	if interrupted, err := dataArchiveRepo.InterruptActiveRuns(context.Background()); err != nil {
+		slog.Error("data archive startup interrupt failed", "err", err)
+	} else if interrupted > 0 {
+		slog.Warn("data archive runs interrupted by restart", "count", interrupted)
+	}
 	go changePlanCoordinator.Start(context.Background())
 
 	r := chi.NewRouter()
@@ -577,6 +584,10 @@ func main() {
 			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks/{id}/activate", dataArchiveH.SetTaskActive(true))
 			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks/{id}/deactivate", dataArchiveH.SetTaskActive(false))
 			r.With(middleware.RequirePermission("data_archive.execute")).Delete("/tasks/{id}", dataArchiveH.DeleteTask)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks/{id}/runs", dataArchiveH.StartRun)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/runs/{id}", dataArchiveH.GetRun)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/runs/{id}/events", dataArchiveH.ListRunEvents)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/runs/{id}/stop", dataArchiveH.StopRun)
 		})
 
 		r.Route("/db-connections", func(r chi.Router) {

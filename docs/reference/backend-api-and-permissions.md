@@ -247,12 +247,21 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 
 ### Data Archive
 
-規格見 [Data Archive 規格](../specs/active/20261020-data-archive-spec.md)。目前完成 D1 foundation 與 D2 preview，任務與執行 API 尚未註冊。
+規格見 [Data Archive 規格](../specs/active/20261020-data-archive-spec.md)。目前完成 D1 foundation、D2 preview 與 D3 任務／run API；手動執行只會建立 queued run，實際執行 pt-archiver 的 runner 於 D4 加入。所有任務與 run 對 source／dest 雙邊套用 DB Scope，不在 scope 內一律回 404。
 
 | API | Gate |
 |---|---|
 | `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output |
-| `POST /api/dba-tools/data-archive/preview` | `data_archive.execute` + source（跨實例時含 dest）DB Scope；功能旗標關閉或 pt-archiver 不可用回 409。以 readonly credential 檢查 MySQL 8.0、PK、WHERE 標準化與 dest 相容性，以 readwrite credential 執行 `pt-archiver --dry-run`，回傳標準化條件、dry-run 語句、第一批 SELECT 的 EXPLAIN、整體預估列數與 10 分鐘一次性 token；驗證失敗回 422 與 stable code |
+| `POST /api/dba-tools/data-archive/preview` | `data_archive.execute` + source（跨實例時含 dest）DB Scope；功能旗標關閉或 pt-archiver 不可用回 409。以 readonly credential 檢查 MySQL 8.0、PK、WHERE 標準化與 dest 相容性，以 readwrite credential 執行 `pt-archiver --dry-run`，回傳標準化條件、dry-run 語句、第一批 SELECT 的 EXPLAIN、整體預估列數與 10 分鐘一次性 token；驗證失敗回 422 與 stable code。帶 `task_id` 時為修改既有任務：dest 未變更不要求為空；dest 已被其他任務佔用回 `dest_owned` |
+| `GET /api/dba-tools/data-archive/tasks` | `data_archive.read`；只列 source 與 dest 都在 DB Scope 內的任務 |
+| `POST /api/dba-tools/data-archive/tasks` | `data_archive.execute`；重跑 preview 檢查並消耗綁定同一定義的 preview token；排程錯誤（`invalid_schedule`）不消耗 token；dest 被佔用回 409 |
+| `GET /api/dba-tools/data-archive/tasks/{id}` | `data_archive.read`；回傳任務與最近 20 筆 run |
+| `PUT /api/dba-tools/data-archive/tasks/{id}` | `data_archive.execute`；需 `version`（OCC，衝突回 409 `version_conflict`）與以 `task_id` 取得的 preview token |
+| `POST /api/dba-tools/data-archive/tasks/{id}/activate`、`/deactivate` | `data_archive.execute`；需 `version`；cron 任務啟用時計算下次執行時間，停用時清除 |
+| `DELETE /api/dba-tools/data-archive/tasks/{id}` | `data_archive.execute`；需 `version`；有 queued／running run 時回 409 `task_busy`；soft delete 並釋放 dest |
+| `POST /api/dba-tools/data-archive/tasks/{id}/runs` | `data_archive.execute`；重驗功能旗標、工具、連線、MySQL 8.0 與表結構（hash 變動時重檢條件與 dest 相容性並更新 hash）後建立 queued run；同一張 source 已有非終態 run 回 409 `source_busy` |
+| `GET /api/dba-tools/data-archive/runs/{id}`、`/runs/{id}/events` | `data_archive.read`；可見範圍跟隨所屬任務 |
+| `POST /api/dba-tools/data-archive/runs/{id}/stop` | `data_archive.execute`；queued run 直接結束為 `stopped`，running run 改為 `stop_requested`；非 active 回 409 `run_not_active` |
 
 ### Scheduled SQL Reports
 
