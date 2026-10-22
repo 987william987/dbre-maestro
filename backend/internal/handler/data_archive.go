@@ -14,6 +14,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/dataarchive"
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/realtime"
 	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/dbre-maestro/maestro/internal/tableschema"
 )
@@ -60,10 +61,12 @@ type DataArchiveHandler struct {
 	getPermissions  func(context.Context, uint64) ([]string, error)
 	now             func() time.Time
 	logAudit        func(context.Context, repository.AuditEntry) error
+	broker          *realtime.Broker
 }
 
-func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repository.DBConnectionRepo, users *repository.UserRepo, store *repository.DataArchiveRepo, audit *repository.AuditRepo, toolPath string) *DataArchiveHandler {
+func NewDataArchiveHandler(settings *repository.SettingsRepo, connections *repository.DBConnectionRepo, users *repository.UserRepo, store *repository.DataArchiveRepo, audit *repository.AuditRepo, broker *realtime.Broker, toolPath string) *DataArchiveHandler {
 	return &DataArchiveHandler{
+		broker:   broker,
 		settings: settings,
 		toolPath: toolPath,
 		resolver: connections,

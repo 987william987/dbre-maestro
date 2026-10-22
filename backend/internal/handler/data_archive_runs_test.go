@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/realtime"
 	"github.com/dbre-maestro/maestro/internal/repository"
 )
 
@@ -114,5 +117,41 @@ func TestDataArchiveStopAndReadRuns(t *testing.T) {
 	}
 	if rec, _ := h.call(t, http.MethodGet, "/runs/99", h.handler.GetRun, "99", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing run status=%d", rec.Code)
+	}
+}
+
+// Open pages refresh from this event instead of polling. It only names the run
+// and goes to connected users who may read archive tasks; the page then reads
+// the run through REST, which applies DB scope.
+func TestDataArchiveRunChangeReachesOnlyReaders(t *testing.T) {
+	h := newArchiveHarness(t, true)
+	broker := realtime.NewBroker()
+	h.handler.broker = broker
+	h.handler.getPermissions = func(_ context.Context, id uint64) ([]string, error) {
+		if id == 1 {
+			return []string{"data_archive.read"}, nil
+		}
+		return []string{"sql_editor.query"}, nil
+	}
+	reader, cancelReader := broker.Subscribe(1, 4)
+	defer cancelReader()
+	other, cancelOther := broker.Subscribe(2, 4)
+	defer cancelOther()
+
+	h.handler.NotifyRunChanged(context.Background(), 5, 21)
+
+	select {
+	case event := <-reader:
+		var payload map[string]any
+		if err := json.Unmarshal(event.Data, &payload); err != nil || event.Type != "data_archive.run.updated" || payload["task_id"] != float64(5) || payload["run_id"] != float64(21) || len(payload) != 2 {
+			t.Fatalf("event=%s %s", event.Type, event.Data)
+		}
+	default:
+		t.Fatal("reader got no event")
+	}
+	select {
+	case event := <-other:
+		t.Fatalf("user without data_archive.read got %s", event.Type)
+	default:
 	}
 }

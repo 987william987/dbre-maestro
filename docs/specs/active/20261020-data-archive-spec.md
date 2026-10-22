@@ -354,7 +354,7 @@ pt-archiver 3.7.1 在「沒有更多資料、時間到、sentinel、重試次數
 - 任務列表：名稱、模式、source → dest、排程、最近一次 run 狀態、啟用開關。
 - 建立／修改頁：模式選擇 → source／dest 選擇 → WHERE editor → 參數 → 排程 → Preview（顯示標準化條件、EXPLAIN、dry-run 語句、警告、dest 檢查、token 剩餘時間）→ 確認建立。Preview 後任何欄位變動都會讓 token 失效。
 - 送出前確認視窗需輸入 source table 名稱。
-- Run 詳情：狀態、統計數字、progress 事件、head/tail log、Stop 按鈕；非終態時每 2 秒 polling。
+- Run 詳情：狀態、統計數字、progress 事件、head/tail log、Stop 按鈕；狀態與進度改由 SSE `data_archive.run.updated` 通知後重新讀取，不再輪詢。
 - 頁面固定說明：Aurora 上沒有自動 lag 保護。
 - Settings 頁新增 pt-archiver readiness 與功能旗標。
 
@@ -413,7 +413,7 @@ D9 驗收（D6–D8 完成後）
 | Repository | 狀態機轉換、OCC、`active_source_key`／`dest_owner_key` unique、instance 並行 claim、startup interrupt | +14 |
 | Handler | 權限、雙邊 Scope、404 不洩漏 ID、409 source_busy、preview token 過期／重用／被竄改 | +16 |
 | Integration | runtime image 內真實 pt-archiver + 隔離 MySQL 8（兩個 instance）：purge 接續、Stop、forced kill、run-time、move 中斷重跑、bulk-insert 二進位欄位 | +8 |
-| Frontend | routed page：列表、建立流程、preview 失效與 token 倒數、409 提示、run 詳情 polling、Stop、權限 | +12 |
+| Frontend | routed page：列表、建立流程、preview 失效與 token 倒數、409 提示、run 詳情即時更新（SSE）、Stop、權限 | +12 |
 
 Integration 比照 `backend/Dockerfile` 的 `online-ddl-integration` target 新增 `data-archive-integration` target。
 
