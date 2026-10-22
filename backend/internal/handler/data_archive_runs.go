@@ -146,6 +146,7 @@ func (h *DataArchiveHandler) StartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.audit(r, "data_archive_run_start", task.ID, map[string]any{"run_id": run.ID, "trigger": "manual"})
+	h.NotifyRunChanged(r.Context(), task.ID, run.ID)
 	jsonCreated(w, run)
 }
 
@@ -212,10 +213,40 @@ func (h *DataArchiveHandler) StopRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.audit(r, "data_archive_run_stop", run.TaskID, map[string]any{"run_id": run.ID})
+	h.NotifyRunChanged(r.Context(), run.TaskID, run.ID)
 	updated, err := h.store.GetRun(r.Context(), run.ID)
 	if err != nil || updated == nil {
 		jsonOK(w, map[string]any{"stop_requested": true})
 		return
 	}
 	jsonOK(w, updated)
+}
+
+// dataArchiveRunUpdatedEvent only says which run changed; the page re-reads it
+// through the REST endpoints, which apply permission and DB scope checks.
+type dataArchiveRunUpdatedEvent struct {
+	TaskID uint64 `json:"task_id"`
+	RunID  uint64 `json:"run_id"`
+}
+
+// NotifyRunChanged tells connected users who may read archive tasks that a run
+// was queued, progressed, stopped or finished. The runner calls it too.
+func (h *DataArchiveHandler) NotifyRunChanged(ctx context.Context, taskID, runID uint64) {
+	if h.broker == nil {
+		return
+	}
+	var recipients []uint64
+	for _, userID := range h.broker.SubscribedUserIDs() {
+		permissions, err := h.getPermissions(ctx, userID)
+		if err != nil {
+			continue
+		}
+		for _, permission := range permissions {
+			if permission == "data_archive.read" {
+				recipients = append(recipients, userID)
+				break
+			}
+		}
+	}
+	h.broker.PublishToUsers(recipients, "data_archive.run.updated", dataArchiveRunUpdatedEvent{TaskID: taskID, RunID: runID})
 }

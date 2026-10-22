@@ -13,6 +13,13 @@ export type MaestroRealtimeEvent =
       data: unknown
     }
   | {
+      event: 'data_archive.run.updated'
+      data: {
+        task_id: number
+        run_id: number
+      } | null
+    }
+  | {
       event: string
       data: unknown
     }

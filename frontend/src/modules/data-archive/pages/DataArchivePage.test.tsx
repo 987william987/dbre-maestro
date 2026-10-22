@@ -5,6 +5,7 @@ import { ApiError } from '@/shared/api/client'
 import * as api from '@/modules/data-archive/api'
 import { DataArchivePage } from '@/modules/data-archive/pages/DataArchivePage'
 import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
+import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 
 vi.mock('@/shared/auth/AuthContext', () => ({ useAuth: vi.fn() }))
 vi.mock('@/modules/data-archive/api', async () => {
@@ -231,10 +232,13 @@ describe('DataArchivePage', () => {
   })
 
   // An active run is polled until it ends; stop asks pt-archiver to finish its batch.
-  it('polls an active run, stops it and stops polling once it ended', async () => {
+  // Live state comes from SSE pushes, not timers: only an event naming the open
+  // task or run (or a stream reconnect) re-reads it, and nothing polls.
+  it('refreshes an open run from realtime events and stops it', async () => {
+    const realtime = (event: string, data: unknown) => act(() => { window.dispatchEvent(new CustomEvent(MAESTRO_REALTIME_EVENT, { detail: { event, data } })) })
     mockedAPI.listArchiveTasks.mockResolvedValue({ items: [task()], total: 1 })
     mockedAPI.getArchiveTask.mockResolvedValue({ task: task(), runs: [run()] })
-    mockedAPI.getArchiveRun.mockResolvedValueOnce(run()).mockResolvedValue(run({ status: 'stopped', why_quit: 'Exiting because sentinel file /w/sentinel exists.', rows_deleted: 3000, completed_at: '2026-10-21T00:01:00Z' }))
+    mockedAPI.getArchiveRun.mockResolvedValue(run())
     mockedAPI.listArchiveRunEvents.mockResolvedValue([{ id: 1, run_id: 21, event_type: 'progress', rows_processed: 2000, created_at: '2026-10-21T00:00:30Z' }])
     mockedAPI.stopArchiveRun.mockResolvedValue(run({ status: 'stop_requested' }))
     render(<DataArchivePage />)
@@ -242,14 +246,29 @@ describe('DataArchivePage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View run #21' }))
     expect(await screen.findByRole('heading', { name: 'Run #21' })).toBeInTheDocument()
     expect(screen.getByText('2,000')).toBeInTheDocument()
+
+    const runCalls = mockedAPI.getArchiveRun.mock.calls.length
+    const taskCalls = mockedAPI.getArchiveTask.mock.calls.length
+    await new Promise((done) => setTimeout(done, 2300))
+    expect(mockedAPI.getArchiveRun.mock.calls.length).toBe(runCalls)
+    realtime('data_archive.run.updated', { task_id: 9, run_id: 99 })
+    expect(mockedAPI.getArchiveRun.mock.calls.length).toBe(runCalls)
+    expect(mockedAPI.getArchiveTask.mock.calls.length).toBe(taskCalls)
+
+    mockedAPI.getArchiveRun.mockResolvedValue(run({ status: 'running' }))
+    mockedAPI.listArchiveRunEvents.mockResolvedValue([{ id: 2, run_id: 21, event_type: 'progress', rows_processed: 5000, created_at: '2026-10-21T00:00:40Z' }])
+    realtime('data_archive.run.updated', { task_id: 5, run_id: 21 })
+    expect(await screen.findByText('5,000')).toBeInTheDocument()
+    expect(mockedAPI.getArchiveTask.mock.calls.length).toBe(taskCalls + 1)
+
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
     await screen.findByText('Stop run')
     fireEvent.click(dialogButton('Stop'))
     await waitFor(() => expect(mockedAPI.stopArchiveRun).toHaveBeenCalledWith(21))
+
+    mockedAPI.getArchiveRun.mockResolvedValue(run({ status: 'stopped', why_quit: 'Exiting because sentinel file /w/sentinel exists.', rows_deleted: 3000, completed_at: '2026-10-21T00:01:00Z' }))
+    realtime('ready', { ok: true })
     expect(await screen.findByText('Exiting because sentinel file /w/sentinel exists.')).toBeInTheDocument()
-    const calls = mockedAPI.getArchiveRun.mock.calls.length
-    await new Promise((done) => setTimeout(done, 2300))
-    expect(mockedAPI.getArchiveRun.mock.calls.length).toBe(calls)
   })
 
   // pt-archiver --sleep only takes whole seconds; a decimal must be caught in the

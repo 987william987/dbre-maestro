@@ -17,6 +17,8 @@ import (
 const (
 	runnerPollInterval = time.Second
 	stopPollInterval   = 2 * time.Second
+	// progressNotifyInterval caps live progress notifications per run.
+	progressNotifyInterval = time.Second
 	// StopGrace is how long a stop-requested run may take to finish its batch
 	// before its process group is killed.
 	StopGrace         = 120 * time.Second
@@ -56,6 +58,7 @@ type Runner struct {
 	stopGrace     time.Duration
 	pollInterval  time.Duration
 	stopPoll      time.Duration
+	onChange      func(ctx context.Context, taskID, runID uint64)
 
 	mu        sync.Mutex
 	running   int
@@ -79,6 +82,19 @@ func NewRunner(store RunStore, toolPath string, getConnection func(context.Conte
 		now:       time.Now,
 		stopGrace: StopGrace, pollInterval: runnerPollInterval, stopPoll: stopPollInterval,
 		instances: map[string]struct{}{},
+	}
+}
+
+// OnRunChanged registers a callback for run status and progress changes, so
+// open pages can refresh without polling. Progress is reported at most once
+// per progressNotifyInterval per run.
+func (r *Runner) OnRunChanged(fn func(ctx context.Context, taskID, runID uint64)) {
+	r.onChange = fn
+}
+
+func (r *Runner) changed(ctx context.Context, taskID, runID uint64) {
+	if r.onChange != nil {
+		r.onChange(ctx, taskID, runID)
 	}
 }
 
@@ -130,12 +146,12 @@ func (r *Runner) poll(ctx context.Context) {
 func (r *Runner) tryStart(ctx context.Context, run model.DataArchiveRun) {
 	var task model.DataArchiveTask
 	if err := json.Unmarshal(run.TaskSnapshot, &task); err != nil {
-		r.failUnclaimed(ctx, run.ID, fmt.Sprintf("decode task snapshot: %v", err))
+		r.failUnclaimed(ctx, run.TaskID, run.ID, fmt.Sprintf("decode task snapshot: %v", err))
 		return
 	}
 	inv, err := invocationFromTask(task)
 	if err != nil {
-		r.failUnclaimed(ctx, run.ID, err.Error())
+		r.failUnclaimed(ctx, run.TaskID, run.ID, err.Error())
 		return
 	}
 	// A purge on a chosen index fetches the key and index columns; they are
@@ -156,14 +172,14 @@ func (r *Runner) tryStart(ctx context.Context, run model.DataArchiveRun) {
 	}
 	source, err := r.resolve(ctx, task.SourceConnectionID, inspectSource)
 	if err != nil {
-		r.failUnclaimed(ctx, run.ID, "source: "+err.Error())
+		r.failUnclaimed(ctx, run.TaskID, run.ID, "source: "+err.Error())
 		return
 	}
 	var dest *resolvedSide
 	if task.DestConnectionID != nil {
 		side, err := r.resolve(ctx, *task.DestConnectionID, func(*sql.DB) error { return nil })
 		if err != nil {
-			r.failUnclaimed(ctx, run.ID, "destination: "+err.Error())
+			r.failUnclaimed(ctx, run.TaskID, run.ID, "destination: "+err.Error())
 			return
 		}
 		dest = &side
@@ -196,7 +212,7 @@ func (r *Runner) tryStart(ctx context.Context, run model.DataArchiveRun) {
 	go func() {
 		defer r.wg.Done()
 		defer r.release(uuids)
-		r.execute(ctx, run.ID, inv, source.credential, destCredential)
+		r.execute(ctx, run.TaskID, run.ID, inv, source.credential, destCredential)
 	}()
 }
 
@@ -261,14 +277,16 @@ func (r *Runner) release(uuids []string) {
 
 // failUnclaimed closes a queued run that cannot even be prepared, so it does
 // not hold its source table forever.
-func (r *Runner) failUnclaimed(ctx context.Context, runID uint64, message string) {
+func (r *Runner) failUnclaimed(ctx context.Context, taskID, runID uint64, message string) {
 	if claimed, err := r.store.ClaimRun(ctx, runID, "", nil, ""); err != nil || !claimed {
 		return
 	}
 	code := prepareFailedCode
 	if _, err := r.store.FinishRun(ctx, runID, repository.DataArchiveRunResult{Status: model.DataArchiveRunFailed, ErrorCode: &code, ErrorMessage: &message}); err != nil {
 		slog.Error("data archive finish failed run", "run_id", runID, "err", err)
+		return
 	}
+	r.changed(ctx, taskID, runID)
 }
 
 func (r *Runner) event(ctx context.Context, runID uint64, eventType string, rows *uint64, message string) {
@@ -281,18 +299,25 @@ func (r *Runner) event(ctx context.Context, runID uint64, eventType string, rows
 	}
 }
 
-func (r *Runner) execute(ctx context.Context, runID uint64, inv Invocation, source Credential, dest *Credential) {
+func (r *Runner) execute(ctx context.Context, taskID, runID uint64, inv Invocation, source Credential, dest *Credential) {
 	// Writes after shutdown starts must still land, so they use a detached context.
 	store := context.WithoutCancel(ctx)
 	r.event(store, runID, "phase", nil, "started")
+	r.changed(store, taskID, runID)
+	var lastProgress time.Time
 	process, err := r.start(ProcessRequest{ToolPath: r.toolPath, Invocation: inv, Source: source, Dest: dest, OnLine: func(line string) {
 		if rows, ok := ParseProgressLine(line); ok {
 			r.event(store, runID, "progress", &rows, "")
+			if now := r.now(); now.Sub(lastProgress) >= progressNotifyInterval {
+				lastProgress = now
+				r.changed(store, taskID, runID)
+			}
 		}
 	}})
 	if err != nil {
 		code, message := prepareFailedCode, err.Error()
 		_, _ = r.store.FinishRun(store, runID, repository.DataArchiveRunResult{Status: model.DataArchiveRunFailed, ErrorCode: &code, ErrorMessage: &message})
+		r.changed(store, taskID, runID)
 		return
 	}
 
@@ -317,11 +342,13 @@ wait:
 					stopRequestedAt = r.now()
 					_ = process.RequestStop()
 					r.event(store, runID, "stop", nil, "stop requested; waiting for the current batch")
+					r.changed(store, taskID, runID)
 				}
 			} else if !forced && r.now().Sub(stopRequestedAt) >= r.stopGrace {
 				forced = true
 				_ = process.Kill()
 				r.event(store, runID, "stop", nil, "stop grace period exceeded; process group killed")
+				r.changed(store, taskID, runID)
 			}
 		}
 	}
@@ -360,6 +387,7 @@ wait:
 		slog.Error("data archive finish run failed", "run_id", runID, "err", err)
 	}
 	r.event(store, runID, "phase", nil, "finished: "+outcome.Status)
+	r.changed(store, taskID, runID)
 }
 
 // invocationFromTask rebuilds the pt-archiver invocation from a task snapshot.

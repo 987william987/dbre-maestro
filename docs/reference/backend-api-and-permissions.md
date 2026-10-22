@@ -387,6 +387,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 - `GET /api/events/stream` 是 SSE stream endpoint，不是一般短請求 API
 - 它與一般 REST 共用同一台 server，但不套用一般 request timeout，且只在該 request 內清除 write deadline
 - 這個設計是為了讓通知與工單狀態更新可穩定長連線，同時保留其他 API 的 timeout 保護
+- `data_archive.run.updated` 在 run 排入、開始、進度（每個 run 最多每秒一次）、停止與結束時發送，只帶 `task_id`、`run_id`，只送給目前連線且有 `data_archive.read` 的使用者；頁面收到後改用 REST 重新讀取（REST 會檢查 DB Scope），重連的 `ready` 事件也會觸發重新讀取
 - `GET /api/exports/{id}/download` 與 legacy `GET /api/exports/download/{token}` 也不套一般 request timeout，且會在該 request 內清除 write deadline；查詢熔斷由 SQL Export Timeout settings 控制
 
 ## Ticket 類型與 workflow 權限

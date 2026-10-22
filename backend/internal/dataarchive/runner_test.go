@@ -233,6 +233,39 @@ func TestRunnerCompletesRun(t *testing.T) {
 	}
 }
 
+// Open pages refresh from these notifications, so every state change must
+// produce one, while a fast stream of progress lines must not flood them.
+func TestRunnerNotifiesRunChanges(t *testing.T) {
+	queued := purgeRun(1, 10)
+	queued.TaskID = 7
+	store := newMemoryRunStore(queued)
+	h := newRunnerHarness(t, store, map[uint64]string{10: "uuid-a"})
+	var mu sync.Mutex
+	var changes []uint64
+	h.runner.OnRunChanged(func(_ context.Context, taskID, runID uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		if taskID != 7 || runID != 1 {
+			t.Errorf("changed task=%d run=%d", taskID, runID)
+		}
+		changes = append(changes, runID)
+	})
+	h.runner.poll(context.Background())
+	p := h.process(t, 0)
+	h.requests[0].OnLine("2026-10-21T08:00:01       0    1000")
+	h.requests[0].OnLine("2026-10-21T08:00:01       0    2000")
+	deleted := uint64(2000)
+	p.finish(ProcessResult{WhyQuit: "Exiting because there are no more rows.", Statistics: Statistics{Deleted: &deleted}})
+	waitStatus(t, store, 1, model.DataArchiveRunSucceeded)
+	h.runner.wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	// started, first progress (the second is within progressNotifyInterval), finished
+	if len(changes) != 3 {
+		t.Fatalf("changes=%d, want 3", len(changes))
+	}
+}
+
 // Two connections that resolve to the same writer must not archive at the same
 // time; the second run waits in the queue instead of failing.
 func TestRunnerSerializesRunsOnSameServer(t *testing.T) {

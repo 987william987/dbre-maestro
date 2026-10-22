@@ -407,7 +407,7 @@ func main() {
 		handler.WithSettingsHandlerOnlineDDLAdapters(handler.OnlineDDLToolAdapters()),
 		handler.WithSettingsHandlerPTArchiverPath(dataarchive.BinaryPath),
 	)
-	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, auditRepo, dataarchive.BinaryPath)
+	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, auditRepo, eventBroker, dataarchive.BinaryPath)
 	dbMetadataH := handler.NewDBMetadataHandler(dbMetadataRepo, dbConnRepo, settingsRepo)
 	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo)
 	sessionManagementService := sessionmanagement.NewService(sessionmanagement.NewAWSDiscoverer(), dbConnectionHostPolicy)
@@ -432,9 +432,11 @@ func main() {
 	go tableSchemaSyncWorker.Start(context.Background())
 	dataArchiveCtx, cancelDataArchive := context.WithCancel(context.Background())
 	dataArchiveDone := make(chan struct{})
+	dataArchiveRunner := dataarchive.NewRunner(dataArchiveRepo, dataarchive.BinaryPath, dbConnRepo.GetByID, dbConnRepo)
+	dataArchiveRunner.OnRunChanged(dataArchiveH.NotifyRunChanged)
 	go func() {
 		defer close(dataArchiveDone)
-		dataarchive.NewRunner(dataArchiveRepo, dataarchive.BinaryPath, dbConnRepo.GetByID, dbConnRepo).Start(dataArchiveCtx)
+		dataArchiveRunner.Start(dataArchiveCtx)
 	}()
 	go handler.RunDataArchiveScheduler(dataArchiveCtx, dataArchiveH)
 	go changePlanCoordinator.Start(context.Background())

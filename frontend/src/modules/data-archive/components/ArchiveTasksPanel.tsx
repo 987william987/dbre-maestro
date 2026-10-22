@@ -6,6 +6,7 @@ import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { Pagination } from '@/shared/ui/Pagination'
 import { Switch } from '@/shared/ui/Switch'
 import { i18n } from '@/shared/i18n/i18n'
+import { MAESTRO_REALTIME_EVENT, type MaestroRealtimeEvent } from '@/shared/realtime/events'
 import { message } from '@/modules/data-archive/components/ArchiveTaskForm'
 import {
   ACTIVE_RUN_STATUSES, deleteArchiveTask, getArchiveRun, getArchiveTask, listArchiveRunEvents, listArchiveTasks, setArchiveTaskActive, startArchiveRun, stopArchiveRun,
@@ -13,7 +14,6 @@ import {
 } from '@/modules/data-archive/api'
 
 const PAGE_SIZE = 20
-const POLL_MS = 2000
 type Pending = { action: 'run'; task: ArchiveTask } | { action: 'delete'; task: ArchiveTask } | { action: 'stop'; run: ArchiveRun }
 const isActive = (run: ArchiveRun) => ACTIVE_RUN_STATUSES.includes(run.status)
 
@@ -54,19 +54,27 @@ export function ArchiveTasksPanel({ canExecute, refreshKey, onEdit, onError, onN
 
   useEffect(() => { void loadTasks() }, [loadTasks, refreshKey])
   const detailID = detail?.task.id
-  const detailActive = detail?.runs.some(isActive) ?? false
-  useEffect(() => {
-    if (!detailID || !detailActive) return
-    const timer = window.setInterval(() => void loadDetail(detailID, true), POLL_MS)
-    return () => window.clearInterval(timer)
-  }, [detailID, detailActive, loadDetail])
   const runID = run?.run.id
-  const runActive = run ? isActive(run.run) : false
+  // The server pushes data_archive.run.updated over SSE when a run is queued,
+  // progresses, stops or finishes; re-read whatever is open. A reconnect
+  // ("ready") may have missed events, so it refreshes too.
   useEffect(() => {
-    if (!runID || !runActive) return
-    const timer = window.setInterval(() => void loadRun(runID, true), POLL_MS)
-    return () => window.clearInterval(timer)
-  }, [runID, runActive, loadRun])
+    if (!detailID && !runID) return
+    const handleRealtime = (event: Event) => {
+      const message = (event as CustomEvent<MaestroRealtimeEvent>).detail
+      if (message?.event === 'ready') {
+        if (detailID) void loadDetail(detailID, true)
+        if (runID) void loadRun(runID, true)
+        return
+      }
+      if (message?.event !== 'data_archive.run.updated') return
+      const changed = message.data as { task_id?: number; run_id?: number } | null
+      if (detailID && changed?.task_id === detailID) void loadDetail(detailID, true)
+      if (runID && changed?.run_id === runID) void loadRun(runID, true)
+    }
+    window.addEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
+    return () => window.removeEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
+  }, [detailID, runID, loadDetail, loadRun])
   // Runs and run details render below the task table; bring what the user
   // just opened into view, but not on background polling.
   useEffect(() => {

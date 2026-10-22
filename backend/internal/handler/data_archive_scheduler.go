@@ -69,20 +69,25 @@ func (h *DataArchiveHandler) triggerScheduled(ctx context.Context, task *model.D
 		h.skipScheduled(ctx, input, reason, detail)
 		return
 	}
-	if _, err := h.store.CreateRun(ctx, input); err != nil {
+	run, err := h.store.CreateRun(ctx, input)
+	if err != nil {
 		if errors.Is(err, repository.ErrDataArchiveSourceBusy) {
 			h.skipScheduled(ctx, input, DataArchiveSkipSourceBusy, "")
 			return
 		}
 		slog.Error("data archive scheduled run create failed", "task_id", task.ID, "err", err)
+		return
 	}
+	h.NotifyRunChanged(ctx, task.ID, run.ID)
 }
 
 func (h *DataArchiveHandler) skipScheduled(ctx context.Context, input repository.DataArchiveRunInput, reason, detail string) {
-	if _, err := h.store.CreateSkippedRun(ctx, input, reason, detail); err != nil {
+	run, err := h.store.CreateSkippedRun(ctx, input, reason, detail)
+	if err != nil {
 		slog.Error("data archive record skipped run failed", "task_id", input.TaskID, "reason", reason, "err", err)
 		return
 	}
+	h.NotifyRunChanged(ctx, input.TaskID, run.ID)
 	slog.Warn("data archive scheduled run skipped", "task_id", input.TaskID, "reason", reason, "detail", detail)
 }
 
