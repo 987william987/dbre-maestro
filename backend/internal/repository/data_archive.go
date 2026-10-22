@@ -258,10 +258,11 @@ VALUES (?, ?, ?, 'queued', ?, ?, ?, 1)`, in.TaskID, in.TriggerType, in.Triggered
 }
 
 // CreateSkippedRun records a trigger that did not run, so schedules leave a trace.
-func (r *DataArchiveRepo) CreateSkippedRun(ctx context.Context, in DataArchiveRunInput, reason string) (*model.DataArchiveRun, error) {
+// detail, when set, explains the reason (e.g. which index disappeared).
+func (r *DataArchiveRepo) CreateSkippedRun(ctx context.Context, in DataArchiveRunInput, reason, detail string) (*model.DataArchiveRun, error) {
 	now := timeutil.NowUTC()
-	result, err := r.db.ExecContext(ctx, `INSERT INTO data_archive_runs (task_id, trigger_type, triggered_by, status, skip_reason, task_snapshot, queued_at, completed_at, version)
-VALUES (?, ?, ?, 'skipped', ?, ?, ?, ?, 1)`, in.TaskID, in.TriggerType, in.TriggeredBy, reason, in.Snapshot, now, now)
+	result, err := r.db.ExecContext(ctx, `INSERT INTO data_archive_runs (task_id, trigger_type, triggered_by, status, skip_reason, error_message, task_snapshot, queued_at, completed_at, version)
+VALUES (?, ?, ?, 'skipped', ?, NULLIF(?, ''), ?, ?, ?, 1)`, in.TaskID, in.TriggerType, in.TriggeredBy, reason, detail, in.Snapshot, now, now)
 	if err != nil {
 		return nil, err
 	}

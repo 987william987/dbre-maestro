@@ -55,6 +55,8 @@ export function ArchiveTaskForm({ task, canExecute, onSaved, onCancelEdit }: { t
   const [typedTable, setTypedTable] = useState('')
   const [now, setNow] = useState(() => Date.now())
   const previewRequest = useRef<AbortController | null>(null)
+  const previewPanel = useRef<HTMLDivElement | null>(null)
+  const scrollToPreview = useRef(false)
   const isMove = draft.mode !== 'purge'
   const destConnection = draft.mode === 'move_same_instance' ? draft.sourceConnection : draft.destConnection
 
@@ -111,7 +113,8 @@ export function ArchiveTaskForm({ task, canExecute, onSaved, onCancelEdit }: { t
 
   const remaining = preview ? Math.max(0, Math.floor((Date.parse(preview.expires_at) - now) / 1000)) : 0
   const expired = Boolean(preview) && remaining === 0
-  const valid = Boolean(draft.name.trim() && draft.sourceConnection && draft.sourceDatabase && draft.sourceTable && draft.where.trim() && (!isMove || (destConnection && draft.destDatabase && draft.destTable)) && (draft.scheduleType === 'once' || draft.cron.trim()))
+  const sleepSecondsInvalid = draft.sleepMode === 'seconds' && !(/^\d+$/.test(draft.sleepValue.trim()) && Number(draft.sleepValue) <= 60)
+  const valid = !sleepSecondsInvalid && Boolean(draft.name.trim() && draft.sourceConnection && draft.sourceDatabase && draft.sourceTable && draft.where.trim() && (!isMove || (destConnection && draft.destDatabase && draft.destTable)) && (draft.scheduleType === 'once' || draft.cron.trim()))
   const indexChoices = useMemo(() => indexes.filter((index) => !isMove || index.unique), [indexes, isMove])
   const connectionOptions = useMemo(() => [{ value: '', label: t('dataArchivePage.select.connection') }, ...connections.map((item) => ({ value: String(item.id), label: item.name }))], [connections, t])
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
@@ -119,10 +122,16 @@ export function ArchiveTaskForm({ task, canExecute, onSaved, onCancelEdit }: { t
   async function runPreview() {
     previewRequest.current?.abort(); const controller = new AbortController(); previewRequest.current = controller
     setBusy(true); setError('')
-    try { const result = await previewArchive(previewPayload(draft, task), controller.signal); if (!controller.signal.aborted) { setPreview(result); setNow(Date.now()) } }
+    try { const result = await previewArchive(previewPayload(draft, task), controller.signal); if (!controller.signal.aborted) { scrollToPreview.current = true; setPreview(result); setNow(Date.now()) } }
     catch (cause) { if (!controller.signal.aborted) setError(message(cause, t('dataArchivePage.errors.preview'))) }
     finally { if (!controller.signal.aborted) setBusy(false) }
   }
+  useEffect(() => {
+    if (!preview || !scrollToPreview.current) return
+    scrollToPreview.current = false
+    // The preview button sits below a long form; bring the result into view.
+    previewPanel.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }, [preview])
   async function save() {
     if (!preview) return
     setBusy(true); setError('')
@@ -159,10 +168,11 @@ export function ArchiveTaskForm({ task, canExecute, onSaved, onCancelEdit }: { t
       </Panel> : null}
       <Panel title={t('dataArchivePage.form.condition')}>
         <Field label={t('dataArchivePage.fields.where')}><textarea aria-label={t('dataArchivePage.fields.where')} className="min-h-[96px] w-full rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-border-strong" value={draft.where} onChange={(event) => set({ where: event.target.value })} placeholder="created_time < UNIX_TIMESTAMP(NOW() - INTERVAL 90 DAY) * 1000" /></Field>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('dataArchivePage.fields.limit')}><input aria-label={t('dataArchivePage.fields.limit')} type="number" min={1} max={20000} className={inputClass} value={draft.limit} onChange={(event) => set({ limit: event.target.value })} /></Field>
-          <Field label={t('dataArchivePage.fields.sleep')}><div className="flex gap-2"><DropdownSelect value={draft.sleepMode} onChange={(value) => set({ sleepMode: value as Draft['sleepMode'], sleepValue: value === 'coef' ? '0.1' : '1' })} ariaLabel={t('dataArchivePage.fields.sleepMode')} options={[{ value: 'coef', label: t('dataArchivePage.sleep.coef') }, { value: 'seconds', label: t('dataArchivePage.sleep.seconds') }]} /><input aria-label={t('dataArchivePage.fields.sleep')} type="number" min={0} step={draft.sleepMode === 'coef' ? 0.1 : 1} className={inputClass} value={draft.sleepValue} onChange={(event) => set({ sleepValue: event.target.value })} /></div></Field>
           <Field label={t('dataArchivePage.fields.runTime')}><input aria-label={t('dataArchivePage.fields.runTime')} type="number" min={1} max={1440} className={inputClass} value={draft.runTimeMinutes} onChange={(event) => set({ runTimeMinutes: event.target.value })} placeholder={t('dataArchivePage.placeholders.runTime')} /></Field>
+          <div className="sm:col-span-2"><Field label={t('dataArchivePage.fields.sleep')}><div className="grid grid-cols-2 gap-2"><DropdownSelect value={draft.sleepMode} onChange={(value) => set({ sleepMode: value as Draft['sleepMode'], sleepValue: value === 'coef' ? '0.1' : '1' })} ariaLabel={t('dataArchivePage.fields.sleepMode')} options={[{ value: 'coef', label: t('dataArchivePage.sleep.coef') }, { value: 'seconds', label: t('dataArchivePage.sleep.seconds') }]} /><input aria-label={t('dataArchivePage.fields.sleep')} type="number" min={0} max={draft.sleepMode === 'coef' ? 5 : 60} step={draft.sleepMode === 'coef' ? 0.1 : 1} className={inputClass} value={draft.sleepValue} onChange={(event) => set({ sleepValue: event.target.value })} /></div></Field>
+            <p className={`mt-1.5 text-[12px] leading-5 ${sleepSecondsInvalid ? 'text-danger' : 'text-muted'}`}>{t(sleepSecondsInvalid ? 'dataArchivePage.sleep.secondsInvalid' : `dataArchivePage.sleep.${draft.sleepMode}Help`)}</p></div>
         </div>
       </Panel>
       <Panel title={t('dataArchivePage.form.schedule')}>
@@ -174,7 +184,7 @@ export function ArchiveTaskForm({ task, canExecute, onSaved, onCancelEdit }: { t
         {task ? <button type="button" onClick={onCancelEdit} className="inline-flex h-10 items-center rounded-lg border border-border px-4 text-[13px] font-semibold text-ink">{t('dataArchivePage.actions.cancelEdit')}</button> : null}
       </div>
     </div>
-    <PreviewPanel preview={preview} remaining={remaining} expired={expired} busy={busy} canExecute={canExecute} editing={Boolean(task)} onSave={() => { setTypedTable(''); setConfirming(true) }} />
+    <div ref={previewPanel} className="scroll-mt-4"><PreviewPanel preview={preview} remaining={remaining} expired={expired} busy={busy} canExecute={canExecute} editing={Boolean(task)} onSave={() => { setTypedTable(''); setConfirming(true) }} /></div>
     <ConfirmDialog open={confirming} title={t(task ? 'dataArchivePage.confirm.updateTitle' : 'dataArchivePage.confirm.createTitle')} tone={draft.mode === 'purge' ? 'danger' : 'default'}
       description={<div className="space-y-3"><p>{t(`dataArchivePage.confirm.${draft.mode}`, { table: `${draft.sourceDatabase}.${draft.sourceTable}` })}</p><label className="grid gap-1.5 text-[12px] font-medium text-muted"><span>{t('dataArchivePage.confirm.typeTable', { table: draft.sourceTable })}</span><input aria-label={t('dataArchivePage.confirm.typeTableAria')} className={`${inputClass} font-mono`} value={typedTable} onChange={(event) => setTypedTable(event.target.value)} autoComplete="off" /></label></div>}
       confirmLabel={t(task ? 'dataArchivePage.actions.update' : 'dataArchivePage.actions.create')} confirmDisabled={typedTable !== draft.sourceTable || expired} loading={busy} onCancel={() => setConfirming(false)} onConfirm={() => void save()} />

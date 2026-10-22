@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,28 +51,30 @@ func TestDataArchiveSchedulerSkipReasons(t *testing.T) {
 		name   string
 		setup  func(*archiveHarness)
 		reason string
+		// detail must name what changed, so the run history explains the skip.
+		detail string
 	}{
 		{"user deactivated", func(h *archiveHarness) {
 			h.handler.getUser = func(_ context.Context, id uint64) (*model.User, error) { return &model.User{ID: id}, nil }
-		}, DataArchiveSkipUserInactive},
+		}, DataArchiveSkipUserInactive, ""},
 		{"user deleted", func(h *archiveHarness) {
 			h.handler.getUser = func(context.Context, uint64) (*model.User, error) { return nil, nil }
-		}, DataArchiveSkipUserInactive},
+		}, DataArchiveSkipUserInactive, ""},
 		{"permission revoked", func(h *archiveHarness) {
 			h.handler.getPermissions = func(context.Context, uint64) ([]string, error) { return []string{"data_archive.read"}, nil }
-		}, DataArchiveSkipPermissionRevoked},
-		{"scope revoked", func(h *archiveHarness) { h.allowed[1] = false }, DataArchiveSkipScopeRevoked},
+		}, DataArchiveSkipPermissionRevoked, ""},
+		{"scope revoked", func(h *archiveHarness) { h.allowed[1] = false }, DataArchiveSkipScopeRevoked, ""},
 		{"feature disabled", func(h *archiveHarness) {
 			h.handler.settings = fakeDataArchiveSettings{settings: &model.PlatformSettings{}}
-		}, DataArchiveDisabled},
+		}, DataArchiveDisabled, ""},
 		{"condition column dropped", func(h *archiveHarness) {
 			h.store.due[0].WhereClause, h.store.due[0].SourceSchemaSHA256 = "`created_time`<100", "old-hash"
 			expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 0)
-		}, DataArchiveSchemaChanged},
+		}, DataArchiveSchemaChanged, "created_time"},
 		{"source busy", func(h *archiveHarness) {
 			h.store.storeErr = repository.ErrDataArchiveSourceBusy
 			expectArchiveTable(h.dbs[1], "app", "orders", "8.0.39", 0)
-		}, DataArchiveSkipSourceBusy},
+		}, DataArchiveSkipSourceBusy, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,6 +84,9 @@ func TestDataArchiveSchedulerSkipReasons(t *testing.T) {
 			h.handler.RunDueSchedules(context.Background())
 			if len(h.store.skipped) != 1 || h.store.skipped[0] != tc.reason || len(h.store.runInputs) != 0 {
 				t.Fatalf("skipped=%v runs=%d, want %s", h.store.skipped, len(h.store.runInputs), tc.reason)
+			}
+			if tc.detail != "" && !strings.Contains(h.store.skipDetails[0], tc.detail) {
+				t.Fatalf("skip detail=%q, want it to mention %q", h.store.skipDetails[0], tc.detail)
 			}
 			// The schedule keeps going: the next run time still advances.
 			if len(h.store.claims) != 1 || h.store.claims[0] == nil {

@@ -30,6 +30,10 @@ func TestDataArchiveStartRun(t *testing.T) {
 	if rec.Code != http.StatusCreated || body["status"] != "queued" {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	// The page shows the queued run id from this body, which needs JSON.
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("content-type=%q", ct)
+	}
 	in := h.store.runInputs[0]
 	if in.TriggerType != "manual" || *in.TriggeredBy != 7 || in.SourceKey != repository.DataArchiveTableKey(1, "app", "orders") || len(h.store.hashUpdates) != 0 {
 		t.Fatalf("run input=%+v hash updates=%v", in, h.store.hashUpdates)

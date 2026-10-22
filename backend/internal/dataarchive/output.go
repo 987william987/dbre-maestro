@@ -18,6 +18,7 @@ const (
 var (
 	// pt-archiver --progress: printf("%19s %7d %7d\n", time, elapsed, count)
 	progressLine   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\s+\d+\s+(\d+)$`)
+	progressHeader = regexp.MustCompile(`^TIME\s+ELAPSED\s+COUNT$`)
 	statisticsLine = regexp.MustCompile(`(?m)^(SELECT|INSERT|DELETE) (\d+)$`)
 )
 
@@ -66,6 +67,25 @@ func ParseWhyQuit(output string) string {
 	return ""
 }
 
+// IsNoRowsExit reports pt-archiver 3.7.1's early return when the first SELECT
+// matches nothing: it prints only the --progress header and a zero count and
+// skips --statistics and --why-quit. Any other output is not this case.
+func IsNoRowsExit(output string) bool {
+	sawZero := false
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || progressHeader.MatchString(line) {
+			continue
+		}
+		count, ok := ParseProgressLine(line)
+		if !ok || count != 0 {
+			return false
+		}
+		sawZero = true
+	}
+	return sawZero
+}
+
 // Outcome is the terminal status of a run derived from pt-archiver's exit.
 type Outcome struct {
 	Status    string
@@ -75,13 +95,14 @@ type Outcome struct {
 // ClassifyExit maps pt-archiver's exit to a run status. pt-archiver 3.7.1
 // returns 0 for "no more rows", "time exceeded", "sentinel" and "retries
 // exceeded" alike, so the --why-quit line decides; anything unrecognised is a
-// failure rather than a silent success.
-func ClassifyExit(exitCode int, whyQuit string) Outcome {
+// failure rather than a silent success. noRows is IsNoRowsExit, the one exit
+// that legitimately prints no --why-quit line.
+func ClassifyExit(exitCode int, whyQuit string, noRows bool) Outcome {
 	if exitCode != 0 {
 		return Outcome{Status: model.DataArchiveRunFailed, ErrorCode: RunToolExitNonzero}
 	}
 	switch {
-	case whyQuit == "Exiting because there are no more rows.":
+	case whyQuit == "Exiting because there are no more rows.", whyQuit == "" && noRows:
 		return Outcome{Status: model.DataArchiveRunSucceeded}
 	case whyQuit == "Exiting because time exceeded.":
 		return Outcome{Status: model.DataArchiveRunTimeLimitReached}

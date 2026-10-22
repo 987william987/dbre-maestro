@@ -146,8 +146,7 @@ func (h *DataArchiveHandler) StartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.audit(r, "data_archive_run_start", task.ID, map[string]any{"run_id": run.ID, "trigger": "manual"})
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(run)
+	jsonCreated(w, run)
 }
 
 // scopedRun loads a run whose task the caller may see.

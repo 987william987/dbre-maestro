@@ -172,7 +172,7 @@ func TestDataArchiveITRunLifecycle(t *testing.T) {
 		t.Fatal("finish stop-requested run failed")
 	}
 
-	skipped, err := repo.CreateSkippedRun(ctx, runInput(task), "permission_revoked")
+	skipped, err := repo.CreateSkippedRun(ctx, runInput(task), "permission_revoked", "")
 	if err != nil || skipped.Status != model.DataArchiveRunSkipped || skipped.ActiveSourceKey != nil {
 		t.Fatalf("skipped=%+v err=%v", skipped, err)
 	}

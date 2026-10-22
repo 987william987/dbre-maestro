@@ -36,7 +36,7 @@ type dataArchiveStore interface {
 	GetRun(context.Context, uint64) (*model.DataArchiveRun, error)
 	ListEvents(context.Context, uint64, uint64, uint) ([]model.DataArchiveRunEvent, error)
 	RequestStop(context.Context, uint64, uint64) (bool, error)
-	CreateSkippedRun(context.Context, repository.DataArchiveRunInput, string) (*model.DataArchiveRun, error)
+	CreateSkippedRun(context.Context, repository.DataArchiveRunInput, string, string) (*model.DataArchiveRun, error)
 	ListDueTasks(context.Context, time.Time, uint) ([]model.DataArchiveTask, error)
 	ClaimDueTask(context.Context, uint64, time.Time, *time.Time) (bool, error)
 }

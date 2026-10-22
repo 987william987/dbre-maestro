@@ -54,6 +54,7 @@ type fakeArchiveStore struct {
 	claims      []*time.Time
 	claimLost   bool
 	skipped     []string
+	skipDetails []string
 }
 
 func (f *fakeArchiveStore) ListDueTasks(context.Context, time.Time, uint) ([]model.DataArchiveTask, error) {
@@ -68,8 +69,9 @@ func (f *fakeArchiveStore) ClaimDueTask(_ context.Context, _ uint64, _ time.Time
 	return true, nil
 }
 
-func (f *fakeArchiveStore) CreateSkippedRun(_ context.Context, _ repository.DataArchiveRunInput, reason string) (*model.DataArchiveRun, error) {
+func (f *fakeArchiveStore) CreateSkippedRun(_ context.Context, _ repository.DataArchiveRunInput, reason, detail string) (*model.DataArchiveRun, error) {
 	f.skipped = append(f.skipped, reason)
+	f.skipDetails = append(f.skipDetails, detail)
 	return &model.DataArchiveRun{Status: model.DataArchiveRunSkipped, SkipReason: &reason}, nil
 }
 
