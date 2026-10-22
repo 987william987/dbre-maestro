@@ -331,7 +331,7 @@ wait:
 		return
 	}
 	result := process.Result()
-	outcome := ClassifyExit(result.ExitCode, result.WhyQuit)
+	outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows)
 	if forced {
 		outcome = Outcome{Status: model.DataArchiveRunStopped}
 	}

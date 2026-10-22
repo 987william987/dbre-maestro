@@ -158,7 +158,7 @@ func TestDataArchiveIntegrationPurgeWithIndex(t *testing.T) {
 
 	capture := &runCapture{}
 	result := waitResult(t, startRun(t, inv, src.cred, nil, capture), 3*time.Minute)
-	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit); outcome.Status != "succeeded" {
+	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows); outcome.Status != "succeeded" {
 		t.Fatalf("outcome=%+v why=%q tail=%s", outcome, result.WhyQuit, result.Tail)
 	}
 	if result.Statistics.Deleted == nil || int64(*result.Statistics.Deleted) != matching.count || capture.progressCount() < 2 {
@@ -169,6 +169,13 @@ func TestDataArchiveIntegrationPurgeWithIndex(t *testing.T) {
 	}
 	if after := digest(t, src.db, "da_purge.orders", "NOT ("+archiveCondition+")"); after != before {
 		t.Fatalf("non-matching rows changed: before=%+v after=%+v", before, after)
+	}
+
+	// A scheduled rerun with nothing left must succeed with zero rows: pt-archiver
+	// then prints neither --statistics nor --why-quit.
+	again := waitResult(t, startRun(t, inv, src.cred, nil, &runCapture{}), time.Minute)
+	if outcome := ClassifyExit(again.ExitCode, again.WhyQuit, again.NoRows); outcome.Status != "succeeded" || again.Statistics.Deleted == nil || *again.Statistics.Deleted != 0 {
+		t.Fatalf("empty rerun outcome=%+v deleted=%v head=%s", outcome, again.Statistics.Deleted, again.Head)
 	}
 }
 
@@ -188,7 +195,7 @@ func TestDataArchiveIntegrationPurgeStopAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := waitResult(t, p, time.Minute)
-	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit); outcome.Status != "stopped" {
+	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows); outcome.Status != "stopped" {
 		t.Fatalf("outcome=%+v why=%q", outcome, result.WhyQuit)
 	}
 	stoppedAt := digest(t, src.db, "da_stop.orders", archiveCondition)
@@ -198,7 +205,7 @@ func TestDataArchiveIntegrationPurgeStopAndResume(t *testing.T) {
 
 	inv.Options = Options{Limit: 1000, ProgressEvery: 1000}
 	result = waitResult(t, startRun(t, inv, src.cred, nil, &runCapture{}), 3*time.Minute)
-	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit); outcome.Status != "succeeded" {
+	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows); outcome.Status != "succeeded" {
 		t.Fatalf("resume outcome=%+v", outcome)
 	}
 	if remaining := digest(t, src.db, "da_stop.orders", archiveCondition); remaining.count != 0 {
@@ -219,7 +226,7 @@ func TestDataArchiveIntegrationMoveSameInstance(t *testing.T) {
 	inv := Invocation{Mode: ModeMoveSameInstance, Source: Endpoint{Host: src.host, Port: 3306, Database: "da_move", Table: "orders"},
 		Dest: &Endpoint{Host: src.host, Port: 3306, Database: "da_move_archive", Table: "orders"}, Where: archiveCondition, Options: Options{Limit: 1000, ProgressEvery: 1000}}
 	result := waitResult(t, startRun(t, inv, src.cred, &src.cred, &runCapture{}), 3*time.Minute)
-	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit); outcome.Status != "succeeded" {
+	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows); outcome.Status != "succeeded" {
 		t.Fatalf("outcome=%+v why=%q tail=%s", outcome, result.WhyQuit, result.Tail)
 	}
 	if moved := digest(t, src.db, "da_move_archive.orders", "1=1"); moved != matching {
@@ -251,7 +258,7 @@ func TestDataArchiveIntegrationMoveCrossInstanceKillAndResume(t *testing.T) {
 	if err := p.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	if outcome := ClassifyExit(waitResult(t, p, time.Minute).ExitCode, ""); outcome.Status != "failed" {
+	if outcome := ClassifyExit(waitResult(t, p, time.Minute).ExitCode, "", false); outcome.Status != "failed" {
 		t.Fatalf("killed outcome=%+v", outcome)
 	}
 	partial := digest(t, dst.db, "da_cross_archive.orders", "1=1")
@@ -261,7 +268,7 @@ func TestDataArchiveIntegrationMoveCrossInstanceKillAndResume(t *testing.T) {
 
 	inv.Options = Options{Limit: 1000, ProgressEvery: 1000}
 	result := waitResult(t, startRun(t, inv, src.cred, &dst.cred, &runCapture{}), 3*time.Minute)
-	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit); outcome.Status != "succeeded" {
+	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows); outcome.Status != "succeeded" {
 		t.Fatalf("resume outcome=%+v why=%q tail=%s", outcome, result.WhyQuit, result.Tail)
 	}
 	if moved := digest(t, dst.db, "da_cross_archive.orders", "1=1"); moved != matching {

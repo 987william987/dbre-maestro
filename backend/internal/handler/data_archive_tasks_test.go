@@ -74,6 +74,11 @@ func TestDataArchiveCreateTaskFromPreview(t *testing.T) {
 	if rec.Code != http.StatusCreated || body["id"] != float64(11) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	// The page reads the created task's name from this body; without the JSON
+	// content type the API client hands it back as plain text.
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("content-type=%q", ct)
+	}
 	if len(h.store.created) != 1 {
 		t.Fatalf("created=%d", len(h.store.created))
 	}

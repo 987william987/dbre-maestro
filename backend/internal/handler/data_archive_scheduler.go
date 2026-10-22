@@ -65,41 +65,42 @@ func (h *DataArchiveHandler) triggerScheduled(ctx context.Context, task *model.D
 		TaskID: task.ID, TriggerType: "schedule", Snapshot: snapshot,
 		SourceKey: repository.DataArchiveTableKey(task.SourceConnectionID, task.SourceDatabase, task.SourceTable),
 	}
-	if reason := h.scheduleSkipReason(ctx, task); reason != "" {
-		h.skipScheduled(ctx, input, reason)
+	if reason, detail := h.scheduleSkipReason(ctx, task); reason != "" {
+		h.skipScheduled(ctx, input, reason, detail)
 		return
 	}
 	if _, err := h.store.CreateRun(ctx, input); err != nil {
 		if errors.Is(err, repository.ErrDataArchiveSourceBusy) {
-			h.skipScheduled(ctx, input, DataArchiveSkipSourceBusy)
+			h.skipScheduled(ctx, input, DataArchiveSkipSourceBusy, "")
 			return
 		}
 		slog.Error("data archive scheduled run create failed", "task_id", task.ID, "err", err)
 	}
 }
 
-func (h *DataArchiveHandler) skipScheduled(ctx context.Context, input repository.DataArchiveRunInput, reason string) {
-	if _, err := h.store.CreateSkippedRun(ctx, input, reason); err != nil {
+func (h *DataArchiveHandler) skipScheduled(ctx context.Context, input repository.DataArchiveRunInput, reason, detail string) {
+	if _, err := h.store.CreateSkippedRun(ctx, input, reason, detail); err != nil {
 		slog.Error("data archive record skipped run failed", "task_id", input.TaskID, "reason", reason, "err", err)
 		return
 	}
-	slog.Warn("data archive scheduled run skipped", "task_id", input.TaskID, "reason", reason)
+	slog.Warn("data archive scheduled run skipped", "task_id", input.TaskID, "reason", reason, "detail", detail)
 }
 
 // scheduleSkipReason re-checks a scheduled task on behalf of the user who last
 // changed it: the account, its permission and its DB scope must still hold,
-// and the stored task must still revalidate.
-func (h *DataArchiveHandler) scheduleSkipReason(ctx context.Context, task *model.DataArchiveTask) string {
+// and the stored task must still revalidate. detail explains a failed
+// revalidation so the run history says what changed.
+func (h *DataArchiveHandler) scheduleSkipReason(ctx context.Context, task *model.DataArchiveTask) (reason, detail string) {
 	user, err := h.getUser(ctx, task.UpdatedBy)
 	if err != nil {
-		return DataArchiveSkipRevalidationFailed
+		return DataArchiveSkipRevalidationFailed, ""
 	}
 	if user == nil || !user.IsActive {
-		return DataArchiveSkipUserInactive
+		return DataArchiveSkipUserInactive, ""
 	}
 	permissions, err := h.getPermissions(ctx, task.UpdatedBy)
 	if err != nil {
-		return DataArchiveSkipRevalidationFailed
+		return DataArchiveSkipRevalidationFailed, ""
 	}
 	allowed := false
 	for _, permission := range permissions {
@@ -109,7 +110,7 @@ func (h *DataArchiveHandler) scheduleSkipReason(ctx context.Context, task *model
 		}
 	}
 	if !allowed {
-		return DataArchiveSkipPermissionRevoked
+		return DataArchiveSkipPermissionRevoked, ""
 	}
 	connections := []uint64{task.SourceConnectionID}
 	if task.DestConnectionID != nil {
@@ -118,21 +119,21 @@ func (h *DataArchiveHandler) scheduleSkipReason(ctx context.Context, task *model
 	for _, connectionID := range connections {
 		inScope, err := h.canAccess(ctx, task.UpdatedBy, connectionID)
 		if err != nil {
-			return DataArchiveSkipRevalidationFailed
+			return DataArchiveSkipRevalidationFailed, ""
 		}
 		if !inScope {
-			return DataArchiveSkipScopeRevoked
+			return DataArchiveSkipScopeRevoked, ""
 		}
 	}
 	if err := h.revalidateTask(ctx, task); err != nil {
 		var validation *dataarchive.ValidationError
 		if errors.As(err, &validation) {
-			return validation.Code
+			return validation.Code, validation.Message
 		}
 		slog.Warn("data archive scheduled revalidation failed", "task_id", task.ID, "err", err)
-		return DataArchiveSkipRevalidationFailed
+		return DataArchiveSkipRevalidationFailed, err.Error()
 	}
-	return ""
+	return "", ""
 }
 
 // RunDataArchiveScheduler checks for due tasks every minute until ctx ends.

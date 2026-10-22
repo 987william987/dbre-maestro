@@ -211,8 +211,7 @@ func (h *DataArchiveHandler) CreateTask(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h.audit(r, "data_archive_task_create", task.ID, dataArchiveTaskAuditDetails(task))
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(task)
+	jsonCreated(w, task)
 }
 
 // PUT /dba-tools/data-archive/tasks/{id}

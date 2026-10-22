@@ -30,6 +30,9 @@ export function ArchiveTasksPanel({ canExecute, refreshKey, onEdit, onError, onN
   const listRequest = useRef<AbortController | null>(null)
   const detailRequest = useRef<AbortController | null>(null)
   const runRequest = useRef<AbortController | null>(null)
+  const runsSection = useRef<HTMLDivElement | null>(null)
+  const runSection = useRef<HTMLDivElement | null>(null)
+  const scrollTarget = useRef<'runs' | 'run' | null>(null)
 
   const loadTasks = useCallback(async (silent = false) => {
     listRequest.current?.abort(); const controller = new AbortController(); listRequest.current = controller
@@ -64,9 +67,17 @@ export function ArchiveTasksPanel({ canExecute, refreshKey, onEdit, onError, onN
     const timer = window.setInterval(() => void loadRun(runID, true), POLL_MS)
     return () => window.clearInterval(timer)
   }, [runID, runActive, loadRun])
+  // Runs and run details render below the task table; bring what the user
+  // just opened into view, but not on background polling.
+  useEffect(() => {
+    const target = scrollTarget.current === 'runs' && detail ? runsSection.current : scrollTarget.current === 'run' && run ? runSection.current : null
+    if (!target) return
+    scrollTarget.current = null
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }, [detail, run])
   useEffect(() => () => { listRequest.current?.abort(); detailRequest.current?.abort(); runRequest.current?.abort() }, [])
 
-  function openTask(task: ArchiveTask) { setRun(null); runRequest.current?.abort(); void loadDetail(task.id) }
+  function openTask(task: ArchiveTask) { scrollTarget.current = 'runs'; setRun(null); runRequest.current?.abort(); void loadDetail(task.id) }
   async function toggle(task: ArchiveTask, active: boolean) {
     try { await setArchiveTaskActive(task, active); onNotice(t(active ? 'dataArchivePage.notices.activated' : 'dataArchivePage.notices.deactivated', { name: task.name })) }
     catch (cause) { onError(message(cause, t('dataArchivePage.errors.toggle'))) }
@@ -117,8 +128,8 @@ export function ArchiveTasksPanel({ canExecute, refreshKey, onEdit, onError, onN
         </tr>)}</tbody></table>{!loading && tasks.length === 0 ? <p className="px-4 py-10 text-center text-[13px] text-muted">{t('dataArchivePage.tasks.empty')}</p> : null}</div>
       <div className="border-t border-border px-4 py-3"><Pagination offset={offset} pageSize={PAGE_SIZE} count={tasks.length} total={total} onChange={setOffset} /></div>
     </section>
-    {detail ? <TaskRuns detail={detail} canExecute={canExecute} onView={(id) => void loadRun(id)} onStop={(target) => setPending({ action: 'stop', run: target })} /> : null}
-    {run ? <RunDetail run={run.run} events={run.events} canExecute={canExecute} onStop={() => setPending({ action: 'stop', run: run.run })} /> : null}
+    {detail ? <div ref={runsSection} className="scroll-mt-4"><TaskRuns detail={detail} canExecute={canExecute} onView={(id) => { scrollTarget.current = 'run'; void loadRun(id) }} onStop={(target) => setPending({ action: 'stop', run: target })} /></div> : null}
+    {run ? <div ref={runSection} className="scroll-mt-4"><RunDetail run={run.run} events={run.events} canExecute={canExecute} onStop={() => setPending({ action: 'stop', run: run.run })} /></div> : null}
     <ConfirmDialog open={pending !== null} tone={pending?.action === 'run' ? 'default' : 'danger'} loading={acting}
       title={pending ? t(`dataArchivePage.dialog.${pending.action}Title`) : ''}
       description={pending ? (pending.action === 'stop' ? t('dataArchivePage.dialog.stopDescription', { id: pending.run.id }) : t(`dataArchivePage.dialog.${pending.action}Description`, { name: pending.task.name })) : ''}
@@ -134,7 +145,7 @@ function TaskRuns({ detail, canExecute, onView, onStop }: { detail: { task: Arch
       <tbody>{detail.runs.map((run) => <tr key={run.id} className="border-t border-border align-top">
         <td className="px-4 py-3 font-mono text-ink">#{run.id}</td>
         <td className="px-4 py-3">{t(`dataArchivePage.runs.trigger.${run.trigger_type}`)}</td>
-        <td className="px-4 py-3"><RunStatus status={run.status} />{run.skip_reason ? <p className="mt-1 font-mono text-muted">{run.skip_reason}</p> : null}{run.error_code ? <p className="mt-1 font-mono text-danger">{run.error_code}</p> : null}</td>
+        <td className="px-4 py-3"><RunStatus status={run.status} />{run.skip_reason ? <p className="mt-1 text-muted">{skipReason(run.skip_reason)}</p> : null}{run.error_code ? <p className="mt-1 font-mono text-danger">{run.error_code}</p> : null}</td>
         <td className="px-4 py-3">{rowsSummary(run)}</td>
         <td className="px-4 py-3 whitespace-nowrap text-muted">{run.started_at ? formatDateTime(run.started_at, true) : '—'}</td>
         <td className="px-4 py-3 whitespace-nowrap text-muted">{run.completed_at ? formatDateTime(run.completed_at, true) : '—'}</td>
@@ -158,6 +169,7 @@ function RunDetail({ run, events, canExecute, onStop }: { run: ArchiveRun; event
       <Item label={t('dataArchivePage.runDetail.tool')}>{run.tool_version ?? '—'}</Item>
       {run.why_quit ? <Item label={t('dataArchivePage.runDetail.whyQuit')} wide><span className="font-mono">{run.why_quit}</span></Item> : null}
       {run.forced_kill ? <Item label={t('dataArchivePage.runDetail.forcedKill')} wide>{t('dataArchivePage.runDetail.forcedKillHelp')}</Item> : null}
+      {run.skip_reason ? <Item label={t('dataArchivePage.runDetail.skipReason')} wide><span className="text-ink">{skipReason(run.skip_reason)}</span>{run.error_message ? <p className="mt-1 break-all font-mono text-muted">{run.error_message}</p> : null}</Item> : null}
       {run.error_code ? <Item label={t('dataArchivePage.runDetail.error')} wide><span className="font-mono text-danger">{run.error_code}</span>{run.error_message ? <p className="mt-1 break-all font-mono text-muted">{run.error_message}</p> : null}</Item> : null}
     </dl>
     {events.filter((event) => event.event_type !== 'progress').length ? <ul className="border-t border-border px-4 py-3 text-[12px] text-muted">{events.filter((event) => event.event_type !== 'progress').map((event) => <li key={event.id}><span className="whitespace-nowrap">{formatDateTime(event.created_at, true)}</span> · <span className="text-ink">{event.message}</span></li>)}</ul> : null}
@@ -165,6 +177,7 @@ function RunDetail({ run, events, canExecute, onStop }: { run: ArchiveRun; event
   </section>
 }
 
+function skipReason(code: string) { return i18n.t(`dataArchivePage.skipReasons.${code}`, { defaultValue: code }) }
 function rowsSummary(run: ArchiveRun) {
   const parts: string[] = []
   if (run.rows_inserted) parts.push(`${i18n.t('dataArchivePage.runs.inserted')} ${formatNumber(run.rows_inserted)}`)

@@ -32,6 +32,7 @@ type ProcessRequest struct {
 type ProcessResult struct {
 	ExitCode   int
 	WhyQuit    string
+	NoRows     bool
 	Statistics Statistics
 	Head, Tail string
 }
@@ -145,6 +146,11 @@ func (p *Process) collect(reader *os.File, onLine func(string)) {
 	head, tail := p.output.Head(), p.output.Tail()
 	all := head + tail
 	p.result = ProcessResult{ExitCode: exitCode, WhyQuit: ParseWhyQuit(all), Statistics: ParseStatistics(all), Head: head, Tail: tail}
+	if p.result.WhyQuit == "" && IsNoRowsExit(all) {
+		var zero uint64
+		p.result.NoRows = true
+		p.result.Statistics = Statistics{Selected: &zero, Inserted: &zero, Deleted: &zero}
+	}
 	_ = os.RemoveAll(p.workDir)
 	close(p.done)
 }

@@ -48,7 +48,7 @@ func TestProcessRunsToCompletion(t *testing.T) {
 	if result.ExitCode != 0 || result.WhyQuit != "Exiting because there are no more rows." || *result.Statistics.Deleted != 3000 {
 		t.Fatalf("result=%+v", result)
 	}
-	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit); outcome.Status != "succeeded" {
+	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows); outcome.Status != "succeeded" {
 		t.Fatalf("outcome=%+v", outcome)
 	}
 	mu.Lock()
@@ -89,7 +89,7 @@ func TestProcessStopsViaSentinel(t *testing.T) {
 		t.Fatal("process did not stop on sentinel")
 	}
 	result := p.Result()
-	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit); outcome.Status != "stopped" {
+	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows); outcome.Status != "stopped" {
 		t.Fatalf("outcome=%+v why=%q", outcome, result.WhyQuit)
 	}
 }
@@ -111,7 +111,7 @@ func TestProcessKill(t *testing.T) {
 		t.Fatal("killed process did not exit")
 	}
 	result := p.Result()
-	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit); outcome.Status != "failed" {
+	if outcome := ClassifyExit(result.ExitCode, result.WhyQuit, result.NoRows); outcome.Status != "failed" {
 		t.Fatalf("killed run outcome=%+v exit=%d", outcome, result.ExitCode)
 	}
 }

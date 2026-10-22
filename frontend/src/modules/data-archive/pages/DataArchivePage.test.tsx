@@ -66,12 +66,11 @@ describe('DataArchivePage', () => {
     mockedAPI.listArchiveRunEvents.mockResolvedValue([])
   })
 
-  it('lists tasks with schedule details and always warns about missing lag protection', async () => {
+  it('lists tasks with schedule details', async () => {
     mockedAPI.listArchiveTasks.mockResolvedValue({ items: [task(), task({ id: 6, name: 'move once', mode: 'move_same_instance', dest_database: 'archive', dest_table: 'orders', schedule_type: 'once', cron_expression: undefined, is_active: false })], total: 2 })
     render(<DataArchivePage />)
     expect(await screen.findByText('spot_order cleanup')).toBeInTheDocument()
     expect(screen.getByText('pt-archiver 3.7.1')).toBeInTheDocument()
-    expect(screen.getByText(/cannot measure Aurora replica lag/)).toBeInTheDocument()
     expect(screen.getByText('0 3 * * *')).toBeInTheDocument()
     expect(screen.getByText('→ archive.orders', { exact: false })).toBeInTheDocument()
     expect(screen.getByText('Run manually')).toBeInTheDocument()
@@ -251,5 +250,56 @@ describe('DataArchivePage', () => {
     const calls = mockedAPI.getArchiveRun.mock.calls.length
     await new Promise((done) => setTimeout(done, 2300))
     expect(mockedAPI.getArchiveRun.mock.calls.length).toBe(calls)
+  })
+
+  // pt-archiver --sleep only takes whole seconds; a decimal must be caught in the
+  // form with an explanation instead of failing as an opaque request error.
+  it('explains sleep modes, accepts only whole seconds and scrolls to the preview', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    mockedAPI.previewArchive.mockResolvedValue(preview())
+    render(<DataArchivePage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
+    await fillPurge()
+    expect(screen.getByText(/previous SELECT time × this multiple/)).toBeInTheDocument()
+    choose('Sleep mode', 'Fixed seconds')
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Sleep between batches' }), { target: { value: '0.5' } })
+    expect(screen.getByText(/must be a whole number from 0 to 60/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Sleep between batches' }), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(mockedAPI.previewArchive).toHaveBeenCalledWith(expect.objectContaining({ options: expect.objectContaining({ sleep_seconds: 2 }) }), expect.anything()))
+    expect(await screen.findByText('`status`=5')).toBeInTheDocument()
+    expect(scrollIntoView).toHaveBeenCalled()
+  })
+
+  // Going back to the list abandons the edit, so the second tab offers a new task again.
+  it('leaves edit mode when returning to the task list', async () => {
+    mockedAPI.listArchiveTasks.mockResolvedValue({ items: [task()], total: 1 })
+    render(<DataArchivePage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit spot_order cleanup' }))
+    expect(screen.getAllByRole('button', { name: 'Edit spot_order cleanup' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'New task' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Tasks' }))
+    expect(await screen.findByRole('button', { name: 'New task' })).toBeInTheDocument()
+  })
+
+  // A skipped scheduled run must say why in words and keep the backend detail,
+  // otherwise a DBA cannot tell what to fix before the next schedule.
+  it('shows why a scheduled run was skipped and scrolls to what was opened', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const skipped = run({ status: 'skipped', trigger_type: 'schedule', started_at: undefined, completed_at: '2026-10-21T00:00:00Z', skip_reason: 'schema_incompatible', error_message: 'source_index_missing: index idx_ct does not exist' })
+    mockedAPI.listArchiveTasks.mockResolvedValue({ items: [task()], total: 1 })
+    mockedAPI.getArchiveTask.mockResolvedValue({ task: task(), runs: [skipped] })
+    mockedAPI.getArchiveRun.mockResolvedValue(skipped)
+    render(<DataArchivePage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'View runs of spot_order cleanup' }))
+    expect(await screen.findByText('Table structure changed and the task no longer fits it')).toBeInTheDocument()
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'View run #21' }))
+    expect(await screen.findByText('Skip reason')).toBeInTheDocument()
+    expect(screen.getByText('source_index_missing: index idx_ct does not exist')).toBeInTheDocument()
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2))
   })
 })
