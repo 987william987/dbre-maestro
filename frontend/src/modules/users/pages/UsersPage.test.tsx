@@ -703,6 +703,21 @@ describe('UsersPage', () => {
     })
   })
 
+  // DBA 工具頁面由這些權限把關；權限目錄缺項時，管理者就無法在權限群組上授予或收回。
+  it('權限目錄列出所有 DBA 工具權限', async () => {
+    await i18n.changeLanguage('zh-TW')
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '建立權限群組' }))
+    for (const label of [
+      'Binlog 匯出 · 讀取', 'Binlog 匯出 · 執行',
+      '連線階段管理 · 讀取', '連線階段管理 · 終止連線', '連線階段管理 · 循環終止',
+      '資料表結構 · 讀取', '資料表結構 · 同步',
+      '資料歸檔 · 讀取', '資料歸檔 · 執行',
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument()
+    }
+  })
+
   it('auth group 編輯顯示 created / updated 並用 patch 儲存', async () => {
     mockedGetAuthGroup.mockImplementation(async (group) => ({
       id: 4,
