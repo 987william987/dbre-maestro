@@ -1,4 +1,4 @@
-FROM node:20-alpine AS frontend-builder
+FROM node:22.23.4-alpine AS frontend-builder
 
 WORKDIR /src/frontend
 COPY frontend/package*.json ./
@@ -6,7 +6,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM golang:1.25-alpine AS backend-builder
+FROM golang:1.26.10-alpine AS backend-builder
 
 WORKDIR /src/backend
 RUN apk --no-cache add build-base
@@ -15,7 +15,7 @@ RUN go mod download
 COPY backend/ ./
 RUN CGO_ENABLED=1 GOOS=linux go build -ldflags="-s -w" -o /out/maestro ./cmd/server
 
-FROM golang:1.25-alpine AS my2sql-builder
+FROM golang:1.26.10-alpine AS my2sql-builder
 
 ARG MY2SQL_REF=69b39554cb116d02fba389ff258ca9736dea7437
 RUN apk --no-cache add git
@@ -24,7 +24,7 @@ RUN git clone https://github.com/liuhr/my2sql.git . \
     && git checkout "$MY2SQL_REF" \
     && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/my2sql .
 
-FROM alpine:3.20 AS online-ddl-tools
+FROM alpine:3.22.7 AS online-ddl-tools
 
 ARG TARGETARCH
 ARG GH_OST_VERSION=1.1.6
@@ -45,7 +45,7 @@ RUN apk --no-cache add ca-certificates curl tar \
     && tar -xzf /tmp/percona-toolkit.tar.gz -C /tmp \
     && install -m 0755 "/tmp/percona-toolkit-${PERCONA_TOOLKIT_VERSION}/bin/pt-online-schema-change" /out/pt-online-schema-change
 
-FROM alpine:3.20
+FROM alpine:3.22.7
 
 RUN apk --no-cache add ca-certificates tzdata wget perl perl-dbi perl-dbd-mysql
 WORKDIR /app
