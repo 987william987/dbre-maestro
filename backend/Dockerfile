@@ -1,4 +1,4 @@
-FROM golang:1.25-alpine AS builder
+FROM golang:1.26.10-alpine AS builder
 WORKDIR /app
 RUN apk --no-cache add build-base
 COPY go.mod go.sum ./
@@ -6,7 +6,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=1 GOOS=linux go build -ldflags="-s -w" -o maestro ./cmd/server
 
-FROM golang:1.25-alpine AS my2sql-builder
+FROM golang:1.26.10-alpine AS my2sql-builder
 ARG MY2SQL_REF=69b39554cb116d02fba389ff258ca9736dea7437
 RUN apk --no-cache add git
 WORKDIR /src/my2sql
@@ -14,7 +14,7 @@ RUN git clone https://github.com/liuhr/my2sql.git . \
     && git checkout "$MY2SQL_REF" \
     && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/my2sql .
 
-FROM alpine:3.20 AS online-ddl-tools
+FROM alpine:3.22.7 AS online-ddl-tools
 ARG TARGETARCH
 ARG GH_OST_VERSION=1.1.6
 ARG GH_OST_RELEASE_DATE=20231207144046
@@ -35,7 +35,7 @@ RUN apk --no-cache add ca-certificates curl tar \
     && install -m 0755 "/tmp/percona-toolkit-${PERCONA_TOOLKIT_VERSION}/bin/pt-online-schema-change" /out/pt-online-schema-change \
     && install -m 0755 "/tmp/percona-toolkit-${PERCONA_TOOLKIT_VERSION}/bin/pt-archiver" /out/pt-archiver
 
-FROM alpine:3.20 AS runtime-base
+FROM alpine:3.22.7 AS runtime-base
 RUN apk --no-cache add ca-certificates wget perl perl-dbi perl-dbd-mysql
 WORKDIR /app
 COPY --from=builder /app/maestro .
