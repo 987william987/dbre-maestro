@@ -4,13 +4,13 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
+import { MAESTRO_REALTIME_EVENT, type MaestroRealtimeEvent } from '@/shared/realtime/events'
 import { getChangePlan, retryChangePlan, withdrawChangePlan } from '@/modules/tickets/api'
 import type { ChangePlan } from '@/modules/tickets/api'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { ExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 
-const terminalStatuses = new Set(['completed', 'failed', 'withdrawn', 'cancelled'])
 
 function statusClass(status: string) {
   if (status === 'completed') return 'border-success/30 bg-success/10 text-success'
@@ -136,11 +136,19 @@ export function ChangePlanDetailPage() {
     return invalidatePendingRequests
   }, [invalidatePendingRequests, refresh])
 
+  // The server pushes change_plan.updated over SSE when the plan or one of its
+  // child tickets changes; a reconnect ("ready") may have missed some.
+  const planID = plan?.id
   useEffect(() => {
-    if (!plan || terminalStatuses.has(plan.status)) return
-    const timer = window.setInterval(() => void refresh(true), 3000)
-    return () => window.clearInterval(timer)
-  }, [plan, refresh])
+    if (!planID) return
+    const handleRealtime = (event: Event) => {
+      const message = (event as CustomEvent<MaestroRealtimeEvent>).detail
+      const changed = message?.event === 'change_plan.updated' && (message.data as { plan_id?: number } | null)?.plan_id === planID
+      if (changed || message?.event === 'ready') void refresh(true)
+    }
+    window.addEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
+    return () => window.removeEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
+  }, [planID, refresh])
 
   const isOwner = plan != null && user?.id === plan.submitter_id
   const canRetry = user?.authGroups.some((group) => group === 'admin' || group === 'dba') === true

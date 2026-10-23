@@ -4,6 +4,7 @@ import * as binlogApi from '@/modules/binlog-export/api'
 import { BinlogExportPage } from './BinlogExportPage'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
+import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 
 vi.mock('@/modules/binlog-export/api', () => ({
   listBinlogExportConnections: vi.fn(),
@@ -357,30 +358,33 @@ describe('BinlogExportPage', () => {
 		expect(screen.queryByRole('button', { name: 'Download forward SQL for job 41' })).not.toBeInTheDocument()
 	})
 
-	it('active job 會 polling，進入 terminal state 後停止', async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true })
+	// 狀態由 SSE 推送後再重讀，不再用計時器輪詢；只有 binlog 匯出事件或重連才重讀。
+	it('收到 binlog_export.job.updated 或重連時重讀列表，且不再定時輪詢', async () => {
+		const realtime = (event: string) => act(() => { window.dispatchEvent(new CustomEvent(MAESTRO_REALTIME_EVENT, { detail: { event, data: { job_id: 41 } } })) })
 		mockedListJobs
 			.mockResolvedValueOnce({ items: [{ ...baseJob, status: 'running' }], total: 1 })
-			.mockResolvedValueOnce({ items: [{ ...baseJob, status: 'succeeded' }], total: 1 })
+			.mockResolvedValue({ items: [{ ...baseJob, status: 'succeeded' }], total: 1 })
 		render(<BinlogExportPage />)
 		await screen.findByRole('button', { name: 'Cancel job 41' })
-		await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+		await new Promise((done) => setTimeout(done, 2300))
+		expect(mockedListJobs).toHaveBeenCalledTimes(1)
+		realtime('data_archive.run.updated')
+		expect(mockedListJobs).toHaveBeenCalledTimes(1)
+		realtime('binlog_export.job.updated')
 		await waitFor(() => expect(mockedListJobs).toHaveBeenCalledTimes(2))
 		expect(mockedListJobs).toHaveBeenLastCalledWith(20, 0)
-		await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
-		expect(mockedListJobs).toHaveBeenCalledTimes(2)
-		vi.useRealTimers()
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel job 41' })).not.toBeInTheDocument())
+		realtime('ready')
+		await waitFor(() => expect(mockedListJobs).toHaveBeenCalledTimes(3))
 	})
 
-	it('頁面 unmount 後停止 active job polling', async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true })
+	it('頁面 unmount 後不再因事件重讀', async () => {
 		mockedListJobs.mockResolvedValue({ items: [{ ...baseJob, status: 'running' }], total: 1 })
 		const view = render(<BinlogExportPage />)
 		await screen.findByRole('button', { name: 'Cancel job 41' })
 		view.unmount()
-		await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+		window.dispatchEvent(new CustomEvent(MAESTRO_REALTIME_EVENT, { detail: { event: 'binlog_export.job.updated', data: { job_id: 41 } } }))
 		expect(mockedListJobs).toHaveBeenCalledTimes(1)
-		vi.useRealTimers()
 	})
 
 	it('interrupted job 顯示中斷狀態並允許重試', async () => {

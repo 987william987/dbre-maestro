@@ -301,3 +301,72 @@ func TestChangePlanCoordinatorRetainsPreviewForLegacyDeferredPlan(t *testing.T) 
 }
 
 func uint64Pointer(value uint64) *uint64 { return &value }
+
+// The plan detail page refreshes from these notifications instead of polling,
+// so each plan-level transition must announce itself, while a plan already
+// waiting for an admin must not re-announce on every coordinator tick.
+func TestChangePlanCoordinatorNotifiesPlanTransitions(t *testing.T) {
+	ctx := context.Background()
+	record := func(c *ChangePlanCoordinator) *[]uint64 {
+		notified := &[]uint64{}
+		c.notify = func(_ context.Context, planID, submitterID uint64) {
+			if submitterID != 7 {
+				t.Fatalf("submitter=%d", submitterID)
+			}
+			*notified = append(*notified, planID)
+		}
+		return notified
+	}
+
+	c := baseCoordinator()
+	notified := record(c)
+	c.createTicket = func(context.Context, createDDLOrDMLTicketCommand) (*createDDLOrDMLTicketResult, error) {
+		return &createDDLOrDMLTicketResult{}, nil
+	}
+	c.reconcile(ctx, coordinatorPlan(model.ChangePlanItemStatusWaitingDependency))
+	if len(*notified) != 1 {
+		t.Fatalf("materialized ticket notifications=%v", *notified)
+	}
+
+	c = baseCoordinator()
+	notified = record(c)
+	c.getTicket = func(context.Context, uint64) (*model.Ticket, error) {
+		return &model.Ticket{Status: model.TicketStatusCompleted}, nil
+	}
+	c.reconcile(ctx, coordinatorPlan(model.ChangePlanItemStatusTicketCreated))
+	if len(*notified) != 1 {
+		t.Fatalf("completed stage notifications=%v", *notified)
+	}
+
+	c = baseCoordinator()
+	notified = record(c)
+	c.getTicket = func(context.Context, uint64) (*model.Ticket, error) {
+		return &model.Ticket{Status: model.TicketStatusFailed}, nil
+	}
+	c.reconcile(ctx, coordinatorPlan(model.ChangePlanItemStatusTicketCreated))
+	if len(*notified) != 1 {
+		t.Fatalf("terminalized plan notifications=%v", *notified)
+	}
+
+	c = baseCoordinator()
+	notified = record(c)
+	c.getPermissions = func(context.Context, uint64) ([]string, error) { return nil, nil }
+	c.reconcile(ctx, coordinatorPlan(model.ChangePlanItemStatusWaitingDependency))
+	c.needsAttention = func(context.Context, uint64, uint64, uint64, string, string) error {
+		return errors.New("already needs admin attention")
+	}
+	c.reconcile(ctx, coordinatorPlan(model.ChangePlanItemStatusWaitingDependency))
+	if len(*notified) != 1 {
+		t.Fatalf("admin attention notifications=%v", *notified)
+	}
+
+	c = baseCoordinator()
+	notified = record(c)
+	c.getTicket = func(context.Context, uint64) (*model.Ticket, error) {
+		return &model.Ticket{Status: model.TicketStatusPendingReview}, nil
+	}
+	c.reconcile(ctx, coordinatorPlan(model.ChangePlanItemStatusTicketCreated))
+	if len(*notified) != 0 {
+		t.Fatalf("idle tick notified: %v", *notified)
+	}
+}
