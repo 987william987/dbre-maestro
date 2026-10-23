@@ -310,3 +310,20 @@ wait
 	}
 	t.Fatalf("child process %d survived timeout", pid64)
 }
+
+// A zero Timeout means no deadline at all: real online DDL runs may take days,
+// so the adapter must not impose a default limit of its own.
+func TestAdapterWithoutTimeoutRunsToCompletion(t *testing.T) {
+	script := writeFakeTool(t, `sleep 2
+exit 0
+`)
+	req := toolRequest(ModeGhost)
+	req.Timeout = 0
+	p, err := NewGhostAdapter(script).Start(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Wait(); err != nil {
+		t.Fatalf("run without timeout ended with %v", err)
+	}
+}

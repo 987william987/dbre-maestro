@@ -200,7 +200,7 @@ Gate：double executor、double dispatch、different-connection bounded parallel
 
 Managed executor 將 O3 process adapter 接到 O4 lifecycle runner，但仍由未來 O7 注入 approved SQL／credential resolver，尚未 production wiring。執行中 output snapshot 經結構化 parser 擷取 phase、rows、percent、ETA、lag、Threads_running 與 throttle reason；latest update 最快每 2 秒、history 最快每 10 秒，且沿用 1,000 events／30 天上限。
 
-Pause／Resume 對 gh-ost 使用 control socket `throttle`／`no-throttle`，pt-osc 使用 `0600` pause file；Cancel 先走 gh-ost panic flag或 pt-osc SIGTERM，grace timeout 後終止 process group。正式執行成功時由工具本身清除 old table、new table 與 triggers；失敗、取消或中斷時保留 artifacts 供 DBA 人工確認，平台不主動執行 DROP。所有完成與取消都必須經 read-only verifier；artifact inventory 只查 `information_schema`，保存 confidence 與 bounded summary。Restart recovery 先取得 active snapshots，再標記 `interrupted`／釋放 lock，最後只回寫 discovery confidence 與 artifacts。
+Pause／Resume 對 gh-ost 使用 control socket `throttle`／`no-throttle`，pt-osc 使用 `0600` pause file；Cancel 先走 gh-ost panic flag或 pt-osc SIGTERM，grace timeout 後終止 process group。正式執行不設整體逾時（大表可能需要數天到數週），只能經 Pause／Cancel 或工具自身的 load／lag 條件停止；dry-run 仍限制 5 分鐘。正式執行成功時由工具本身清除 old table、new table 與 triggers；失敗、取消或中斷時保留 artifacts 供 DBA 人工確認，平台不主動執行 DROP。所有完成與取消都必須經 read-only verifier；artifact inventory 只查 `information_schema`，保存 confidence 與 bounded summary。Restart recovery 先取得 active snapshots，再標記 `interrupted`／釋放 lock，最後只回寫 discovery confidence 與 artifacts。
 
 Gate：progress malformed/truncated、pause/resume idempotency、cancel copy/cut-over race、process exits before/after signal、completed-after-cancel、artifacts、unknown outcome、restart discovery；禁止自動 DROP。
 
