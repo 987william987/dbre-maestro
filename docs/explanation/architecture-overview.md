@@ -95,11 +95,11 @@ DBRE Maestro 把這些能力集中在同一個工作台裡，並用 RBAC、DB Sc
 
 ## 即時更新模型
 
-通知、工單列表 / 詳情與資料歸檔的執行狀態目前不是純輪詢模式，而是：
+通知、工單列表 / 詳情、變更計畫詳情，以及 Binlog 匯出、資料表結構同步、資料歸檔的工作狀態目前不是純輪詢模式，而是：
 
 - 先用 REST 取得初始化資料
 - 再透過 `GET /api/events/stream` 建立 SSE
-- 後端發送 `notification.created`、`ticket.updated`、`data_archive.run.updated`
+- 後端發送 `notification.created`、`ticket.updated`、`change_plan.updated`、`binlog_export.job.updated`、`table_schema.sync_job.updated`、`data_archive.run.updated`
 
 這讓鈴鐺通知與工單狀態切換可以即時反映，又保留 REST 作為重整與重連補償來源。
 

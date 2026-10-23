@@ -232,21 +232,5 @@ type dataArchiveRunUpdatedEvent struct {
 // NotifyRunChanged tells connected users who may read archive tasks that a run
 // was queued, progressed, stopped or finished. The runner calls it too.
 func (h *DataArchiveHandler) NotifyRunChanged(ctx context.Context, taskID, runID uint64) {
-	if h.broker == nil {
-		return
-	}
-	var recipients []uint64
-	for _, userID := range h.broker.SubscribedUserIDs() {
-		permissions, err := h.getPermissions(ctx, userID)
-		if err != nil {
-			continue
-		}
-		for _, permission := range permissions {
-			if permission == "data_archive.read" {
-				recipients = append(recipients, userID)
-				break
-			}
-		}
-	}
-	h.broker.PublishToUsers(recipients, "data_archive.run.updated", dataArchiveRunUpdatedEvent{TaskID: taskID, RunID: runID})
+	publishToPermittedUsers(ctx, h.broker, h.getPermissions, "data_archive.read", "data_archive.run.updated", dataArchiveRunUpdatedEvent{TaskID: taskID, RunID: runID})
 }

@@ -157,7 +157,7 @@ func TestBinlogExportGetHidesJobAfterDBScopeRevocation(t *testing.T) {
 	sqlDB := sqlx.NewDb(db, "sqlmock")
 	h := NewMySQLBinlogExportHandler(
 		repository.NewMySQLBinlogExportRepo(sqlDB, []byte("01234567890123456789012345678901")), nil,
-		repository.NewUserRepo(sqlDB), nil, nil,
+		repository.NewUserRepo(sqlDB), nil, nil, nil,
 	)
 	mock.ExpectQuery("SELECT \\* FROM mysql_binlog_export_jobs WHERE id = \\?").WithArgs(uint64(42)).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "source_connection_id"}).AddRow(42, 99))

@@ -15,6 +15,7 @@ import (
 
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/realtime"
 	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/dbre-maestro/maestro/internal/tableschema"
 	"github.com/go-chi/chi/v5"
@@ -33,6 +34,8 @@ type TableSchemaHandler struct {
 	previews    *tableschema.SyncPreviewStore
 	syncJobs    tableSchemaSyncJobStore
 	logAudit    func(context.Context, repository.AuditEntry) error
+	broker      *realtime.Broker
+	permissions func(context.Context, uint64) ([]string, error)
 }
 
 type tableSchemaSyncJobStore interface {
@@ -46,8 +49,10 @@ type tableSchemaSyncJobStore interface {
 
 const tableSchemaExportTimeout = 30 * time.Second
 
-func NewTableSchemaHandler(connections *repository.DBConnectionRepo, users *repository.UserRepo, audit *repository.AuditRepo, syncJobs *repository.TableSchemaSyncRepo) *TableSchemaHandler {
+func NewTableSchemaHandler(connections *repository.DBConnectionRepo, users *repository.UserRepo, audit *repository.AuditRepo, syncJobs *repository.TableSchemaSyncRepo, broker *realtime.Broker) *TableSchemaHandler {
 	return &TableSchemaHandler{
+		broker:      broker,
+		permissions: users.GetEffectivePermissionKeys,
 		connections: connections,
 		list: func(ctx context.Context, userID uint64) ([]model.DBConnection, error) {
 			return listAccessibleConnections(ctx, connections, users, userID)
@@ -434,6 +439,7 @@ func (h *TableSchemaHandler) CreateSyncJob(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.auditSyncJob(r, job, "table_schema_sync_job_create", "succeeded")
+	h.NotifySyncJobChanged(r.Context(), job.ID)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(job)
@@ -489,6 +495,7 @@ func (h *TableSchemaHandler) CancelSyncJob(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.auditSyncJob(r, job, "table_schema_sync_job_cancel", "succeeded")
+	h.NotifySyncJobChanged(r.Context(), job.ID)
 	jsonOK(w, map[string]any{"cancel_requested": true})
 }
 func (h *TableSchemaHandler) RetrySyncJob(w http.ResponseWriter, r *http.Request) {
@@ -539,6 +546,7 @@ func (h *TableSchemaHandler) RetrySyncJob(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.auditSyncJob(r, job, "table_schema_sync_job_retry", "succeeded")
+	h.NotifySyncJobChanged(r.Context(), job.ID)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(job)
@@ -590,4 +598,14 @@ func tableSchemaError(w http.ResponseWriter, status int, code tableschema.ErrorC
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": string(code), "error": message})
+}
+
+type tableSchemaSyncJobUpdatedEvent struct {
+	JobID uint64 `json:"job_id"`
+}
+
+// NotifySyncJobChanged tells connected users who may read table schemas that a
+// sync job was queued, progressed a table, or finished. The worker calls it too.
+func (h *TableSchemaHandler) NotifySyncJobChanged(ctx context.Context, jobID uint64) {
+	publishToPermittedUsers(ctx, h.broker, h.permissions, "table_schemas.read", "table_schema.sync_job.updated", tableSchemaSyncJobUpdatedEvent{JobID: jobID})
 }

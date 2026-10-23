@@ -140,11 +140,17 @@ func TestSyncWorkerIntegration(t *testing.T) {
 	t.Run("dependency order creates parent before child", func(t *testing.T) {
 		store := makeStore("parent", "child")
 		worker := NewSyncWorker(store, connections, nil, nil)
+		// The open job detail refreshes per table: started and created each notify.
+		changes := 0
+		worker.OnJobChanged(func(context.Context, uint64) { changes++ })
 		if err := worker.runJob(context.Background(), &store.job); err != nil {
 			t.Fatal(err)
 		}
 		if store.job.Status != model.TableSchemaSyncCompleted || store.job.CreatedCount != 2 {
 			t.Fatalf("job = %+v", store.job)
+		}
+		if changes != 4 {
+			t.Fatalf("per-table changes = %d, want 4", changes)
 		}
 	})
 
