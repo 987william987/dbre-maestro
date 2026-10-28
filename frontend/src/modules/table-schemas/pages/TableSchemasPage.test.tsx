@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuth } from '@/shared/auth/AuthContext'
 import * as api from '@/modules/table-schemas/api'
 import { TableSchemasPage } from '@/modules/table-schemas/pages/TableSchemasPage'
 import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
+import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 
 vi.mock('@/shared/auth/AuthContext', () => ({ useAuth: vi.fn() }))
 vi.mock('@/modules/table-schemas/api', async () => {
@@ -51,6 +52,30 @@ describe('TableSchemasPage', () => {
 	fireEvent.click(screen.getByRole('button', { name: 'View job 8' }))
 	expect(await screen.findByText('orders')).toBeInTheDocument()
 	expect(screen.getByText('12 ms')).toBeInTheDocument()
+  })
+
+  // 同步進度由 SSE 推送：列表與開著的 detail 依事件重讀，事件指到別的 job 時 detail 不動，且不再定時輪詢。
+  it('收到 table_schema.sync_job.updated 時重讀列表與開著的 detail', async () => {
+	const realtime = (event: string, data: unknown) => act(() => { window.dispatchEvent(new CustomEvent(MAESTRO_REALTIME_EVENT, { detail: { event, data } })) })
+	const running = schemaJob({ id: 8, status: 'running', created_count: 0, table_count: 2 })
+	mockedAPI.listTableSchemaJobs.mockResolvedValue({ items: [running], total: 1 })
+	mockedAPI.getTableSchemaJob.mockResolvedValue({ job: running, items: [{ id: 1, job_id: 8, table_name: 'orders', dependency_order: 1, status: 'pending' }] })
+	render(<TableSchemasPage />)
+	await screen.findByText('#8')
+	fireEvent.click(screen.getByRole('button', { name: 'View job 8' }))
+	expect(await screen.findByText('orders')).toBeInTheDocument()
+	await new Promise((done) => setTimeout(done, 2300))
+	expect(mockedAPI.listTableSchemaJobs).toHaveBeenCalledTimes(1)
+
+	realtime('table_schema.sync_job.updated', { job_id: 99 })
+	await waitFor(() => expect(mockedAPI.listTableSchemaJobs).toHaveBeenCalledTimes(2))
+	expect(mockedAPI.getTableSchemaJob).toHaveBeenCalledTimes(1)
+
+	mockedAPI.getTableSchemaJob.mockResolvedValue({ job: running, items: [{ id: 1, job_id: 8, table_name: 'orders', dependency_order: 1, status: 'created', duration_ms: 34 }] })
+	realtime('table_schema.sync_job.updated', { job_id: 8 })
+	expect(await screen.findByText('34 ms')).toBeInTheDocument()
+	realtime('ready', { ok: true })
+	await waitFor(() => expect(mockedAPI.getTableSchemaJob).toHaveBeenCalledTimes(3))
   })
 
   it('確認後送出 cancel，retry drift 則顯示後端拒絕原因', async () => {

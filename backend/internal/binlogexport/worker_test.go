@@ -123,6 +123,33 @@ func TestWorkerSuccessPublishesForwardAndRollbackTogether(t *testing.T) {
 	}
 }
 
+// The page refreshes from these notifications instead of polling, so every
+// phase change and the terminal write must produce one, failures included.
+func TestWorkerNotifiesPhaseAndTerminalChanges(t *testing.T) {
+	store := &fakeJobStore{status: model.MySQLBinlogExportStatusRunning, cancelled: make(chan struct{})}
+	w := NewWorker(store, fakeConnectionStore{}, fakeSettingsStore{}, nil)
+	var changes []uint64
+	w.OnJobChanged(func(_ context.Context, jobID uint64) { changes = append(changes, jobID) })
+	w.run = func(_ context.Context, req my2sql.Request) (my2sql.Result, error) {
+		return my2sql.Result{SQL: string(req.WorkType) + ";", StatementCount: 1}, nil
+	}
+	job := positionJob()
+	w.execute(context.Background(), job)
+	// generating_forward, generating_rollback, persisting_artifacts, terminal
+	if len(changes) != 4 || changes[3] != job.ID {
+		t.Fatalf("success changes=%v", changes)
+	}
+
+	changes = nil
+	w.run = func(context.Context, my2sql.Request) (my2sql.Result, error) {
+		return my2sql.Result{}, errors.New("boom")
+	}
+	w.execute(context.Background(), positionJob())
+	if !store.failed || len(changes) != 2 {
+		t.Fatalf("failure changes=%v failed=%v", changes, store.failed)
+	}
+}
+
 func TestWorkerDispatchRecoversPanicAndMarksJobFailed(t *testing.T) {
 	job := *positionJob()
 	store := &fakeJobStore{status: model.MySQLBinlogExportStatusRunning, cancelled: make(chan struct{}), failedCh: make(chan struct{}, 1), queued: []model.MySQLBinlogExportJob{job}}

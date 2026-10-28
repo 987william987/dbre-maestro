@@ -1,7 +1,6 @@
 package onlineddl
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,8 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/dbre-maestro/maestro/internal/toolexec"
 )
 
 const (
@@ -64,9 +64,9 @@ func (a *CommandAdapter) Version(ctx context.Context) (string, error) {
 	}
 	versionCtx, cancel := context.WithTimeout(ctx, toolVersionTimeout)
 	defer cancel()
-	buffer := &limitedBuffer{limit: 4096}
+	buffer := toolexec.NewTailBuffer(4096)
 	cmd := exec.CommandContext(versionCtx, a.path, "--version")
-	cmd.Env = sanitizedEnvironment()
+	cmd.Env = toolexec.SanitizedEnvironment()
 	cmd.Stdout, cmd.Stderr = buffer, buffer
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("%w: version detection failed", ErrToolUnavailable)
@@ -98,21 +98,21 @@ func (a *CommandAdapter) Start(ctx context.Context, req ToolRequest) (ToolProces
 		return nil, err
 	}
 	configPath := filepath.Join(workDir, "client.cnf")
-	if err := os.WriteFile(configPath, []byte(renderClientConfig(req)), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(toolexec.RenderClientConfig(req.Host, req.Port, req.Username, req.Password)), 0o600); err != nil {
 		cleanup()
 		return nil, fmt.Errorf("write online ddl client config: %w", err)
 	}
 	args := a.buildArgs(req, workDir, configPath)
 	cmd := exec.Command(a.path, args...)
-	cmd.Env = sanitizedEnvironment()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = toolexec.SanitizedEnvironment()
+	cmd.SysProcAttr = toolexec.ProcessGroupAttr()
 	limit := req.MaxOutputBytes
 	if limit <= 0 {
 		limit = defaultToolOutputBytes
 	} else if limit > maxToolOutputBytes {
 		limit = maxToolOutputBytes
 	}
-	stdout, stderr := &limitedBuffer{limit: limit}, &limitedBuffer{limit: limit}
+	stdout, stderr := toolexec.NewTailBuffer(limit), toolexec.NewTailBuffer(limit)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Start(); err != nil {
 		cleanup()
@@ -177,7 +177,7 @@ type commandProcess struct {
 	pausePath      string
 	panicPath      string
 	ghostCommand   func(string) error
-	stdout, stderr *limitedBuffer
+	stdout, stderr *toolexec.TailBuffer
 	password       string
 	cleanup        func()
 	done           chan struct{}
@@ -191,7 +191,7 @@ type commandProcess struct {
 
 func (p *commandProcess) PID() int { return p.cmd.Process.Pid }
 func (p *commandProcess) Output() ToolResult {
-	return ToolResult{Stdout: redact(p.stdout.String(), p.password), Stderr: redact(p.stderr.String(), p.password), OutputTruncated: p.stdout.Truncated() || p.stderr.Truncated()}
+	return ToolResult{Stdout: toolexec.Redact(p.stdout.String(), p.password), Stderr: toolexec.Redact(p.stderr.String(), p.password), OutputTruncated: p.stdout.Truncated() || p.stderr.Truncated()}
 }
 func (p *commandProcess) Pause() error {
 	if p.mode == ModeGhost {
@@ -268,17 +268,7 @@ func (p *commandProcess) Terminate() error {
 	var err error
 	p.terminateOnce.Do(func() {
 		if p.cmd.Process != nil {
-			err = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
-			if errors.Is(err, syscall.ESRCH) {
-				err = nil
-			}
-			go func() {
-				select {
-				case <-p.done:
-				case <-time.After(2 * time.Second):
-					_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-				}
-			}()
+			err = toolexec.TerminateProcessGroup(p.cmd.Process.Pid, p.done, 2*time.Second)
 		}
 	})
 	return err
@@ -291,39 +281,6 @@ func (p *commandProcess) setContextErr(err error) {
 	p.mu.Unlock()
 }
 
-type limitedBuffer struct {
-	buffer    bytes.Buffer
-	limit     int
-	truncated bool
-	mu        sync.Mutex
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	original := len(p)
-	if b.limit <= 0 {
-		b.truncated = b.truncated || original > 0
-		return original, nil
-	}
-	if len(p) >= b.limit {
-		b.buffer.Reset()
-		_, _ = b.buffer.Write(p[len(p)-b.limit:])
-		b.truncated = b.truncated || original > b.limit
-		return original, nil
-	}
-	overflow := b.buffer.Len() + len(p) - b.limit
-	if overflow > 0 {
-		retained := append([]byte(nil), b.buffer.Bytes()[overflow:]...)
-		b.buffer.Reset()
-		_, _ = b.buffer.Write(retained)
-		b.truncated = true
-	}
-	_, _ = b.buffer.Write(p)
-	return original, nil
-}
-func (b *limitedBuffer) String() string  { b.mu.Lock(); defer b.mu.Unlock(); return b.buffer.String() }
-func (b *limitedBuffer) Truncated() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.truncated }
 func sendGhostCommand(path, command string) error {
 	conn, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
@@ -333,29 +290,4 @@ func sendGhostCommand(path, command string) error {
 	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 	_, err = fmt.Fprintln(conn, command)
 	return err
-}
-func renderClientConfig(req ToolRequest) string {
-	return "[client]\nhost=" + quoteConfig(req.Host) + "\nport=" + strconv.Itoa(int(req.Port)) + "\nuser=" + quoteConfig(req.Username) + "\npassword=" + quoteConfig(req.Password) + "\n"
-}
-func quoteConfig(value string) string {
-	value = strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\n", "\\n", "\r", "\\r").Replace(value)
-	return "\"" + value + "\""
-}
-func sanitizedEnvironment() []string {
-	result := []string{}
-	for _, item := range os.Environ() {
-		key, _, _ := strings.Cut(item, "=")
-		upper := strings.ToUpper(key)
-		if strings.Contains(upper, "PASSWORD") || strings.Contains(upper, "SECRET") || strings.Contains(upper, "TOKEN") {
-			continue
-		}
-		result = append(result, item)
-	}
-	return result
-}
-func redact(value, password string) string {
-	if password == "" {
-		return value
-	}
-	return strings.ReplaceAll(value, password, "[REDACTED]")
 }

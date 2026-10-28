@@ -268,14 +268,20 @@ func (h *ChangePlanHandler) canViewFullQueue(ctx context.Context, userID uint64)
 	if h.canViewFull != nil {
 		return h.canViewFull(ctx, userID)
 	}
-	if h.users == nil || userID == 0 {
+	return changePlanFullQueueViewer(ctx, h.users, userID)
+}
+
+// changePlanFullQueueViewer reports whether userID sees every change plan
+// rather than only their own: all-permissions users and the admin and DBA groups.
+func changePlanFullQueueViewer(ctx context.Context, users *repository.UserRepo, userID uint64) (bool, error) {
+	if users == nil || userID == 0 {
 		return false, nil
 	}
-	all, err := h.users.HasAllPermissions(ctx, userID)
+	all, err := users.HasAllPermissions(ctx, userID)
 	if err != nil || all {
 		return all, err
 	}
-	groups, err := h.users.GetAuthGroups(ctx, userID)
+	groups, err := users.GetAuthGroups(ctx, userID)
 	if err != nil {
 		return false, err
 	}
@@ -523,6 +529,7 @@ func (h *ChangePlanHandler) Withdraw(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.tickets != nil {
 		h.tickets.syncChangePlanTerminalizedTickets(r.Context(), result)
+		h.tickets.publishChangePlanUpdate(r.Context(), plan.ID, plan.SubmitterID)
 	}
 	updated, _ := h.plans.GetOwnedByID(r.Context(), plan.ID, plan.SubmitterID)
 	h.log(r, updated, "change_plan_withdraw")
@@ -561,6 +568,9 @@ func (h *ChangePlanHandler) Retry(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !changed {
 		changePlanError(w, http.StatusConflict, "invalid_change_plan_transition", "change plan cannot be retried")
 		return
+	}
+	if h.tickets != nil {
+		h.tickets.publishChangePlanUpdate(r.Context(), plan.ID, plan.SubmitterID)
 	}
 	updated, _ := h.plans.GetByID(r.Context(), plan.ID)
 	h.log(r, updated, "change_plan_retry")

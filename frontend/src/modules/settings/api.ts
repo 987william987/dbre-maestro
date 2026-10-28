@@ -101,6 +101,8 @@ function normalizeSettings(settings: PlatformSettings): PlatformSettings {
       'gh-ost': settings.online_ddl_tools?.['gh-ost'] ?? { available: false },
       'pt-osc': settings.online_ddl_tools?.['pt-osc'] ?? { available: false },
     },
+    data_archive_enabled: typeof settings.data_archive_enabled === 'boolean' ? settings.data_archive_enabled : false,
+    data_archive_tool: settings.data_archive_tool ?? { available: false },
   }
 }
 

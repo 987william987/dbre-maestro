@@ -69,6 +69,30 @@ func TestSyncWorkerDispatchRunsOnlyClaimedJob(t *testing.T) {
 	}
 }
 
+// Pages refresh from these notifications instead of polling: a claimed job
+// is announced when it starts and again once its terminal status is stored.
+func TestSyncWorkerNotifiesClaimAndTerminal(t *testing.T) {
+	store := &workerStoreStub{queued: []model.TableSchemaSyncJob{{ID: 42}}, claimed: true, current: &model.TableSchemaSyncJob{ID: 42, Status: model.TableSchemaSyncCompleted}}
+	worker := &SyncWorker{jobs: store, logger: slog.Default()}
+	var changes []uint64
+	worker.OnJobChanged(func(_ context.Context, jobID uint64) { changes = append(changes, jobID) })
+	worker.run = func(context.Context, *model.TableSchemaSyncJob) error {
+		if len(changes) != 1 {
+			t.Fatalf("job ran before its claim was announced: %v", changes)
+		}
+		return nil
+	}
+	worker.dispatch(context.Background())
+	if len(changes) != 2 || changes[0] != 42 || changes[1] != 42 {
+		t.Fatalf("changes=%v", changes)
+	}
+	store.claimed = false
+	worker.dispatch(context.Background())
+	if len(changes) != 2 {
+		t.Fatalf("unclaimed job announced: %v", changes)
+	}
+}
+
 func TestSyncWorkerStartInterruptsOldJobsBeforePolling(t *testing.T) {
 	store := &workerStoreStub{}
 	worker := &SyncWorker{jobs: store, logger: slog.Default(), poll: time.Hour, run: func(context.Context, *model.TableSchemaSyncJob) error { return nil }}

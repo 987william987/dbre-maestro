@@ -34,6 +34,14 @@ type ChangePlanExecutionGate struct {
 	ReviewSnapshots  []model.ChangePlanReviewSnapshot
 }
 
+// ChangePlanIDForItem returns the change plan that owns a plan item; tickets
+// store only the item, and SELECT * on tickets does not join the plan.
+func (r *TicketRepo) ChangePlanIDForItem(ctx context.Context, itemID uint64) (uint64, error) {
+	var planID uint64
+	err := r.db.GetContext(ctx, &planID, `SELECT s.change_plan_id FROM change_plan_items i JOIN change_plan_stages s ON s.id=i.change_plan_stage_id WHERE i.id=?`, itemID)
+	return planID, err
+}
+
 func (r *TicketRepo) ChangePlanExecutionGate(ctx context.Context, ticketID uint64) (ChangePlanExecutionGate, error) {
 	var row struct {
 		ItemID               uint64 `db:"item_id"`

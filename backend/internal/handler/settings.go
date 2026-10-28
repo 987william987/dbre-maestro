@@ -9,6 +9,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/dbre-maestro/maestro/internal/dataarchive"
 	"github.com/dbre-maestro/maestro/internal/job"
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
@@ -25,6 +26,7 @@ type SettingsHandler struct {
 	appEnv               string
 	larkCallbackReloader settingsRuntimeReloader
 	onlineDDLAdapters    map[string]onlineddl.Adapter
+	ptArchiverPath       string
 }
 
 type SettingsHandlerOption func(*SettingsHandler)
@@ -36,7 +38,8 @@ type onlineDDLToolReadiness struct {
 
 type settingsResponse struct {
 	*model.PlatformSettings
-	OnlineDDLTools map[string]onlineDDLToolReadiness `json:"online_ddl_tools"`
+	OnlineDDLTools  map[string]onlineDDLToolReadiness `json:"online_ddl_tools"`
+	DataArchiveTool dataarchive.Readiness             `json:"data_archive_tool"`
 }
 
 type settingsRuntimeReloader interface {
@@ -57,6 +60,10 @@ func WithSettingsHandlerLarkCallbackReloader(reloader settingsRuntimeReloader) S
 
 func WithSettingsHandlerOnlineDDLAdapters(adapters map[string]onlineddl.Adapter) SettingsHandlerOption {
 	return func(h *SettingsHandler) { h.onlineDDLAdapters = adapters }
+}
+
+func WithSettingsHandlerPTArchiverPath(path string) SettingsHandlerOption {
+	return func(h *SettingsHandler) { h.ptArchiverPath = path }
 }
 
 func normalizeOIDCScopes(scopes []string) []string {
@@ -116,6 +123,7 @@ func (h *SettingsHandler) writeSettingsResponse(w http.ResponseWriter, ctx conte
 	jsonOK(w, settingsResponse{
 		PlatformSettings: settings,
 		OnlineDDLTools:   onlineDDLReadiness(ctx, h.onlineDDLAdapters),
+		DataArchiveTool:  dataarchive.ToolReadiness(ctx, h.ptArchiverPath),
 	})
 }
 
@@ -605,6 +613,7 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"sql_export_postgres_statement_timeout_ms":    req.SQLExportPostgresStatementTimeoutMs,
 			"ddl_ghost_enabled":                           req.DDLGhostEnabled,
 			"ddl_ptosc_enabled":                           req.DDLPTOSCEnabled,
+			"data_archive_enabled":                        req.DataArchiveEnabled,
 			"db_metadata_inventory_enabled":               req.DBMetadataInventoryEnabled,
 			"db_metadata_inventory_regions":               req.DBMetadataInventoryRegions,
 			"db_metadata_inventory_engines":               req.DBMetadataInventoryEngines,

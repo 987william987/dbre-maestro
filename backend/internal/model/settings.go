@@ -83,6 +83,7 @@ type PlatformSettings struct {
 	DBMetadataCronTimezone                string           `json:"db_metadata_cron_timezone"`
 	DDLGhostEnabled                       bool             `json:"ddl_ghost_enabled"`
 	DDLPTOSCEnabled                       bool             `json:"ddl_ptosc_enabled"`
+	DataArchiveEnabled                    bool             `json:"data_archive_enabled"`
 }
 
 type ApprovalWorkflowType string

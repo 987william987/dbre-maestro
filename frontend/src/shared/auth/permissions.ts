@@ -25,6 +25,9 @@ export function defaultRouteForPermissions(userPermissions: string[]) {
   if (userPermissions.includes('table_schemas.read')) {
     return '/dba-tools/table-schemas'
   }
+  if (userPermissions.includes('data_archive.read')) {
+    return '/dba-tools/data-archive'
+  }
   if (userPermissions.includes('users.read') || userPermissions.includes('users.write')) {
     return '/users'
   }

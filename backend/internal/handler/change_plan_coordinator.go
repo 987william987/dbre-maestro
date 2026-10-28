@@ -28,6 +28,7 @@ type ChangePlanCoordinator struct {
 	buildPreview   func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError)
 	logAudit       func(context.Context, repository.AuditEntry) error
 	autoExecute    func(context.Context, *model.Ticket) error
+	notify         func(ctx context.Context, planID, submitterID uint64)
 }
 
 func NewChangePlanCoordinator(plans *repository.ChangePlanRepo, tickets *repository.TicketRepo, users *repository.UserRepo, creator *TicketHandler, preview *ChangePlanHandler, audit *repository.AuditRepo) *ChangePlanCoordinator {
@@ -37,6 +38,7 @@ func NewChangePlanCoordinator(plans *repository.ChangePlanRepo, tickets *reposit
 		getTicket: tickets.GetBySourceChangePlanItemID, getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys,
 		createTicket: creator.createDDLOrDMLTicket, buildPreview: preview.buildPreview, logAudit: audit.Log,
 		autoExecute: creator.startEligibleChangePlanAutoExecution,
+		notify:      creator.publishChangePlanUpdate,
 		syncTerminal: func(ctx context.Context, result *repository.ChangePlanTerminalizeResult) {
 			creator.syncChangePlanTerminalizedTickets(ctx, result)
 		},
@@ -157,11 +159,15 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 			c.block(ctx, plan, stage, item, code, createErr.Error())
 			return
 		}
+		c.changed(ctx, plan)
 	}
 	if allCompleted {
 		hasNext := stage.Position < uint(len(plan.Stages))
-		if c.completeStage(ctx, plan.ID, stage.ID, stage.Position, hasNext) == nil && !hasNext {
-			c.log(ctx, plan, "change_plan_complete")
+		if c.completeStage(ctx, plan.ID, stage.ID, stage.Position, hasNext) == nil {
+			c.changed(ctx, plan)
+			if !hasNext {
+				c.log(ctx, plan, "change_plan_complete")
+			}
 		}
 	}
 }
@@ -229,13 +235,24 @@ func (c *ChangePlanCoordinator) block(ctx context.Context, plan *model.ChangePla
 			position = &value
 		}
 		result, err := c.terminalize(ctx, repository.ChangePlanTerminalizeInput{PlanID: plan.ID, TargetStatus: model.ChangePlanStatusFailed, FailedStagePosition: position, FailureItemID: itemID, StableErrorCode: code, ErrorSummary: summary})
-		if err == nil && c.syncTerminal != nil {
-			c.syncTerminal(ctx, result)
+		if err == nil {
+			if c.syncTerminal != nil {
+				c.syncTerminal(ctx, result)
+			}
+			c.changed(ctx, plan)
 		}
 		return
 	}
-	if c.needsAttention != nil {
-		_ = c.needsAttention(ctx, plan.ID, stageID, itemID, code, summary)
+	// needsAttention errors when the plan was already marked, so repeated
+	// blocks on later ticks stay quiet.
+	if c.needsAttention != nil && c.needsAttention(ctx, plan.ID, stageID, itemID, code, summary) == nil {
+		c.changed(ctx, plan)
+	}
+}
+
+func (c *ChangePlanCoordinator) changed(ctx context.Context, plan *model.ChangePlan) {
+	if c.notify != nil {
+		c.notify(ctx, plan.ID, plan.SubmitterID)
 	}
 }
 

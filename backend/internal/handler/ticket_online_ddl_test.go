@@ -168,3 +168,18 @@ func TestOnlineDDLCreateHashIgnoresOnlyAutoIncrementCounter(t *testing.T) {
 		t.Fatal("AUTO_INCREMENT counter changed DDL identity")
 	}
 }
+
+// Copying a large table with gh-ost or pt-osc can take days or weeks; a
+// deadline on the real run would kill a nearly finished copy. Only pause and
+// cancel (and the tools' load/lag limits) may stop it.
+func TestOnlineDDLExecutionRequestHasNoDeadline(t *testing.T) {
+	statement := onlineddl.Statement{Database: "billing", Table: "orders", AlterClause: "ADD COLUMN note text"}
+	conn := &model.DBConnection{Host: "writer.internal", Port: 3306, Username: "dba"}
+	req := onlineDDLExecutionRequest(statement, onlineddl.DefaultParameters(onlineddl.ModeGhost), conn, "pw")
+	if req.Timeout != 0 {
+		t.Fatalf("real online DDL run has a %s deadline", req.Timeout)
+	}
+	if req.Statement != statement || req.Host != "writer.internal" || req.Port != 3306 || req.Username != "dba" || req.Password != "pw" {
+		t.Fatalf("request=%+v", req)
+	}
+}

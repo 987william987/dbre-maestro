@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Ban, Database, Download, Eye, FileClock, Loader2, RefreshCw, RotateCcw, Send, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { MAESTRO_REALTIME_EVENT, type MaestroRealtimeEvent } from '@/shared/realtime/events'
 import {
   cancelBinlogExport,
   createBinlogExport,
@@ -113,11 +114,16 @@ export function BinlogExportPage() {
     return () => { active = false }
   }, [])
 
+  // The server pushes binlog_export.job.updated over SSE when a job is queued,
+  // changes phase or finishes; a reconnect ("ready") may have missed some.
   useEffect(() => {
-    if (!jobs.some((job) => activeStatuses.includes(job.status))) return
-    const timer = window.setInterval(() => void refreshJobs(true, jobOffset), 2000)
-    return () => window.clearInterval(timer)
-  }, [jobOffset, jobs, refreshJobs])
+    const handleRealtime = (event: Event) => {
+      const message = (event as CustomEvent<MaestroRealtimeEvent>).detail
+      if (message?.event === 'binlog_export.job.updated' || message?.event === 'ready') void refreshJobs(true, jobOffset)
+    }
+    window.addEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
+    return () => window.removeEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
+  }, [jobOffset, refreshJobs])
 
   useEffect(() => {
     if (draft.connectionID === '') {

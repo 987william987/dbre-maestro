@@ -16,6 +16,7 @@ import (
 
 	"github.com/dbre-maestro/maestro/internal/binlogexport"
 	"github.com/dbre-maestro/maestro/internal/config"
+	"github.com/dbre-maestro/maestro/internal/dataarchive"
 	"github.com/dbre-maestro/maestro/internal/db"
 	"github.com/dbre-maestro/maestro/internal/handler"
 	"github.com/dbre-maestro/maestro/internal/job"
@@ -272,6 +273,7 @@ func main() {
 	binlogExportRepo := repository.NewMySQLBinlogExportRepo(metaDB, cfg.EncryptionKey)
 	sessionLoopJobRepo := repository.NewSessionLoopJobRepo(metaDB, cfg.EncryptionKey)
 	tableSchemaSyncRepo := repository.NewTableSchemaSyncRepo(metaDB)
+	dataArchiveRepo := repository.NewDataArchiveRepo(metaDB)
 	auditRepo := repository.NewAuditRepo(metaDB)
 	queryAccessRepo := repository.NewQueryAccessRepo(metaDB)
 	recoveries, err := ticketRepo.RecoverExecutingTickets(context.Background())
@@ -403,19 +405,23 @@ func main() {
 		handler.WithSettingsHandlerAppEnv(cfg.AppEnv),
 		handler.WithSettingsHandlerLarkCallbackReloader(larkCardCallbackManager),
 		handler.WithSettingsHandlerOnlineDDLAdapters(handler.OnlineDDLToolAdapters()),
+		handler.WithSettingsHandlerPTArchiverPath(dataarchive.BinaryPath),
 	)
+	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, auditRepo, eventBroker, dataarchive.BinaryPath)
 	dbMetadataH := handler.NewDBMetadataHandler(dbMetadataRepo, dbConnRepo, settingsRepo)
-	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo)
+	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo, eventBroker)
 	sessionManagementService := sessionmanagement.NewService(sessionmanagement.NewAWSDiscoverer(), dbConnectionHostPolicy)
 	sessionManagementH := handler.NewSessionManagementHandler(dbConnRepo, userRepo, settingsRepo, sessionManagementService, auditRepo, sessionLoopJobRepo)
-	tableSchemaH := handler.NewTableSchemaHandler(dbConnRepo, userRepo, auditRepo, tableSchemaSyncRepo)
+	tableSchemaH := handler.NewTableSchemaHandler(dbConnRepo, userRepo, auditRepo, tableSchemaSyncRepo, eventBroker)
 	scheduledReportH := handler.NewScheduledSQLReportHandler(scheduledReportRepo, dbConnRepo, userRepo, queryAccessRepo, maskingRuleRepo, whitelistRepo, ticketRepo, maskingEngine, auditRepo, larkDispatcher)
 	inventoryJob := job.NewDBMetadataInventoryJob(settingsRepo, dbMetadataRepo, logger)
 	objectJob := job.NewDBMetadataObjectJob(settingsRepo, dbConnRepo, dbMetadataRepo, logger)
 	accountJob := job.NewDBMetadataAccountJob(settingsRepo, dbConnRepo, dbMetadataRepo, logger)
 	binlogExportWorker := binlogexport.NewWorker(binlogExportRepo, dbConnRepo, settingsRepo, logger)
+	binlogExportWorker.OnJobChanged(binlogExportH.NotifyJobChanged)
 	sessionLoopWorker := sessionmanagement.NewLoopWorker(sessionLoopJobRepo, dbConnRepo, settingsRepo, sessionManagementService, auditRepo, logger)
 	tableSchemaSyncWorker := tableschema.NewSyncWorker(tableSchemaSyncRepo, dbConnRepo, auditRepo, logger)
+	tableSchemaSyncWorker.OnJobChanged(tableSchemaH.NotifySyncJobChanged)
 
 	// Background scheduler: poll every 30s for due scheduled tickets
 	go runScheduler(ticketRepo, dbConnRepo, ticketH)
@@ -426,6 +432,15 @@ func main() {
 	go binlogExportWorker.Start(context.Background())
 	go sessionLoopWorker.Start(context.Background())
 	go tableSchemaSyncWorker.Start(context.Background())
+	dataArchiveCtx, cancelDataArchive := context.WithCancel(context.Background())
+	dataArchiveDone := make(chan struct{})
+	dataArchiveRunner := dataarchive.NewRunner(dataArchiveRepo, dataarchive.BinaryPath, dbConnRepo.GetByID, dbConnRepo)
+	dataArchiveRunner.OnRunChanged(dataArchiveH.NotifyRunChanged)
+	go func() {
+		defer close(dataArchiveDone)
+		dataArchiveRunner.Start(dataArchiveCtx)
+	}()
+	go handler.RunDataArchiveScheduler(dataArchiveCtx, dataArchiveH)
 	go changePlanCoordinator.Start(context.Background())
 
 	r := chi.NewRouter()
@@ -558,6 +573,29 @@ func main() {
 			r.With(middleware.RequirePermission("table_schemas.read")).Get("/sync/jobs/{id}", tableSchemaH.GetSyncJob)
 			r.With(middleware.RequirePermission("table_schemas.sync")).Post("/sync/jobs/{id}/cancel", tableSchemaH.CancelSyncJob)
 			r.With(middleware.RequirePermission("table_schemas.sync")).Post("/sync/jobs/{id}/retry", tableSchemaH.RetrySyncJob)
+		})
+
+		r.Route("/dba-tools/data-archive", func(r chi.Router) {
+			r.Use(requireAuth)
+			r.Use(middleware.RequireActiveUser(userRepo))
+			r.Use(middleware.InjectPermissions(userRepo))
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/readiness", dataArchiveH.Readiness)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/connections", dataArchiveH.Connections)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/connections/{connectionID}/databases", dataArchiveH.Databases)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/connections/{connectionID}/tables", dataArchiveH.Tables)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/connections/{connectionID}/indexes", dataArchiveH.Indexes)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/preview", dataArchiveH.Preview)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/tasks", dataArchiveH.ListTasks)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks", dataArchiveH.CreateTask)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/tasks/{id}", dataArchiveH.GetTask)
+			r.With(middleware.RequirePermission("data_archive.execute")).Put("/tasks/{id}", dataArchiveH.UpdateTask)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks/{id}/activate", dataArchiveH.SetTaskActive(true))
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks/{id}/deactivate", dataArchiveH.SetTaskActive(false))
+			r.With(middleware.RequirePermission("data_archive.execute")).Delete("/tasks/{id}", dataArchiveH.DeleteTask)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/tasks/{id}/runs", dataArchiveH.StartRun)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/runs/{id}", dataArchiveH.GetRun)
+			r.With(middleware.RequirePermission("data_archive.read")).Get("/runs/{id}/events", dataArchiveH.ListRunEvents)
+			r.With(middleware.RequirePermission("data_archive.execute")).Post("/runs/{id}/stop", dataArchiveH.StopRun)
 		})
 
 		r.Route("/db-connections", func(r chi.Router) {
@@ -826,11 +864,17 @@ func main() {
 	}()
 	larkCardCallbackManager.Stop()
 	cancelOnlineDDL()
+	cancelDataArchive()
 	ticketH.CancelActiveExecutionsForShutdown(ctx)
 	select {
 	case <-onlineDDLDone:
 	case <-ctx.Done():
 		slog.Warn("online ddl runner shutdown timed out")
+	}
+	select {
+	case <-dataArchiveDone:
+	case <-ctx.Done():
+		slog.Warn("data archive runner shutdown timed out")
 	}
 	if err := <-shutdownErr; err != nil {
 		slog.Warn("server shutdown failed", "err", err)

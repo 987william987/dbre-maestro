@@ -674,6 +674,35 @@ func (h *TicketHandler) publishTicketUpdate(ctx context.Context, ticket *model.T
 		TicketID: ticket.ID,
 		Status:   string(ticket.Status),
 	})
+	// A change plan's detail shows its child tickets' status. Tickets loaded
+	// with SELECT * carry only the plan item, so resolve the plan from it.
+	if ticket.SourceChangePlanItemID != nil && h.tickets != nil {
+		if planID, err := h.tickets.ChangePlanIDForItem(ctx, *ticket.SourceChangePlanItemID); err == nil {
+			h.publishChangePlanUpdate(ctx, planID, ticket.SubmitterID)
+		}
+	}
+}
+
+type changePlanUpdatedEvent struct {
+	PlanID uint64 `json:"plan_id"`
+}
+
+// publishChangePlanUpdate tells the plan's submitter and connected full-queue
+// viewers (who may open any plan) that it changed; the page re-reads it.
+func (h *TicketHandler) publishChangePlanUpdate(ctx context.Context, planID, submitterID uint64) {
+	if h.broker == nil || h.users == nil || planID == 0 {
+		return
+	}
+	recipients := []uint64{submitterID}
+	for _, userID := range h.broker.SubscribedUserIDs() {
+		if userID == submitterID {
+			continue
+		}
+		if full, err := changePlanFullQueueViewer(ctx, h.users, userID); err == nil && full {
+			recipients = append(recipients, userID)
+		}
+	}
+	h.broker.PublishToUsers(recipients, "change_plan.updated", changePlanUpdatedEvent{PlanID: planID})
 }
 
 func (h *TicketHandler) publishTicketUpdateByID(ctx context.Context, ticketID uint64, fallback *model.Ticket, actorID *uint64) {

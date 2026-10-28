@@ -55,6 +55,7 @@ type Worker struct {
 	global      chan struct{}
 	mu          sync.Mutex
 	active      map[uint64]struct{}
+	onChange    func(ctx context.Context, jobID uint64)
 }
 
 func NewWorker(jobs jobStore, connections connectionStore, settings settingsStore, logger *slog.Logger) *Worker {
@@ -63,6 +64,18 @@ func NewWorker(jobs jobStore, connections connectionStore, settings settingsStor
 	}
 	return &Worker{jobs: jobs, connections: connections, settings: settings, run: my2sql.Run,
 		logger: logger, global: make(chan struct{}, globalWorkers), active: make(map[uint64]struct{})}
+}
+
+// OnJobChanged registers a callback for job status and phase changes, so open
+// pages can refresh without polling.
+func (w *Worker) OnJobChanged(fn func(ctx context.Context, jobID uint64)) {
+	w.onChange = fn
+}
+
+func (w *Worker) changed(jobID uint64) {
+	if w.onChange != nil {
+		w.onChange(context.Background(), jobID)
+	}
 }
 
 func (w *Worker) Start(ctx context.Context) {
@@ -108,12 +121,14 @@ func (w *Worker) dispatch(ctx context.Context) {
 			}
 			continue
 		}
+		w.changed(job.ID)
 		go func() {
 			defer w.release(job.SourceConnectionID)
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					w.logger.Error("binlog export: worker panic", "job_id", job.ID, "panic", recovered)
 					_, _ = w.jobs.MarkFailed(context.Background(), job.ID, "worker_panic", "binlog export worker failed unexpectedly")
+					w.changed(job.ID)
 				}
 			}()
 			w.execute(ctx, &job)
@@ -165,6 +180,8 @@ func (w *Worker) release(connectionID uint64) {
 func (w *Worker) execute(parent context.Context, job *model.MySQLBinlogExportJob) {
 	started := time.Now()
 	completion := repository.MySQLBinlogExportCompletion{}
+	// Every return below follows a terminal write (or shutdown).
+	defer w.changed(job.ID)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	cancelled := make(chan struct{})
@@ -222,6 +239,7 @@ func (w *Worker) execute(parent context.Context, job *model.MySQLBinlogExportJob
 	completion.RangeResolveMs = uint64(time.Since(started).Milliseconds())
 
 	_, _ = w.jobs.UpdatePhase(ctx, job.ID, "generating_forward", "")
+	w.changed(job.ID)
 	phaseStarted := time.Now()
 	base.WorkType = my2sql.WorkTypeForward
 	forward, err := w.run(ctx, base)
@@ -235,6 +253,7 @@ func (w *Worker) execute(parent context.Context, job *model.MySQLBinlogExportJob
 		return
 	}
 	_, _ = w.jobs.UpdatePhase(ctx, job.ID, "generating_rollback", "")
+	w.changed(job.ID)
 	phaseStarted = time.Now()
 	base.WorkType = my2sql.WorkTypeRollback
 	rollback, err := w.run(ctx, base)
@@ -253,6 +272,7 @@ func (w *Worker) execute(parent context.Context, job *model.MySQLBinlogExportJob
 		{Kind: model.MySQLBinlogExportArtifactRollbackSQL, SQL: rollback.SQL, StatementCount: uint(rollback.StatementCount), ExpiresAt: expiresAt},
 	}
 	_, _ = w.jobs.UpdatePhase(ctx, job.ID, "persisting_artifacts", "")
+	w.changed(job.ID)
 	phaseStarted = time.Now()
 	completed, err := w.jobs.Complete(ctx, job.ID, completion, artifacts)
 	completion.ArtifactPersistMs = uint64(time.Since(phaseStarted).Milliseconds())

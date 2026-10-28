@@ -50,6 +50,7 @@
 | `/dba-tools/binlog-export` | `BinlogExportPage` | X | `BinlogExportPage.test.tsx` | 達標；涵蓋 time／position payload、未篩選確認、read-only、timestamp probe、取消／重試、preview／download／expired、錯誤狀態與 terminal polling |
 | `/dba-tools/sessions-management` | `SessionManagementPage` | X | `SessionManagementPage.test.tsx` | 達標；涵蓋 AWS/manual target、request abort、auto-refresh cleanup、filters、protected/read-only、identity payload、prefix preview/cancel、loop create/stop、Redis 邊界與 mutation failure |
 | `/dba-tools/table-schemas` | `TableSchemasPage` | X | `TableSchemasPage.test.tsx` | 達標；涵蓋 Export/Sync、permission、empty、partial failure、cancel、retry drift、stale response、target conflict 與 dependency cycle |
+| `/dba-tools/data-archive` | `DataArchivePage` | X | `DataArchivePage.test.tsx` | 達標；涵蓋列表／empty／停用與工具缺失警示、list 失敗、zh-TW 建立流程 payload、輸入表名確認、儲存失敗保留表單、定義變更與晚到 preview 回應作廢、token 過期、搬移只列 unique index、read-only、立即執行／刪除／排程開關、source_busy 拒絕、run polling 與 stop 後停止 polling |
 | `/db-connections` | `DBConnectionsPage` | W | `DBConnectionsPage.test.tsx` | 達標 |
 | `/db-connections/:id/overview` | `DBConnectionDetailPage` | R | `DBConnectionDetailPage.test.tsx` | 達標 |
 | `/db-connections/:id/databases` | `DBConnectionDetailPage` | R | `DBConnectionDetailPage.test.tsx` | 達標 |

@@ -121,9 +121,39 @@ func (r *TableSchemaSyncRepo) Claim(ctx context.Context, id uint64) (bool, error
 	return execChanged(r.db.ExecContext(ctx, `UPDATE table_schema_sync_jobs SET status = 'running', started_at = ?, updated_at = ? WHERE id = ? AND status = 'queued'`, now, now, id))
 }
 
+// RequestCancel cancels a queued job at once (its tables become not_started
+// and its target is released) or asks a running job to stop after the
+// current table; the worker then calls MarkCancelled.
 func (r *TableSchemaSyncRepo) RequestCancel(ctx context.Context, id, actorID uint64) (bool, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var status string
+	if err := tx.GetContext(ctx, &status, `SELECT status FROM table_schema_sync_jobs WHERE id = ? FOR UPDATE`, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
 	now := timeutil.NowUTC()
-	return execChanged(r.db.ExecContext(ctx, `UPDATE table_schema_sync_jobs SET status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE 'cancel_requested' END, cancel_requested_by = ?, active_target_key = CASE WHEN status = 'queued' THEN NULL ELSE active_target_key END, finished_at = CASE WHEN status = 'queued' THEN ? ELSE finished_at END, updated_at = ? WHERE id = ? AND status IN ('queued','running')`, actorID, now, now, id))
+	switch status {
+	case "queued":
+		if _, err := tx.ExecContext(ctx, `UPDATE table_schema_sync_job_items SET status = 'not_started', finished_at = ?, updated_at = ? WHERE job_id = ? AND status = 'pending'`, now, now, id); err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE table_schema_sync_jobs SET status = 'cancelled', cancel_requested_by = ?, active_target_key = NULL, not_started_count = (SELECT COUNT(*) FROM table_schema_sync_job_items WHERE job_id = ? AND status = 'not_started'), created_count = (SELECT COUNT(*) FROM table_schema_sync_job_items WHERE job_id = ? AND status = 'created'), finished_at = ?, updated_at = ? WHERE id = ?`, actorID, id, id, now, now, id); err != nil {
+			return false, err
+		}
+	case "running":
+		if _, err := tx.ExecContext(ctx, `UPDATE table_schema_sync_jobs SET status = 'cancel_requested', cancel_requested_by = ?, updated_at = ? WHERE id = ?`, actorID, now, id); err != nil {
+			return false, err
+		}
+	default:
+		return false, nil
+	}
+	return true, tx.Commit()
 }
 func (r *TableSchemaSyncRepo) MarkItemStarted(ctx context.Context, id uint64) (bool, error) {
 	now := timeutil.NowUTC()
