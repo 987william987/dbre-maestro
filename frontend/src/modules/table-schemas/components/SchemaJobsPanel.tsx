@@ -6,6 +6,7 @@ import { formatDateTime } from '@/shared/lib/format'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { Pagination } from '@/shared/ui/Pagination'
 import { i18n } from '@/shared/i18n/i18n'
+import { MAESTRO_REALTIME_EVENT, type MaestroRealtimeEvent } from '@/shared/realtime/events'
 import { cancelTableSchemaJob, getTableSchemaJob, listTableSchemaJobs, retryTableSchemaJob, type TableSchemaJob, type TableSchemaJobItem } from '@/modules/table-schemas/api'
 
 const PAGE_SIZE = 20
@@ -35,19 +36,28 @@ export function SchemaJobsPanel({ canSync, refreshKey, onError, onNotice }: { ca
   }, [offset, onError])
 
   useEffect(() => { void loadJobs() }, [loadJobs, refreshKey])
+  // The server pushes table_schema.sync_job.updated over SSE when a job is
+  // queued, finishes a table or ends; a reconnect ("ready") may have missed some.
+  const detailID = detail?.job.id
   useEffect(() => {
-    if (!jobs.some((job) => active.has(job.status))) return
-    const timer = window.setInterval(() => void loadJobs(true), 2000)
-    return () => window.clearInterval(timer)
-  }, [jobs, loadJobs])
+    const handleRealtime = (event: Event) => {
+      const message = (event as CustomEvent<MaestroRealtimeEvent>).detail
+      if (message?.event !== 'table_schema.sync_job.updated' && message?.event !== 'ready') return
+      void loadJobs(true)
+      const changed = message.event === 'ready' ? detailID : (message.data as { job_id?: number } | null)?.job_id
+      if (detailID && changed === detailID) void openDetail(detailID, true)
+    }
+    window.addEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
+    return () => window.removeEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
+  })
   useEffect(() => () => { detailRequest.current?.abort(); listRequest.current?.abort() }, [])
 
-  async function openDetail(id: number) {
+  async function openDetail(id: number, silent = false) {
     detailRequest.current?.abort(); const controller = new AbortController(); detailRequest.current = controller
-    setDetailLoading(true)
+    if (!silent) setDetailLoading(true)
     try { const result = await getTableSchemaJob(id, controller.signal); if (!controller.signal.aborted) setDetail(result) }
-    catch (cause) { if (!controller.signal.aborted) onError(errorMessage(cause, t('tableSchemasPage.jobs.errors.detail'))) }
-    finally { if (!controller.signal.aborted) setDetailLoading(false) }
+    catch (cause) { if (!controller.signal.aborted && !silent) onError(errorMessage(cause, t('tableSchemasPage.jobs.errors.detail'))) }
+    finally { if (!controller.signal.aborted && !silent) setDetailLoading(false) }
   }
   async function runAction() {
     if (!pending) return

@@ -299,7 +299,15 @@ func (c *ticketOnlineDDLCoordinator) ResolveExecution(ctx context.Context, run *
 		}
 		return onlineDDLOutcomeEvidence(processErr, cancelling, baseline, current, artifacts), nil
 	}
-	return &onlineddl.ExecutionPlan{Adapter: adapter, Request: onlineddl.ToolRequest{Statement: statement, Parameters: parameters, Host: resolved.Host, Port: resolved.Port, Username: resolved.Username, Password: password, Timeout: 24 * time.Hour}, Verify: verify, Cleanup: cleanupAll}, nil
+	return &onlineddl.ExecutionPlan{Adapter: adapter, Request: onlineDDLExecutionRequest(statement, parameters, resolved, password), Verify: verify, Cleanup: cleanupAll}, nil
+}
+
+// onlineDDLExecutionRequest builds the real gh-ost / pt-osc run. It has no
+// Timeout on purpose: copying a large table can take days or weeks, and a
+// deadline would kill a nearly finished copy. Operators stop it through
+// pause/cancel, and the tools' own load and lag limits still apply.
+func onlineDDLExecutionRequest(statement onlineddl.Statement, parameters onlineddl.Parameters, resolved *model.DBConnection, password string) onlineddl.ToolRequest {
+	return onlineddl.ToolRequest{Statement: statement, Parameters: parameters, Host: resolved.Host, Port: resolved.Port, Username: resolved.Username, Password: password}
 }
 
 func onlineDDLOutcomeEvidence(processErr error, cancelling bool, baseline, current [32]byte, artifacts onlineddl.ArtifactSummary) onlineddl.OutcomeEvidence {

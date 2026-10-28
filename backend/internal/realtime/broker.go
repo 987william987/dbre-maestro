@@ -89,6 +89,21 @@ func (b *Broker) PublishToUsers(userIDs []uint64, eventType string, payload any)
 	}
 }
 
+// SubscribedUserIDs lists users with at least one open stream, so a publisher
+// can narrow a broadcast to the users allowed to see it.
+func (b *Broker) SubscribedUserIDs() []uint64 {
+	if b == nil {
+		return nil
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	userIDs := make([]uint64, 0, len(b.subscribers))
+	for userID := range b.subscribers {
+		userIDs = append(userIDs, userID)
+	}
+	return userIDs
+}
+
 func (b *Broker) snapshotSubscribers(userID uint64) []chan Event {
 	b.mu.RLock()
 	defer b.mu.RUnlock()

@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/dbre-maestro/maestro/internal/toolexec"
 )
 
 func toolRequest(mode string) ToolRequest {
@@ -245,7 +247,7 @@ func TestAdapterBoundsOutputAndMapsFailures(t *testing.T) {
 }
 
 func TestLimitedBufferKeepsLatestProgressAfterTruncation(t *testing.T) {
-	buffer := &limitedBuffer{limit: 64 * 1024}
+	buffer := toolexec.NewTailBuffer(64 * 1024)
 	_, _ = buffer.Write([]byte("Copy: 12029000/18440576 65.2%; ETA: 2732s\n"))
 	_, _ = buffer.Write([]byte(strings.Repeat("x", 70*1024)))
 	_, _ = buffer.Write([]byte("\nCopy: 18440576/18440576 100.0%; ETA: due\n# Done\n"))
@@ -307,4 +309,21 @@ wait
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("child process %d survived timeout", pid64)
+}
+
+// A zero Timeout means no deadline at all: real online DDL runs may take days,
+// so the adapter must not impose a default limit of its own.
+func TestAdapterWithoutTimeoutRunsToCompletion(t *testing.T) {
+	script := writeFakeTool(t, `sleep 2
+exit 0
+`)
+	req := toolRequest(ModeGhost)
+	req.Timeout = 0
+	p, err := NewGhostAdapter(script).Start(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Wait(); err != nil {
+		t.Fatalf("run without timeout ended with %v", err)
+	}
 }

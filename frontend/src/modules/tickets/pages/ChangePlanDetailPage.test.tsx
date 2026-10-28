@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChangePlanDetailPage } from '@/modules/tickets/pages/ChangePlanDetailPage'
 import { ApiError } from '@/shared/api/client'
 import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
+import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 
 vi.mock('@/shared/auth/AuthContext', () => ({ useAuth: vi.fn() }))
 vi.mock('@/modules/tickets/api', () => ({ getChangePlan: vi.fn(), withdrawChangePlan: vi.fn(), retryChangePlan: vi.fn() }))
@@ -20,24 +21,30 @@ describe('ChangePlanDetailPage', () => {
     vi.mocked(useAuth).mockReturnValue({ user: { id: 1, username: 'owner', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true }, status: 'authenticated', accessToken: 'token', isAuthenticated: true, login: vi.fn(), logout: vi.fn(), clearAuth: vi.fn() })
   })
 
-  it('polls active plans, links materialized tickets, and cleans the timer on unmount', async () => {
-    const clearSpy = vi.spyOn(window, 'clearInterval')
-    const intervalSpy = vi.spyOn(window, 'setInterval').mockImplementation(() => 42)
+  // Plan state arrives over SSE instead of a 3-second timer: only an event for
+  // this plan (or a stream reconnect) re-reads it, and nothing listens after unmount.
+  it('refreshes from change plan events, links materialized tickets, and stops listening on unmount', async () => {
+    const realtime = (event: string, data: unknown) => act(() => { window.dispatchEvent(new CustomEvent(MAESTRO_REALTIME_EVENT, { detail: { event, data } })) })
+    const intervalSpy = vi.spyOn(window, 'setInterval')
     const { unmount } = render(<MemoryRouter initialEntries={['/tickets/change-plans/4']}><Routes><Route path="/tickets/change-plans/:id" element={<ChangePlanDetailPage />} /></Routes></MemoryRouter>)
-    await act(async () => { await Promise.resolve() })
     expect(await screen.findByRole('link', { name: 'CP-004' })).toHaveAttribute('href', '/tickets/change-plans/4')
     expect(screen.getByText('Beta')).toBeInTheDocument()
     const childTicketLink = screen.getByRole('link', { name: 'Open child ticket' })
     expect(childTicketLink).toHaveAttribute('href', '/tickets/99')
     expect(screen.getByRole('heading', { name: 'Schema' }).parentElement).toContainElement(childTicketLink)
-    await waitFor(() => expect(intervalSpy).toHaveBeenCalledWith(expect.any(Function), 3000))
-    const poll = intervalSpy.mock.calls.find((call) => call[1] === 3000)?.[0] as (() => void) | undefined
-    await act(async () => { poll?.(); await Promise.resolve() })
+    expect(intervalSpy.mock.calls.some((call) => call[1] === 3000)).toBe(false)
+
+    realtime('change_plan.updated', { plan_id: 5 })
+    expect(getChangePlan).toHaveBeenCalledTimes(1)
+    realtime('change_plan.updated', { plan_id: 4 })
     await waitFor(() => expect(getChangePlan).toHaveBeenCalledTimes(2))
+    realtime('ready', { ok: true })
+    await waitFor(() => expect(getChangePlan).toHaveBeenCalledTimes(3))
+
     unmount()
-    expect(clearSpy).toHaveBeenCalled()
+    realtime('change_plan.updated', { plan_id: 4 })
+    expect(getChangePlan).toHaveBeenCalledTimes(3)
     intervalSpy.mockRestore()
-    clearSpy.mockRestore()
   })
 
   it('shows permission failures without starting background polling', async () => {

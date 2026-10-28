@@ -40,6 +40,7 @@ type SyncWorker struct {
 	poll        time.Duration
 	run         func(context.Context, *model.TableSchemaSyncJob) error
 	audit       func(context.Context, repository.AuditEntry) error
+	onChange    func(ctx context.Context, jobID uint64)
 }
 
 func NewSyncWorker(jobs syncJobStore, connections syncConnectionStore, audit *repository.AuditRepo, logger *slog.Logger) *SyncWorker {
@@ -52,6 +53,18 @@ func NewSyncWorker(jobs syncJobStore, connections syncConnectionStore, audit *re
 	}
 	w.run = w.runJob
 	return w
+}
+
+// OnJobChanged registers a callback for job status and per-table progress, so
+// open pages can refresh without polling.
+func (w *SyncWorker) OnJobChanged(fn func(ctx context.Context, jobID uint64)) {
+	w.onChange = fn
+}
+
+func (w *SyncWorker) changed(jobID uint64) {
+	if w.onChange != nil {
+		w.onChange(context.Background(), jobID)
+	}
 }
 
 func (w *SyncWorker) Start(ctx context.Context) {
@@ -84,9 +97,11 @@ func (w *SyncWorker) dispatch(ctx context.Context) {
 	if err != nil || !claimed {
 		return
 	}
+	w.changed(jobs[0].ID)
 	started := time.Now()
 	runErr := w.run(ctx, &jobs[0])
 	w.recordTerminal(ctx, &jobs[0], time.Since(started), runErr)
+	w.changed(jobs[0].ID)
 }
 
 func (w *SyncWorker) recordTerminal(ctx context.Context, claimed *model.TableSchemaSyncJob, duration time.Duration, runErr error) {
@@ -180,6 +195,7 @@ func (w *SyncWorker) runJob(parent context.Context, job *model.TableSchemaSyncJo
 		if ok, err := w.jobs.MarkItemStarted(context.Background(), items[i].ID); err != nil || !ok {
 			return fmt.Errorf("mark item started: %w", err)
 		}
+		w.changed(job.ID)
 		_, execErr := target.ExecContext(ctx, transformed.SQL)
 		verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		targetDDL, readErr := readCreateTable(verifyCtx, target, job.TargetDatabase, items[i].TableName)
@@ -188,6 +204,7 @@ func (w *SyncWorker) runJob(parent context.Context, job *model.TableSchemaSyncJo
 			if ok, err := w.jobs.MarkItemCreated(context.Background(), items[i].ID, hashDDL(targetDDL), time.Since(started)); err != nil || !ok {
 				return fmt.Errorf("mark item created: %w", err)
 			}
+			w.changed(job.ID)
 			if ctx.Err() != nil {
 				return w.finishCancellation(parent, job.ID)
 			}
