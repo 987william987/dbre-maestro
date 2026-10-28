@@ -63,6 +63,8 @@
 | `db_sessions.loop_kill` | 建立與停止有期限、受 kill 數量限制的 Session Management loop-kill job |
 | `table_schemas.read` | 進入 Table Schemas，並在後續階段預覽及下載 scoped MySQL table schema |
 | `table_schemas.sync` | 在後續階段預覽、建立、取消與重試 scoped MySQL table schema sync job |
+| `data_archive.read` | 查看資料歸檔 readiness；後續階段可查看 scoped 歸檔任務、run 與日誌 |
+| `data_archive.execute` | 後續階段建立、修改、執行與停止 scoped pt-archiver 歸檔任務 |
 
 ## Admin / All Permissions 工程規範
 
@@ -243,6 +245,25 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | `POST /api/dba-tools/table-schemas/sync/jobs/{id}/cancel` | `table_schemas.sync` |
 | `POST /api/dba-tools/table-schemas/sync/jobs/{id}/retry` | `table_schemas.sync` |
 
+### Data Archive
+
+規格見 [Data Archive 規格](../specs/active/20261020-data-archive-spec.md)。目前完成 D1 foundation、D2 preview 與 D3 任務／run API；手動執行建立 queued run 後，由 runner 依同一台 MySQL（`@@server_uuid`）一個、全平台兩個的限制執行 pt-archiver。所有任務與 run 對 source／dest 雙邊套用 DB Scope，不在 scope 內一律回 404。
+
+| API | Gate |
+|---|---|
+| `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output |
+| `GET /api/dba-tools/data-archive/connections`、`/connections/{connectionID}/databases`、`/connections/{connectionID}/tables?database=`、`/connections/{connectionID}/indexes?database=&table=` | `data_archive.read` + DB Scope；任務表單用的 MySQL metadata（不需 Table Schema 權限）；indexes 回傳各 index 是否 unique 與欄位 |
+| `POST /api/dba-tools/data-archive/preview` | `data_archive.execute` + source（跨實例時含 dest）DB Scope；功能旗標關閉或 pt-archiver 不可用回 409。以 readonly credential 檢查 MySQL 8.0、PK、WHERE 標準化與 dest 相容性，以 readwrite credential 執行 `pt-archiver --dry-run`，回傳標準化條件、dry-run 語句、第一批 SELECT 的 EXPLAIN、整體預估列數與 10 分鐘一次性 token；驗證失敗回 422 與 stable code。帶 `task_id` 時為修改既有任務：dest 未變更不要求為空；dest 已被其他任務佔用回 `dest_owned` |
+| `GET /api/dba-tools/data-archive/tasks` | `data_archive.read`；只列 source 與 dest 都在 DB Scope 內的任務 |
+| `POST /api/dba-tools/data-archive/tasks` | `data_archive.execute`；重跑 preview 檢查並消耗綁定同一定義的 preview token；排程錯誤（`invalid_schedule`）不消耗 token；dest 被佔用回 409 |
+| `GET /api/dba-tools/data-archive/tasks/{id}` | `data_archive.read`；回傳任務與最近 20 筆 run |
+| `PUT /api/dba-tools/data-archive/tasks/{id}` | `data_archive.execute`；需 `version`（OCC，衝突回 409 `version_conflict`）與以 `task_id` 取得的 preview token |
+| `POST /api/dba-tools/data-archive/tasks/{id}/activate`、`/deactivate` | `data_archive.execute`；需 `version`；cron 任務啟用時計算下次執行時間，停用時清除 |
+| `DELETE /api/dba-tools/data-archive/tasks/{id}?version=` | `data_archive.execute`；需 `version` query 參數；有 queued／running run 時回 409 `task_busy`；soft delete 並釋放 dest |
+| `POST /api/dba-tools/data-archive/tasks/{id}/runs` | `data_archive.execute`；重驗功能旗標、工具、連線、MySQL 8.0 與表結構（hash 變動時重檢條件與 dest 相容性並更新 hash）後建立 queued run；同一張 source 已有非終態 run 回 409 `source_busy` |
+| `GET /api/dba-tools/data-archive/runs/{id}`、`/runs/{id}/events` | `data_archive.read`；可見範圍跟隨所屬任務 |
+| `POST /api/dba-tools/data-archive/runs/{id}/stop` | `data_archive.execute`；queued run 直接結束為 `stopped`，running run 改為 `stop_requested`；非 active 回 409 `run_not_active` |
+
 ### Scheduled SQL Reports
 
 | API | Gate | 備註 |
@@ -345,7 +366,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 |---|---|
 | `GET /api/audit-logs` | `requireAuditLogsRead` |
 | `GET /api/audit-logs/export` | `requireAuditLogsWrite` |
-| `GET /api/settings` | `requireSettingsRead` | 回傳 Online DDL enablement，並以 `online_ddl_tools` 顯示 image 內 gh-ost／pt-osc readiness 與 canonical version；不回傳 binary path 或 raw command output |
+| `GET /api/settings` | `requireSettingsRead` | 回傳 Online DDL enablement，並以 `online_ddl_tools` 顯示 image 內 gh-ost／pt-osc readiness 與 canonical version；`data_archive_enabled` 與 `data_archive_tool` 顯示資料歸檔旗標與 pt-archiver readiness；不回傳 binary path 或 raw command output |
 | `GET /api/settings/db-connections` | `requireSettingsRead` |
 | `GET /api/settings/users` | `requireSettingsRead` |
 | `GET /api/settings/approval-resolution` | `requireSettingsRead` |
@@ -366,6 +387,12 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 - `GET /api/events/stream` 是 SSE stream endpoint，不是一般短請求 API
 - 它與一般 REST 共用同一台 server，但不套用一般 request timeout，且只在該 request 內清除 write deadline
 - 這個設計是為了讓通知與工單狀態更新可穩定長連線，同時保留其他 API 的 timeout 保護
+- 以下工作狀態事件只帶 ID，頁面收到後改用 REST 重新讀取（REST 會檢查 DB Scope 與擁有者），重連的 `ready` 事件也會觸發重新讀取：
+  - `data_archive.run.updated`（`task_id`、`run_id`）：run 排入、跳過、開始、進度（每個 run 最多每秒一次）、停止與結束；送給目前連線且有 `data_archive.read` 的使用者
+  - `binlog_export.job.updated`（`job_id`）：工作建立、取消、重試、開始、階段變化與結束；送給有 `binlog_exports.read` 的使用者
+  - `table_schema.sync_job.updated`（`job_id`）：工作建立、取消、重試、開始、每張表開始與建立完成、結束；送給有 `table_schemas.read` 的使用者
+  - `change_plan.updated`（`plan_id`）：子工單任何 `ticket.updated`、coordinator 建立子工單、完成階段、終止或轉為需管理員處理、撤回與重試；送給計畫提交者與目前連線的全佇列檢視者（全權限、admin、DBA）
+- Online DDL 面板與連線階段管理的即時連線列表仍以輪詢更新：前者執行期間進度持續變化（後端最快每 2 秒寫入一次），後者資料直接來自目標資料庫 processlist，沒有伺服器端事件來源
 - `GET /api/exports/{id}/download` 與 legacy `GET /api/exports/download/{token}` 也不套一般 request timeout，且會在該 request 內清除 write deadline；查詢熔斷由 SQL Export Timeout settings 控制
 
 ## Ticket 類型與 workflow 權限

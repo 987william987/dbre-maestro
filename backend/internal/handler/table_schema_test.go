@@ -14,6 +14,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/realtime"
 	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/dbre-maestro/maestro/internal/tableschema"
 	"github.com/go-chi/chi/v5"
@@ -146,11 +147,24 @@ func TestTableSchemaSyncJobLifecycleEnforcesScopeAndState(t *testing.T) {
 	t.Run("cancel records audit only after a conditional transition", func(t *testing.T) {
 		store := &tableSchemaSyncJobStoreStub{job: &job, cancelled: true}
 		audits := 0
-		h := &TableSchemaHandler{syncJobs: store, canAccess: canAccess, logAudit: func(context.Context, repository.AuditEntry) error { audits++; return nil }}
+		// Open job lists refresh from this push; it must follow a real transition only.
+		broker := realtime.NewBroker()
+		events, cancelStream := broker.Subscribe(7, 4)
+		defer cancelStream()
+		h := &TableSchemaHandler{syncJobs: store, canAccess: canAccess, logAudit: func(context.Context, repository.AuditEntry) error { audits++; return nil },
+			broker: broker, permissions: func(context.Context, uint64) ([]string, error) { return []string{"table_schemas.read"}, nil }}
 		recorder := httptest.NewRecorder()
 		h.CancelSyncJob(recorder, tableSchemaJobRequest(http.MethodPost, "/42/cancel", "42"))
 		if recorder.Code != http.StatusOK || audits != 1 {
 			t.Fatalf("response = %d %s, audits = %d", recorder.Code, recorder.Body.String(), audits)
+		}
+		select {
+		case event := <-events:
+			if event.Type != "table_schema.sync_job.updated" || string(event.Data) != `{"job_id":42}` {
+				t.Fatalf("event = %s %s", event.Type, event.Data)
+			}
+		default:
+			t.Fatal("cancel did not notify")
 		}
 
 		store.cancelled = false
@@ -158,6 +172,11 @@ func TestTableSchemaSyncJobLifecycleEnforcesScopeAndState(t *testing.T) {
 		h.CancelSyncJob(recorder, tableSchemaJobRequest(http.MethodPost, "/42/cancel", "42"))
 		if recorder.Code != http.StatusConflict || audits != 1 {
 			t.Fatalf("response = %d %s, audits = %d", recorder.Code, recorder.Body.String(), audits)
+		}
+		select {
+		case event := <-events:
+			t.Fatalf("rejected cancel notified: %s", event.Type)
+		default:
 		}
 	})
 }

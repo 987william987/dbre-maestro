@@ -80,6 +80,15 @@ const PERMISSION_METADATA: PermissionOption[] = [
   { key: 'sql_editor.sensitive_execute', module: 'SQL Editor', action: 'Sensitive Execute', label: 'Sensitive Execute', description: 'Execute sensitive data access requests.' },
   { key: 'scheduled_sql_reports.read', module: 'Scheduled SQL Reports', action: 'Read', label: 'Scheduled Reports Read', description: 'Enter Scheduled SQL Reports and view report definitions and run history.' },
   { key: 'scheduled_sql_reports.write', module: 'Scheduled SQL Reports', action: 'Write', label: 'Scheduled Reports Write', description: 'Create, update, enable, disable, and delete scheduled SQL reports.' },
+  { key: 'binlog_exports.read', module: 'Binlog Export', action: 'Read', label: 'Binlog Export Read', description: 'Enter Binlog Export and view export jobs.' },
+  { key: 'binlog_exports.execute', module: 'Binlog Export', action: 'Execute', label: 'Binlog Export Execute', description: 'Create and cancel binlog export jobs.' },
+  { key: 'db_sessions.read', module: 'Session Management', action: 'Read', label: 'Session Management Read', description: 'View live database sessions.' },
+  { key: 'db_sessions.kill', module: 'Session Management', action: 'Kill', label: 'Session Kill', description: 'Kill or cancel database sessions.' },
+  { key: 'db_sessions.loop_kill', module: 'Session Management', action: 'Loop Kill', label: 'Session Loop Kill', description: 'Run repeated kill jobs for matching sessions.' },
+  { key: 'table_schemas.read', module: 'Table Schemas', action: 'Read', label: 'Table Schemas Read', description: 'View and compare table schemas.' },
+  { key: 'table_schemas.sync', module: 'Table Schemas', action: 'Sync', label: 'Table Schemas Sync', description: 'Create missing tables on a target database.' },
+  { key: 'data_archive.read', module: 'Data Archive', action: 'Read', label: 'Data Archive Read', description: 'View archive tasks and run history.' },
+  { key: 'data_archive.execute', module: 'Data Archive', action: 'Execute', label: 'Data Archive Execute', description: 'Create, run, stop, and delete archive tasks.' },
   { key: 'global.sensitive', module: 'Global', action: 'Sensitive', label: 'Global Sensitive', description: 'Bypass masking rules permanently to view sensitive data.' },
 ]
 const PAGE_SIZE = 20
@@ -89,13 +98,14 @@ const PERMISSION_INDEX = new Map(PERMISSION_METADATA.map((item) => [item.key, it
 const PERMISSION_MODULE_KEYS: Record<string, string> = {
   Users: 'users', 'Audit Logs': 'auditLogs', Settings: 'settings', 'DB Connections': 'dbConnections',
   'DB Metadata': 'dbMetadata', 'Masking Rules': 'maskingRules', 'SQL Review': 'sqlReview', Tickets: 'tickets',
-  'SQL Editor': 'sqlEditor', 'Scheduled SQL Reports': 'scheduledReports', Global: 'global', Other: 'other',
+  'SQL Editor': 'sqlEditor', 'Scheduled SQL Reports': 'scheduledReports', 'Binlog Export': 'binlogExport',
+  'Session Management': 'sessionManagement', 'Table Schemas': 'tableSchemas', 'Data Archive': 'dataArchive', Global: 'global', Other: 'other',
 }
 const PERMISSION_ACTION_KEYS: Record<string, string> = {
   Read: 'read', Write: 'write', Overview: 'overview', Databases: 'databases', Accounts: 'accounts', Apply: 'apply',
   Review: 'review', Execute: 'execute', Query: 'query', Admin: 'admin', Export: 'export', 'Export Review': 'exportReview',
   'Sensitive Apply': 'sensitiveApply', 'Sensitive Review': 'sensitiveReview', 'Sensitive Execute': 'sensitiveExecute',
-  Sensitive: 'sensitive', Custom: 'custom',
+  Sensitive: 'sensitive', Kill: 'kill', 'Loop Kill': 'loopKill', Sync: 'sync', Custom: 'custom',
 }
 
 type ViewMode = 'users' | 'auth-groups' | 'resources' | 'query-access'

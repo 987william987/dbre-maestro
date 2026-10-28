@@ -19,6 +19,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/pool"
+	"github.com/dbre-maestro/maestro/internal/realtime"
 	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/go-chi/chi/v5"
 )
@@ -41,13 +42,14 @@ type MySQLBinlogExportHandler struct {
 	users          *repository.UserRepo
 	audit          *repository.AuditRepo
 	settings       *repository.SettingsRepo
+	broker         *realtime.Broker
 	cacheMu        sync.Mutex
 	inventoryCache map[uint64]binlogInventoryCache
 	timestampCache map[string]binlogTimestampCache
 }
 
-func NewMySQLBinlogExportHandler(jobs *repository.MySQLBinlogExportRepo, connections *repository.DBConnectionRepo, users *repository.UserRepo, audit *repository.AuditRepo, settings *repository.SettingsRepo) *MySQLBinlogExportHandler {
-	return &MySQLBinlogExportHandler{jobs: jobs, connections: connections, users: users, audit: audit, settings: settings,
+func NewMySQLBinlogExportHandler(jobs *repository.MySQLBinlogExportRepo, connections *repository.DBConnectionRepo, users *repository.UserRepo, audit *repository.AuditRepo, settings *repository.SettingsRepo, broker *realtime.Broker) *MySQLBinlogExportHandler {
+	return &MySQLBinlogExportHandler{jobs: jobs, connections: connections, users: users, audit: audit, settings: settings, broker: broker,
 		inventoryCache: make(map[uint64]binlogInventoryCache), timestampCache: make(map[string]binlogTimestampCache)}
 }
 
@@ -181,6 +183,7 @@ func (h *MySQLBinlogExportHandler) Create(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.auditAction(r, "mysql_binlog_export_created", id, map[string]any{"connection_id": req.SourceConnectionID, "range_mode": req.RangeMode})
+	h.NotifyJobChanged(r.Context(), id)
 	w.Header().Set("Location", fmt.Sprintf("/api/binlog-exports/%d", id))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -202,6 +205,7 @@ func (h *MySQLBinlogExportHandler) Cancel(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.auditAction(r, "mysql_binlog_export_cancel_requested", job.ID, map[string]any{"connection_id": job.SourceConnectionID})
+	h.NotifyJobChanged(r.Context(), job.ID)
 	jsonOK(w, map[string]any{"ok": true})
 }
 
@@ -225,6 +229,7 @@ func (h *MySQLBinlogExportHandler) Retry(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	h.auditAction(r, "mysql_binlog_export_retried", id, map[string]any{"original_job_id": original.ID, "connection_id": original.SourceConnectionID})
+	h.NotifyJobChanged(r.Context(), id)
 	w.Header().Set("Location", fmt.Sprintf("/api/binlog-exports/%d", id))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -790,4 +795,14 @@ func normalizeUniqueTrimmed(values []string) model.StringList {
 		}
 	}
 	return result
+}
+
+type binlogExportJobUpdatedEvent struct {
+	JobID uint64 `json:"job_id"`
+}
+
+// NotifyJobChanged tells connected users who may read binlog exports that a job
+// was queued, changed phase, or finished. The worker calls it too.
+func (h *MySQLBinlogExportHandler) NotifyJobChanged(ctx context.Context, jobID uint64) {
+	publishToPermittedUsers(ctx, h.broker, h.users.GetEffectivePermissionKeys, "binlog_exports.read", "binlog_export.job.updated", binlogExportJobUpdatedEvent{JobID: jobID})
 }

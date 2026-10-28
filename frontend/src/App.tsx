@@ -24,6 +24,7 @@ const ScheduledSQLReportsPage = lazy(() => import('@/modules/scheduled-sql-repor
 const BinlogExportPage = lazy(() => import('@/modules/binlog-export/pages/BinlogExportPage').then((module) => ({ default: module.BinlogExportPage })))
 const SessionManagementPage = lazy(() => import('@/modules/session-management/pages/SessionManagementPage').then((module) => ({ default: module.SessionManagementPage })))
 const TableSchemasPage = lazy(() => import('@/modules/table-schemas/pages/TableSchemasPage').then((module) => ({ default: module.TableSchemasPage })))
+const DataArchivePage = lazy(() => import('@/modules/data-archive/pages/DataArchivePage').then((module) => ({ default: module.DataArchivePage })))
 const SQLEditorPage = lazy(() => import('@/modules/sql-editor/pages/SQLEditorPage').then((module) => ({ default: module.SQLEditorPage })))
 const SQLReviewRulesPage = lazy(() => import('@/modules/sql-review-rules/pages/SQLReviewRulesPage').then((module) => ({ default: module.SQLReviewRulesPage })))
 const TicketDetailPage = lazy(() => import('@/modules/tickets/pages/TicketDetailPage').then((module) => ({ default: module.TicketDetailPage })))
@@ -93,6 +94,9 @@ export default function App() {
               </Route>
               <Route element={<RoleRoute allowedPermissions={['table_schemas.read']} />}>
                 <Route path="/dba-tools/table-schemas" element={<TableSchemasPage />} />
+              </Route>
+              <Route element={<RoleRoute allowedPermissions={['data_archive.read']} />}>
+                <Route path="/dba-tools/data-archive" element={<DataArchivePage />} />
               </Route>
               <Route element={<RoleRoute allowedPermissions={['db_connections.read', 'db_connections.write', 'db_connections.overview', 'db_connections.databases', 'db_connections.accounts']} />}>
                 <Route path="/db-connections" element={<DBConnectionsPage />} />
