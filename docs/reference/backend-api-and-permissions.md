@@ -132,7 +132,7 @@
 |---|---|---|
 | `GET /api/change-plans` | `requireTicketsApply` | 一般使用者僅列出自己的 Plans；Admin、DBA 與 all-permissions 使用者沿用普通工單的完整佇列可見性。支援 plan number、title、submitter、status、建立時間與 server-side pagination |
 | `POST /api/change-plans/preview` | `requireTicketsApply` | 接受有順序且各自綁定 connection/database 的 `sql_blocks`；只合併連續且 target/type 相同的 statements，產生唯讀 Stages。MySQL 逐 statement 執行 Hybrid Review：未受前序變更影響的 DML 復用真實 DB Review，受影響 DML 使用 prospective shadow 並回傳 `scan_rows: null`／`scan_rows_confidence: untrusted`；DROP／RENAME 後無效引用與 shadow failure 會阻擋並以 `block_position` 指回原始 SQL block；每個 block 只能操作自己的 database，DDL 的目標表、`LIKE` 來源、FK referenced table 或 DML 讀寫的 table 指定其他 database 時回 `422`，reason `cross_database_dependency_unsupported`。Preview hash 包含啟用中的 Review rule config。PostgreSQL 目前維持 `deferred`。rollout flag 關閉時仍可 Preview，供 Testnet shadow comparison |
-| `POST /api/change-plans` | `requireTicketsApply` | 建立 DDL/DML draft；後端驗證 limits、position 與每個 connection 的 DB Scope。MySQL Review snapshots 由伺服器重算並保存，client 不可注入；帶 `source_change_plan_id` 時來源必須是自己的 failed Plan。`CHANGE_PLAN_CREATION_ENABLED=false` 時回傳 `503 / change_plan_creation_disabled` |
+| `POST /api/change-plans` | `requireTicketsApply` | 建立 DDL/DML draft；後端驗證 limits、position 與每個 connection 的 DB Scope。MySQL Review snapshots 由伺服器重算並保存，client 不可注入；帶 `source_change_plan_id` 時來源必須是自己的 failed Plan。platform setting `change_plan_creation_enabled=false` 時回傳 `503 / change_plan_creation_disabled` |
 | `GET /api/change-plans/{id}` | `requireTicketsApply` | 一般使用者只能讀取自己的 Plan；完整佇列可見者可讀取任意 Plan。Detail item 包含 `review_snapshot_state` 與依 statement 排序的 `review_snapshots`，另含 connection name、child ticket number/status/執行錯誤，以及從根 Plan 展開的完整 continuation family；修改、提交、取消與續接仍限 owner |
 | `GET /api/change-plans/{id}/continuation` | `requireTicketsApply` | 只允許自己的 failed Plan；排除所有 completed child items，回傳失敗與其後尚未完成項目的可編輯續接輸入，不修改、建立或提交 Plan |
 | `PATCH /api/change-plans/{id}` | `requireTicketsApply` | 只能完整替換自己的 draft metadata、Stages 與 Items；rollout flag 關閉時拒絕 |
@@ -366,7 +366,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 |---|---|
 | `GET /api/audit-logs` | `requireAuditLogsRead` |
 | `GET /api/audit-logs/export` | `requireAuditLogsWrite` |
-| `GET /api/settings` | `requireSettingsRead` | 回傳 Online DDL enablement，並以 `online_ddl_tools` 顯示 image 內 gh-ost／pt-osc readiness 與 canonical version；`data_archive_enabled` 與 `data_archive_tool` 顯示資料歸檔旗標與 pt-archiver readiness；不回傳 binary path 或 raw command output |
+| `GET /api/settings` | `requireSettingsRead` | 回傳 Online DDL enablement，並以 `online_ddl_tools` 顯示 image 內 gh-ost／pt-osc readiness 與 canonical version；`data_archive_enabled` 與 `data_archive_tool` 顯示資料歸檔旗標與 pt-archiver readiness；`change_plan_creation_enabled` 控制新 Change Plan 的建立／draft 修改／提交（未設定時為 false，儲存後立即生效）；不回傳 binary path 或 raw command output |
 | `GET /api/settings/db-connections` | `requireSettingsRead` |
 | `GET /api/settings/users` | `requireSettingsRead` |
 | `GET /api/settings/approval-resolution` | `requireSettingsRead` |

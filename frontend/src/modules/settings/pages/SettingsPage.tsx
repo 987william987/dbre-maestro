@@ -54,6 +54,7 @@ type SettingsForm = {
   ddlGhostEnabled: boolean
   ddlPTOSCEnabled: boolean
   dataArchiveEnabled: boolean
+  changePlanCreationEnabled: boolean
   inventoryEnabled: boolean
   inventoryRegions: string
   inventoryEngines: string
@@ -517,6 +518,25 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                     ? t('settingsPage.queryExecution.ready', { version: settings.data_archive_tool.version ? ` · pt-archiver ${settings.data_archive_tool.version}` : '' })
                     : t('settingsPage.queryExecution.binaryUnavailable')}
                 </p>
+              </div>
+            </div>
+          </section>
+
+          <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
+            <div className="border-b border-border/80 px-4 py-3">
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.changePlanTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.changePlanHelp')}</p>
+            </div>
+            <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
+              <div className="rounded-lg border border-border bg-panel-soft px-4 py-3">
+                <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
+                  <Switch
+                    ariaLabel={t('settingsPage.queryExecution.enableChangePlanCreation')}
+                    checked={form.changePlanCreationEnabled}
+                    onChange={(enabled) => setForm((current) => current ? { ...current, changePlanCreationEnabled: enabled } : current)}
+                  />
+                  {t('settingsPage.queryExecution.enableChangePlanCreation')}
+                </label>
               </div>
             </div>
           </section>
@@ -1259,6 +1279,7 @@ function toForm(settings: PlatformSettings): SettingsForm {
     ddlGhostEnabled: settings.ddl_ghost_enabled,
     ddlPTOSCEnabled: settings.ddl_ptosc_enabled,
     dataArchiveEnabled: settings.data_archive_enabled,
+    changePlanCreationEnabled: settings.change_plan_creation_enabled,
     inventoryEnabled: settings.db_metadata_inventory_enabled,
     inventoryRegions: settings.db_metadata_inventory_regions.join(', '),
     inventoryEngines: settings.db_metadata_inventory_engines.join(', '),
@@ -1342,6 +1363,7 @@ function toPayload(
     ddl_ghost_enabled: form.ddlGhostEnabled,
     ddl_ptosc_enabled: form.ddlPTOSCEnabled,
     data_archive_enabled: form.dataArchiveEnabled,
+    change_plan_creation_enabled: form.changePlanCreationEnabled,
     approval_policies: form.approvalPolicies,
     workflow_rules: form.workflowRules.map((rule) => {
       const dbType = rule.db_connection_id == null ? null : connectionDBTypes.get(rule.db_connection_id)
