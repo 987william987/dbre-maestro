@@ -1186,4 +1186,194 @@ describe('TicketDetailPage role visibility', () => {
     expect(await screen.findByLabelText('Review: completed')).toBeInTheDocument()
     expect(screen.getByLabelText('Execution: failed')).toBeInTheDocument()
   })
+
+  // Submitters need the rejection reason at a glance instead of digging through the activity log.
+  it('審批流程節點依階段顯示審批 comment、執行 comment 與執行駁回原因，點擊展開全文', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail({
+      ...baseTicket,
+      ticket_type: 'dml',
+      status: 'rejected',
+      reviewer_name: 'reviewer.bob',
+      rejection_reason: 'use the user_id index instead',
+      execution_rejected_at: '2026-06-09T10:03:00Z',
+    }, {
+      activity_logs: [
+        { id: 3, actor_id: 3, actor_name: 'dba.cindy', action_type: 'ticket_reject', resource_type: 'ticket', resource_id: 12, details: { reason: 'use the user_id index instead' }, ip_address: null, created_at: '2026-06-09T10:03:00Z' },
+        { id: 1, actor_id: 2, actor_name: 'reviewer.bob', action_type: 'ticket_approve', resource_type: 'ticket', resource_id: 12, details: { comment: 'ok after peak hours' }, ip_address: null, created_at: '2026-06-09T10:01:00Z' },
+        { id: 2, actor_id: 3, actor_name: 'dba.cindy', action_type: 'ticket_schedule', resource_type: 'ticket', resource_id: 12, details: { comment: 'scheduled for tonight' }, ip_address: null, created_at: '2026-06-09T10:02:00Z' },
+      ],
+    }))
+
+    renderPage()
+
+    // The node names the stage, so the toggle only says Comment / Rejected; hover shows the latest text.
+    const reviewToggle = await screen.findByRole('button', { name: 'Review · Comment' })
+    const executionToggle = screen.getByRole('button', { name: 'Execution · Rejected (2)' })
+    expect(reviewToggle).toHaveAttribute('title', 'ok after peak hours')
+    expect(executionToggle).toHaveAttribute('title', 'use the user_id index instead')
+    expect(screen.queryByText('scheduled for tonight')).not.toBeInTheDocument()
+
+    fireEvent.click(executionToggle)
+    expect(executionToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('scheduled for tonight')).toBeInTheDocument()
+    expect(screen.getByText('use the user_id index instead')).toBeInTheDocument()
+    // Several actions can land in the same minute, so comment timestamps include seconds.
+    expect(screen.getAllByText(/^dba\.cindy · .*\d{2}:\d{2}:\d{2}$/)).toHaveLength(2)
+  })
+
+  it('審批階段駁回且沒有 activity log 時仍以 rejection_reason 顯示為審批駁回', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail({
+      ...baseTicket,
+      status: 'rejected',
+      rejection_reason: 'missing rollback plan',
+      review_rejected_at: '2026-06-09T10:03:00Z',
+    }, { activity_logs: [] }))
+
+    renderPage()
+
+    expect(await screen.findByRole('button', { name: 'Review · Rejected' })).toHaveAttribute('title', 'missing rollback plan')
+    expect(screen.getByLabelText('Review: failed')).toBeInTheDocument()
+  })
+
+  // Only the node where the flow stopped is marked. A withdrawal is the submitter's choice, not a
+  // failure, so no node turns red and its reason belongs to the Submitted node, not to reviewers.
+  it('撤回的工單只有 Submitted 打勾並掛撤回原因，後續節點皆為灰色且不列候選人', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail({
+      ...baseTicket,
+      ticket_type: 'ddl',
+      status: 'withdrawn',
+      rejection_reason: 'wrong database',
+    }, {
+      workflow_participants: { reviewers: ['reviewer.bob'], executors: ['dba.cindy'] },
+      activity_logs: [
+        { id: 5, actor_id: 1, actor_name: 'alice', action_type: 'ticket_withdraw', resource_type: 'ticket', resource_id: 12, details: { reason: 'wrong database' }, ip_address: null, created_at: '2026-06-09T10:01:00Z' },
+      ],
+    }))
+
+    renderPage()
+
+    expect(await screen.findByLabelText('Submitted: completed')).toBeInTheDocument()
+    expect(screen.getByLabelText('Review: upcoming')).toBeInTheDocument()
+    expect(screen.getByLabelText('Execution: upcoming')).toBeInTheDocument()
+    expect(screen.getByLabelText('Complete: upcoming')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/: failed$/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Submitted · Withdrawn' })).toHaveAttribute('title', 'wrong database')
+    expect(screen.queryByText('reviewer.bob')).not.toBeInTheDocument()
+    expect(screen.queryByText('dba.cindy')).not.toBeInTheDocument()
+  })
+
+  it('審批階段駁回只有 Review 標紅，Execution 與 Complete 為灰色且不列候選執行者', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail({
+      ...baseTicket,
+      ticket_type: 'ddl',
+      status: 'rejected',
+      reviewer_name: 'reviewer.bob',
+      rejection_reason: 'no',
+      review_rejected_at: '2026-06-09T10:01:00Z',
+    }, { workflow_participants: { reviewers: ['reviewer.bob'], executors: ['dba.cindy'] }, activity_logs: [] }))
+
+    renderPage()
+
+    expect(await screen.findByLabelText('Review: failed')).toBeInTheDocument()
+    expect(screen.getByLabelText('Execution: upcoming')).toBeInTheDocument()
+    expect(screen.getByLabelText('Complete: upcoming')).toBeInTheDocument()
+    expect(screen.queryByText('dba.cindy')).not.toBeInTheDocument()
+  })
+
+  // Like a CI pipeline: the failed stage is red and the stages after it are skipped (gray), not failed.
+  it('執行失敗只有 Execution 標紅，Complete 為灰色', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail({
+      ...baseTicket,
+      ticket_type: 'ddl',
+      status: 'failed',
+      reviewer_name: 'reviewer.bob',
+      executor_name: 'dba.cindy',
+    }, { activity_logs: [] }))
+
+    renderPage()
+
+    expect(await screen.findByLabelText('Review: completed')).toBeInTheDocument()
+    expect(screen.getByLabelText('Execution: failed')).toBeInTheDocument()
+    expect(screen.getByLabelText('Complete: upcoming')).toBeInTheDocument()
+  })
+
+  // A failed Change Plan rejects pending-execution children and overwrites review_comment with
+  // the same reason; it must show once, on the Execution node, not as a fake approval note.
+  it('Change Plan 自動駁回的子工單只在執行節點顯示一次駁回原因', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    const reason = 'Automatically rejected because Change Plan CP-1 failed at Stage 3.'
+    mockedGetTicket.mockResolvedValue(buildDetail({
+      ...baseTicket,
+      ticket_type: 'dml',
+      status: 'rejected',
+      review_comment: reason,
+      rejection_reason: reason,
+      execution_rejected_at: '2026-10-09T08:25:00Z',
+    }, {
+      activity_logs: [
+        { id: 9, actor_id: null, actor_name: 'system', action_type: 'ticket_reject', resource_type: 'ticket', resource_id: 12, details: { reason }, ip_address: null, created_at: '2026-10-09T08:25:00Z' },
+      ],
+    }))
+
+    renderPage()
+
+    expect(await screen.findByLabelText('Review: completed')).toBeInTheDocument()
+    expect(screen.getByLabelText('Execution: failed')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Execution · Rejected' })).toHaveAttribute('title', reason)
+    expect(screen.getByLabelText('Complete: upcoming')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Review · / })).not.toBeInTheDocument()
+  })
 })
