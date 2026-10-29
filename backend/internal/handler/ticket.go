@@ -1717,6 +1717,7 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	onlineDDLRuns := []model.OnlineDDLRun{}
 	onlineDDLModes := map[string]any{}
+	onlineDDLEligibleExecutionIDs := []uint64{}
 	if h.onlineDDL != nil && ticket.TicketType == model.TicketTypeDDL {
 		if lister, ok := h.onlineDDL.(ticketOnlineDDLRunLister); ok {
 			onlineDDLRuns, err = lister.ListByTicket(r.Context(), id)
@@ -1744,6 +1745,9 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 				onlineddl.ModeGhost: map[string]any{"enabled": platformSettings.DDLGhostEnabled},
 				onlineddl.ModePTOSC: map[string]any{"enabled": platformSettings.DDLPTOSCEnabled},
 			}
+		}
+		if supportsOnlineDDL {
+			onlineDDLEligibleExecutionIDs = onlineDDLEligibleExecutions(executions, nullableStringValue(ticket.DatabaseName))
 		}
 	}
 	scopes, _ := h.tickets.ListScopes(r.Context(), id)
@@ -1861,19 +1865,20 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jsonOK(w, map[string]any{
-		"ticket":                    enrichedTicket,
-		"executions":                executions,
-		"online_ddl_runs":           onlineDDLRuns,
-		"online_ddl_modes":          onlineDDLModes,
-		"execution_rollbacks":       rollbackRecords,
-		"review_results":            reviewResults,
-		"activity_logs":             auditLogs,
-		"scopes":                    scopes,
-		"query_access_items":        h.mustListQueryAccessItems(r.Context(), id),
-		"export_request":            exportDetail,
-		"workflow_participants":     workflowParticipants,
-		"workflow_resolution":       workflowResolution,
-		"workflow_resolution_trace": workflowTrace,
+		"ticket":                            enrichedTicket,
+		"executions":                        executions,
+		"online_ddl_runs":                   onlineDDLRuns,
+		"online_ddl_modes":                  onlineDDLModes,
+		"online_ddl_eligible_execution_ids": onlineDDLEligibleExecutionIDs,
+		"execution_rollbacks":               rollbackRecords,
+		"review_results":                    reviewResults,
+		"activity_logs":                     auditLogs,
+		"scopes":                            scopes,
+		"query_access_items":                h.mustListQueryAccessItems(r.Context(), id),
+		"export_request":                    exportDetail,
+		"workflow_participants":             workflowParticipants,
+		"workflow_resolution":               workflowResolution,
+		"workflow_resolution_trace":         workflowTrace,
 		"capabilities": map[string]any{
 			"can_review":   canReview,
 			"can_reject":   canReject,

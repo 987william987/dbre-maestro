@@ -101,7 +101,7 @@
 |---|---|---|
 | `GET /api/tickets` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；篩選參數 `status`、`type`、`ticket_no`、`title`、`submitter`、`db_connection`（連線名稱模糊比對）、`database`（資料庫名稱模糊比對）、`from`、`to` |
 | `GET /api/tickets/workflow-dashboard-summary` | `requireTicketsRead` | 回傳目前使用者可見的 workflow dashboard 聚合資料 |
-| `GET /api/tickets/{id}` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；DDL detail 同時回傳 `online_ddl_runs` 與不含 secret 的 mode enablement |
+| `GET /api/tickets/{id}` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；DDL detail 同時回傳 `online_ddl_runs`、不含 secret 的 mode enablement，以及 `online_ddl_eligible_execution_ids`（可用 gh-ost／pt-osc 的語句，僅單句 `ALTER TABLE`，與 dry run／執行共用 parser） |
 | `GET /api/tickets/connections` | `requireTicketsApply` | DB 清單再受 DB Scope 過濾 |
 | `GET /api/tickets/connections/{id}/databases` | `requireTicketsApply` | 目標 DB 或 Redis DB index 選單 |
 | `POST /api/tickets/review` | `requireTicketsApply` | SQL / Redis review、parser、policy、validation |
@@ -115,6 +115,7 @@
 | `POST /api/tickets/{id}/executions/{executionID}/execute` | `requireTicketsExecute` | 執行單一 statement；無 body 或 `mode=native` 走原生 DDL，`mode=gh-ost/pt-osc` 會驗證 typed parameters 並原子建立 queued run；handler 仍會檢查 executor eligibility |
 | `POST /api/tickets/{id}/executions/{executionID}/stop` | `requireTicketsExecute` | 停止單一執行中的 statement；handler 仍會檢查 executor eligibility |
 | `POST /api/tickets/{id}/online-ddl/dry-run` | `requireTicketsExecute` | body 以 `execution_id` 指定 approved DDL statement；使用 readwrite credential 執行 gh-ost noop 或 pt-osc `--dry-run`，回傳受限且遮罩後的工具輸出；結果不限制正式執行 |
+| `GET /api/tickets/{id}/online-ddl/readiness` | `requireTicketsExecute` | 僅限可執行該 DDL 工單的使用者；以 readwrite credential 唯讀查詢目標叢集 `log_bin` 與 `binlog_format`，回傳 `checked` 與 `ghost_binlog_ready`（binlog 開啟且為 ROW 才為 true），不寫 audit。前端在 gh-ost 已啟用且工單待執行時呼叫，`ghost_binlog_ready=false` 時禁用 gh-ost；讀不到（`checked=false`）時維持可選，由 gh-ost preflight 報錯 |
 | `GET /api/tickets/{id}/executions/{executionID}/online-ddl` | `requireTicketsRead` | 實際結果仍受 ticket view access 控制；不存在時回 `404` |
 | `POST /api/tickets/{id}/executions/{executionID}/online-ddl/pause` | `requireTicketsExecute` | handler 仍會重驗 `can_stop` 與 DB Scope |
 | `POST /api/tickets/{id}/executions/{executionID}/online-ddl/resume` | `requireTicketsExecute` | handler 重驗 `can_execute`、DB Scope與 execution owner |

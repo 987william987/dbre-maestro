@@ -780,6 +780,7 @@ func main() {
 			r.Route("/{id}", func(r chi.Router) {
 				r.With(requireTicketsRead).Get("/", ticketH.Get)
 				r.With(requireTicketsExecute).Post("/online-ddl/dry-run", ticketH.OnlineDDLDryRun)
+				r.With(requireTicketsExecute).Get("/online-ddl/readiness", ticketH.OnlineDDLReadiness)
 				r.With(requireTicketsRead).Get("/executions/{executionID}/online-ddl", ticketH.GetOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/pause", ticketH.PauseOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/resume", ticketH.ResumeOnlineDDL)

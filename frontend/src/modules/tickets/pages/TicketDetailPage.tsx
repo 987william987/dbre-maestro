@@ -21,7 +21,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
 import { useToast } from '@/shared/ui/ToastContext'
-import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getTicket, previewRollbackTicket, rejectTicket, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
+import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, previewRollbackTicket, rejectTicket, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
 import type { RollbackPreviewItem } from '@/modules/tickets/api'
 
@@ -1146,6 +1146,7 @@ export function TicketDetailPage() {
   const [otherDetailsOpen, setOtherDetailsOpen] = useState(false)
   const [debugTraceOpen, setDebugTraceOpen] = useState(false)
   const [statusTransitioning, setStatusTransitioning] = useState(false)
+  const [ghostBinlogReady, setGhostBinlogReady] = useState<boolean | null>(null)
   const [expandedStatementSQLs, setExpandedStatementSQLs] = useState<Set<string>>(() => new Set())
   const [executeMode, setExecuteMode] = useState<DMLExecutionMode>('per_statement')
   const previousStatusRef = useRef<string | null>(null)
@@ -1259,6 +1260,24 @@ export function TicketDetailPage() {
     }
   }, [confirmAction, detail?.ticket?.id])
 
+  // Only probe the cluster when an executor could actually pick gh-ost for a statement.
+  const probeGhostReadiness = Boolean(
+    detail?.ticket.ticket_type === 'ddl' && detail.ticket.status === 'pending_execution' && detail.capabilities?.can_execute &&
+    detail.online_ddl_modes?.['gh-ost']?.enabled && (detail.online_ddl_eligible_execution_ids?.length ?? 0) > 0,
+  )
+  const probeTicketNo = probeGhostReadiness ? detail?.ticket.ticket_no : undefined
+  useEffect(() => {
+    if (!probeTicketNo) {
+      return
+    }
+    let active = true
+    // An unreadable state (null) keeps gh-ost selectable; gh-ost's own preflight then reports the problem.
+    getOnlineDDLReadiness(probeTicketNo)
+      .then((result) => { if (active) setGhostBinlogReady(result.checked ? result.ghost_binlog_ready : null) })
+      .catch(() => { if (active) setGhostBinlogReady(null) })
+    return () => { active = false }
+  }, [probeTicketNo])
+
   if (!user) {
     return null
   }
@@ -1269,6 +1288,10 @@ export function TicketDetailPage() {
   const canWithdraw = detail?.capabilities?.can_withdraw ?? false
   const canExecute = detail?.capabilities?.can_execute ?? false
   const canStop = detail?.capabilities?.can_stop ?? false
+  const baseOnlineDDLModes = detail?.online_ddl_modes ?? { 'gh-ost': { enabled: false }, 'pt-osc': { enabled: false } }
+  const onlineDDLModes = probeTicketNo && ghostBinlogReady === false && baseOnlineDDLModes['gh-ost']
+    ? { ...baseOnlineDDLModes, 'gh-ost': { ...baseOnlineDDLModes['gh-ost'], unavailable: true } }
+    : baseOnlineDDLModes
   const canRevoke = detail?.capabilities?.can_revoke ?? false
   const canRetryWorkflow = detail?.capabilities?.can_retry_workflow_resolution ?? false
   const exportDownloadURL = detail?.export_request?.download_url ?? null
@@ -1734,7 +1757,8 @@ export function TicketDetailPage() {
                                   ticketRef={ticket.ticket_no}
                                   execution={rowExecution}
                                   run={rowOnlineDDLRun}
-                                  modes={detail.online_ddl_modes ?? { 'gh-ost': { enabled: false }, 'pt-osc': { enabled: false } }}
+                                  modes={onlineDDLModes}
+                                  onlineDDLEligible={detail.online_ddl_eligible_execution_ids?.includes(rowExecution.id) ?? true}
                                   canExecute={canExecute}
                                   canStop={canStop}
                                   busy={rowActionBusy}
