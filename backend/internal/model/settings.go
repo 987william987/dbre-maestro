@@ -84,6 +84,7 @@ type PlatformSettings struct {
 	DDLGhostEnabled                       bool             `json:"ddl_ghost_enabled"`
 	DDLPTOSCEnabled                       bool             `json:"ddl_ptosc_enabled"`
 	DataArchiveEnabled                    bool             `json:"data_archive_enabled"`
+	ChangePlanCreationEnabled             bool             `json:"change_plan_creation_enabled"`
 }
 
 type ApprovalWorkflowType string

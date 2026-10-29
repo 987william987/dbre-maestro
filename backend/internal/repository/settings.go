@@ -71,6 +71,7 @@ const (
 	settingDDLGhostEnabled                 = "ddl_ghost_enabled"
 	settingDDLPTOSCEnabled                 = "ddl_ptosc_enabled"
 	settingDataArchiveEnabled              = "data_archive_enabled"
+	settingChangePlanCreationEnabled       = "change_plan_creation_enabled"
 )
 
 type SettingsRepo struct {
@@ -504,6 +505,13 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	if dataArchiveEnabled != nil {
 		settings.DataArchiveEnabled = *dataArchiveEnabled
 	}
+	changePlanCreationEnabled, err := r.getBool(ctx, settingChangePlanCreationEnabled)
+	if err != nil {
+		return nil, err
+	}
+	if changePlanCreationEnabled != nil {
+		settings.ChangePlanCreationEnabled = *changePlanCreationEnabled
+	}
 	return settings, nil
 }
 
@@ -684,6 +692,9 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 		return err
 	}
 	if err := upsertBool(ctx, tx, settingDataArchiveEnabled, settings.DataArchiveEnabled); err != nil {
+		return err
+	}
+	if err := upsertBool(ctx, tx, settingChangePlanCreationEnabled, settings.ChangePlanCreationEnabled); err != nil {
 		return err
 	}
 	if settings.WorkflowRules != nil {

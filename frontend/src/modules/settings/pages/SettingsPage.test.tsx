@@ -111,6 +111,7 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     ddl_ghost_enabled: false,
     ddl_ptosc_enabled: false,
     data_archive_enabled: false,
+    change_plan_creation_enabled: false,
     ...overrides,
   }
 }
@@ -239,6 +240,18 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('switch', { name: '啟用資料歸檔' }))
     fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
     await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({ data_archive_enabled: true })))
+  })
+
+  it('query execution 可切換變更計畫建立，讓管理員不需重啟服務即可開關', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings({ change_plan_creation_enabled: false })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue({ ...settings, change_plan_creation_enabled: true })
+    mockSettingsDependencies()
+    renderSettingsPageSection('query-execution')
+    fireEvent.click(await screen.findByRole('switch', { name: '啟用變更計畫建立' }))
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({ change_plan_creation_enabled: true })))
   })
 
   it('共用 save handler 失敗時在 integrations route 顯示錯誤', async () => {

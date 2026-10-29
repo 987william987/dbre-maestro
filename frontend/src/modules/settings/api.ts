@@ -103,6 +103,7 @@ function normalizeSettings(settings: PlatformSettings): PlatformSettings {
     },
     data_archive_enabled: typeof settings.data_archive_enabled === 'boolean' ? settings.data_archive_enabled : false,
     data_archive_tool: settings.data_archive_tool ?? { available: false },
+    change_plan_creation_enabled: typeof settings.change_plan_creation_enabled === 'boolean' ? settings.change_plan_creation_enabled : false,
   }
 }
 

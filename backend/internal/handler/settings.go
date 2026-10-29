@@ -614,6 +614,7 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"ddl_ghost_enabled":                           req.DDLGhostEnabled,
 			"ddl_ptosc_enabled":                           req.DDLPTOSCEnabled,
 			"data_archive_enabled":                        req.DataArchiveEnabled,
+			"change_plan_creation_enabled":                req.ChangePlanCreationEnabled,
 			"db_metadata_inventory_enabled":               req.DBMetadataInventoryEnabled,
 			"db_metadata_inventory_regions":               req.DBMetadataInventoryRegions,
 			"db_metadata_inventory_engines":               req.DBMetadataInventoryEngines,

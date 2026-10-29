@@ -365,7 +365,7 @@ func main() {
 
 	frontendReloadH := handler.NewFrontendReloadHandler()
 	ticketH := handler.NewTicketHandler(ticketRepo, queryAccessRepo, exportRepo, auditRepo, settingsRepo, dbConnRepo, userRepo, authGroupRepo, maskingRuleRepo, whitelistRepo, maskingEngine, sqlReviewRuleRepo, shadowValidationDB, larkDispatcher, notifRepo, eventBroker, cfg.AppBaseURL, handler.WithTicketHandlerAppEnv(cfg.AppEnv), handler.WithTicketHandlerDBMetadata(dbMetadataRepo), handler.WithTicketHandlerRollbacks(ticketRollbackRepo), handler.WithTicketHandlerShadowReadonlyPool(pool.ShadowValidationPools(), cfg.ShadowReadonlyPoolEnabled))
-	changePlanH := handler.NewChangePlanHandler(changePlanRepo, userRepo, dbConnRepo, sqlReviewRuleRepo, auditRepo, ticketH, handler.WithChangePlanCreationEnabled(cfg.ChangePlanCreationEnabled))
+	changePlanH := handler.NewChangePlanHandler(changePlanRepo, userRepo, dbConnRepo, sqlReviewRuleRepo, auditRepo, ticketH, handler.WithChangePlanSettings(settingsRepo))
 	changePlanCoordinator := handler.NewChangePlanCoordinator(changePlanRepo, ticketRepo, userRepo, ticketH, changePlanH, auditRepo)
 	onlineDDLRunner := ticketH.ConfigureOnlineDDL(onlineDDLRepo, onlineddl.NewController())
 	onlineDDLCtx, cancelOnlineDDL := context.WithCancel(context.Background())

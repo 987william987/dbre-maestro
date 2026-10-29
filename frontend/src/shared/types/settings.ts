@@ -61,6 +61,7 @@ export type PlatformSettings = {
   online_ddl_tools?: Record<'gh-ost' | 'pt-osc', { available: boolean; version?: string }>
   data_archive_enabled: boolean
   data_archive_tool?: { available: boolean; version?: string }
+  change_plan_creation_enabled: boolean
 }
 
 export type ApprovalWorkflowType =

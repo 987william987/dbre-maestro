@@ -37,26 +37,36 @@ type changePlanStore interface {
 }
 
 type ChangePlanHandler struct {
-	plans            changePlanStore
-	canAccess        func(context.Context, uint64, uint64) (bool, error)
-	getConnection    func(context.Context, uint64) (*model.DBConnection, error)
-	listRules        func(context.Context) ([]model.SQLReviewRule, error)
-	audit            func(context.Context, repository.AuditEntry) error
-	users            *repository.UserRepo
-	canViewFull      func(context.Context, uint64) (bool, error)
-	getUser          func(context.Context, uint64) (*model.User, error)
-	getPermissions   func(context.Context, uint64) ([]string, error)
-	reviewSQL        func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem
-	reviewTables     func(context.Context, uint64, string, sqlparse.ParsedStatement) []ticketReviewTableMetadata
-	prospective      mysqlProspectiveWorkspaceFactory
-	tickets          *TicketHandler
-	creationDisabled bool
+	plans          changePlanStore
+	canAccess      func(context.Context, uint64, uint64) (bool, error)
+	getConnection  func(context.Context, uint64) (*model.DBConnection, error)
+	listRules      func(context.Context) ([]model.SQLReviewRule, error)
+	audit          func(context.Context, repository.AuditEntry) error
+	users          *repository.UserRepo
+	canViewFull    func(context.Context, uint64) (bool, error)
+	getUser        func(context.Context, uint64) (*model.User, error)
+	getPermissions func(context.Context, uint64) ([]string, error)
+	reviewSQL      func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem
+	reviewTables   func(context.Context, uint64, string, sqlparse.ParsedStatement) []ticketReviewTableMetadata
+	prospective    mysqlProspectiveWorkspaceFactory
+	tickets        *TicketHandler
+	// creationEnabled reads the platform setting on every request so admins can
+	// toggle Change Plan creation without restarting the service. nil = enabled.
+	creationEnabled func(context.Context) (bool, error)
 }
 
 type ChangePlanHandlerOption func(*ChangePlanHandler)
 
-func WithChangePlanCreationEnabled(enabled bool) ChangePlanHandlerOption {
-	return func(h *ChangePlanHandler) { h.creationDisabled = !enabled }
+func WithChangePlanSettings(settings *repository.SettingsRepo) ChangePlanHandlerOption {
+	return func(h *ChangePlanHandler) {
+		h.creationEnabled = func(ctx context.Context) (bool, error) {
+			current, err := settings.Get(ctx)
+			if err != nil {
+				return false, err
+			}
+			return current.ChangePlanCreationEnabled, nil
+		}
+	}
 }
 
 type changePlanRequest struct {
@@ -90,8 +100,16 @@ func NewChangePlanHandler(plans *repository.ChangePlanRepo, users *repository.Us
 	return h
 }
 
-func (h *ChangePlanHandler) rejectCreationDisabled(w http.ResponseWriter) bool {
-	if !h.creationDisabled {
+func (h *ChangePlanHandler) rejectCreationDisabled(w http.ResponseWriter, r *http.Request) bool {
+	if h.creationEnabled == nil {
+		return false
+	}
+	enabled, err := h.creationEnabled(r.Context())
+	if err != nil {
+		changePlanError(w, http.StatusInternalServerError, "settings_unavailable", "failed to load platform settings")
+		return true
+	}
+	if enabled {
 		return false
 	}
 	changePlanError(w, http.StatusServiceUnavailable, "change_plan_creation_disabled", "new change plans are temporarily disabled")
@@ -123,7 +141,7 @@ func (h *ChangePlanHandler) Preview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ChangePlanHandler) Create(w http.ResponseWriter, r *http.Request) {
-	if h.rejectCreationDisabled(w) {
+	if h.rejectCreationDisabled(w, r) {
 		return
 	}
 	var req changePlanRequest
@@ -319,7 +337,7 @@ func (h *ChangePlanHandler) Continuation(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *ChangePlanHandler) Update(w http.ResponseWriter, r *http.Request) {
-	if h.rejectCreationDisabled(w) {
+	if h.rejectCreationDisabled(w, r) {
 		return
 	}
 	id, ok := changePlanID(w, r)
@@ -386,7 +404,7 @@ func (h *ChangePlanHandler) Submit(w http.ResponseWriter, r *http.Request) {
 		jsonOK(w, plan)
 		return
 	}
-	if h.rejectCreationDisabled(w) {
+	if h.rejectCreationDisabled(w, r) {
 		return
 	}
 	preview, previewErr := h.buildPreview(r.Context(), ownerID, changePlanInputFromModel(plan))
