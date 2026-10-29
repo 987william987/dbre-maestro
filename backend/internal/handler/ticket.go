@@ -1390,6 +1390,12 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 	if s := strings.TrimSpace(r.URL.Query().Get("submitter")); s != "" {
 		filter.Submitter = &s
 	}
+	if s := strings.TrimSpace(r.URL.Query().Get("db_connection")); s != "" {
+		filter.DBConnection = &s
+	}
+	if s := strings.TrimSpace(r.URL.Query().Get("database")); s != "" {
+		filter.Database = &s
+	}
 	if s := r.URL.Query().Get("from"); s != "" {
 		if t, err := time.Parse(time.RFC3339, s); err == nil {
 			filter.From = &t

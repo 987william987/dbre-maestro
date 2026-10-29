@@ -276,6 +276,34 @@ func TestTicketGetByTicketNo(t *testing.T) {
 	}
 }
 
+// Instance and database filters let reviewers find every ticket that touched a
+// given cluster or schema; the count must join db_connections so totals match.
+func TestTicketListFiltersByDBConnectionAndDatabase(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+	connection := "mainapp"
+	database := "acme_sys"
+
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COUNT(*) FROM tickets t LEFT JOIN users u ON u.id = t.submitter_id LEFT JOIN db_connections dbc ON dbc.id = t.db_connection_id WHERE 1=1 AND dbc.name LIKE ? AND t.database_name LIKE ?`)).
+		WithArgs("%mainapp%", "%acme_sys%").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`(?s)SELECT t\.id,t\.ticket_no.*LEFT JOIN db_connections dbc.*WHERE 1=1 AND dbc\.name LIKE \? AND t\.database_name LIKE \? ORDER BY`).
+		WithArgs("%mainapp%", "%acme_sys%", model.TicketStatusPendingReview, model.TicketStatusPendingExecution, model.TicketStatusNeedsAdminAttention, 20, 0).
+		WillReturnRows(ticketListRows())
+
+	if _, _, err := repo.List(context.Background(), TicketListFilter{DBConnection: &connection, Database: &database}, 20, 0); err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("ExpectationsWereMet() error = %v", err)
+	}
+}
+
 func TestActiveTicketsBySubmitterExcludesApproved(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
