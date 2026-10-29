@@ -221,6 +221,8 @@ type ListTicketsParams = {
   ticketNo?: string
   title?: string
   submitter?: string
+  dbConnection?: string
+  database?: string
   from?: string
   to?: string
   limit?: number
@@ -246,6 +248,12 @@ export async function listTickets(params: ListTicketsParams = {}) {
   }
   if (params.submitter?.trim()) {
     query.set('submitter', params.submitter.trim())
+  }
+  if (params.dbConnection?.trim()) {
+    query.set('db_connection', params.dbConnection.trim())
+  }
+  if (params.database?.trim()) {
+    query.set('database', params.database.trim())
   }
   if (params.from) {
     query.set('from', params.from)

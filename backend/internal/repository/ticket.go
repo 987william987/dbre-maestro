@@ -133,6 +133,8 @@ type TicketListFilter struct {
 	TicketNo              *string
 	Title                 *string
 	Submitter             *string
+	DBConnection          *string
+	Database              *string
 	From                  *time.Time
 	To                    *time.Time
 }
@@ -565,6 +567,18 @@ func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, o
 		where += ` AND u.username LIKE ?`
 		args = append(args, submitter)
 	}
+	countJoins := ` LEFT JOIN users u ON u.id = t.submitter_id`
+	if filter.DBConnection != nil && strings.TrimSpace(*filter.DBConnection) != "" {
+		connection := "%" + strings.TrimSpace(*filter.DBConnection) + "%"
+		where += ` AND dbc.name LIKE ?`
+		args = append(args, connection)
+		countJoins += ` LEFT JOIN db_connections dbc ON dbc.id = t.db_connection_id`
+	}
+	if filter.Database != nil && strings.TrimSpace(*filter.Database) != "" {
+		database := "%" + strings.TrimSpace(*filter.Database) + "%"
+		where += ` AND t.database_name LIKE ?`
+		args = append(args, database)
+	}
 	if filter.From != nil {
 		where += ` AND t.created_at >= ?`
 		args = append(args, *filter.From)
@@ -574,7 +588,7 @@ func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, o
 		args = append(args, *filter.To)
 	}
 
-	countQuery := `SELECT COUNT(*) FROM tickets t LEFT JOIN users u ON u.id = t.submitter_id` + where
+	countQuery := `SELECT COUNT(*) FROM tickets t` + countJoins + where
 	var total int64
 	if err := r.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count tickets: %w", err)
