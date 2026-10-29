@@ -253,6 +253,7 @@ export type TicketDetail = {
   executions: TicketExecution[]
   online_ddl_runs?: OnlineDDLRun[]
   online_ddl_modes?: Record<OnlineDDLMode, { enabled: boolean }>
+  online_ddl_eligible_execution_ids?: number[]
   execution_rollbacks: TicketExecutionRollback[]
   review_results: TicketReviewResult[]
   activity_logs: AuditLog[]

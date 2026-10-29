@@ -19,6 +19,7 @@ vi.mock('@/modules/tickets/api', () => ({
   stopTicketStatement: vi.fn(),
   downloadTicketExport: vi.fn(),
   revokeTicket: vi.fn(),
+  getOnlineDDLReadiness: vi.fn(),
 }))
 
 vi.mock('@/shared/ui/ToastContext', () => ({
@@ -28,7 +29,7 @@ vi.mock('@/shared/ui/ToastContext', () => ({
 }))
 
 import { useAuth } from '@/shared/auth/AuthContext'
-import { downloadTicketExport, getTicket, withdrawTicket } from '@/modules/tickets/api'
+import { downloadTicketExport, getOnlineDDLReadiness, getTicket, withdrawTicket } from '@/modules/tickets/api'
 
 const mockedUseAuth = vi.mocked(useAuth)
 const mockedGetTicket = vi.mocked(getTicket)
@@ -1340,6 +1341,39 @@ describe('TicketDetailPage role visibility', () => {
     expect(await screen.findByLabelText('Review: completed')).toBeInTheDocument()
     expect(screen.getByLabelText('Execution: failed')).toBeInTheDocument()
     expect(screen.getByLabelText('Complete: upcoming')).toBeInTheDocument()
+  })
+
+  // gh-ost tails row events from the binlog; on a cluster without ROW binlog it would fail, so
+  // the executor must not be able to pick it, while pt-osc (trigger based) stays available.
+  it('目標叢集未開 ROW binlog 時，待執行的 ALTER 語句不能選 gh-ost，但 pt-osc 仍可選', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dba', authGroups: ['dba'], authGroupDetails: [], permissions: ['tickets.execute'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    vi.mocked(getOnlineDDLReadiness).mockResolvedValue({ checked: true, ghost_binlog_ready: false })
+    mockedGetTicket.mockResolvedValue(buildDetail({
+      ...baseTicket,
+      ticket_type: 'ddl',
+      status: 'pending_execution',
+      reviewer_name: 'reviewer.bob',
+    }, {
+      executions: [{ id: 7, ticket_id: 12, seq: 1, sql_stmt: 'ALTER TABLE users ADD COLUMN note text', status: 'pending' }],
+      online_ddl_modes: { 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true } },
+      online_ddl_eligible_execution_ids: [7],
+      capabilities: { can_review: false, can_reject: true, can_withdraw: false, can_revoke: false, can_execute: true, can_download_export: false },
+    }))
+
+    renderPage()
+
+    await waitFor(() => expect(getOnlineDDLReadiness).toHaveBeenCalledWith('T-012'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Statement 1 execution mode' }))
+    await waitFor(() => expect(screen.getByRole('option', { name: 'gh-ost' })).toBeDisabled())
+    expect(screen.getByRole('option', { name: 'pt-osc' })).toBeEnabled()
   })
 
   // A failed Change Plan rejects pending-execution children and overwrites review_comment with
