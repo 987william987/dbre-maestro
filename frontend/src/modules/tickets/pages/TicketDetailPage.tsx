@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, ChevronDown, Download, Loader2, Minus, Play, Plus, RotateCcw, ShieldCheck, ShieldX, Square, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Download, Loader2, MessageSquareText, Minus, Play, Plus, RotateCcw, ShieldCheck, ShieldX, Square, X } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { format as formatSQL } from 'sql-formatter'
@@ -448,6 +448,166 @@ function parseAuditDetails(details: unknown) {
   return details as Record<string, unknown>
 }
 
+type StageCommentKind = 'withdrawn' | 'reviewApproved' | 'reviewRejected' | 'executionNote' | 'executionRejected'
+
+type StageComment = {
+  key: string
+  kind: StageCommentKind
+  comment: string
+  actor?: string
+  at?: string
+}
+
+const STAGE_COMMENT_TONES: Record<StageCommentKind, string> = {
+  withdrawn: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300',
+  reviewApproved: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
+  reviewRejected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+  executionNote: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300',
+  executionRejected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+}
+
+function auditText(details: Record<string, unknown> | null, key: string) {
+  const value = details?.[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : ''
+}
+
+// A rejection ends the ticket once, either at review or at execution. Prefer the stage
+// timestamps; older tickets fall back to "an approval or executor exists before the reject".
+function ticketRejectedAtExecution(ticket: Ticket, activityLogs: AuditLog[]) {
+  if (!ticketUsesExecutor(ticket)) {
+    return false
+  }
+  if (ticket.execution_rejected_at) {
+    return true
+  }
+  if (ticket.review_rejected_at) {
+    return false
+  }
+  return ticket.executor_id != null || Boolean(ticket.executor_name) || activityLogs.some((log) => log.action_type === 'ticket_approve')
+}
+
+// Collects the reviewer/executor comments typed in the Actions box so they are visible
+// in the overview without opening the activity log. Only one rejection can end a ticket,
+// so its stage comes from which rejected_at timestamp the ticket carries; older tickets
+// without those timestamps use the same inference as the Approval Flow timeline.
+function buildStageComments(ticket: Ticket, activityLogs: AuditLog[] = []): StageComment[] {
+  const rejectKind: StageCommentKind = ticketRejectedAtExecution(ticket, activityLogs) ? 'executionRejected' : 'reviewRejected'
+  const entries = [...activityLogs]
+    .sort((left, right) => left.created_at.localeCompare(right.created_at) || left.id - right.id)
+    .flatMap<StageComment>((log) => {
+      const details = parseAuditDetails(log.details)
+      const base = { key: String(log.id), actor: log.actor_name, at: log.created_at }
+      switch (log.action_type) {
+        case 'ticket_approve': {
+          const comment = auditText(details, 'comment')
+          return comment ? [{ ...base, kind: 'reviewApproved', comment }] : []
+        }
+        case 'ticket_withdraw': {
+          const comment = auditText(details, 'reason')
+          return comment ? [{ ...base, kind: 'withdrawn', comment }] : []
+        }
+        case 'ticket_reject': {
+          const comment = auditText(details, 'reason')
+          return comment ? [{ ...base, kind: rejectKind, comment }] : []
+        }
+        case 'ticket_execute_start':
+        case 'ticket_schedule': {
+          const comment = auditText(details, 'comment')
+          return comment ? [{ ...base, kind: 'executionNote', comment }] : []
+        }
+        default:
+          return []
+      }
+    })
+  // Fall back to the ticket columns only when there is no audit history at all. System
+  // rejections (e.g. a failed Change Plan) overwrite review_comment with the rejection
+  // reason, so review_comment is not trusted as an approval note when it matches it.
+  if (activityLogs.length > 0) {
+    return entries
+  }
+  if (ticket.status !== 'withdrawn' && ticket.review_comment?.trim() && ticket.review_comment.trim() !== ticket.rejection_reason?.trim()) {
+    entries.unshift({ key: 'review_comment', kind: 'reviewApproved', comment: ticket.review_comment.trim(), actor: ticket.reviewer_name ?? undefined })
+  }
+  if (ticket.status === 'withdrawn' && ticket.rejection_reason?.trim()) {
+    entries.push({ key: 'withdraw_reason', kind: 'withdrawn', comment: ticket.rejection_reason.trim(), actor: ticket.submitter_name ?? undefined })
+  }
+  if (ticket.status === 'rejected' && ticket.rejection_reason?.trim()) {
+    entries.push({ key: 'rejection_reason', kind: rejectKind, comment: ticket.rejection_reason.trim(), at: ticket.execution_rejected_at ?? ticket.review_rejected_at ?? undefined })
+  }
+  return entries
+}
+
+function isRejectionComment(entry: StageComment) {
+  return entry.kind === 'reviewRejected' || entry.kind === 'executionRejected'
+}
+
+// The node already names the stage, so labels only say "comment" or "rejection reason".
+function stageCommentLabel(entry: StageComment) {
+  if (entry.kind === 'withdrawn') {
+    return i18n.t('tickets.detail.stageComments.withdrawn')
+  }
+  return i18n.t(isRejectionComment(entry) ? 'tickets.detail.stageComments.rejected' : 'tickets.detail.stageComments.comment')
+}
+
+// Compact toggle that sits beside the node title so it reuses the empty space there
+// instead of adding a row; hovering shows the latest comment.
+function WorkflowStepCommentToggle({ stepTitle, comments, open, onToggle }: { stepTitle: string; comments: StageComment[]; open: boolean; onToggle: () => void }) {
+  const latest = comments[comments.length - 1]
+  const label = stageCommentLabel(latest)
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={`${stepTitle} · ${label}${comments.length > 1 ? ` (${comments.length})` : ''}`}
+      title={latest.comment}
+      onClick={onToggle}
+      className={cn(
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-semibold transition',
+        isRejectionComment(latest)
+          ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
+          : 'border-border bg-panel-soft text-muted hover:text-ink',
+      )}
+    >
+      <MessageSquareText className="h-3.5 w-3.5" />
+      {label}
+      {comments.length > 1 ? <span className="font-medium opacity-70">{comments.length}</span> : null}
+      <ChevronDown className={cn('h-3 w-3 transition-transform', open && 'rotate-180')} />
+    </button>
+  )
+}
+
+// Expanded in place (not a popover) because the timeline scrolls horizontally and would clip overlays.
+function WorkflowStepCommentList({ comments }: { comments: StageComment[] }) {
+  return (
+    <ul className="mt-2 grid max-w-[320px] gap-2 rounded-md border border-border bg-panel px-2.5 py-2">
+      {comments.map((entry) => (
+        <li key={entry.key} className="grid gap-0.5">
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
+            <span className={cn('shrink-0 rounded-full border px-1.5 py-px font-semibold', STAGE_COMMENT_TONES[entry.kind])}>{stageCommentLabel(entry)}</span>
+            <span className="truncate text-faint">{[entry.actor, entry.at ? formatDateTime(entry.at, true) : ''].filter(Boolean).join(' · ')}</span>
+          </div>
+          <p className="whitespace-pre-wrap break-words text-[12px] leading-5 text-ink">{entry.comment}</p>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function WorkflowStepDetails({ step }: { step: WorkflowStep }) {
+  const [open, setOpen] = useState(false)
+  const comments = step.comments ?? []
+  return (
+    <div className="mt-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <p className="text-[13px] font-semibold text-ink">{step.title}</p>
+        {comments.length > 0 ? <WorkflowStepCommentToggle stepTitle={step.title} comments={comments} open={open} onToggle={() => setOpen((current) => !current)} /> : null}
+      </div>
+      <p className="mt-1 text-[12px] font-medium text-ink">{step.actor}</p>
+      {open && comments.length > 0 ? <WorkflowStepCommentList comments={comments} /> : null}
+    </div>
+  )
+}
+
 function formatActivityDetail(log: AuditLog) {
   const details = parseAuditDetails(log.details)
   switch (log.action_type) {
@@ -782,6 +942,7 @@ type WorkflowStep = {
   actor: string
   tone: WorkflowStepTone
   running?: boolean
+  comments?: StageComment[]
 }
 
 function joinParticipantNames(names: string[], fallback: string) {
@@ -799,26 +960,34 @@ function buildWorkflowSteps(
   activityLogs: AuditLog[] = [],
 ): WorkflowStep[] {
   const submitter = formatTicketActor(ticket.submitter_name, ticket.submitter_id)
+  const usesExecutor = ticketUsesExecutor(ticket)
+  const rejectedAfterReview = ticket.status === 'rejected' && ticketRejectedAtExecution(ticket, activityLogs)
+  // The flow ended before this stage started, so listing candidates would read as "still waiting on them".
+  const endedBeforeReview = ticket.status === 'withdrawn'
+  const endedBeforeExecution = endedBeforeReview || (ticket.status === 'rejected' && !rejectedAfterReview)
   const reviewer = workflowResolution && !workflowResolution.approval_enabled
     ? i18n.t('tickets.detail.system')
     : (ticket.reviewer_id != null || ticket.reviewer_name)
       ? formatTicketActor(ticket.reviewer_name, ticket.reviewer_id ?? null)
+      : endedBeforeReview ? '—'
       : joinParticipantNames(workflowParticipants.reviewers, i18n.t('tickets.detail.workflow.pendingReviewer'))
-  const usesExecutor = ticketUsesExecutor(ticket)
   const executor = usesExecutor && workflowResolution?.execution_mode === 'auto_after_approval'
     ? i18n.t('tickets.detail.system')
     : (ticket.executor_id != null || ticket.executor_name)
       ? formatTicketActor(ticket.executor_name, ticket.executor_id ?? null)
+      : endedBeforeExecution ? '—'
       : joinParticipantNames(workflowParticipants.executors, i18n.t('tickets.detail.workflow.pendingExecutor'))
-  const rejectedAfterReview = usesExecutor && ticket.status === 'rejected' && (
-    ticket.executor_id != null ||
-    Boolean(ticket.executor_name) ||
-    activityLogs.some((log) => log.action_type === 'ticket_approve')
-  )
+  const comments = buildStageComments(ticket, activityLogs)
+  const submitterComments = comments.filter((entry) => entry.kind === 'withdrawn')
+  const reviewComments = comments.filter((entry) => entry.kind !== 'withdrawn' && (!usesExecutor || entry.kind === 'reviewApproved' || entry.kind === 'reviewRejected'))
+  const executionComments = usesExecutor ? comments.filter((entry) => entry.kind === 'executionNote' || entry.kind === 'executionRejected') : []
 
+  // Only the node where the flow stopped is marked; stages it never reached stay gray.
+  // A withdrawal is the submitter's own choice, not a failure, so nothing turns red.
   const reviewerTone: WorkflowStepTone =
     ticket.status === 'pending_review' ? 'current'
-      : ticket.status === 'rejected' || ticket.status === 'withdrawn' ? rejectedAfterReview ? 'done' : 'failed'
+      : ticket.status === 'withdrawn' ? 'upcoming'
+      : ticket.status === 'rejected' ? rejectedAfterReview ? 'done' : 'failed'
       : 'done'
   const executorTone: WorkflowStepTone = !usesExecutor
     ? 'upcoming'
@@ -828,12 +997,12 @@ function buildWorkflowSteps(
         : ticket.status === 'completed' ? 'done'
           : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' ? 'failed'
             : 'upcoming'
+  // With an Execution node, failures are shown there; Complete only means "finished normally".
+  // Without one, Complete is the approval outcome itself and still reports post-approval failures.
   const completionTone: WorkflowStepTone = usesExecutor
-    ? ticket.status === 'completed' ? 'done'
-      : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' || ticket.status === 'rejected' || ticket.status === 'withdrawn' ? 'failed'
-        : 'upcoming'
+    ? ticket.status === 'completed' ? 'done' : 'upcoming'
     : ticket.status === 'approved' || ticket.status === 'completed' ? 'done'
-      : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' || ticket.status === 'rejected' || ticket.status === 'withdrawn' ? 'failed'
+      : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' ? 'failed'
         : 'upcoming'
   const steps: WorkflowStep[] = [
     {
@@ -841,12 +1010,14 @@ function buildWorkflowSteps(
       title: i18n.t('tickets.detail.workflow.submitted'),
       actor: submitter,
       tone: 'done',
+      comments: submitterComments,
     },
     {
       key: 'reviewer',
       title: i18n.t('tickets.detail.workflow.review'),
       actor: reviewer,
       tone: reviewerTone,
+      comments: reviewComments,
     },
   ]
 
@@ -857,6 +1028,7 @@ function buildWorkflowSteps(
       actor: executor,
       tone: executorTone,
       running: ticket.status === 'executing',
+      comments: executionComments,
     })
   }
 
@@ -941,10 +1113,7 @@ function WorkflowTimeline({
               ) : null}
               <div className="relative">
                 <WorkflowStepIcon tone={step.tone} running={step.running} label={step.title} />
-                <div className="mt-3">
-                  <p className="text-[13px] font-semibold text-ink">{step.title}</p>
-                  <p className="mt-1 text-[12px] font-medium text-ink">{step.actor}</p>
-                </div>
+                <WorkflowStepDetails step={step} />
               </div>
             </div>
           ))}
