@@ -538,6 +538,13 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("ddl_native_lock_wait_max_retries must be between 1 and %d", model.MaxDDLNativeLockWaitMaxRetries))
 		return
 	}
+	if req.DDLNativePrecheckLongTrxSeconds == 0 {
+		req.DDLNativePrecheckLongTrxSeconds = model.DefaultDDLNativePrecheckLongTrxSeconds
+	}
+	if req.DDLNativePrecheckLongTrxSeconds < 1 || req.DDLNativePrecheckLongTrxSeconds > model.MaxDDLNativePrecheckLongTrxSeconds {
+		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("ddl_native_precheck_long_trx_seconds must be between 1 and %d", model.MaxDDLNativePrecheckLongTrxSeconds))
+		return
+	}
 	if req.DBMetadataInventorySyncIntervalMins <= 0 {
 		jsonErr(w, http.StatusUnprocessableEntity, "db_metadata_inventory_sync_interval_minutes must be greater than 0")
 		return
@@ -629,6 +636,7 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"ddl_ptosc_enabled":                           req.DDLPTOSCEnabled,
 			"ddl_native_lock_wait_timeout_seconds":        req.DDLNativeLockWaitTimeoutSeconds,
 			"ddl_native_lock_wait_max_retries":            req.DDLNativeLockWaitMaxRetries,
+			"ddl_native_precheck_long_trx_seconds":        req.DDLNativePrecheckLongTrxSeconds,
 			"data_archive_enabled":                        req.DataArchiveEnabled,
 			"change_plan_creation_enabled":                req.ChangePlanCreationEnabled,
 			"db_metadata_inventory_enabled":               req.DBMetadataInventoryEnabled,

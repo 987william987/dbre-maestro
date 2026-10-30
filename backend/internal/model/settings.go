@@ -28,6 +28,9 @@ const (
 	MaxDDLNativeLockWaitTimeoutSeconds     = 60
 	DefaultDDLNativeLockWaitMaxRetries     = 3
 	MaxDDLNativeLockWaitMaxRetries         = 10
+	// Before native DDL runs, transactions open longer than this are reported to the executor.
+	DefaultDDLNativePrecheckLongTrxSeconds = 3
+	MaxDDLNativePrecheckLongTrxSeconds     = 3600
 )
 
 type PlatformSettings struct {
@@ -94,6 +97,7 @@ type PlatformSettings struct {
 	DDLPTOSCEnabled                       bool             `json:"ddl_ptosc_enabled"`
 	DDLNativeLockWaitTimeoutSeconds       int              `json:"ddl_native_lock_wait_timeout_seconds"`
 	DDLNativeLockWaitMaxRetries           int              `json:"ddl_native_lock_wait_max_retries"`
+	DDLNativePrecheckLongTrxSeconds       int              `json:"ddl_native_precheck_long_trx_seconds"`
 	DataArchiveEnabled                    bool             `json:"data_archive_enabled"`
 	ChangePlanCreationEnabled             bool             `json:"change_plan_creation_enabled"`
 }

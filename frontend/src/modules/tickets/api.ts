@@ -15,6 +15,7 @@ import type {
   OnlineDDLMode,
   OnlineDDLParameters,
   OnlineDDLRun,
+  DDLPrecheckResult,
 } from '@/shared/types/ticket'
 
 export type TicketListItem = Pick<Ticket,
@@ -394,6 +395,12 @@ export async function executeTicketStatement(ticketRef: string | number, executi
 // Re-runs a native DDL statement that failed only on lock_wait_timeout (MDL not acquired, no change made).
 export async function retryTicketStatementLockWait(ticketRef: string | number, executionID: number) {
   return apiClient.post<Ticket>(`/tickets/${ticketRef}/executions/${executionID}/retry-lock-wait`)
+}
+
+// Advisory pre-flight check before native DDL: MDL holders on the target tables and long transactions.
+// Without executionID it covers every pending statement (full-ticket execution).
+export async function precheckTicketDDL(ticketRef: string | number, executionID?: number) {
+  return apiClient.post<DDLPrecheckResult>(`/tickets/${ticketRef}/ddl-precheck`, executionID ? { execution_id: executionID } : {})
 }
 
 export async function stopTicketStatement(ticketRef: string | number, executionID: number) {

@@ -70,6 +70,9 @@ LARK_OAUTH_ENTERPRISE_EMAIL_DOMAINS=example.com
 |---|---|---|---|---|
 | lock_wait_timeout（秒） | `ddl_native_lock_wait_timeout_seconds` | `1` | 1–60 | 執行 DDL 前設定 session `lock_wait_timeout`；取不到 metadata lock 即回 MySQL 1205，避免排隊中的 exclusive MDL 堵住熱表所有後到查詢 |
 | 每句最多手動重試次數 | `ddl_native_lock_wait_max_retries` | `3` | 1–10 | 因 1205 失敗的語句可由執行者在工單詳情頁手動重試的上限 |
+| 執行前檢查：長交易門檻（秒） | `ddl_native_precheck_long_trx_seconds` | `3` | 1–3600 | 執行前列出開啟超過此秒數的交易 |
+
+執行前檢查（advisory）：逐句執行、重試與整張執行前，平台以 readwrite 帳號在 writer 上查 `performance_schema.metadata_locks`（目標表的 MDL 持有／等待者）與 `information_schema.innodb_trx`（超過門檻的長交易）。檢查乾淨時直接執行；有發現或檢查無法執行（MariaDB、performance_schema 或 MDL instrument 未開、缺 `PROCESS`／performance_schema 權限、連線失敗、目標表無法解析）時提示執行者，可選擇「仍要執行」，並寫入 `ticket_ddl_precheck_warning` audit。檢查與執行之間仍可能有新交易，`lock_wait_timeout` 是實際的兜底。不檢查 Aurora reader。
 
 因 1205 失敗的語句 `interruption_reason = lock_wait_timeout`，語句未生效。若耗時遠超過 `lock_wait_timeout`，代表 INPLACE/COPY 已完成重建但最後升級 exclusive MDL 時逾時並整個 rollback，重試會從頭重跑。不支援自動重試；Change Plan 子工單第一版不支援重試。
 

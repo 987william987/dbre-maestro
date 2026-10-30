@@ -18,6 +18,7 @@ vi.mock('@/modules/tickets/api', () => ({
   executeTicketStatement: vi.fn(),
   stopTicketStatement: vi.fn(),
   retryTicketStatementLockWait: vi.fn(),
+  precheckTicketDDL: vi.fn(),
   downloadTicketExport: vi.fn(),
   revokeTicket: vi.fn(),
   getOnlineDDLReadiness: vi.fn(),
@@ -30,12 +31,22 @@ vi.mock('@/shared/ui/ToastContext', () => ({
 }))
 
 import { useAuth } from '@/shared/auth/AuthContext'
-import { downloadTicketExport, getOnlineDDLReadiness, getTicket, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
+import { downloadTicketExport, executeTicket, getOnlineDDLReadiness, getTicket, precheckTicketDDL, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
+import type { DDLPrecheckResult } from '@/shared/types/ticket'
 
 const mockedUseAuth = vi.mocked(useAuth)
 const mockedGetTicket = vi.mocked(getTicket)
 const mockedDownloadTicketExport = vi.mocked(downloadTicketExport)
 const mockedWithdrawTicket = vi.mocked(withdrawTicket)
+
+const clearPrecheck: DDLPrecheckResult = {
+  status: 'clear',
+  checked_tables: [{ database: 'analytics_app', table: 't_order' }],
+  long_transaction_threshold_seconds: 3,
+  lock_holders: [],
+  long_transactions: [],
+  unavailable: [],
+}
 
 const baseTicket: Ticket = {
   id: 12,
@@ -1099,6 +1110,7 @@ describe('TicketDetailPage role visibility', () => {
       },
     }))
     vi.mocked(retryTicketStatementLockWait).mockResolvedValue(failedTicket as Ticket)
+    vi.mocked(precheckTicketDDL).mockResolvedValue(clearPrecheck)
 
     renderPage()
 
@@ -1119,6 +1131,95 @@ describe('TicketDetailPage role visibility', () => {
     }
     fireEvent.click(retryButton!)
     await waitFor(() => expect(retryTicketStatementLockWait).toHaveBeenCalledWith('T-012', 21))
+    expect(precheckTicketDDL).toHaveBeenCalledWith('T-012', 21)
+  })
+
+  function mockDDLExecutor() {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 8, username: 'dba', authGroups: ['dba'], authGroupDetails: [], permissions: ['tickets.execute'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+  }
+
+  function failedLockWaitDetail() {
+    const failedTicket = { ...baseTicket, ticket_type: 'ddl' as TicketType, status: 'failed' as TicketStatus, sql_content: 'ALTER TABLE t_order ADD COLUMN c INT;', execution_run_mode: 'batch' }
+    return buildDetail(failedTicket, {
+      executions: [{
+        id: 21, ticket_id: 12, seq: 1, sql_stmt: 'ALTER TABLE t_order ADD COLUMN c INT;', status: 'failed', rows_affected: 0,
+        error_msg: 'Error 1205', duration_ms: 1003, interruption_reason: 'lock_wait_timeout', outcome_confidence: 'failed', lock_wait_retry_count: 0,
+        started_at: '2026-06-09T10:00:00.000Z', completed_at: '2026-06-09T10:00:01.000Z',
+      }],
+      capabilities: {
+        can_review: false, can_reject: false, can_withdraw: false, can_revoke: false, can_execute: false, can_stop: false,
+        can_retry_lock_wait: true, lock_wait_max_retries: 3, lock_wait_timeout_seconds: 1, can_download_export: false,
+      },
+    })
+  }
+
+  // The incident case: an open transaction holds the target table's MDL. The executor must see who holds
+  // it and explicitly choose to proceed; nothing may be sent to the DB before that choice.
+  it('原生 DDL 執行前檢查發現 MDL 持有者時先提示，確認「仍要執行」才送出', async () => {
+    mockDDLExecutor()
+    mockedGetTicket.mockResolvedValue(failedLockWaitDetail())
+    vi.mocked(precheckTicketDDL).mockResolvedValue({
+      ...clearPrecheck,
+      status: 'warning',
+      lock_holders: [{ thread_id: 104, user: 'app_rw', host: '10.0.0.1', command: 'Sleep', time_seconds: 8, info: '', database: 'analytics_app', table: 't_order', lock_type: 'SHARED_WRITE', lock_status: 'GRANTED' }],
+    })
+    vi.mocked(retryTicketStatementLockWait).mockClear()
+
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /Retry \(/ }))
+
+    expect(await screen.findByText(/thread 104 · app_rw@10.0.0.1 · analytics_app.t_order · SHARED_WRITE GRANTED/)).toBeInTheDocument()
+    expect(retryTicketStatementLockWait).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Execute anyway' }))
+    await waitFor(() => expect(retryTicketStatementLockWait).toHaveBeenCalledWith('T-012', 21))
+  })
+
+  // A missing grant must not block execution (option B), but the executor needs to know nothing was checked and why.
+  it('執行前檢查無法執行時列出原因並仍可選擇執行', async () => {
+    mockDDLExecutor()
+    mockedGetTicket.mockResolvedValue(failedLockWaitDetail())
+    vi.mocked(precheckTicketDDL).mockResolvedValue({
+      ...clearPrecheck,
+      status: 'unavailable',
+      unavailable: [{ check: 'long_transactions', reason: 'permission_denied', detail: 'Error 1227: Access denied; you need the PROCESS privilege' }],
+    })
+
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /Retry \(/ }))
+
+    expect(await screen.findByText(/the long transaction check needs PROCESS/)).toBeInTheDocument()
+    expect(screen.getByText(/you need the PROCESS privilege/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Execute anyway' })).toBeInTheDocument()
+  })
+
+  it('DDL 整張執行的確認框顯示執行前檢查結果', async () => {
+    mockDDLExecutor()
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, ticket_type: 'ddl', status: 'pending_execution', sql_content: 'ALTER TABLE t_order ADD COLUMN c INT;' }, {
+      capabilities: { can_review: false, can_reject: false, can_withdraw: false, can_revoke: false, can_execute: true, can_stop: false, can_download_export: false },
+    }))
+    vi.mocked(precheckTicketDDL).mockResolvedValue({
+      ...clearPrecheck,
+      status: 'warning',
+      long_transactions: [{ thread_id: 55, age_seconds: 12, state: 'RUNNING', user: 'batch', host: '10.0.0.9', database: 'analytics_app', command: 'Sleep', time_seconds: 12, info: '' }],
+    })
+    vi.mocked(executeTicket).mockResolvedValue(baseTicket)
+
+    renderPage()
+    const executeButtons = await screen.findAllByRole('button', { name: /^Execute$/ })
+    fireEvent.click(executeButtons[0])
+
+    expect(await screen.findByText(/thread 55 · batch@10.0.0.9 · open 12s/)).toBeInTheDocument()
+    expect(precheckTicketDDL).toHaveBeenCalledWith('T-012')
+    fireEvent.click(screen.getByRole('button', { name: 'Execute anyway' }))
+    await waitFor(() => expect(executeTicket).toHaveBeenCalled())
   })
 
   it('Stop 按鈕由 can_stop 決定，即使該使用者不是 can_execute 的指派執行者', async () => {

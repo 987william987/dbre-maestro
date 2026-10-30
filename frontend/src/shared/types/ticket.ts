@@ -109,6 +109,36 @@ export type TicketExecution = {
   lock_wait_retry_count?: number
 }
 
+export type DDLPrecheckResult = {
+  status: 'clear' | 'warning' | 'unavailable'
+  checked_tables: Array<{ database: string; table: string }>
+  long_transaction_threshold_seconds: number
+  lock_holders: Array<{
+    thread_id: number
+    user: string
+    host: string
+    command: string
+    time_seconds: number
+    info: string
+    database: string
+    table: string
+    lock_type: string
+    lock_status: string
+  }>
+  long_transactions: Array<{
+    thread_id: number
+    age_seconds: number
+    state: string
+    user: string
+    host: string
+    database: string
+    command: string
+    time_seconds: number
+    info: string
+  }>
+  unavailable: Array<{ check: 'metadata_locks' | 'long_transactions'; reason: string; detail?: string }>
+}
+
 export type OnlineDDLMode = 'gh-ost' | 'pt-osc'
 export type OnlineDDLParameters = {
   schema_version: 'v1'
