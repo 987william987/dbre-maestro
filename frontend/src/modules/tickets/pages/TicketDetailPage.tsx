@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, ChevronDown, Download, Loader2, Minus, Play, Plus, RotateCcw, ShieldCheck, ShieldX, Square, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Download, Loader2, MessageSquareText, Minus, Play, Plus, RotateCcw, ShieldCheck, ShieldX, Square, X } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { format as formatSQL } from 'sql-formatter'
@@ -9,11 +9,12 @@ import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
-import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace } from '@/shared/types/ticket'
+import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace, DDLPrecheckResult } from '@/shared/types/ticket'
 import type { TicketStatus } from '@/shared/types/ticket'
 import type { CurrentUser } from '@/shared/types/auth'
 import type { AuditLog } from '@/shared/types/audit'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
+import { DDLPrecheckSummary } from '@/modules/tickets/components/DDLPrecheckSummary'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
@@ -21,7 +22,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
 import { useToast } from '@/shared/ui/ToastContext'
-import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getTicket, previewRollbackTicket, rejectTicket, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
+import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
 import type { RollbackPreviewItem } from '@/modules/tickets/api'
 
@@ -448,6 +449,166 @@ function parseAuditDetails(details: unknown) {
   return details as Record<string, unknown>
 }
 
+type StageCommentKind = 'withdrawn' | 'reviewApproved' | 'reviewRejected' | 'executionNote' | 'executionRejected'
+
+type StageComment = {
+  key: string
+  kind: StageCommentKind
+  comment: string
+  actor?: string
+  at?: string
+}
+
+const STAGE_COMMENT_TONES: Record<StageCommentKind, string> = {
+  withdrawn: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300',
+  reviewApproved: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
+  reviewRejected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+  executionNote: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300',
+  executionRejected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+}
+
+function auditText(details: Record<string, unknown> | null, key: string) {
+  const value = details?.[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : ''
+}
+
+// A rejection ends the ticket once, either at review or at execution. Prefer the stage
+// timestamps; older tickets fall back to "an approval or executor exists before the reject".
+function ticketRejectedAtExecution(ticket: Ticket, activityLogs: AuditLog[]) {
+  if (!ticketUsesExecutor(ticket)) {
+    return false
+  }
+  if (ticket.execution_rejected_at) {
+    return true
+  }
+  if (ticket.review_rejected_at) {
+    return false
+  }
+  return ticket.executor_id != null || Boolean(ticket.executor_name) || activityLogs.some((log) => log.action_type === 'ticket_approve')
+}
+
+// Collects the reviewer/executor comments typed in the Actions box so they are visible
+// in the overview without opening the activity log. Only one rejection can end a ticket,
+// so its stage comes from which rejected_at timestamp the ticket carries; older tickets
+// without those timestamps use the same inference as the Approval Flow timeline.
+function buildStageComments(ticket: Ticket, activityLogs: AuditLog[] = []): StageComment[] {
+  const rejectKind: StageCommentKind = ticketRejectedAtExecution(ticket, activityLogs) ? 'executionRejected' : 'reviewRejected'
+  const entries = [...activityLogs]
+    .sort((left, right) => left.created_at.localeCompare(right.created_at) || left.id - right.id)
+    .flatMap<StageComment>((log) => {
+      const details = parseAuditDetails(log.details)
+      const base = { key: String(log.id), actor: log.actor_name, at: log.created_at }
+      switch (log.action_type) {
+        case 'ticket_approve': {
+          const comment = auditText(details, 'comment')
+          return comment ? [{ ...base, kind: 'reviewApproved', comment }] : []
+        }
+        case 'ticket_withdraw': {
+          const comment = auditText(details, 'reason')
+          return comment ? [{ ...base, kind: 'withdrawn', comment }] : []
+        }
+        case 'ticket_reject': {
+          const comment = auditText(details, 'reason')
+          return comment ? [{ ...base, kind: rejectKind, comment }] : []
+        }
+        case 'ticket_execute_start':
+        case 'ticket_schedule': {
+          const comment = auditText(details, 'comment')
+          return comment ? [{ ...base, kind: 'executionNote', comment }] : []
+        }
+        default:
+          return []
+      }
+    })
+  // Fall back to the ticket columns only when there is no audit history at all. System
+  // rejections (e.g. a failed Change Plan) overwrite review_comment with the rejection
+  // reason, so review_comment is not trusted as an approval note when it matches it.
+  if (activityLogs.length > 0) {
+    return entries
+  }
+  if (ticket.status !== 'withdrawn' && ticket.review_comment?.trim() && ticket.review_comment.trim() !== ticket.rejection_reason?.trim()) {
+    entries.unshift({ key: 'review_comment', kind: 'reviewApproved', comment: ticket.review_comment.trim(), actor: ticket.reviewer_name ?? undefined })
+  }
+  if (ticket.status === 'withdrawn' && ticket.rejection_reason?.trim()) {
+    entries.push({ key: 'withdraw_reason', kind: 'withdrawn', comment: ticket.rejection_reason.trim(), actor: ticket.submitter_name ?? undefined })
+  }
+  if (ticket.status === 'rejected' && ticket.rejection_reason?.trim()) {
+    entries.push({ key: 'rejection_reason', kind: rejectKind, comment: ticket.rejection_reason.trim(), at: ticket.execution_rejected_at ?? ticket.review_rejected_at ?? undefined })
+  }
+  return entries
+}
+
+function isRejectionComment(entry: StageComment) {
+  return entry.kind === 'reviewRejected' || entry.kind === 'executionRejected'
+}
+
+// The node already names the stage, so labels only say "comment" or "rejection reason".
+function stageCommentLabel(entry: StageComment) {
+  if (entry.kind === 'withdrawn') {
+    return i18n.t('tickets.detail.stageComments.withdrawn')
+  }
+  return i18n.t(isRejectionComment(entry) ? 'tickets.detail.stageComments.rejected' : 'tickets.detail.stageComments.comment')
+}
+
+// Compact toggle that sits beside the node title so it reuses the empty space there
+// instead of adding a row; hovering shows the latest comment.
+function WorkflowStepCommentToggle({ stepTitle, comments, open, onToggle }: { stepTitle: string; comments: StageComment[]; open: boolean; onToggle: () => void }) {
+  const latest = comments[comments.length - 1]
+  const label = stageCommentLabel(latest)
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={`${stepTitle} · ${label}${comments.length > 1 ? ` (${comments.length})` : ''}`}
+      title={latest.comment}
+      onClick={onToggle}
+      className={cn(
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-semibold transition',
+        isRejectionComment(latest)
+          ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
+          : 'border-border bg-panel-soft text-muted hover:text-ink',
+      )}
+    >
+      <MessageSquareText className="h-3.5 w-3.5" />
+      {label}
+      {comments.length > 1 ? <span className="font-medium opacity-70">{comments.length}</span> : null}
+      <ChevronDown className={cn('h-3 w-3 transition-transform', open && 'rotate-180')} />
+    </button>
+  )
+}
+
+// Expanded in place (not a popover) because the timeline scrolls horizontally and would clip overlays.
+function WorkflowStepCommentList({ comments }: { comments: StageComment[] }) {
+  return (
+    <ul className="mt-2 grid max-w-[320px] gap-2 rounded-md border border-border bg-panel px-2.5 py-2">
+      {comments.map((entry) => (
+        <li key={entry.key} className="grid gap-0.5">
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
+            <span className={cn('shrink-0 rounded-full border px-1.5 py-px font-semibold', STAGE_COMMENT_TONES[entry.kind])}>{stageCommentLabel(entry)}</span>
+            <span className="truncate text-faint">{[entry.actor, entry.at ? formatDateTime(entry.at, true) : ''].filter(Boolean).join(' · ')}</span>
+          </div>
+          <p className="whitespace-pre-wrap break-words text-[12px] leading-5 text-ink">{entry.comment}</p>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function WorkflowStepDetails({ step }: { step: WorkflowStep }) {
+  const [open, setOpen] = useState(false)
+  const comments = step.comments ?? []
+  return (
+    <div className="mt-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <p className="text-[13px] font-semibold text-ink">{step.title}</p>
+        {comments.length > 0 ? <WorkflowStepCommentToggle stepTitle={step.title} comments={comments} open={open} onToggle={() => setOpen((current) => !current)} /> : null}
+      </div>
+      <p className="mt-1 text-[12px] font-medium text-ink">{step.actor}</p>
+      {open && comments.length > 0 ? <WorkflowStepCommentList comments={comments} /> : null}
+    </div>
+  )
+}
+
 function formatActivityDetail(log: AuditLog) {
   const details = parseAuditDetails(log.details)
   switch (log.action_type) {
@@ -717,12 +878,16 @@ function buildStatementResults(detail: TicketDetail) {
       reviewMessage: existing?.reviewMessage ?? null,
       rowsAffected: execution.rows_affected ?? 0,
       executionStatus: hidePendingExecutionStatus && execution.status === 'pending' ? null : execution.status,
-      duration: execution.status === 'stopped' || Boolean(execution.interruption_reason)
+      // A lock wait timeout duration tells the executor whether the DDL failed before doing any work
+      // (about lock_wait_timeout) or after an INPLACE/COPY rebuild was rolled back (much longer).
+      duration: execution.status === 'stopped' || (Boolean(execution.interruption_reason) && execution.interruption_reason !== 'lock_wait_timeout')
         ? null
         : typeof execution.duration_ms === 'number'
           ? `${(execution.duration_ms / 1000).toFixed(3)}s`
           : formatExecutionDuration(execution.started_at, execution.completed_at),
-      errorMessage: formatExecutionOutcomeMessage(execution.outcome_confidence, execution.interruption_reason, execution.error_msg),
+      errorMessage: execution.interruption_reason === 'lock_wait_timeout'
+        ? formatLockWaitTimeoutMessage(execution.duration_ms, detail.capabilities?.lock_wait_timeout_seconds)
+        : formatExecutionOutcomeMessage(execution.outcome_confidence, execution.interruption_reason, execution.error_msg),
       sentToDBAt: execution.sent_to_db_at ?? null,
       dbProcessType: execution.db_process_type ?? null,
       dbProcessID: execution.db_process_id ?? null,
@@ -733,6 +898,16 @@ function buildStatementResults(detail: TicketDetail) {
   })
 
   return Array.from(rows.values()).sort((a, b) => a.seq - b.seq)
+}
+
+// The raw MySQL 1205 text adds nothing to the explanation (it stays in the activity log). Only a duration
+// well past lock_wait_timeout means the DDL did work first: an INPLACE/COPY rebuild timed out on its final
+// lock and was rolled back, so a retry reruns the whole rebuild.
+function formatLockWaitTimeoutMessage(durationMs?: number | null, timeoutSeconds?: number) {
+  if (typeof durationMs === 'number' && timeoutSeconds && durationMs > (timeoutSeconds + 2) * 1000) {
+    return i18n.t('tickets.detailOutcome.lockWaitTimeoutAfterRebuild')
+  }
+  return i18n.t('tickets.detailOutcome.lockWaitTimeout')
 }
 
 function formatExecutionOutcomeMessage(outcome?: string | null, reason?: string | null, errorMessage?: string | null) {
@@ -782,6 +957,7 @@ type WorkflowStep = {
   actor: string
   tone: WorkflowStepTone
   running?: boolean
+  comments?: StageComment[]
 }
 
 function joinParticipantNames(names: string[], fallback: string) {
@@ -799,26 +975,34 @@ function buildWorkflowSteps(
   activityLogs: AuditLog[] = [],
 ): WorkflowStep[] {
   const submitter = formatTicketActor(ticket.submitter_name, ticket.submitter_id)
+  const usesExecutor = ticketUsesExecutor(ticket)
+  const rejectedAfterReview = ticket.status === 'rejected' && ticketRejectedAtExecution(ticket, activityLogs)
+  // The flow ended before this stage started, so listing candidates would read as "still waiting on them".
+  const endedBeforeReview = ticket.status === 'withdrawn'
+  const endedBeforeExecution = endedBeforeReview || (ticket.status === 'rejected' && !rejectedAfterReview)
   const reviewer = workflowResolution && !workflowResolution.approval_enabled
     ? i18n.t('tickets.detail.system')
     : (ticket.reviewer_id != null || ticket.reviewer_name)
       ? formatTicketActor(ticket.reviewer_name, ticket.reviewer_id ?? null)
+      : endedBeforeReview ? '—'
       : joinParticipantNames(workflowParticipants.reviewers, i18n.t('tickets.detail.workflow.pendingReviewer'))
-  const usesExecutor = ticketUsesExecutor(ticket)
   const executor = usesExecutor && workflowResolution?.execution_mode === 'auto_after_approval'
     ? i18n.t('tickets.detail.system')
     : (ticket.executor_id != null || ticket.executor_name)
       ? formatTicketActor(ticket.executor_name, ticket.executor_id ?? null)
+      : endedBeforeExecution ? '—'
       : joinParticipantNames(workflowParticipants.executors, i18n.t('tickets.detail.workflow.pendingExecutor'))
-  const rejectedAfterReview = usesExecutor && ticket.status === 'rejected' && (
-    ticket.executor_id != null ||
-    Boolean(ticket.executor_name) ||
-    activityLogs.some((log) => log.action_type === 'ticket_approve')
-  )
+  const comments = buildStageComments(ticket, activityLogs)
+  const submitterComments = comments.filter((entry) => entry.kind === 'withdrawn')
+  const reviewComments = comments.filter((entry) => entry.kind !== 'withdrawn' && (!usesExecutor || entry.kind === 'reviewApproved' || entry.kind === 'reviewRejected'))
+  const executionComments = usesExecutor ? comments.filter((entry) => entry.kind === 'executionNote' || entry.kind === 'executionRejected') : []
 
+  // Only the node where the flow stopped is marked; stages it never reached stay gray.
+  // A withdrawal is the submitter's own choice, not a failure, so nothing turns red.
   const reviewerTone: WorkflowStepTone =
     ticket.status === 'pending_review' ? 'current'
-      : ticket.status === 'rejected' || ticket.status === 'withdrawn' ? rejectedAfterReview ? 'done' : 'failed'
+      : ticket.status === 'withdrawn' ? 'upcoming'
+      : ticket.status === 'rejected' ? rejectedAfterReview ? 'done' : 'failed'
       : 'done'
   const executorTone: WorkflowStepTone = !usesExecutor
     ? 'upcoming'
@@ -828,12 +1012,12 @@ function buildWorkflowSteps(
         : ticket.status === 'completed' ? 'done'
           : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' ? 'failed'
             : 'upcoming'
+  // With an Execution node, failures are shown there; Complete only means "finished normally".
+  // Without one, Complete is the approval outcome itself and still reports post-approval failures.
   const completionTone: WorkflowStepTone = usesExecutor
-    ? ticket.status === 'completed' ? 'done'
-      : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' || ticket.status === 'rejected' || ticket.status === 'withdrawn' ? 'failed'
-        : 'upcoming'
+    ? ticket.status === 'completed' ? 'done' : 'upcoming'
     : ticket.status === 'approved' || ticket.status === 'completed' ? 'done'
-      : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' || ticket.status === 'rejected' || ticket.status === 'withdrawn' ? 'failed'
+      : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' ? 'failed'
         : 'upcoming'
   const steps: WorkflowStep[] = [
     {
@@ -841,12 +1025,14 @@ function buildWorkflowSteps(
       title: i18n.t('tickets.detail.workflow.submitted'),
       actor: submitter,
       tone: 'done',
+      comments: submitterComments,
     },
     {
       key: 'reviewer',
       title: i18n.t('tickets.detail.workflow.review'),
       actor: reviewer,
       tone: reviewerTone,
+      comments: reviewComments,
     },
   ]
 
@@ -857,6 +1043,7 @@ function buildWorkflowSteps(
       actor: executor,
       tone: executorTone,
       running: ticket.status === 'executing',
+      comments: executionComments,
     })
   }
 
@@ -941,10 +1128,7 @@ function WorkflowTimeline({
               ) : null}
               <div className="relative">
                 <WorkflowStepIcon tone={step.tone} running={step.running} label={step.title} />
-                <div className="mt-3">
-                  <p className="text-[13px] font-semibold text-ink">{step.title}</p>
-                  <p className="mt-1 text-[12px] font-medium text-ink">{step.actor}</p>
-                </div>
+                <WorkflowStepDetails step={step} />
               </div>
             </div>
           ))}
@@ -973,10 +1157,16 @@ export function TicketDetailPage() {
   const [rollbackPreviewLoading, setRollbackPreviewLoading] = useState(false)
   const [rollbackCreateLoading, setRollbackCreateLoading] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'withdraw' | 'execute' | 'revoke' | null>(null)
+  // Native DDL pre-flight check (advisory): shown in the full-execute dialog, or in its own dialog
+  // before a single statement runs when something was found or the check could not run.
+  const [executePrecheck, setExecutePrecheck] = useState<{ loading: boolean; result: DDLPrecheckResult | null; error: string }>({ loading: false, result: null, error: '' })
+  const [statementPrecheck, setStatementPrecheck] = useState<{ executionID: number; action: () => Promise<Ticket | void>; result: DDLPrecheckResult | null; error: string } | null>(null)
+  const executePrecheckRequest = useRef(0)
   const [downloadingExport, setDownloadingExport] = useState(false)
   const [otherDetailsOpen, setOtherDetailsOpen] = useState(false)
   const [debugTraceOpen, setDebugTraceOpen] = useState(false)
   const [statusTransitioning, setStatusTransitioning] = useState(false)
+  const [ghostBinlogReady, setGhostBinlogReady] = useState<boolean | null>(null)
   const [expandedStatementSQLs, setExpandedStatementSQLs] = useState<Set<string>>(() => new Set())
   const [executeMode, setExecuteMode] = useState<DMLExecutionMode>('per_statement')
   const previousStatusRef = useRef<string | null>(null)
@@ -1090,6 +1280,24 @@ export function TicketDetailPage() {
     }
   }, [confirmAction, detail?.ticket?.id])
 
+  // Only probe the cluster when an executor could actually pick gh-ost for a statement.
+  const probeGhostReadiness = Boolean(
+    detail?.ticket.ticket_type === 'ddl' && detail.ticket.status === 'pending_execution' && detail.capabilities?.can_execute &&
+    detail.online_ddl_modes?.['gh-ost']?.enabled && (detail.online_ddl_eligible_execution_ids?.length ?? 0) > 0,
+  )
+  const probeTicketNo = probeGhostReadiness ? detail?.ticket.ticket_no : undefined
+  useEffect(() => {
+    if (!probeTicketNo) {
+      return
+    }
+    let active = true
+    // An unreadable state (null) keeps gh-ost selectable; gh-ost's own preflight then reports the problem.
+    getOnlineDDLReadiness(probeTicketNo)
+      .then((result) => { if (active) setGhostBinlogReady(result.checked ? result.ghost_binlog_ready : null) })
+      .catch(() => { if (active) setGhostBinlogReady(null) })
+    return () => { active = false }
+  }, [probeTicketNo])
+
   if (!user) {
     return null
   }
@@ -1100,6 +1308,12 @@ export function TicketDetailPage() {
   const canWithdraw = detail?.capabilities?.can_withdraw ?? false
   const canExecute = detail?.capabilities?.can_execute ?? false
   const canStop = detail?.capabilities?.can_stop ?? false
+  const canRetryLockWait = detail?.capabilities?.can_retry_lock_wait ?? false
+  const lockWaitMaxRetries = detail?.capabilities?.lock_wait_max_retries ?? 0
+  const baseOnlineDDLModes = detail?.online_ddl_modes ?? { 'gh-ost': { enabled: false }, 'pt-osc': { enabled: false } }
+  const onlineDDLModes = probeTicketNo && ghostBinlogReady === false && baseOnlineDDLModes['gh-ost']
+    ? { ...baseOnlineDDLModes, 'gh-ost': { ...baseOnlineDDLModes['gh-ost'], unavailable: true } }
+    : baseOnlineDDLModes
   const canRevoke = detail?.capabilities?.can_revoke ?? false
   const canRetryWorkflow = detail?.capabilities?.can_retry_workflow_resolution ?? false
   const exportDownloadURL = detail?.export_request?.download_url ?? null
@@ -1192,6 +1406,49 @@ export function TicketDetailPage() {
     } finally {
       setActing(null)
     }
+  }
+
+  function openExecuteConfirm() {
+    if (!ticket) return
+    if (ticket.ticket_type === 'dml') {
+      setExecuteMode('per_statement')
+    }
+    setConfirmAction('execute')
+    if (ticket.ticket_type !== 'ddl') {
+      setExecutePrecheck({ loading: false, result: null, error: '' })
+      return
+    }
+    const requestID = ++executePrecheckRequest.current
+    setExecutePrecheck({ loading: true, result: null, error: '' })
+    precheckTicketDDL(ticket.ticket_no)
+      .then((result) => {
+        if (executePrecheckRequest.current === requestID) setExecutePrecheck({ loading: false, result, error: '' })
+      })
+      .catch((precheckError: unknown) => {
+        if (executePrecheckRequest.current === requestID) {
+          setExecutePrecheck({ loading: false, result: null, error: precheckError instanceof ApiError ? precheckError.message : t('tickets.ddlPrecheck.requestFailed') })
+        }
+      })
+  }
+
+  // Runs a native DDL statement after the pre-flight check: a clean check executes immediately, anything
+  // else (holders, long transactions, or a check that could not run) asks the executor to confirm.
+  async function runNativeDDLWithPrecheck(executionID: number, action: () => Promise<Ticket | void>) {
+    if (!ticket) return
+    setActingExecutionID(executionID)
+    let result: DDLPrecheckResult | null = null
+    let precheckError = ''
+    try {
+      result = await precheckTicketDDL(ticket.ticket_no, executionID)
+    } catch (requestError) {
+      precheckError = requestError instanceof ApiError ? requestError.message : t('tickets.ddlPrecheck.requestFailed')
+    }
+    if (result?.status === 'clear') {
+      await runStatementAction(executionID, action)
+      return
+    }
+    setActingExecutionID(null)
+    setStatementPrecheck({ executionID, action, result, error: precheckError })
   }
 
   async function runStatementAction(executionID: number, action: () => Promise<Ticket | void>) {
@@ -1490,6 +1747,8 @@ export function TicketDetailPage() {
                         const rowExecution = detail.executions.find((execution) => execution.id === row.executionID)
                         const rowCanExecute = Boolean(canExecute && !isFullTicketExecutionRunMode(ticket.execution_run_mode) && !isWholeTicketDMLExecutionMode(ticket.dml_execution_mode) && ticket.ticket_type === 'dml' && ticket.status !== 'completed' && ticket.status !== 'failed' && row.executionID && row.executionStatus === 'pending')
                         const rowCanStop = Boolean(canStop && !rowOnlineDDLRun && row.executionID && row.executionStatus === 'running')
+                        const rowLockWaitRetryCount = rowExecution?.lock_wait_retry_count ?? 0
+                        const rowCanRetryLockWait = Boolean(canRetryLockWait && rowExecution && rowExecution.status === 'failed' && rowExecution.interruption_reason === 'lock_wait_timeout' && rowLockWaitRetryCount < lockWaitMaxRetries)
                         return (
                           <DataTableRow
                             key={rowKey}
@@ -1560,17 +1819,30 @@ export function TicketDetailPage() {
                               <DataTableCell className="break-words align-middle leading-6 text-muted">{row.errorMessage || '—'}</DataTableCell>
                             ) : null}
                             <DataTableCell className="align-middle">
-                              {ticket.ticket_type === 'ddl' && rowExecution && !isFullTicketExecutionRunMode(ticket.execution_run_mode) ? (
+                              {rowCanRetryLockWait && rowExecution ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void runNativeDDLWithPrecheck(rowExecution.id, () => retryTicketStatementLockWait(ticket.ticket_no, rowExecution.id))}
+                                  disabled={rowActionBusy}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                                  {t('tickets.detailActions.retryLockWait', { count: rowLockWaitRetryCount, max: lockWaitMaxRetries })}
+                                </button>
+                              ) : ticket.ticket_type === 'ddl' && rowExecution && !isFullTicketExecutionRunMode(ticket.execution_run_mode) ? (
                                 <OnlineDDLExecutionPanel
                                   ticketRef={ticket.ticket_no}
                                   execution={rowExecution}
                                   run={rowOnlineDDLRun}
-                                  modes={detail.online_ddl_modes ?? { 'gh-ost': { enabled: false }, 'pt-osc': { enabled: false } }}
+                                  modes={onlineDDLModes}
+                                  onlineDDLEligible={detail.online_ddl_eligible_execution_ids?.includes(rowExecution.id) ?? true}
                                   canExecute={canExecute}
                                   canStop={canStop}
                                   busy={rowActionBusy}
                                   onRunChange={updateOnlineDDLRun}
-                                  onExecute={(mode, parameters) => runStatementAction(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))}
+                                  onExecute={(mode, parameters) => mode === 'native'
+                                    ? runNativeDDLWithPrecheck(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))
+                                    : runStatementAction(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))}
                                 />
                               ) : rowCanExecute && row.executionID ? (
                                 <button
@@ -1706,12 +1978,7 @@ export function TicketDetailPage() {
                             <button
                               type="button"
                               disabled={acting !== null || !canExecute}
-                              onClick={() => {
-                                if (ticket.ticket_type === 'dml') {
-                                  setExecuteMode('per_statement')
-                                }
-                                setConfirmAction('execute')
-                              }}
+                              onClick={openExecuteConfirm}
                               className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               {acting === 'execute' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
@@ -1905,6 +2172,22 @@ export function TicketDetailPage() {
       />
 
       <ConfirmDialog
+        open={statementPrecheck !== null}
+        title={t('tickets.ddlPrecheck.confirmTitle')}
+        description={<DDLPrecheckSummary loading={false} result={statementPrecheck?.result ?? null} requestError={statementPrecheck?.error ?? ''} />}
+        confirmLabel={t('tickets.ddlPrecheck.proceed')}
+        tone="danger"
+        panelClassName="max-w-2xl"
+        onCancel={() => setStatementPrecheck(null)}
+        onConfirm={() => {
+          if (!statementPrecheck) return
+          const { executionID, action } = statementPrecheck
+          setStatementPrecheck(null)
+          void runStatementAction(executionID, action)
+        }}
+      />
+
+      <ConfirmDialog
         open={confirmAction !== null}
         title={
           confirmAction === 'withdraw'
@@ -1926,6 +2209,9 @@ export function TicketDetailPage() {
                         ? t('tickets.detailActions.confirm.executeDML')
                         : t('tickets.detailActions.confirm.executeOther')}
                     </p>
+                    {ticket?.ticket_type === 'ddl' ? (
+                      <DDLPrecheckSummary loading={executePrecheck.loading} result={executePrecheck.result} requestError={executePrecheck.error} />
+                    ) : null}
                     {ticket?.ticket_type === 'dml' ? (
                       <div className="space-y-2">
                         <p className="text-[12px] font-semibold text-faint">{t('tickets.detailActions.confirm.dmlMode')}</p>
@@ -1970,10 +2256,13 @@ export function TicketDetailPage() {
           confirmAction === 'withdraw'
             ? t('tickets.detailActions.confirm.withdraw')
             : confirmAction === 'execute'
-                ? t('tickets.detailActions.execute')
+                ? ticket?.ticket_type === 'ddl' && !executePrecheck.loading && (executePrecheck.error || (executePrecheck.result && executePrecheck.result.status !== 'clear'))
+                  ? t('tickets.ddlPrecheck.proceed')
+                  : t('tickets.detailActions.execute')
                 : t('tickets.detailActions.confirm.revoke')
         }
         loading={confirmAction !== null && acting === confirmAction}
+        panelClassName={confirmAction === 'execute' && ticket?.ticket_type === 'ddl' ? 'max-w-2xl' : undefined}
         onCancel={() => setConfirmAction(null)}
         onConfirm={() => {
           if (!ticket) return

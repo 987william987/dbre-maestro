@@ -1,0 +1,31 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { ReviewMessages } from './ReviewMessages'
+
+describe('ReviewMessages', () => {
+  // A toggle that changes nothing but the column width is noise; short messages show in full.
+  it('訊息在收合行數內且未被截斷時不顯示展開按鈕', () => {
+    render(<ReviewMessages value={'[warn] missing COMMENT\n[warn] must use utf8mb4\n[warn] must use InnoDB'} />)
+    expect(screen.getByText('[warn] must use InnoDB')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('超過收合行數時只顯示前幾行，展開後顯示全部', () => {
+    render(<ReviewMessages value={'line 1\nline 2\nline 3\nline 4\nline 5'} />)
+    expect(screen.queryByText('line 4')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show full review messages' }))
+    expect(screen.getByText('line 5')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Collapse review messages' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('單行被欄寬截斷時才提供展開', () => {
+    const scrollSpy = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth')
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get() { return 900 } })
+    try {
+      render(<ReviewMessages value={'[warn] a very long review message'} />)
+      expect(screen.getByRole('button', { name: 'Show full review messages' })).toBeInTheDocument()
+    } finally {
+      if (scrollSpy) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', scrollSpy)
+    }
+  })
+})

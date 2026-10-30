@@ -276,6 +276,34 @@ func TestTicketGetByTicketNo(t *testing.T) {
 	}
 }
 
+// Instance and database filters let reviewers find every ticket that touched a
+// given cluster or schema; the count must join db_connections so totals match.
+func TestTicketListFiltersByDBConnectionAndDatabase(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+	connection := "mainapp"
+	database := "acme_sys"
+
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COUNT(*) FROM tickets t LEFT JOIN users u ON u.id = t.submitter_id LEFT JOIN db_connections dbc ON dbc.id = t.db_connection_id WHERE 1=1 AND dbc.name LIKE ? AND t.database_name LIKE ?`)).
+		WithArgs("%mainapp%", "%acme_sys%").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`(?s)SELECT t\.id,t\.ticket_no.*LEFT JOIN db_connections dbc.*WHERE 1=1 AND dbc\.name LIKE \? AND t\.database_name LIKE \? ORDER BY`).
+		WithArgs("%mainapp%", "%acme_sys%", model.TicketStatusPendingReview, model.TicketStatusPendingExecution, model.TicketStatusNeedsAdminAttention, 20, 0).
+		WillReturnRows(ticketListRows())
+
+	if _, _, err := repo.List(context.Background(), TicketListFilter{DBConnection: &connection, Database: &database}, 20, 0); err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("ExpectationsWereMet() error = %v", err)
+	}
+}
+
 func TestActiveTicketsBySubmitterExcludesApproved(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -792,4 +820,88 @@ func ticketExecutionRows() *sqlmock.Rows {
 		"interruption_reason",
 		"outcome_confidence",
 	})
+}
+
+// A lock wait timeout retry must reopen the ticket and re-queue the statement atomically; otherwise a
+// double click or a concurrently running statement could run the same DDL twice.
+func TestTicketRetryLockWaitTimeoutExecutionReopensTicketAndRequeuesStatement(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE tickets
+		 SET status = 'executing',`)).
+		WithArgs(model.TicketExecutionRunModeManualStatement, sqlmock.AnyArg(), uint64(12), model.TicketTypeDDL, uint64(12)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE ticket_executions
+		 SET status = 'pending',
+		     lock_wait_retry_count = lock_wait_retry_count + 1`)).
+		WithArgs(uint64(101), uint64(12), model.TicketExecutionInterruptionLockWaitTimeout, 3).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	ok, err := repo.RetryLockWaitTimeoutExecution(context.Background(), 12, 101, 3)
+	if err != nil || !ok {
+		t.Fatalf("RetryLockWaitTimeoutExecution() = %v, %v; want true, nil", ok, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+// Once the retry limit is reached (or the failure was not a lock wait timeout) the statement must not
+// be re-queued, and the ticket reopen must be rolled back so the ticket stays failed.
+func TestTicketRetryLockWaitTimeoutExecutionRollsBackWhenStatementNotRetryable(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE tickets
+		 SET status = 'executing',`)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE ticket_executions
+		 SET status = 'pending',`)).
+		WithArgs(uint64(101), uint64(12), model.TicketExecutionInterruptionLockWaitTimeout, 3).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectRollback()
+
+	ok, err := repo.RetryLockWaitTimeoutExecution(context.Background(), 12, 101, 3)
+	if err != nil || ok {
+		t.Fatalf("RetryLockWaitTimeoutExecution() = %v, %v; want false, nil", ok, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+// A ticket that is running another statement, belongs to a change plan, or is not DDL must not be reopened.
+func TestTicketRetryLockWaitTimeoutExecutionSkipsTicketThatCannotReopen(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(`AND source_change_plan_item_id IS NULL
+		   AND NOT EXISTS (SELECT 1 FROM ticket_executions WHERE ticket_id = ? AND status = 'running')`)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectRollback()
+
+	ok, err := repo.RetryLockWaitTimeoutExecution(context.Background(), 12, 101, 3)
+	if err != nil || ok {
+		t.Fatalf("RetryLockWaitTimeoutExecution() = %v, %v; want false, nil", ok, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("mock expectations not met: %v", err)
+	}
 }

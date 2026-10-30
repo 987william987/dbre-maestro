@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
@@ -240,4 +242,80 @@ func writeOnlineDDLError(w http.ResponseWriter, err error) {
 		status = http.StatusServiceUnavailable
 	}
 	jsonErr(w, status, err.Error())
+}
+
+type onlineDDLReadinessResponse struct {
+	// Checked is false when the binlog state could not be read; the UI then keeps
+	// gh-ost selectable and lets gh-ost's own preflight report the problem.
+	Checked          bool `json:"checked"`
+	GhostBinlogReady bool `json:"ghost_binlog_ready"`
+}
+
+// OnlineDDLReadiness reports whether the target cluster can run gh-ost, which tails
+// the binlog: log_bin must be on and binlog_format must be ROW. It is a read-only
+// probe for the execution UI, so it writes no audit entry.
+func (h *TicketHandler) OnlineDDLReadiness(w http.ResponseWriter, r *http.Request) {
+	ticket, resolved := h.resolveTicketRef(w, r)
+	if !resolved || ticket == nil {
+		if resolved {
+			jsonErr(w, http.StatusNotFound, "ticket not found")
+		}
+		return
+	}
+	if ticket.TicketType != model.TicketTypeDDL || ticket.DBConnectionID == nil || h.dbConns == nil {
+		jsonErr(w, http.StatusUnprocessableEntity, onlineddl.ErrUnsupportedStatement.Error())
+		return
+	}
+	allowed, err := h.canExecuteTicket(r.Context(), ticket, middleware.UserIDFromCtx(r.Context()))
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "ticket authorization failed")
+		return
+	}
+	if !allowed {
+		h.forbidTicketAccess(w, r, ticket, "online_ddl_readiness", "not_executor")
+		return
+	}
+	conn, err := h.dbConns.GetByID(r.Context(), *ticket.DBConnectionID)
+	if err != nil || !onlineDDLSupportsConnection(conn) {
+		jsonOK(w, onlineDDLReadinessResponse{})
+		return
+	}
+	resolvedConn, password, err := h.dbConns.ResolveCredential(conn, model.DBCredentialRoleReadwrite)
+	if err != nil {
+		jsonOK(w, onlineDDLReadinessResponse{})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	db, cleanup, err := openResolvedSQLDB(ctx, resolvedConn, password)
+	if err != nil {
+		jsonOK(w, onlineDDLReadinessResponse{})
+		return
+	}
+	defer cleanup()
+	values := map[string]string{}
+	rows, err := db.QueryContext(ctx, `SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format')`)
+	if err != nil {
+		jsonOK(w, onlineDDLReadinessResponse{})
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, value string
+		if err := rows.Scan(&name, &value); err != nil {
+			jsonOK(w, onlineDDLReadinessResponse{})
+			return
+		}
+		values[strings.ToLower(name)] = value
+	}
+	if rows.Err() != nil {
+		jsonOK(w, onlineDDLReadinessResponse{})
+		return
+	}
+	jsonOK(w, onlineDDLReadinessResponse{Checked: true, GhostBinlogReady: ghostBinlogReady(values)})
+}
+
+func ghostBinlogReady(values map[string]string) bool {
+	logBin := strings.ToUpper(strings.TrimSpace(values["log_bin"]))
+	return (logBin == "ON" || logBin == "1") && strings.EqualFold(strings.TrimSpace(values["binlog_format"]), "ROW")
 }

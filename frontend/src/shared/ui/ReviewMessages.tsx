@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 type ReviewMessagesProps = {
   value?: string | null
   empty?: string
 }
+
+const COLLAPSED_LINE_LIMIT = 3
 
 function reviewMessageTone(message: string) {
   if (message.toLowerCase().startsWith('[error]')) {
@@ -15,25 +17,56 @@ function reviewMessageTone(message: string) {
   return 'text-muted'
 }
 
+// The block keeps one fixed width in both states so expanding never reflows the table
+// column. The toggle only appears when something is actually hidden: lines beyond the
+// collapsed limit, or a line cut off by the width.
 export function ReviewMessages({ value, empty = '—' }: ReviewMessagesProps) {
   const [expanded, setExpanded] = useState(false)
+  const [lineTruncated, setLineTruncated] = useState(false)
+  const listRef = useRef<HTMLDivElement | null>(null)
   const lines = (value ?? '')
     .split(/\n|\s\|\s/)
     .map((item) => item.trim())
     .filter(Boolean)
+  const hasHiddenLines = lines.length > COLLAPSED_LINE_LIMIT
+  const visibleLines = expanded ? lines : lines.slice(0, COLLAPSED_LINE_LIMIT)
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list || expanded) {
+      return
+    }
+    function measure() {
+      setLineTruncated(Array.from(list?.children ?? []).some((line) => line.scrollWidth > line.clientWidth))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      return
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [expanded, value])
+
   if (lines.length === 0) {
     return <span>{empty}</span>
   }
 
-  const shouldCollapse = lines.length > 1 || lines.some((line) => line.length > 80)
+  const canToggle = expanded || hasHiddenLines || lineTruncated
   return (
-    <div className="w-full min-w-0 max-w-full">
-      <div className={`text-[13px] leading-6 ${shouldCollapse && !expanded ? 'truncate whitespace-nowrap' : 'max-h-80 overflow-auto whitespace-pre-wrap break-words'}`}>
-        {lines.map((line, index) => (
-          <span key={`${line}-${index}`} className={`block ${reviewMessageTone(line)}`}>{line}</span>
+    <div className="w-[400px] max-w-full min-w-0">
+      <div ref={listRef} className={`text-[13px] leading-6 ${expanded ? 'max-h-80 overflow-auto' : ''}`}>
+        {visibleLines.map((line, index) => (
+          <span
+            key={`${line}-${index}`}
+            title={expanded ? undefined : line}
+            className={`block ${expanded ? 'whitespace-pre-wrap break-words' : 'truncate'} ${reviewMessageTone(line)}`}
+          >
+            {line}
+          </span>
         ))}
       </div>
-      {shouldCollapse ? (
+      {canToggle ? (
         <button
           type="button"
           onClick={() => setExpanded((current) => !current)}
@@ -41,7 +74,7 @@ export function ReviewMessages({ value, empty = '—' }: ReviewMessagesProps) {
           aria-expanded={expanded}
           aria-label={`${expanded ? 'Collapse' : 'Show full'} review messages`}
         >
-          {expanded ? 'Collapse message' : 'Show full message'}
+          {expanded ? 'Collapse message' : hasHiddenLines ? `Show full message (+${lines.length - COLLAPSED_LINE_LIMIT})` : 'Show full message'}
         </button>
       ) : null}
     </div>

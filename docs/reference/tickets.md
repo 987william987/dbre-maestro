@@ -97,7 +97,7 @@ Change Plan 是 DDL／DML child tickets 上層的 Stage 編排資源，不是新
 
 提交成功後，所有 child tickets 會在單一 Meta DB transaction 中建立，並各自沿用普通工單的 workflow、reviewer、executor、audit 與通知。前置 Stage 未完成時，後續 child ticket 可以審批但不能執行；需要 execution precheck 的 DML 會在 Stage 可執行時以真實 Schema 再 Review。precheck 失敗會 block Plan，且不建立 execution record。
 
-`CHANGE_PLAN_CREATION_ENABLED=false` 只禁止新 Plan 的建立、draft 修改與提交；Preview、既有 Plan 查詢／取消、Coordinator 收斂與 child ticket execution gate 繼續運作。Single Ticket、Redis、Query Access、SQL Export 與 Sensitive Query Access 流程不經過 Change Plan。
+Settings 的 `change_plan_creation_enabled=false`（預設）只禁止新 Plan 的建立、draft 修改與提交；Preview、既有 Plan 查詢／取消、Coordinator 收斂與 child ticket execution gate 繼續運作。Single Ticket、Redis、Query Access、SQL Export 與 Sensitive Query Access 流程不經過 Change Plan。
 
 ## New Ticket API / Interface
 

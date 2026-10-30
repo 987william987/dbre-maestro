@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
-import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ListFilter, SlidersHorizontal } from 'lucide-react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { EmptyState } from '@/components/tickets/EmptyState'
@@ -107,10 +107,16 @@ function statusTranslationKey(status: Exclude<TicketStatus, 'interrupted'>) {
   }[status]
 }
 
+// Pixel widths of the ticket filters in display order; must match filterItems below.
+const TICKET_FILTER_WIDTHS = [170, 170, 160, 160, 160, 180, 170, 180, 180]
+const FILTER_GAP = 10
+
 type TicketFilters = {
   ticketNo: string
   title: string
   submitter: string
+  dbConnection: string
+  database: string
   type: '' | TicketType
   status: '' | TicketStatus
   from: string
@@ -121,6 +127,8 @@ const EMPTY_FILTERS: TicketFilters = {
   ticketNo: '',
   title: '',
   submitter: '',
+  dbConnection: '',
+  database: '',
   type: '',
   status: '',
   from: '',
@@ -148,6 +156,10 @@ function TicketList() {
   const [visibleColumns, setVisibleColumns] = useState<TicketColumnKey[]>(DEFAULT_VISIBLE_COLUMNS)
   const [columnMenuOpen, setColumnMenuOpen] = useState(false)
   const columnMenuRef = useRef<HTMLDivElement | null>(null)
+  const filterRowRef = useRef<HTMLDivElement | null>(null)
+  const [filtersExpanded, setFiltersExpanded] = useState(false)
+  // null = not measured yet (e.g. jsdom); show everything rather than hide filters blindly.
+  const [fittingFilterCount, setFittingFilterCount] = useState<number | null>(null)
   const query = useMemo(() => ({ filters, offset }), [filters, offset])
   const debouncedQuery = useDebouncedValue(query, 300)
 
@@ -162,6 +174,8 @@ function TicketList() {
         ticketNo: nextFilters.ticketNo.trim() || undefined,
         title: nextFilters.title.trim() || undefined,
         submitter: nextFilters.submitter.trim() || undefined,
+        dbConnection: nextFilters.dbConnection.trim() || undefined,
+        database: nextFilters.database.trim() || undefined,
         from: toRFC3339(nextFilters.from) || undefined,
         to: toRFC3339(nextFilters.to) || undefined,
         limit: PAGE_SIZE,
@@ -217,8 +231,41 @@ function TicketList() {
     }
   }, [filters, offset])
 
+  useLayoutEffect(() => {
+    const row = filterRowRef.current
+    if (!row) {
+      return
+    }
+    function measure() {
+      const available = row?.clientWidth ?? 0
+      if (available <= 0) {
+        setFittingFilterCount(null)
+        return
+      }
+      let used = 0
+      let count = 0
+      for (const width of TICKET_FILTER_WIDTHS) {
+        const next = used + (count > 0 ? FILTER_GAP : 0) + width
+        if (next > available) {
+          break
+        }
+        used = next
+        count += 1
+      }
+      setFittingFilterCount(count)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [])
+
   const hasActiveFilters = useMemo(
-    () => Boolean(filters.ticketNo.trim() || filters.title.trim() || filters.submitter.trim() || filters.type || filters.status || filters.from || filters.to),
+    () => Boolean(filters.ticketNo.trim() || filters.title.trim() || filters.submitter.trim() || filters.dbConnection.trim() || filters.database.trim() || filters.type || filters.status || filters.from || filters.to),
     [filters],
   )
   const statusOptions = STATUS_OPTIONS.map((option) => ({
@@ -241,85 +288,151 @@ function TicketList() {
     })
   }
 
+  // Filters keep the table column order. Only the ones that fit stay on the single row;
+  // the rest live behind "More filters" so the column button never wraps to a new line.
+  const filterItems: Array<{ key: string; width: number; active: boolean; node: ReactNode }> = [
+    {
+      key: 'ticketNo',
+      width: 170,
+      active: Boolean(filters.ticketNo.trim()),
+      node: (
+        <SearchInput
+          value={filters.ticketNo}
+          onChange={(event) => updateFilters({ ticketNo: event.target.value })}
+          placeholder={t('tickets.ticketNoPlaceholder')}
+        />
+      ),
+    },
+    {
+      key: 'title',
+      width: 170,
+      active: Boolean(filters.title.trim()),
+      node: (
+        <SearchInput
+          value={filters.title}
+          onChange={(event) => updateFilters({ title: event.target.value })}
+          placeholder={t('tickets.list.columns.title')}
+        />
+      ),
+    },
+    {
+      key: 'type',
+      width: 160,
+      active: Boolean(filters.type),
+      node: (
+        <SelectField
+          ariaLabel={t('tickets.list.columns.type')}
+          value={filters.type}
+          onChange={(value) => updateFilters({ type: value as '' | TicketType })}
+          options={typeOptions}
+        />
+      ),
+    },
+    {
+      key: 'status',
+      width: 160,
+      active: Boolean(filters.status),
+      node: (
+        <SelectField
+          ariaLabel={t('tickets.list.columns.status')}
+          value={filters.status}
+          onChange={(value) => updateFilters({ status: value as '' | TicketStatus })}
+          options={statusOptions}
+        />
+      ),
+    },
+    {
+      key: 'submitter',
+      width: 160,
+      active: Boolean(filters.submitter.trim()),
+      node: (
+        <SearchInput
+          value={filters.submitter}
+          onChange={(event) => updateFilters({ submitter: event.target.value })}
+          placeholder={t('tickets.list.columns.submitter')}
+        />
+      ),
+    },
+    {
+      key: 'dbConnection',
+      width: 180,
+      active: Boolean(filters.dbConnection.trim()),
+      node: (
+        <SearchInput
+          value={filters.dbConnection}
+          onChange={(event) => updateFilters({ dbConnection: event.target.value })}
+          placeholder={t('tickets.list.columns.dbConnection')}
+        />
+      ),
+    },
+    {
+      key: 'database',
+      width: 170,
+      active: Boolean(filters.database.trim()),
+      node: (
+        <SearchInput
+          value={filters.database}
+          onChange={(event) => updateFilters({ database: event.target.value })}
+          placeholder={t('tickets.list.columns.database')}
+        />
+      ),
+    },
+    {
+      key: 'from',
+      width: 180,
+      active: Boolean(filters.from),
+      node: (
+        <DateTimeField
+          value={filters.from}
+          onChange={(value) => updateFilters({ from: value })}
+          placeholder={t('tickets.list.startDate')}
+          presets={FROM_DATE_PRESETS}
+        />
+      ),
+    },
+    {
+      key: 'to',
+      width: 180,
+      active: Boolean(filters.to),
+      node: (
+        <DateTimeField
+          value={filters.to}
+          onChange={(value) => updateFilters({ to: value })}
+          placeholder={t('tickets.list.endDate')}
+          presets={TO_DATE_PRESETS}
+        />
+      ),
+    },
+  ]
+  const shownFilterCount = filtersExpanded ? filterItems.length : Math.min(fittingFilterCount ?? filterItems.length, filterItems.length)
+  const hiddenFilters = filterItems.slice(shownFilterCount)
+
   return (
     <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
       <section>
         <div className="py-1">
-          <div className="flex w-full flex-nowrap items-end gap-2.5">
-            <FilterHint
-              hint={t('tickets.list.hints.ticketNo')}
-              className="w-[170px] shrink-0"
-            >
-              <SearchInput
-                value={filters.ticketNo}
-                onChange={(event) => updateFilters({ ticketNo: event.target.value })}
-                placeholder={t('tickets.ticketNoPlaceholder')}
-              />
-            </FilterHint>
-            <FilterHint
-              hint={t('tickets.list.hints.title')}
-              className="w-[170px] shrink-0"
-            >
-              <SearchInput
-                value={filters.title}
-                onChange={(event) => updateFilters({ title: event.target.value })}
-                placeholder={t('tickets.list.columns.title')}
-              />
-            </FilterHint>
-            <FilterHint
-              hint={t('tickets.list.hints.submitter')}
-              className="w-[160px] shrink-0"
-            >
-              <SearchInput
-                value={filters.submitter}
-                onChange={(event) => updateFilters({ submitter: event.target.value })}
-                placeholder={t('tickets.list.columns.submitter')}
-              />
-            </FilterHint>
-            <FilterHint
-              hint={t('tickets.list.hints.type')}
-              className="w-[160px] shrink-0"
-            >
-              <SelectField
-                ariaLabel={t('tickets.list.columns.type')}
-                value={filters.type}
-                onChange={(value) => updateFilters({ type: value as '' | TicketType })}
-                options={typeOptions}
-              />
-            </FilterHint>
-            <FilterHint
-              hint={t('tickets.list.hints.status')}
-              className="w-[160px] shrink-0"
-            >
-              <SelectField
-                ariaLabel={t('tickets.list.columns.status')}
-                value={filters.status}
-                onChange={(value) => updateFilters({ status: value as '' | TicketStatus })}
-                options={statusOptions}
-              />
-            </FilterHint>
-            <FilterHint
-              hint={t('tickets.list.hints.from')}
-              className="w-[180px] shrink-0"
-            >
-              <DateTimeField
-                value={filters.from}
-                onChange={(value) => updateFilters({ from: value })}
-                placeholder={t('tickets.list.startDate')}
-                presets={FROM_DATE_PRESETS}
-              />
-            </FilterHint>
-            <FilterHint
-              hint={t('tickets.list.hints.to')}
-              className="w-[180px] shrink-0"
-            >
-              <DateTimeField
-                value={filters.to}
-                onChange={(value) => updateFilters({ to: value })}
-                placeholder={t('tickets.list.endDate')}
-                presets={TO_DATE_PRESETS}
-              />
-            </FilterHint>
+          <div className="flex w-full items-start gap-2.5">
+            <div ref={filterRowRef} className={cn('flex min-w-0 flex-1 items-end gap-2.5', filtersExpanded ? 'flex-wrap' : 'flex-nowrap')}>
+              {filterItems.slice(0, shownFilterCount).map((item) => (
+                <FilterHint key={item.key} hint={t(`tickets.list.hints.${item.key}`)} className="shrink-0" style={{ width: item.width }}>
+                  {item.node}
+                </FilterHint>
+              ))}
+            </div>
+            {hiddenFilters.length > 0 || filtersExpanded ? (
+              <button
+                type="button"
+                aria-expanded={filtersExpanded}
+                onClick={() => setFiltersExpanded((current) => !current)}
+                className="relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink shadow-soft transition hover:border-border-strong hover:bg-panel-soft"
+              >
+                <ListFilter className="h-4 w-4" />
+                {filtersExpanded ? t('tickets.list.lessFilters') : t('tickets.list.moreFilters', { count: hiddenFilters.length })}
+                {!filtersExpanded && hiddenFilters.some((item) => item.active) ? (
+                  <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-accent" aria-label={t('tickets.list.hiddenFiltersActive')} />
+                ) : null}
+              </button>
+            ) : null}
             <div ref={columnMenuRef} className="relative flex shrink-0 items-end">
               <button
                 type="button"
@@ -591,14 +704,16 @@ function SelectField({
 function FilterHint({
   hint,
   className,
+  style,
   children,
 }: {
   hint: string
   className?: string
+  style?: CSSProperties
   children: ReactNode
 }) {
   return (
-    <div className={`group relative ${className ?? ''}`}>
+    <div className={`group relative ${className ?? ''}`} style={style}>
       {children}
       <div className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-20 hidden w-full rounded-md border border-border bg-panel px-3 py-2 text-[11px] font-medium text-muted shadow-soft group-hover:block">
         {hint}

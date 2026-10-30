@@ -406,3 +406,17 @@ func onlineDDLQueueErrorCode(err error) string {
 
 var _ TicketOnlineDDLService = (*ticketOnlineDDLCoordinator)(nil)
 var _ ticketOnlineDDLQueue = (*ticketOnlineDDLCoordinator)(nil)
+
+// onlineDDLEligibleExecutions returns the statements gh-ost/pt-osc can run: only a single
+// ALTER TABLE qualifies, because both tools copy an existing table into a shadow table.
+// It uses the same parser as dry run and execution so the UI never offers a mode the
+// backend would reject with unsupported_statement.
+func onlineDDLEligibleExecutions(executions []model.TicketExecution, database string) []uint64 {
+	eligible := []uint64{}
+	for _, execution := range executions {
+		if _, err := onlineddl.ParseApprovedAlter(execution.SQLStmt, database); err == nil {
+			eligible = append(eligible, execution.ID)
+		}
+	}
+	return eligible
+}

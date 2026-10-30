@@ -61,6 +61,8 @@ export type Ticket = {
   executor_name?: string | null
   review_comment?: string | null
   rejection_reason?: string | null
+  review_rejected_at?: string | null
+  execution_rejected_at?: string | null
   scheduled_at?: string | null
   started_at?: string | null
   completed_at?: string | null
@@ -104,6 +106,37 @@ export type TicketExecution = {
   db_process_id?: number | null
   interruption_reason?: string | null
   outcome_confidence?: string | null
+  lock_wait_retry_count?: number
+}
+
+export type DDLPrecheckResult = {
+  status: 'clear' | 'warning' | 'unavailable'
+  checked_tables: Array<{ database: string; table: string }>
+  long_transaction_threshold_seconds: number
+  lock_holders: Array<{
+    thread_id: number
+    user: string
+    host: string
+    command: string
+    time_seconds: number
+    info: string
+    database: string
+    table: string
+    lock_type: string
+    lock_status: string
+  }>
+  long_transactions: Array<{
+    thread_id: number
+    age_seconds: number
+    state: string
+    user: string
+    host: string
+    database: string
+    command: string
+    time_seconds: number
+    info: string
+  }>
+  unavailable: Array<{ check: 'metadata_locks' | 'long_transactions'; reason: string; detail?: string }>
 }
 
 export type OnlineDDLMode = 'gh-ost' | 'pt-osc'
@@ -213,6 +246,9 @@ export type TicketCapabilities = {
   can_revoke: boolean
   can_execute: boolean
   can_stop?: boolean
+  can_retry_lock_wait?: boolean
+  lock_wait_max_retries?: number
+  lock_wait_timeout_seconds?: number
   can_retry_workflow_resolution?: boolean
   can_download_export: boolean
 }
@@ -251,6 +287,7 @@ export type TicketDetail = {
   executions: TicketExecution[]
   online_ddl_runs?: OnlineDDLRun[]
   online_ddl_modes?: Record<OnlineDDLMode, { enabled: boolean }>
+  online_ddl_eligible_execution_ids?: number[]
   execution_rollbacks: TicketExecutionRollback[]
   review_results: TicketReviewResult[]
   activity_logs: AuditLog[]

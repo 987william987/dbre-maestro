@@ -21,6 +21,11 @@ function renderPanel(run?: OnlineDDLRun) {
   return render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={run ? { ...execution, status: run.status === 'planned' ? 'pending' : 'running' } : execution} run={run} modes={modes} canExecute canStop busy={false} {...callbacks} />)
 }
 
+function chooseMode(name: string, label: string) {
+  fireEvent.click(screen.getByRole('button', { name }))
+  fireEvent.click(screen.getByRole('option', { name: label }))
+}
+
 function renderNativeOnlyPanel() {
   return render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={{}} canExecute canStop busy={false} {...callbacks} />)
 }
@@ -33,13 +38,26 @@ describe('OnlineDDLExecutionPanel', () => {
 
   it('defaults to Native and explains disabled external modes', () => {
     renderPanel()
-    expect(screen.getByRole('combobox', { name: 'Statement 1 execution mode' })).toHaveValue('native')
+    // Uses the platform dropdown (not a native select) and keeps disabled tools visible but unselectable.
+    expect(screen.getByRole('button', { name: 'Statement 1 execution mode' })).toHaveTextContent('Native')
+    fireEvent.click(screen.getByRole('button', { name: 'Statement 1 execution mode' }))
     expect(screen.getByRole('option', { name: /pt-osc \(disabled\)/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Execute' })).toBeInTheDocument()
   })
 
+  // gh-ost/pt-osc copy an existing table into a shadow table, so CREATE/DROP must stay Native
+  // even when the tools are enabled in Settings.
+  it('keeps enabled tools unselectable for statements that are not ALTER TABLE', () => {
+    render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={{ ...execution, sql_stmt: 'CREATE TABLE t (id int)' }} modes={{ 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true } }} onlineDDLEligible={false} canExecute canStop busy={false} {...callbacks} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Statement 1 execution mode' }))
+    expect(screen.getByRole('option', { name: 'gh-ost' })).toBeDisabled()
+    expect(screen.getByRole('option', { name: 'pt-osc' })).toBeDisabled()
+    expect(screen.getByRole('option', { name: 'Native' })).toBeEnabled()
+  })
+
   it('does not offer MySQL-only tools when the API returns no supported modes', () => {
 	renderNativeOnlyPanel()
+	fireEvent.click(screen.getByRole('button', { name: 'Statement 1 execution mode' }))
 	const options = screen.getAllByRole('option').map((option) => option.textContent)
 	expect(options).toEqual(['Native'])
   })
@@ -47,7 +65,7 @@ describe('OnlineDDLExecutionPanel', () => {
   it('keeps dry run optional and sends the selected mode only when Execute is clicked', async () => {
     vi.mocked(dryRunOnlineDDL).mockResolvedValue({ success: false, stderr: 'dry run rejected', output_truncated: false, error_code: 'tool_process_failed' })
     renderPanel()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Statement 1 execution mode' }), { target: { value: 'gh-ost' } })
+    chooseMode('Statement 1 execution mode', 'gh-ost')
     expect(screen.getByRole('dialog', { name: 'Statement 1 · gh-ost' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /dry run/i }))
     await waitFor(() => expect(screen.getByText('Dry run failed')).toBeInTheDocument())
@@ -61,7 +79,7 @@ describe('OnlineDDLExecutionPanel', () => {
     vi.mocked(dryRunOnlineDDL).mockResolvedValue({ success: true, stdout: 'tool output', output_truncated: false })
     renderPanel()
 
-    fireEvent.change(screen.getByRole('combobox', { name: '語句 1 執行方式' }), { target: { value: 'gh-ost' } })
+    chooseMode('語句 1 執行方式', 'gh-ost')
     expect(screen.getByRole('dialog', { name: '語句 1 · gh-ost' })).toBeInTheDocument()
     fireEvent.change(screen.getByRole('spinbutton', { name: '最大負載（Threads_running）' }), { target: { value: '13' } })
     fireEvent.click(screen.getByRole('button', { name: '模擬執行' }))

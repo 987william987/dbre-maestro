@@ -8,12 +8,16 @@ import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import type { OnlineDDLMode, OnlineDDLParameters, OnlineDDLRun, TicketExecution } from '@/shared/types/ticket'
 import { controlOnlineDDL, dryRunOnlineDDL, getOnlineDDLRun, tuneOnlineDDL } from '@/modules/tickets/api'
 import { i18n } from '@/shared/i18n/i18n'
+import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 
 type Props = {
   ticketRef: string
   execution: TicketExecution
   run?: OnlineDDLRun
-  modes: Partial<Record<OnlineDDLMode, { enabled: boolean }>>
+  /** unavailable: enabled in Settings but the target cannot run it (e.g. gh-ost without ROW binlog). */
+  modes: Partial<Record<OnlineDDLMode, { enabled: boolean; unavailable?: boolean }>>
+  /** False when the statement is not a single ALTER TABLE, which gh-ost/pt-osc cannot run. */
+  onlineDDLEligible?: boolean
   canExecute: boolean
   canStop: boolean
   busy: boolean
@@ -111,20 +115,27 @@ export function OnlineDDLExecutionPanel(props: Props) {
     }
   }
 
-  const modeDisabled = mode !== 'native' && props.modes[mode]?.enabled !== true
+  const eligible = props.onlineDDLEligible !== false
+  const modeDisabled = mode !== 'native' && (!eligible || props.modes[mode]?.enabled !== true || props.modes[mode]?.unavailable === true)
   return (
     <div className="flex min-w-[250px] items-center gap-2">
-      <select
-        aria-label={t('onlineDDLPanel.executionMode', { seq: props.execution.seq })}
+      <DropdownSelect
+        ariaLabel={t('onlineDDLPanel.executionMode', { seq: props.execution.seq })}
         value={mode}
         disabled={!editable}
-        onChange={(event) => selectMode(event.target.value as 'native' | OnlineDDLMode)}
-        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink disabled:cursor-not-allowed disabled:opacity-70"
-      >
-        <option value="native">{t('onlineDDLPanel.native')}</option>
-        {props.modes['gh-ost'] ? <option value="gh-ost" disabled={!props.modes['gh-ost'].enabled}>gh-ost{props.modes['gh-ost'].enabled ? '' : t('onlineDDLPanel.disabledSuffix')}</option> : null}
-        {props.modes['pt-osc'] ? <option value="pt-osc" disabled={!props.modes['pt-osc'].enabled}>pt-osc{props.modes['pt-osc'].enabled ? '' : t('onlineDDLPanel.disabledSuffix')}</option> : null}
-      </select>
+        onChange={(value) => selectMode(value as 'native' | OnlineDDLMode)}
+        options={[
+          { value: 'native', label: t('onlineDDLPanel.native') },
+          ...(['gh-ost', 'pt-osc'] as const).flatMap((tool) => props.modes[tool] ? [{
+            value: tool,
+            label: `${tool}${!eligible || props.modes[tool].enabled ? '' : t('onlineDDLPanel.disabledSuffix')}`,
+            disabled: !eligible || !props.modes[tool].enabled || props.modes[tool].unavailable === true,
+          }] : []),
+        ]}
+        menuPortal
+        className="flex-1"
+        triggerClassName="h-8"
+      />
       {mode !== 'native' ? (
         <button type="button" aria-label={t(run ? 'onlineDDLPanel.manage' : 'onlineDDLPanel.configure', { seq: props.execution.seq, mode })} onClick={() => setModalOpen(true)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-panel text-muted transition hover:bg-panel-soft hover:text-ink">
           <Settings2 className="h-3.5 w-3.5" />
@@ -154,9 +165,19 @@ export function OnlineDDLExecutionPanel(props: Props) {
                 })}
                 {mode === 'pt-osc' ? (
                   <label className="grid gap-1 text-[11px] font-semibold text-muted">{t('onlineDDLPanel.foreignKeyMethod')}
-                    <select disabled={!editable} value={parameters.ptosc?.alter_foreign_keys_method ?? 'none'} onChange={(event) => setParameters((current) => ({ ...current, ptosc: { ...current.ptosc!, alter_foreign_keys_method: event.target.value as NonNullable<OnlineDDLParameters['ptosc']>['alter_foreign_keys_method'] } }))} className="h-9 rounded-md border border-border bg-panel px-2 text-[12px] text-ink disabled:opacity-70">
-                      <option value="none">{t('onlineDDLPanel.foreignKeyMethods.none')}</option><option value="auto">{t('onlineDDLPanel.foreignKeyMethods.auto')}</option><option value="rebuild_constraints">{t('onlineDDLPanel.foreignKeyMethods.rebuild')}</option><option value="drop_swap">{t('onlineDDLPanel.foreignKeyMethods.dropSwap')}</option>
-                    </select>
+                    <DropdownSelect
+                      ariaLabel={t('onlineDDLPanel.foreignKeyMethod')}
+                      disabled={!editable}
+                      value={parameters.ptosc?.alter_foreign_keys_method ?? 'none'}
+                      onChange={(value) => setParameters((current) => ({ ...current, ptosc: { ...current.ptosc!, alter_foreign_keys_method: value as NonNullable<OnlineDDLParameters['ptosc']>['alter_foreign_keys_method'] } }))}
+                      options={[
+                        { value: 'none', label: t('onlineDDLPanel.foreignKeyMethods.none') },
+                        { value: 'auto', label: t('onlineDDLPanel.foreignKeyMethods.auto') },
+                        { value: 'rebuild_constraints', label: t('onlineDDLPanel.foreignKeyMethods.rebuild') },
+                        { value: 'drop_swap', label: t('onlineDDLPanel.foreignKeyMethods.dropSwap') },
+                      ]}
+                      menuPortal
+                    />
                   </label>
                 ) : null}
               </div>
@@ -205,7 +226,7 @@ function RuntimeTuning({ run, busy, onTune }: { run: OnlineDDLRun; busy: boolean
   const [value, setValue] = useState(Number(current))
   useEffect(() => setValue(Number(current)), [current, key])
   return <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-border pt-3">
-    <label className="grid gap-1 text-[11px] font-semibold text-muted">{t('onlineDDLPanel.runtime.parameter')}<select value={key} onChange={(event) => setKey(event.target.value)} className="h-8 rounded-md border border-border bg-panel px-2 text-[12px] text-ink">{['max_load_threads_running', 'critical_load_threads_running', 'chunk_size', 'dml_batch_size', 'nice_ratio', 'max_lag_millis'].map((item) => <option key={item}>{item}</option>)}</select></label>
+    <div className="grid gap-1 text-[11px] font-semibold text-muted">{t('onlineDDLPanel.runtime.parameter')}<DropdownSelect ariaLabel={t('onlineDDLPanel.runtime.parameter')} value={key} onChange={setKey} options={['max_load_threads_running', 'critical_load_threads_running', 'chunk_size', 'dml_batch_size', 'nice_ratio', 'max_lag_millis'].map((item) => ({ value: item, label: item }))} menuPortal className="min-w-[220px]" triggerClassName="h-8" /></div>
     <NumberField label={t('onlineDDLPanel.runtime.newValue')} value={value} min={0} max={100000} disabled={busy} onChange={setValue} />
     <button type="button" disabled={busy} onClick={() => void onTune(key, value)} className="h-8 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">{t('onlineDDLPanel.runtime.apply')}</button>
   </div>
