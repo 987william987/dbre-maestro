@@ -70,7 +70,11 @@ const (
 	settingDBMetadataCronTimezone          = "db_metadata_cron_timezone"
 	settingDDLGhostEnabled                 = "ddl_ghost_enabled"
 	settingDDLPTOSCEnabled                 = "ddl_ptosc_enabled"
+	settingDDLNativeLockWaitTimeoutSeconds = "ddl_native_lock_wait_timeout_seconds"
+	settingDDLNativeLockWaitMaxRetries     = "ddl_native_lock_wait_max_retries"
+	settingDDLNativePrecheckLongTrxSeconds = "ddl_native_precheck_long_trx_seconds"
 	settingDataArchiveEnabled              = "data_archive_enabled"
+	settingChangePlanCreationEnabled       = "change_plan_creation_enabled"
 )
 
 type SettingsRepo struct {
@@ -120,6 +124,9 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 		MySQLRollbackEngine:                   model.MySQLRollbackEngineHybrid,
 		MySQLRollbackGenerationTimeoutSeconds: 30,
 		MySQLRollbackMaxSQLBytes:              5 * 1024 * 1024,
+		DDLNativeLockWaitTimeoutSeconds:       model.DefaultDDLNativeLockWaitTimeoutSeconds,
+		DDLNativeLockWaitMaxRetries:           model.DefaultDDLNativeLockWaitMaxRetries,
+		DDLNativePrecheckLongTrxSeconds:       model.DefaultDDLNativePrecheckLongTrxSeconds,
 		DBMetadataInventoryEnabled:            true,
 		DBMetadataInventoryRegions:            []string{},
 		DBMetadataInventoryEngines:            []string{"aurora-mysql", "aurora-postgresql", "redis"},
@@ -497,12 +504,40 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	if ptoscEnabled != nil {
 		settings.DDLPTOSCEnabled = *ptoscEnabled
 	}
+	nativeLockWaitTimeoutSeconds, err := r.getInt(ctx, settingDDLNativeLockWaitTimeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
+	if nativeLockWaitTimeoutSeconds != nil {
+		settings.DDLNativeLockWaitTimeoutSeconds = *nativeLockWaitTimeoutSeconds
+	}
+	nativeLockWaitMaxRetries, err := r.getInt(ctx, settingDDLNativeLockWaitMaxRetries)
+	if err != nil {
+		return nil, err
+	}
+	if nativeLockWaitMaxRetries != nil {
+		settings.DDLNativeLockWaitMaxRetries = *nativeLockWaitMaxRetries
+	}
+	nativePrecheckLongTrxSeconds, err := r.getInt(ctx, settingDDLNativePrecheckLongTrxSeconds)
+	if err != nil {
+		return nil, err
+	}
+	if nativePrecheckLongTrxSeconds != nil {
+		settings.DDLNativePrecheckLongTrxSeconds = *nativePrecheckLongTrxSeconds
+	}
 	dataArchiveEnabled, err := r.getBool(ctx, settingDataArchiveEnabled)
 	if err != nil {
 		return nil, err
 	}
 	if dataArchiveEnabled != nil {
 		settings.DataArchiveEnabled = *dataArchiveEnabled
+	}
+	changePlanCreationEnabled, err := r.getBool(ctx, settingChangePlanCreationEnabled)
+	if err != nil {
+		return nil, err
+	}
+	if changePlanCreationEnabled != nil {
+		settings.ChangePlanCreationEnabled = *changePlanCreationEnabled
 	}
 	return settings, nil
 }
@@ -683,7 +718,19 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 	if err := upsertBool(ctx, tx, settingDDLPTOSCEnabled, settings.DDLPTOSCEnabled); err != nil {
 		return err
 	}
+	if err := upsertInt(ctx, tx, settingDDLNativeLockWaitTimeoutSeconds, settings.DDLNativeLockWaitTimeoutSeconds); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDDLNativeLockWaitMaxRetries, settings.DDLNativeLockWaitMaxRetries); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDDLNativePrecheckLongTrxSeconds, settings.DDLNativePrecheckLongTrxSeconds); err != nil {
+		return err
+	}
 	if err := upsertBool(ctx, tx, settingDataArchiveEnabled, settings.DataArchiveEnabled); err != nil {
+		return err
+	}
+	if err := upsertBool(ctx, tx, settingChangePlanCreationEnabled, settings.ChangePlanCreationEnabled); err != nil {
 		return err
 	}
 	if settings.WorkflowRules != nil {

@@ -235,7 +235,7 @@ func TestChangePlanSubmitIsIdempotentForSameActivePreview(t *testing.T) {
 
 func TestChangePlanCreationFlagBlocksNewMutationsButKeepsExistingPlanReads(t *testing.T) {
 	store := &fakeChangePlanStore{plan: &model.ChangePlan{ID: 9, Status: model.ChangePlanStatusDraft}}
-	h := &ChangePlanHandler{plans: store, creationDisabled: true}
+	h := &ChangePlanHandler{plans: store, creationEnabled: func(context.Context) (bool, error) { return false, nil }}
 
 	for name, call := range map[string]func(*httptest.ResponseRecorder){
 		"create": func(rec *httptest.ResponseRecorder) { h.Create(rec, changePlanTestRequest(http.MethodPost, `{}`)) },
@@ -268,10 +268,30 @@ func TestChangePlanCreationFlagBlocksNewMutationsButKeepsExistingPlanReads(t *te
 	}
 }
 
+// The toggle lives in platform settings, so flipping it must take effect on the
+// next request without restarting the service.
+func TestChangePlanCreationFlagIsReadPerRequest(t *testing.T) {
+	enabled := false
+	h := &ChangePlanHandler{plans: &fakeChangePlanStore{}, creationEnabled: func(context.Context) (bool, error) { return enabled, nil }}
+
+	rec := httptest.NewRecorder()
+	h.Create(rec, changePlanTestRequest(http.MethodPost, `{}`))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("disabled response=%d %s", rec.Code, rec.Body.String())
+	}
+
+	enabled = true
+	rec = httptest.NewRecorder()
+	h.Create(rec, changePlanTestRequest(http.MethodPost, `{}`))
+	if rec.Code == http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "change_plan_creation_disabled") {
+		t.Fatalf("enabled setting still rejected create: response=%d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestChangePlanCreationFlagAllowsIdempotentSubmitResponseForActivePlan(t *testing.T) {
 	hash := "abc"
 	store := &fakeChangePlanStore{plan: &model.ChangePlan{ID: 9, Status: model.ChangePlanStatusActive, PreviewHash: &hash}}
-	h := &ChangePlanHandler{plans: store, creationDisabled: true}
+	h := &ChangePlanHandler{plans: store, creationEnabled: func(context.Context) (bool, error) { return false, nil }}
 	rec := httptest.NewRecorder()
 	h.Submit(rec, withChangePlanID(changePlanTestRequest(http.MethodPost, `{"preview_hash":"abc"}`), "9"))
 	if rec.Code != http.StatusOK {

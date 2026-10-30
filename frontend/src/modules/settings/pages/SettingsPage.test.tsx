@@ -110,7 +110,11 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     db_metadata_cron_timezone: 'Asia/Taipei',
     ddl_ghost_enabled: false,
     ddl_ptosc_enabled: false,
+    ddl_native_lock_wait_timeout_seconds: 1,
+    ddl_native_lock_wait_max_retries: 3,
+    ddl_native_precheck_long_trx_seconds: 3,
     data_archive_enabled: false,
+    change_plan_creation_enabled: false,
     ...overrides,
   }
 }
@@ -214,6 +218,26 @@ describe('SettingsPage', () => {
     expect(screen.getByText('可用 · 1.1.6')).toBeInTheDocument()
   })
 
+  // The native DDL lock wait guard is what keeps a queued ALTER from blocking a hot table;
+  // if the form dropped these values, every save would silently reset the DBA's tuning.
+  it('query execution 可調整原生 DDL lock_wait_timeout 與重試次數', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings({ ddl_native_lock_wait_timeout_seconds: 1, ddl_native_lock_wait_max_retries: 3 })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue(settings)
+    mockSettingsDependencies()
+    renderSettingsPageSection('query-execution')
+    fireEvent.change(await screen.findByLabelText('lock_wait_timeout（秒，1–60）'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('每句最多手動重試次數（1–10）'), { target: { value: '5' } })
+    fireEvent.change(screen.getByLabelText('執行前檢查：長交易門檻（秒，1–3600）'), { target: { value: '10' } })
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      ddl_native_lock_wait_timeout_seconds: 2,
+      ddl_native_lock_wait_max_retries: 5,
+      ddl_native_precheck_long_trx_seconds: 10,
+    })))
+  })
+
   // The save payload is built from explicit form fields; a field the form forgets
   // would be sent as missing and silently turn Data Archive off on every save.
   it('從其他 section 儲存時保留已啟用的資料歸檔旗標', async () => {
@@ -239,6 +263,18 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('switch', { name: '啟用資料歸檔' }))
     fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
     await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({ data_archive_enabled: true })))
+  })
+
+  it('query execution 可切換變更計畫建立，讓管理員不需重啟服務即可開關', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings({ change_plan_creation_enabled: false })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue({ ...settings, change_plan_creation_enabled: true })
+    mockSettingsDependencies()
+    renderSettingsPageSection('query-execution')
+    fireEvent.click(await screen.findByRole('switch', { name: '啟用變更計畫建立' }))
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({ change_plan_creation_enabled: true })))
   })
 
   it('共用 save handler 失敗時在 integrations route 顯示錯誤', async () => {

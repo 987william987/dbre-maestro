@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
@@ -6,6 +7,7 @@ import { cn } from '@/lib/utils'
 export type DropdownOption = {
   value: string
   label: string
+  disabled?: boolean
 }
 
 export type DropdownOptionGroup = {
@@ -58,6 +60,7 @@ export function DropdownSelect({
   menuClassName,
   optionClassName,
   searchable,
+  menuPortal = false,
 }: {
   value: string
   onChange: (value: string) => void
@@ -72,12 +75,16 @@ export function DropdownSelect({
   menuClassName?: string
   optionClassName?: string
   searchable?: boolean
+  /** Render the menu in document.body so it is not clipped by an overflow container such as a scrollable table. */
+  menuPortal?: boolean
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const containerRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>()
 
   const selectedOption = useMemo(
     () => {
@@ -103,7 +110,7 @@ export function DropdownSelect({
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
       const target = event.target as Node
-      if (!containerRef.current?.contains(target)) {
+      if (!containerRef.current?.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false)
       }
     }
@@ -122,6 +129,31 @@ export function DropdownSelect({
     }
   }, [])
 
+  // Layout effect positions the portal menu before paint so it never flashes at the viewport origin.
+  useLayoutEffect(() => {
+    if (!open || !menuPortal) {
+      return
+    }
+    const rect = containerRef.current?.getBoundingClientRect()
+    if (rect) {
+      setMenuStyle(align === 'right'
+        ? { top: rect.bottom + 8, right: window.innerWidth - rect.right, minWidth: rect.width }
+        : { top: rect.bottom + 8, left: rect.left, minWidth: rect.width })
+    }
+    // A fixed-position menu would drift away from its trigger, so close it like a native select does.
+    function close(event: Event) {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [open, menuPortal, align])
+
   useEffect(() => {
     if (!open) {
       setQuery('')
@@ -131,6 +163,99 @@ export function DropdownSelect({
       window.requestAnimationFrame(() => searchInputRef.current?.focus())
     }
   }, [open, showSearch])
+
+  const menu = (
+    <div
+      ref={menuRef}
+      style={menuPortal ? menuStyle : undefined}
+      className={cn(
+        'overflow-hidden rounded-xl border border-border bg-panel p-2 shadow-card',
+        menuPortal ? 'fixed z-50' : cn('absolute top-[calc(100%+8px)] z-30 w-full', align === 'right' ? 'right-0' : 'left-0'),
+        menuClassName,
+      )}
+    >
+      {showSearch ? (
+        <div className="relative mb-2 flex h-9 items-center rounded-lg border border-border bg-panel-soft transition focus-within:border-border-strong focus-within:bg-panel">
+          <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-faint" />
+          <input
+            ref={searchInputRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            aria-label={t('common.select.searchLabel', { label: ariaLabel })}
+            className="h-full w-full rounded-lg border-0 bg-transparent pl-8 pr-3 text-[12px] font-medium text-ink outline-none placeholder:text-muted"
+            placeholder={t('common.search.placeholder')}
+          />
+        </div>
+      ) : null}
+      <div role="listbox" aria-label={t('common.select.optionsLabel', { label: ariaLabel })} className="grid max-h-[360px] gap-0.5 overflow-y-auto">
+        {filteredOptions.length === 0 ? (
+          <p className="px-3 py-2 text-[12px] font-medium text-muted">{t('common.search.noResults')}</p>
+        ) : null}
+        {filteredOptions.map((item) => {
+          if (isOptionGroup(item)) {
+            return (
+              <div key={item.label} className="border-t border-border first:border-t-0">
+                <p className="px-3 pb-0.5 pt-2 text-[12px] font-semibold text-muted first:pt-1">{item.label}</p>
+                <div className="grid gap-0.5 pb-1.5">
+                  {item.options.map((option) => {
+                    const selected = option.value === value
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        aria-disabled={option.disabled || undefined}
+                        disabled={option.disabled}
+                        onClick={() => {
+                          onChange(option.value)
+                          setOpen(false)
+                        }}
+                        className={cn(
+                          'flex items-center justify-between rounded-md px-3 py-1.5 text-left text-[12px] font-medium transition',
+                          selected ? 'bg-panel-soft text-ink' : 'text-ink hover:bg-panel-soft/70',
+                          option.disabled && 'cursor-not-allowed text-muted opacity-60 hover:bg-transparent',
+                          optionClassName,
+                        )}
+                      >
+                        <span className="break-words pr-3">{option.label}</span>
+                        {selected ? <Check className="h-4 w-4 shrink-0" /> : null}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          }
+          const option = item
+          const selected = option.value === value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              aria-selected={selected}
+              aria-disabled={option.disabled || undefined}
+              disabled={option.disabled}
+              onClick={() => {
+                onChange(option.value)
+                setOpen(false)
+              }}
+              className={cn(
+                'flex items-center justify-between rounded-md px-3 py-1.5 text-left text-[12px] font-medium transition',
+                selected ? 'bg-panel-soft text-ink' : 'text-ink hover:bg-panel-soft/70',
+                option.disabled && 'cursor-not-allowed text-muted opacity-60 hover:bg-transparent',
+                optionClassName,
+              )}
+            >
+              <span className="break-words pr-3">{option.label}</span>
+              {selected ? <Check className="h-4 w-4 shrink-0" /> : null}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
 
   return (
     <div ref={containerRef} className={cn('relative min-w-0 max-w-full', className)}>
@@ -154,90 +279,7 @@ export function DropdownSelect({
         <ChevronDown className={cn('h-4 w-4 shrink-0 text-faint transition-transform', open && 'rotate-180')} />
       </button>
 
-      {open ? (
-        <div
-          className={cn(
-            'absolute top-[calc(100%+8px)] z-30 w-full overflow-hidden rounded-xl border border-border bg-panel p-2 shadow-card',
-            align === 'right' ? 'right-0' : 'left-0',
-            menuClassName,
-          )}
-        >
-          {showSearch ? (
-            <div className="relative mb-2 flex h-9 items-center rounded-lg border border-border bg-panel-soft transition focus-within:border-border-strong focus-within:bg-panel">
-              <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-faint" />
-              <input
-                ref={searchInputRef}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                aria-label={t('common.select.searchLabel', { label: ariaLabel })}
-                className="h-full w-full rounded-lg border-0 bg-transparent pl-8 pr-3 text-[12px] font-medium text-ink outline-none placeholder:text-muted"
-                placeholder={t('common.search.placeholder')}
-              />
-            </div>
-          ) : null}
-          <div role="listbox" aria-label={t('common.select.optionsLabel', { label: ariaLabel })} className="grid max-h-[360px] gap-0.5 overflow-y-auto">
-            {filteredOptions.length === 0 ? (
-              <p className="px-3 py-2 text-[12px] font-medium text-muted">{t('common.search.noResults')}</p>
-            ) : null}
-            {filteredOptions.map((item) => {
-              if (isOptionGroup(item)) {
-                return (
-                  <div key={item.label} className="border-t border-border first:border-t-0">
-                    <p className="px-3 pb-0.5 pt-2 text-[12px] font-semibold text-muted first:pt-1">{item.label}</p>
-                    <div className="grid gap-0.5 pb-1.5">
-                      {item.options.map((option) => {
-                        const selected = option.value === value
-                        return (
-                          <button
-                            key={option.value}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            onClick={() => {
-                              onChange(option.value)
-                              setOpen(false)
-                            }}
-                            className={cn(
-                              'flex items-center justify-between rounded-md px-3 py-1.5 text-left text-[12px] font-medium transition',
-                              selected ? 'bg-panel-soft text-ink' : 'text-ink hover:bg-panel-soft/70',
-                              optionClassName,
-                            )}
-                          >
-                            <span className="break-words pr-3">{option.label}</span>
-                            {selected ? <Check className="h-4 w-4 shrink-0" /> : null}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )
-              }
-              const option = item
-              const selected = option.value === value
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  onClick={() => {
-                    onChange(option.value)
-                    setOpen(false)
-                  }}
-                  className={cn(
-                    'flex items-center justify-between rounded-md px-3 py-1.5 text-left text-[12px] font-medium transition',
-                    selected ? 'bg-panel-soft text-ink' : 'text-ink hover:bg-panel-soft/70',
-                    optionClassName,
-                  )}
-                >
-                  <span className="break-words pr-3">{option.label}</span>
-                  {selected ? <Check className="h-4 w-4 shrink-0" /> : null}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
+      {open ? (menuPortal ? createPortal(menu, document.body) : menu) : null}
     </div>
   )
 }
