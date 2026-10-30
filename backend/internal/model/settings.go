@@ -21,6 +21,15 @@ func NormalizeMySQLRollbackEngine(value string) string {
 	}
 }
 
+// Native MySQL DDL sets a short session lock_wait_timeout so a pending exclusive MDL request
+// cannot queue every later query on a hot table; executors may manually retry the timeout.
+const (
+	DefaultDDLNativeLockWaitTimeoutSeconds = 1
+	MaxDDLNativeLockWaitTimeoutSeconds     = 60
+	DefaultDDLNativeLockWaitMaxRetries     = 3
+	MaxDDLNativeLockWaitMaxRetries         = 10
+)
+
 type PlatformSettings struct {
 	AppEnv string `json:"app_env,omitempty"`
 	// Deprecated: reviewer routing is now controlled by ApprovalPolicies.
@@ -83,6 +92,8 @@ type PlatformSettings struct {
 	DBMetadataCronTimezone                string           `json:"db_metadata_cron_timezone"`
 	DDLGhostEnabled                       bool             `json:"ddl_ghost_enabled"`
 	DDLPTOSCEnabled                       bool             `json:"ddl_ptosc_enabled"`
+	DDLNativeLockWaitTimeoutSeconds       int              `json:"ddl_native_lock_wait_timeout_seconds"`
+	DDLNativeLockWaitMaxRetries           int              `json:"ddl_native_lock_wait_max_retries"`
 	DataArchiveEnabled                    bool             `json:"data_archive_enabled"`
 	ChangePlanCreationEnabled             bool             `json:"change_plan_creation_enabled"`
 }

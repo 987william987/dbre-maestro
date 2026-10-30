@@ -1325,6 +1325,58 @@ func (r *TicketRepo) ClaimManualStatementExecution(ctx context.Context, ticketID
 	return n > 0, nil
 }
 
+// RetryLockWaitTimeoutExecution re-queues a native DDL statement that failed only because it could
+// not acquire the metadata lock in time, and reopens the ticket for manual statement execution.
+// Both updates must apply together so concurrent clicks or a running statement cannot double-run it.
+func (r *TicketRepo) RetryLockWaitTimeoutExecution(ctx context.Context, ticketID, executionID uint64, maxRetries int) (bool, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin lock wait retry tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := timeutil.NowUTC()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE tickets
+		 SET status = 'executing',
+		     execution_run_mode = ?,
+		     completed_at = NULL,
+		     updated_at = ?
+		 WHERE id = ?
+		   AND ticket_type = ?
+		   AND status IN ('failed', 'executing')
+		   AND source_change_plan_item_id IS NULL
+		   AND NOT EXISTS (SELECT 1 FROM ticket_executions WHERE ticket_id = ? AND status = 'running')`,
+		model.TicketExecutionRunModeManualStatement, now, ticketID, model.TicketTypeDDL, ticketID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("reopen ticket for lock wait retry: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	res, err = tx.ExecContext(ctx,
+		`UPDATE ticket_executions
+		 SET status = 'pending',
+		     lock_wait_retry_count = lock_wait_retry_count + 1
+		 WHERE id = ? AND ticket_id = ?
+		   AND status = 'failed'
+		   AND interruption_reason = ?
+		   AND lock_wait_retry_count < ?`,
+		executionID, ticketID, model.TicketExecutionInterruptionLockWaitTimeout, maxRetries,
+	)
+	if err != nil {
+		return false, fmt.Errorf("requeue lock wait timeout execution: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit lock wait retry tx: %w", err)
+	}
+	return true, nil
+}
+
 func (r *TicketRepo) MarkCompleted(ctx context.Context, id uint64, status model.TicketStatus) error {
 	now := timeutil.NowUTC()
 	_, err := r.db.ExecContext(ctx,

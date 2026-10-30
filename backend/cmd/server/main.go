@@ -794,6 +794,7 @@ func main() {
 				r.With(requireTicketsExecute).Post("/stop", ticketH.Stop)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/execute", ticketH.ExecuteStatement)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/stop", ticketH.StopStatement)
+				r.With(requireTicketsExecute).Post("/executions/{executionID}/retry-lock-wait", ticketH.RetryStatementLockWait)
 				r.With(requireTicketsApply).Get("/rollbacks/preview", ticketH.PreviewRollbackTicket)
 				r.With(requireTicketsApply).Post("/rollbacks/create-ticket", ticketH.CreateRollbackTicketFromSelection)
 				r.With(requireTicketsApply).Post("/rollbacks/{rollbackID}/create-ticket", ticketH.CreateRollbackTicket)

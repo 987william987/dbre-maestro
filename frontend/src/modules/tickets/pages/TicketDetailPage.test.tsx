@@ -17,6 +17,7 @@ vi.mock('@/modules/tickets/api', () => ({
   executeTicket: vi.fn(),
   executeTicketStatement: vi.fn(),
   stopTicketStatement: vi.fn(),
+  retryTicketStatementLockWait: vi.fn(),
   downloadTicketExport: vi.fn(),
   revokeTicket: vi.fn(),
   getOnlineDDLReadiness: vi.fn(),
@@ -29,7 +30,7 @@ vi.mock('@/shared/ui/ToastContext', () => ({
 }))
 
 import { useAuth } from '@/shared/auth/AuthContext'
-import { downloadTicketExport, getOnlineDDLReadiness, getTicket, withdrawTicket } from '@/modules/tickets/api'
+import { downloadTicketExport, getOnlineDDLReadiness, getTicket, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
 
 const mockedUseAuth = vi.mocked(useAuth)
 const mockedGetTicket = vi.mocked(getTicket)
@@ -1048,6 +1049,76 @@ describe('TicketDetailPage role visibility', () => {
 
     expect(await screen.findByText(/Tool error: Error 1419: You do not have the SUPER privilege/)).toBeInTheDocument()
     expect(screen.getByText(/final DB outcome is unknown; verify on target DB/)).toBeInTheDocument()
+  })
+
+  // A native DDL that failed on lock_wait_timeout made no change, so the executor may re-run it; any other
+  // failure, or a statement already at the retry limit, must keep the original "failed stays failed" rule.
+  it.each([
+    { name: 'lock_wait_timeout 且未達上限時顯示重試並呼叫 API', reason: 'lock_wait_timeout', retried: 1, retryable: true, durationMs: 1003 },
+    { name: '已達重試上限時不顯示重試', reason: 'lock_wait_timeout', retried: 3, retryable: false, durationMs: 1003 },
+    { name: '其他錯誤不顯示重試', reason: null, retried: 0, retryable: false, durationMs: 1003 },
+    { name: '耗時遠超過等鎖上限時說明重建已 rollback', reason: 'lock_wait_timeout', retried: 0, retryable: true, durationMs: 3_600_000 },
+  ])('原生 DDL 失敗語句：$name', async ({ reason, retried, retryable, durationMs }) => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 8, username: 'dba', authGroups: ['dba'], authGroupDetails: [], permissions: ['tickets.execute'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    const failedTicket = { ...baseTicket, ticket_type: 'ddl' as TicketType, status: 'failed' as TicketStatus, sql_content: 'ALTER TABLE t_order ADD COLUMN c INT;', execution_run_mode: 'batch' }
+    mockedGetTicket.mockResolvedValue(buildDetail(failedTicket, {
+      executions: [{
+        id: 21,
+        ticket_id: 12,
+        seq: 1,
+        sql_stmt: 'ALTER TABLE t_order ADD COLUMN c INT;',
+        status: 'failed',
+        rows_affected: 0,
+        error_msg: 'Error 1205 (HY000): Lock wait timeout exceeded; try restarting transaction',
+        duration_ms: durationMs,
+        interruption_reason: reason,
+        outcome_confidence: 'failed',
+        lock_wait_retry_count: retried,
+        started_at: '2026-06-09T10:00:00.000Z',
+        completed_at: '2026-06-09T10:00:01.000Z',
+      }],
+      capabilities: {
+        can_review: false,
+        can_reject: false,
+        can_withdraw: false,
+        can_revoke: false,
+        can_execute: false,
+        can_stop: false,
+        can_retry_lock_wait: true,
+        lock_wait_max_retries: 3,
+        lock_wait_timeout_seconds: 1,
+        can_download_export: false,
+      },
+    }))
+    vi.mocked(retryTicketStatementLockWait).mockResolvedValue(failedTicket as Ticket)
+
+    renderPage()
+
+    expect(await screen.findByText('Statement Results')).toBeInTheDocument()
+    const retryButton = screen.queryByRole('button', { name: /Retry \(/ })
+    if (!retryable) {
+      expect(retryButton).not.toBeInTheDocument()
+      return
+    }
+    expect(retryButton).toHaveTextContent(`Retry (${retried}/3)`)
+    // The raw 1205 text duplicates the explanation; only a rebuild-length failure gets the rollback note.
+    expect(screen.queryByText(/try restarting transaction/)).not.toBeInTheDocument()
+    if (durationMs > 3000) {
+      expect(screen.getByText(/rebuild timed out on its final lock and was rolled back/)).toBeInTheDocument()
+    } else {
+      expect(screen.getByText('1.003s')).toBeInTheDocument()
+      expect(screen.getByText('Timed out waiting for the metadata lock; the statement made no change and can be retried.')).toBeInTheDocument()
+    }
+    fireEvent.click(retryButton!)
+    await waitFor(() => expect(retryTicketStatementLockWait).toHaveBeenCalledWith('T-012', 21))
   })
 
   it('Stop 按鈕由 can_stop 決定，即使該使用者不是 can_execute 的指派執行者', async () => {

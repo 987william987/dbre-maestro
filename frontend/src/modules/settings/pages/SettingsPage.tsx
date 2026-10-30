@@ -53,6 +53,8 @@ type SettingsForm = {
   mysqlRollbackMaxSQLBytes: string
   ddlGhostEnabled: boolean
   ddlPTOSCEnabled: boolean
+  ddlNativeLockWaitTimeoutSeconds: string
+  ddlNativeLockWaitMaxRetries: string
   dataArchiveEnabled: boolean
   changePlanCreationEnabled: boolean
   inventoryEnabled: boolean
@@ -495,6 +497,27 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                   </div>
                 )
               })}
+            </div>
+          </section>
+
+          <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
+            <div className="border-b border-border/80 px-4 py-3">
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.nativeDDLLockWaitTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.nativeDDLLockWaitHelp')}</p>
+            </div>
+            <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
+              <Field
+                type="number"
+                label={t('settingsPage.queryExecution.nativeDDLLockWaitTimeout')}
+                value={form.ddlNativeLockWaitTimeoutSeconds}
+                onChange={(value) => setForm((current) => current ? { ...current, ddlNativeLockWaitTimeoutSeconds: value } : current)}
+              />
+              <Field
+                type="number"
+                label={t('settingsPage.queryExecution.nativeDDLLockWaitMaxRetries')}
+                value={form.ddlNativeLockWaitMaxRetries}
+                onChange={(value) => setForm((current) => current ? { ...current, ddlNativeLockWaitMaxRetries: value } : current)}
+              />
             </div>
           </section>
 
@@ -1278,6 +1301,8 @@ function toForm(settings: PlatformSettings): SettingsForm {
     mysqlRollbackMaxSQLBytes: String(settings.mysql_rollback_max_sql_bytes || 5 * 1024 * 1024),
     ddlGhostEnabled: settings.ddl_ghost_enabled,
     ddlPTOSCEnabled: settings.ddl_ptosc_enabled,
+    ddlNativeLockWaitTimeoutSeconds: String(settings.ddl_native_lock_wait_timeout_seconds || 1),
+    ddlNativeLockWaitMaxRetries: String(settings.ddl_native_lock_wait_max_retries || 3),
     dataArchiveEnabled: settings.data_archive_enabled,
     changePlanCreationEnabled: settings.change_plan_creation_enabled,
     inventoryEnabled: settings.db_metadata_inventory_enabled,
@@ -1362,6 +1387,8 @@ function toPayload(
     db_metadata_cron_timezone: form.cronTimezone.trim(),
     ddl_ghost_enabled: form.ddlGhostEnabled,
     ddl_ptosc_enabled: form.ddlPTOSCEnabled,
+    ddl_native_lock_wait_timeout_seconds: parsePositiveInt(form.ddlNativeLockWaitTimeoutSeconds, 1),
+    ddl_native_lock_wait_max_retries: parsePositiveInt(form.ddlNativeLockWaitMaxRetries, 3),
     data_archive_enabled: form.dataArchiveEnabled,
     change_plan_creation_enabled: form.changePlanCreationEnabled,
     approval_policies: form.approvalPolicies,

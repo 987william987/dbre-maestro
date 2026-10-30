@@ -106,6 +106,7 @@ export type TicketExecution = {
   db_process_id?: number | null
   interruption_reason?: string | null
   outcome_confidence?: string | null
+  lock_wait_retry_count?: number
 }
 
 export type OnlineDDLMode = 'gh-ost' | 'pt-osc'
@@ -215,6 +216,9 @@ export type TicketCapabilities = {
   can_revoke: boolean
   can_execute: boolean
   can_stop?: boolean
+  can_retry_lock_wait?: boolean
+  lock_wait_max_retries?: number
+  lock_wait_timeout_seconds?: number
   can_retry_workflow_resolution?: boolean
   can_download_export: boolean
 }

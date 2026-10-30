@@ -1795,6 +1795,19 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "ticket capability check failed")
 		return
 	}
+	canRetryLockWait, err := h.canRetryTicketLockWait(r.Context(), ticket, userID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "ticket capability check failed")
+		return
+	}
+	lockWaitMaxRetries := 0
+	if canRetryLockWait {
+		lockWaitMaxRetries = h.ddlNativeLockWaitMaxRetries(r.Context())
+	}
+	lockWaitTimeoutSeconds := 0
+	if ticket.TicketType == model.TicketTypeDDL {
+		lockWaitTimeoutSeconds = h.ddlNativeLockWaitTimeoutSeconds(r.Context())
+	}
 
 	var exportDetail map[string]any
 	if ticket.TicketType == model.TicketTypeSQLExport && h.exports != nil {
@@ -1886,6 +1899,11 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 			"can_revoke":   canRevoke,
 			"can_execute":  canExecute,
 			"can_stop":     canStop,
+			// Per-statement eligibility (failed on lock_wait_timeout, under the limit) is decided by the client from the execution row.
+			"can_retry_lock_wait":   canRetryLockWait,
+			"lock_wait_max_retries": lockWaitMaxRetries,
+			// Lets the client tell a fast MDL acquisition failure from a rolled-back INPLACE/COPY rebuild.
+			"lock_wait_timeout_seconds": lockWaitTimeoutSeconds,
 			"can_retry_workflow_resolution": middleware.HasPermission(r.Context(), "settings.write") &&
 				ticket.Status == model.TicketStatusNeedsAdminAttention,
 			"can_download_export": exportDetail != nil && exportDetail["download_url"] != nil,
@@ -3084,6 +3102,101 @@ func (h *TicketHandler) StopStatement(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// RetryStatementLockWait lets the executor re-run a native DDL statement that failed only because
+// it could not acquire the metadata lock within lock_wait_timeout. The statement made no change, so
+// re-running it is safe; the executor decides when, and the platform caps how many times.
+func (h *TicketHandler) RetryStatementLockWait(w http.ResponseWriter, r *http.Request) {
+	ticket, resolved := h.resolveTicketRef(w, r)
+	if !resolved {
+		return
+	}
+	if ticket == nil {
+		jsonErr(w, http.StatusNotFound, "ticket not found")
+		return
+	}
+	executionID, err := strconv.ParseUint(chi.URLParam(r, "executionID"), 10, 64)
+	if err != nil || executionID == 0 {
+		jsonErr(w, http.StatusBadRequest, "invalid execution id")
+		return
+	}
+	if ticket.TicketType != model.TicketTypeDDL || ticket.DBConnectionID == nil {
+		jsonErr(w, http.StatusUnprocessableEntity, "only native ddl statements support lock wait retry")
+		return
+	}
+	if ticket.SourceChangePlanItemID != nil {
+		jsonErr(w, http.StatusUnprocessableEntity, "change plan tickets do not support lock wait retry")
+		return
+	}
+	userID := middleware.UserIDFromCtx(r.Context())
+	allowed, err := h.canRetryTicketLockWait(r.Context(), ticket, userID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "ticket execution check failed")
+		return
+	}
+	if !allowed {
+		h.forbidTicketAccess(w, r, ticket, "retry_statement_lock_wait", "not_executor")
+		return
+	}
+	execRow, err := h.tickets.GetExecution(r.Context(), ticket.ID, executionID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load statement execution failed")
+		return
+	}
+	if execRow == nil {
+		jsonErr(w, http.StatusNotFound, "statement execution not found")
+		return
+	}
+	if execRow.Status != "failed" || execRow.InterruptionReason == nil || *execRow.InterruptionReason != model.TicketExecutionInterruptionLockWaitTimeout {
+		jsonErr(w, http.StatusConflict, "statement did not fail on lock wait timeout")
+		return
+	}
+	maxRetries := h.ddlNativeLockWaitMaxRetries(r.Context())
+	if execRow.LockWaitRetryCount >= maxRetries {
+		jsonErr(w, http.StatusConflict, "lock wait retry limit reached")
+		return
+	}
+	ok, err := h.tickets.RetryLockWaitTimeoutExecution(r.Context(), ticket.ID, execRow.ID, maxRetries)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "statement retry failed")
+		return
+	}
+	if !ok {
+		jsonErr(w, http.StatusConflict, "statement is no longer retryable")
+		return
+	}
+	attempt := execRow.LockWaitRetryCount + 1
+	details := map[string]any{
+		"execution_id": execRow.ID,
+		"seq":          execRow.Seq,
+		"sql":          ticketStatementAuditSQL(execRow.SQLStmt),
+		"retry_count":  attempt,
+		"max_retries":  maxRetries,
+	}
+	if execRow.ErrorMsg != nil {
+		details["previous_error"] = *execRow.ErrorMsg
+	}
+	if execRow.DurationMs != nil {
+		details["previous_duration_ms"] = *execRow.DurationMs
+	}
+	h.audit.Log(r.Context(), repository.AuditEntry{
+		ActorID:      &userID,
+		ActorName:    middleware.UsernameFromCtx(r.Context()),
+		ActionType:   "ticket_statement_lock_wait_retry",
+		ResourceType: "ticket",
+		ResourceID:   &ticket.ID,
+		Details:      h.ticketAuditDetails(r.Context(), ticket, details),
+		IPAddress:    clientIP(r),
+	})
+	h.queueLarkTicketCardSync(ticket.ID)
+	mode := model.TicketExecutionRunModeManualStatement
+	ticket.ExecutionRunMode = &mode
+	execRow.Status = "pending"
+	execRow.LockWaitRetryCount = attempt
+	go h.runTicketStatementExecutionSafely(ticket, *execRow, userID, true)
+	updated, _ := h.tickets.GetByID(r.Context(), ticket.ID)
+	jsonOK(w, updated)
+}
+
 func (h *TicketHandler) runTicketExecutionSafely(ticket *model.Ticket, executorID uint64, opts ticketExecutionRunOptions) {
 	defer h.recoverTicketExecutionPanic(ticket, executorID, opts, nil)
 	h.runTicketExecutionWithOptions(ticket, executorID, opts)
@@ -3744,6 +3857,9 @@ func (h *TicketHandler) runTicketStatementExecution(ticket *model.Ticket, execRo
 		msg := execErr.Error()
 		result.errMsg = &msg
 		result.interruptionReason, result.outcomeConfidence = classifyTicketStatementExecutionError(execErr, sentToDB)
+		if ticket.TicketType == model.TicketTypeDDL && isMySQLLockWaitTimeout(execErr) {
+			result.interruptionReason = model.TicketExecutionInterruptionLockWaitTimeout
+		}
 	}
 
 	current, _ := h.tickets.GetExecution(ctx, ticket.ID, execRow.ID)
@@ -3865,6 +3981,13 @@ func (h *TicketHandler) executeTicketStatementSQL(ctx context.Context, ticket *m
 			slog.Warn("ticket prior backup failed; continuing statement execution", "ticket_id", ticket.ID, "execution_id", execRow.ID, "seq", execRow.Seq, "err", err)
 		}
 	}
+	if ticket.TicketType == model.TicketTypeDDL {
+		// A pending exclusive MDL request queues every later query on the table, so native DDL
+		// gives up quickly instead of blocking a hot table while another transaction holds the lock.
+		if _, err := pinnedConn.ExecContext(ctx, fmt.Sprintf("SET SESSION lock_wait_timeout = %d", h.ddlNativeLockWaitTimeoutSeconds(ctx))); err != nil {
+			return nil, nil, false, fmt.Errorf("set lock_wait_timeout: %w", err)
+		}
+	}
 	return h.execRegisteredTicketStatement(ctx, pinnedConn, execRow, activeSQLQuery{
 		UserID:         executorID,
 		ConnectionID:   resolvedConn.ID,
@@ -3913,6 +4036,29 @@ func (h *TicketHandler) execRegisteredTicketStatementWithRunner(
 		return nil, &durationMs, true, nil
 	}
 	return &value, &durationMs, true, nil
+}
+
+func (h *TicketHandler) ddlNativeLockWaitTimeoutSeconds(ctx context.Context) int {
+	if h.settings != nil {
+		if settings, err := h.settings.Get(ctx); err == nil && settings != nil && settings.DDLNativeLockWaitTimeoutSeconds > 0 {
+			return settings.DDLNativeLockWaitTimeoutSeconds
+		}
+	}
+	return model.DefaultDDLNativeLockWaitTimeoutSeconds
+}
+
+func (h *TicketHandler) ddlNativeLockWaitMaxRetries(ctx context.Context) int {
+	if h.settings != nil {
+		if settings, err := h.settings.Get(ctx); err == nil && settings != nil && settings.DDLNativeLockWaitMaxRetries > 0 {
+			return settings.DDLNativeLockWaitMaxRetries
+		}
+	}
+	return model.DefaultDDLNativeLockWaitMaxRetries
+}
+
+func isMySQLLockWaitTimeout(err error) bool {
+	var mysqlErr *mysql.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1205
 }
 
 func classifyTicketStatementExecutionError(err error, sentToDB bool) (string, string) {
@@ -4266,6 +4412,20 @@ func (h *TicketHandler) canAdminOverrideTicketReview(ctx context.Context, userID
 		}
 	}
 	return false, nil
+}
+
+// canRetryTicketLockWait applies the normal executor rules to a native DDL ticket that a lock wait
+// timeout may already have failed; retrying reopens it, so the failed status must not block the check.
+func (h *TicketHandler) canRetryTicketLockWait(ctx context.Context, ticket *model.Ticket, userID uint64) (bool, error) {
+	if ticket == nil || ticket.TicketType != model.TicketTypeDDL || ticket.SourceChangePlanItemID != nil {
+		return false, nil
+	}
+	if ticket.Status != model.TicketStatusFailed && ticket.Status != model.TicketStatusExecuting {
+		return false, nil
+	}
+	probe := *ticket
+	probe.Status = model.TicketStatusExecuting
+	return h.canExecuteTicket(ctx, &probe, userID)
 }
 
 func (h *TicketHandler) canExecuteTicket(ctx context.Context, ticket *model.Ticket, userID uint64) (bool, error) {
