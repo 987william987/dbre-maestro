@@ -210,7 +210,6 @@ TO 'maestro_migration'@'%';
 
 | 變數 | 預設 | 說明 |
 |---|---:|---|
-| `CHANGE_PLAN_CREATION_ENABLED` | `false` | 控制新 Change Plan 的 Create、draft Update 與 draft Submit。`false` 時 Preview 仍可執行，供 Testnet shadow comparison；List、Detail、Cancel、既有 active Plan 收斂與 child ticket execution gate 不受影響。 |
 
 本機 `docker-compose.yml` 預設為 `true`，方便開發；Testnet／Production 必須在 deployment values 明確設定。無效布林值會讓 server 啟動失敗，避免拼字錯誤意外開啟功能。
 

@@ -3,7 +3,10 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,4 +177,62 @@ func TestCancelActiveExecutionsForShutdownCancelsAndMarksExecutionFailed(t *test
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("mock expectations not met: %v", err)
 	}
+}
+
+// Statement SQL can be megabytes (bulk INSERT). Writing it whole into audit
+// details made the ticket activity log query fail, so audit keeps only a prefix.
+func TestTicketStatementAuditSQLBoundsLength(t *testing.T) {
+	short := "UPDATE t SET a = 1"
+	if got := ticketStatementAuditSQL(short); got != short {
+		t.Fatalf("ticketStatementAuditSQL(short) = %q, want unchanged", got)
+	}
+	got := ticketStatementAuditSQL("INSERT INTO t VALUES " + strings.Repeat("(1),", 100000))
+	if len(got) != 503 || !strings.HasSuffix(got, "...") {
+		t.Fatalf("ticketStatementAuditSQL(long) length = %d, want 500 bytes plus ellipsis", len(got))
+	}
+}
+
+func TestRecoverTicketExecutionPanicAuditTruncatesStatementSQL(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := &TicketHandler{
+		tickets: repository.NewTicketRepo(sqlxDB),
+		audit:   repository.NewAuditRepo(sqlxDB),
+	}
+	longSQL := "INSERT INTO t VALUES " + strings.Repeat("(1),", 100000)
+	ticket := &model.Ticket{ID: 77, TicketNo: "TK-LONG", SQLContent: longSQL, TicketType: model.TicketTypeDML, Status: model.TicketStatusExecuting, SubmitterID: 1}
+	execRow := &model.TicketExecution{ID: 501, TicketID: ticket.ID, Seq: 1, SQLStmt: longSQL}
+
+	mock.MatchExpectationsInOrder(false)
+	mock.ExpectExec(`UPDATE ticket_executions`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO audit_logs`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "ticket_statement_execute_failed", "ticket", ticket.ID, auditSQLWithin(503), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+
+	func() {
+		defer handler.recoverTicketExecutionPanic(ticket, 2, ticketExecutionRunOptions{}, execRow)
+		panic("boom")
+	}()
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("audit insert with bounded sql not observed: %v", err)
+	}
+}
+
+type auditSQLWithin int
+
+func (max auditSQLWithin) Match(v driver.Value) bool {
+	raw, ok := v.([]byte)
+	if !ok {
+		return false
+	}
+	var details struct {
+		SQL string `json:"sql"`
+	}
+	return json.Unmarshal(raw, &details) == nil && details.SQL != "" && len(details.SQL) <= int(max)
 }

@@ -85,17 +85,28 @@ func (r *AuditRepo) List(ctx context.Context, f AuditListFilter, limit, offset i
 		return nil, 0, fmt.Errorf("audit_logs count: %w", err)
 	}
 
+	// Sort only ids first: MySQL 8 filesort carries JSON columns in the sort
+	// buffer, so a single oversized details row fails with ER_OUT_OF_SORTMEMORY.
+	var ids []uint64
 	listArgs := append(args, limit, offset)
-	q := "SELECT id, actor_id, actor_name, action_type, resource_type, resource_id, details, ip_address, created_at FROM audit_logs" +
-		where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+	if err := r.db.SelectContext(ctx, &ids, "SELECT id FROM audit_logs"+where+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", listArgs...); err != nil {
+		return nil, 0, fmt.Errorf("audit_logs list ids: %w", err)
+	}
+	if len(ids) == 0 {
+		return []model.AuditLog{}, total, nil
+	}
 
-	rows, err := r.db.QueryxContext(ctx, q, listArgs...)
+	q, inArgs, err := sqlx.In("SELECT id, actor_id, actor_name, action_type, resource_type, resource_id, details, ip_address, created_at FROM audit_logs WHERE id IN (?)", ids)
+	if err != nil {
+		return nil, 0, fmt.Errorf("audit_logs list: %w", err)
+	}
+	rows, err := r.db.QueryxContext(ctx, r.db.Rebind(q), inArgs...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("audit_logs list: %w", err)
 	}
 	defer rows.Close()
 
-	logs := make([]model.AuditLog, 0, limit)
+	byID := make(map[uint64]model.AuditLog, len(ids))
 	for rows.Next() {
 		var (
 			log          model.AuditLog
@@ -134,12 +145,18 @@ func (r *AuditRepo) List(ctx context.Context, f AuditListFilter, limit, offset i
 			log.IPAddress = &value
 		}
 
-		logs = append(logs, log)
+		byID[log.ID] = log
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("audit_logs rows: %w", err)
 	}
 
+	logs := make([]model.AuditLog, 0, len(ids))
+	for _, id := range ids {
+		if log, ok := byID[id]; ok {
+			logs = append(logs, log)
+		}
+	}
 	return logs, total, nil
 }
 

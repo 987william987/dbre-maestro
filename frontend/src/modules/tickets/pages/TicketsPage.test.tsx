@@ -165,6 +165,8 @@ describe('TicketsPage', () => {
       ticketNo: undefined,
       title: undefined,
       submitter: undefined,
+      dbConnection: undefined,
+      database: undefined,
       from: undefined,
       to: undefined,
       limit: 20,
@@ -179,6 +181,8 @@ describe('TicketsPage', () => {
       ticketNo: undefined,
       title: undefined,
       submitter: undefined,
+      dbConnection: undefined,
+      database: undefined,
       from: undefined,
       to: undefined,
       limit: 20,
@@ -290,6 +294,8 @@ describe('TicketsPage', () => {
       ticketNo: undefined,
       title: undefined,
       submitter: undefined,
+      dbConnection: undefined,
+      database: undefined,
       from: undefined,
       to: undefined,
       limit: 20,
@@ -416,6 +422,42 @@ describe('TicketsPage', () => {
     expect(screen.getByText('Description should be hideable')).toBeInTheDocument()
   })
 
+  // Too many filters used to push the column button onto a second row and clip its menu.
+  it('窄畫面只保留放得下的篩選框，其餘收在「更多篩選」並可展開', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedListTickets.mockResolvedValue({ tickets: [], total: 0, limit: 20, offset: 0 })
+    // 600px fits Ticket no. (170) + Title (170) + Type (160) with 10px gaps; Status would overflow.
+    const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
+    try {
+      render(
+        <MemoryRouter>
+          <TicketsPage />
+        </MemoryRouter>,
+      )
+
+      await waitFor(() => expect(mockedListTickets).toHaveBeenCalled())
+      expect(screen.getByPlaceholderText('Title')).toBeInTheDocument()
+      expect(screen.queryByPlaceholderText('Submitter')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Visible Columns' })).toBeInTheDocument()
+
+      const toggle = screen.getByRole('button', { name: 'More filters (6)' })
+      fireEvent.click(toggle)
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByPlaceholderText('Submitter')).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('Database')).toBeInTheDocument()
+    } finally {
+      widthSpy.mockRestore()
+    }
+  })
+
   it('submits keyword, type, and status filters with audit-log-style controls', async () => {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',
@@ -449,6 +491,8 @@ describe('TicketsPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Ticket no.'), { target: { value: 'TK-2026' } })
     fireEvent.change(screen.getByPlaceholderText('Title'), { target: { value: 'Export' } })
     fireEvent.change(screen.getByPlaceholderText('Submitter'), { target: { value: 'alice' } })
+    fireEvent.change(screen.getByPlaceholderText('DB Connection'), { target: { value: 'mainapp' } })
+    fireEvent.change(screen.getByPlaceholderText('Database'), { target: { value: 'acme_sys' } })
     selectOption('Type', 'SQL Export')
     selectOption('Status', 'Approved')
 
@@ -458,11 +502,27 @@ describe('TicketsPage', () => {
       ticketNo: 'TK-2026',
       title: 'Export',
       submitter: 'alice',
+      dbConnection: 'mainapp',
+      database: 'acme_sys',
       from: undefined,
       to: undefined,
       limit: 20,
       offset: 0,
     }))
+
+    // Filters follow the table column order so each box sits above the column it searches.
+    const filterOrder = [
+      screen.getByPlaceholderText('Ticket no.'),
+      screen.getByPlaceholderText('Title'),
+      screen.getByRole('button', { name: 'Type' }),
+      screen.getByRole('button', { name: 'Status' }),
+      screen.getByPlaceholderText('Submitter'),
+      screen.getByPlaceholderText('DB Connection'),
+      screen.getByPlaceholderText('Database'),
+    ]
+    filterOrder.slice(1).forEach((element, index) => {
+      expect(filterOrder[index].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
   })
 
   it('繁中篩選仍送出原始 enum，且保留工單動態內容', async () => {

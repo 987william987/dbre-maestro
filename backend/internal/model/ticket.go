@@ -30,6 +30,10 @@ const (
 	TicketExecutionRunModeWholeTicket     = "whole_ticket"
 	TicketDMLExecutionModePerStatement    = "per_statement"
 	TicketDMLExecutionModeWholeTicket     = "whole_ticket"
+
+	// TicketExecutionInterruptionLockWaitTimeout marks a native DDL that gave up waiting for the
+	// metadata lock (MySQL 1205); the statement made no change and the executor may retry it.
+	TicketExecutionInterruptionLockWaitTimeout = "lock_wait_timeout"
 )
 
 type TicketType string
@@ -111,6 +115,7 @@ type TicketExecution struct {
 	DBProcessID        *uint64    `db:"db_process_id"       json:"db_process_id,omitempty"`
 	InterruptionReason *string    `db:"interruption_reason" json:"interruption_reason,omitempty"`
 	OutcomeConfidence  *string    `db:"outcome_confidence"  json:"outcome_confidence,omitempty"`
+	LockWaitRetryCount int        `db:"lock_wait_retry_count" json:"lock_wait_retry_count"`
 }
 
 type TicketReviewResult struct {

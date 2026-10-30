@@ -639,7 +639,7 @@ Detail 頁以垂直 timeline 顯示 Stage barrier 與已建立的 child ticket�
 
 實作邊界：
 
-- `CHANGE_PLAN_CREATION_ENABLED=false` 是 shadow mode：Preview 保持可用，Create／draft Update／draft Submit 回傳 `change_plan_creation_disabled`；List、Detail、Withdraw／Retry、既有 active Plan 收斂與 execution gate 不受影響。
+- platform setting `change_plan_creation_enabled=false`（Settings › Query Execution，未設定時視為 false，每次請求讀取、不需重啟；原 `CHANGE_PLAN_CREATION_ENABLED` 環境變數已於 2026-10-29 移除）是 shadow mode：Preview 保持可用，Create／draft Update／draft Submit 回傳 `change_plan_creation_disabled`；List、Detail、Withdraw／Retry、既有 active Plan 收斂與 execution gate 不受影響。
 - 本機 Compose 預設開啟以支援開發；非 Compose 部署預設關閉，必須在 Testnet 保存 [Hybrid Review 驗收紀錄](../../how-to/verify-change-plan-hybrid-review.md) 後才可逐環境開啟。
 - integration fixture 使用彼此隔離的 MySQL 8 Meta DB 與 target DB；submit rollback／concurrency、restart、權限撤銷、notification failure、upstream failure 與 precheck failure 由 integration 或直接 domain/coordinator tests 共同覆蓋。
 

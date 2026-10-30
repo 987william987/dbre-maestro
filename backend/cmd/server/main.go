@@ -365,7 +365,7 @@ func main() {
 
 	frontendReloadH := handler.NewFrontendReloadHandler()
 	ticketH := handler.NewTicketHandler(ticketRepo, queryAccessRepo, exportRepo, auditRepo, settingsRepo, dbConnRepo, userRepo, authGroupRepo, maskingRuleRepo, whitelistRepo, maskingEngine, sqlReviewRuleRepo, shadowValidationDB, larkDispatcher, notifRepo, eventBroker, cfg.AppBaseURL, handler.WithTicketHandlerAppEnv(cfg.AppEnv), handler.WithTicketHandlerDBMetadata(dbMetadataRepo), handler.WithTicketHandlerRollbacks(ticketRollbackRepo), handler.WithTicketHandlerShadowReadonlyPool(pool.ShadowValidationPools(), cfg.ShadowReadonlyPoolEnabled))
-	changePlanH := handler.NewChangePlanHandler(changePlanRepo, userRepo, dbConnRepo, sqlReviewRuleRepo, auditRepo, ticketH, handler.WithChangePlanCreationEnabled(cfg.ChangePlanCreationEnabled))
+	changePlanH := handler.NewChangePlanHandler(changePlanRepo, userRepo, dbConnRepo, sqlReviewRuleRepo, auditRepo, ticketH, handler.WithChangePlanSettings(settingsRepo))
 	changePlanCoordinator := handler.NewChangePlanCoordinator(changePlanRepo, ticketRepo, userRepo, ticketH, changePlanH, auditRepo)
 	onlineDDLRunner := ticketH.ConfigureOnlineDDL(onlineDDLRepo, onlineddl.NewController())
 	onlineDDLCtx, cancelOnlineDDL := context.WithCancel(context.Background())
@@ -780,6 +780,7 @@ func main() {
 			r.Route("/{id}", func(r chi.Router) {
 				r.With(requireTicketsRead).Get("/", ticketH.Get)
 				r.With(requireTicketsExecute).Post("/online-ddl/dry-run", ticketH.OnlineDDLDryRun)
+				r.With(requireTicketsExecute).Get("/online-ddl/readiness", ticketH.OnlineDDLReadiness)
 				r.With(requireTicketsRead).Get("/executions/{executionID}/online-ddl", ticketH.GetOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/pause", ticketH.PauseOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/resume", ticketH.ResumeOnlineDDL)
@@ -793,6 +794,8 @@ func main() {
 				r.With(requireTicketsExecute).Post("/stop", ticketH.Stop)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/execute", ticketH.ExecuteStatement)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/stop", ticketH.StopStatement)
+				r.With(requireTicketsExecute).Post("/executions/{executionID}/retry-lock-wait", ticketH.RetryStatementLockWait)
+				r.With(requireTicketsExecute).Post("/ddl-precheck", ticketH.DDLPrecheck)
 				r.With(requireTicketsApply).Get("/rollbacks/preview", ticketH.PreviewRollbackTicket)
 				r.With(requireTicketsApply).Post("/rollbacks/create-ticket", ticketH.CreateRollbackTicketFromSelection)
 				r.With(requireTicketsApply).Post("/rollbacks/{rollbackID}/create-ticket", ticketH.CreateRollbackTicket)

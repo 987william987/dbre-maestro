@@ -97,12 +97,19 @@ function normalizeSettings(settings: PlatformSettings): PlatformSettings {
     db_metadata_cron_timezone: typeof settings.db_metadata_cron_timezone === 'string' ? settings.db_metadata_cron_timezone : 'Asia/Taipei',
     ddl_ghost_enabled: typeof settings.ddl_ghost_enabled === 'boolean' ? settings.ddl_ghost_enabled : false,
     ddl_ptosc_enabled: typeof settings.ddl_ptosc_enabled === 'boolean' ? settings.ddl_ptosc_enabled : false,
+    ddl_native_lock_wait_timeout_seconds:
+      typeof settings.ddl_native_lock_wait_timeout_seconds === 'number' ? settings.ddl_native_lock_wait_timeout_seconds : 1,
+    ddl_native_lock_wait_max_retries:
+      typeof settings.ddl_native_lock_wait_max_retries === 'number' ? settings.ddl_native_lock_wait_max_retries : 3,
+    ddl_native_precheck_long_trx_seconds:
+      typeof settings.ddl_native_precheck_long_trx_seconds === 'number' ? settings.ddl_native_precheck_long_trx_seconds : 3,
     online_ddl_tools: {
       'gh-ost': settings.online_ddl_tools?.['gh-ost'] ?? { available: false },
       'pt-osc': settings.online_ddl_tools?.['pt-osc'] ?? { available: false },
     },
     data_archive_enabled: typeof settings.data_archive_enabled === 'boolean' ? settings.data_archive_enabled : false,
     data_archive_tool: settings.data_archive_tool ?? { available: false },
+    change_plan_creation_enabled: typeof settings.change_plan_creation_enabled === 'boolean' ? settings.change_plan_creation_enabled : false,
   }
 }
 

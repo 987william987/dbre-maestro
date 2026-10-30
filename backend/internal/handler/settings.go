@@ -524,6 +524,27 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	if req.MySQLRollbackMaxSQLBytes <= 0 {
 		req.MySQLRollbackMaxSQLBytes = 5 * 1024 * 1024
 	}
+	if req.DDLNativeLockWaitTimeoutSeconds == 0 {
+		req.DDLNativeLockWaitTimeoutSeconds = model.DefaultDDLNativeLockWaitTimeoutSeconds
+	}
+	if req.DDLNativeLockWaitTimeoutSeconds < 1 || req.DDLNativeLockWaitTimeoutSeconds > model.MaxDDLNativeLockWaitTimeoutSeconds {
+		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("ddl_native_lock_wait_timeout_seconds must be between 1 and %d", model.MaxDDLNativeLockWaitTimeoutSeconds))
+		return
+	}
+	if req.DDLNativeLockWaitMaxRetries == 0 {
+		req.DDLNativeLockWaitMaxRetries = model.DefaultDDLNativeLockWaitMaxRetries
+	}
+	if req.DDLNativeLockWaitMaxRetries < 1 || req.DDLNativeLockWaitMaxRetries > model.MaxDDLNativeLockWaitMaxRetries {
+		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("ddl_native_lock_wait_max_retries must be between 1 and %d", model.MaxDDLNativeLockWaitMaxRetries))
+		return
+	}
+	if req.DDLNativePrecheckLongTrxSeconds == 0 {
+		req.DDLNativePrecheckLongTrxSeconds = model.DefaultDDLNativePrecheckLongTrxSeconds
+	}
+	if req.DDLNativePrecheckLongTrxSeconds < 1 || req.DDLNativePrecheckLongTrxSeconds > model.MaxDDLNativePrecheckLongTrxSeconds {
+		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("ddl_native_precheck_long_trx_seconds must be between 1 and %d", model.MaxDDLNativePrecheckLongTrxSeconds))
+		return
+	}
 	if req.DBMetadataInventorySyncIntervalMins <= 0 {
 		jsonErr(w, http.StatusUnprocessableEntity, "db_metadata_inventory_sync_interval_minutes must be greater than 0")
 		return
@@ -613,7 +634,11 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"sql_export_postgres_statement_timeout_ms":    req.SQLExportPostgresStatementTimeoutMs,
 			"ddl_ghost_enabled":                           req.DDLGhostEnabled,
 			"ddl_ptosc_enabled":                           req.DDLPTOSCEnabled,
+			"ddl_native_lock_wait_timeout_seconds":        req.DDLNativeLockWaitTimeoutSeconds,
+			"ddl_native_lock_wait_max_retries":            req.DDLNativeLockWaitMaxRetries,
+			"ddl_native_precheck_long_trx_seconds":        req.DDLNativePrecheckLongTrxSeconds,
 			"data_archive_enabled":                        req.DataArchiveEnabled,
+			"change_plan_creation_enabled":                req.ChangePlanCreationEnabled,
 			"db_metadata_inventory_enabled":               req.DBMetadataInventoryEnabled,
 			"db_metadata_inventory_regions":               req.DBMetadataInventoryRegions,
 			"db_metadata_inventory_engines":               req.DBMetadataInventoryEngines,
