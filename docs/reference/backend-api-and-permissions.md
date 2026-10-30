@@ -114,6 +114,7 @@
 | `POST /api/tickets/{id}/stop` | `requireTicketsExecute` | 停止執行中 ticket |
 | `POST /api/tickets/{id}/executions/{executionID}/execute` | `requireTicketsExecute` | 執行單一 statement；無 body 或 `mode=native` 走原生 DDL，`mode=gh-ost/pt-osc` 會驗證 typed parameters 並原子建立 queued run；handler 仍會檢查 executor eligibility |
 | `POST /api/tickets/{id}/executions/{executionID}/stop` | `requireTicketsExecute` | 停止單一執行中的 statement；handler 仍會檢查 executor eligibility |
+| `POST /api/tickets/{id}/executions/{executionID}/retry-lock-wait` | `requireTicketsExecute` | 重試因 `lock_wait_timeout`（MySQL 1205）失敗的原生 DDL statement：只限非 Change Plan 的 DDL 工單、未達 `ddl_native_lock_wait_max_retries`，並套用 executor eligibility；成功時 failed 工單重新開啟為 `executing`（逐句執行模式），寫入 `ticket_statement_lock_wait_retry` audit 並同步 Lark 卡片 |
 | `POST /api/tickets/{id}/online-ddl/dry-run` | `requireTicketsExecute` | body 以 `execution_id` 指定 approved DDL statement；使用 readwrite credential 執行 gh-ost noop 或 pt-osc `--dry-run`，回傳受限且遮罩後的工具輸出；結果不限制正式執行 |
 | `GET /api/tickets/{id}/online-ddl/readiness` | `requireTicketsExecute` | 僅限可執行該 DDL 工單的使用者；以 readwrite credential 唯讀查詢目標叢集 `log_bin` 與 `binlog_format`，回傳 `checked` 與 `ghost_binlog_ready`（binlog 開啟且為 ROW 才為 true），不寫 audit。前端在 gh-ost 已啟用且工單待執行時呼叫，`ghost_binlog_ready=false` 時禁用 gh-ost；讀不到（`checked=false`）時維持可選，由 gh-ost preflight 報錯 |
 | `GET /api/tickets/{id}/executions/{executionID}/online-ddl` | `requireTicketsRead` | 實際結果仍受 ticket view access 控制；不存在時回 `404` |

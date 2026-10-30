@@ -58,6 +58,8 @@ export type PlatformSettings = {
   db_metadata_cron_timezone: string
   ddl_ghost_enabled: boolean
   ddl_ptosc_enabled: boolean
+  ddl_native_lock_wait_timeout_seconds: number
+  ddl_native_lock_wait_max_retries: number
   online_ddl_tools?: Record<'gh-ost' | 'pt-osc', { available: boolean; version?: string }>
   data_archive_enabled: boolean
   data_archive_tool?: { available: boolean; version?: string }

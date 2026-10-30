@@ -391,6 +391,11 @@ export async function executeTicketStatement(ticketRef: string | number, executi
   return apiClient.post<Ticket>(`/tickets/${ticketRef}/executions/${executionID}/execute`, mode === 'native' ? undefined : { mode, parameters })
 }
 
+// Re-runs a native DDL statement that failed only on lock_wait_timeout (MDL not acquired, no change made).
+export async function retryTicketStatementLockWait(ticketRef: string | number, executionID: number) {
+  return apiClient.post<Ticket>(`/tickets/${ticketRef}/executions/${executionID}/retry-lock-wait`)
+}
+
 export async function stopTicketStatement(ticketRef: string | number, executionID: number) {
   return apiClient.post<void>(`/tickets/${ticketRef}/executions/${executionID}/stop`)
 }

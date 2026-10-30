@@ -62,6 +62,17 @@ LARK_OAUTH_ENTERPRISE_EMAIL_DOMAINS=example.com
 
 這代表平台只接受 Lark 回傳的企業信箱。personal email 不會寫進 `users.email`，也不會拿來建立或匹配平台 user。
 
+## 原生 DDL 等鎖保護
+
+只套用於以原生 MySQL / MariaDB 執行的 DDL 工單；gh-ost（自帶 `--cut-over-lock-timeout-seconds`）、pt-osc（自帶 `lock_wait_timeout`）、DML 與 PostgreSQL 不受影響。
+
+| 欄位 | 對應 key | 預設值 | 範圍 | 用途 |
+|---|---|---|---|---|
+| lock_wait_timeout（秒） | `ddl_native_lock_wait_timeout_seconds` | `1` | 1–60 | 執行 DDL 前設定 session `lock_wait_timeout`；取不到 metadata lock 即回 MySQL 1205，避免排隊中的 exclusive MDL 堵住熱表所有後到查詢 |
+| 每句最多手動重試次數 | `ddl_native_lock_wait_max_retries` | `3` | 1–10 | 因 1205 失敗的語句可由執行者在工單詳情頁手動重試的上限 |
+
+因 1205 失敗的語句 `interruption_reason = lock_wait_timeout`，語句未生效。若耗時遠超過 `lock_wait_timeout`，代表 INPLACE/COPY 已完成重建但最後升級 exclusive MDL 時逾時並整個 rollback，重試會從頭重跑。不支援自動重試；Change Plan 子工單第一版不支援重試。
+
 ## SQL Editor / Export Timeout
 
 SQL Editor timeout 只作用於 SQL Editor `/api/query`：

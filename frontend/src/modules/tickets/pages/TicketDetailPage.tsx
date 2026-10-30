@@ -21,7 +21,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
 import { useToast } from '@/shared/ui/ToastContext'
-import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, previewRollbackTicket, rejectTicket, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
+import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, previewRollbackTicket, rejectTicket, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
 import type { RollbackPreviewItem } from '@/modules/tickets/api'
 
@@ -877,12 +877,16 @@ function buildStatementResults(detail: TicketDetail) {
       reviewMessage: existing?.reviewMessage ?? null,
       rowsAffected: execution.rows_affected ?? 0,
       executionStatus: hidePendingExecutionStatus && execution.status === 'pending' ? null : execution.status,
-      duration: execution.status === 'stopped' || Boolean(execution.interruption_reason)
+      // A lock wait timeout duration tells the executor whether the DDL failed before doing any work
+      // (about lock_wait_timeout) or after an INPLACE/COPY rebuild was rolled back (much longer).
+      duration: execution.status === 'stopped' || (Boolean(execution.interruption_reason) && execution.interruption_reason !== 'lock_wait_timeout')
         ? null
         : typeof execution.duration_ms === 'number'
           ? `${(execution.duration_ms / 1000).toFixed(3)}s`
           : formatExecutionDuration(execution.started_at, execution.completed_at),
-      errorMessage: formatExecutionOutcomeMessage(execution.outcome_confidence, execution.interruption_reason, execution.error_msg),
+      errorMessage: execution.interruption_reason === 'lock_wait_timeout'
+        ? formatLockWaitTimeoutMessage(execution.duration_ms, detail.capabilities?.lock_wait_timeout_seconds)
+        : formatExecutionOutcomeMessage(execution.outcome_confidence, execution.interruption_reason, execution.error_msg),
       sentToDBAt: execution.sent_to_db_at ?? null,
       dbProcessType: execution.db_process_type ?? null,
       dbProcessID: execution.db_process_id ?? null,
@@ -893,6 +897,16 @@ function buildStatementResults(detail: TicketDetail) {
   })
 
   return Array.from(rows.values()).sort((a, b) => a.seq - b.seq)
+}
+
+// The raw MySQL 1205 text adds nothing to the explanation (it stays in the activity log). Only a duration
+// well past lock_wait_timeout means the DDL did work first: an INPLACE/COPY rebuild timed out on its final
+// lock and was rolled back, so a retry reruns the whole rebuild.
+function formatLockWaitTimeoutMessage(durationMs?: number | null, timeoutSeconds?: number) {
+  if (typeof durationMs === 'number' && timeoutSeconds && durationMs > (timeoutSeconds + 2) * 1000) {
+    return i18n.t('tickets.detailOutcome.lockWaitTimeoutAfterRebuild')
+  }
+  return i18n.t('tickets.detailOutcome.lockWaitTimeout')
 }
 
 function formatExecutionOutcomeMessage(outcome?: string | null, reason?: string | null, errorMessage?: string | null) {
@@ -1288,6 +1302,8 @@ export function TicketDetailPage() {
   const canWithdraw = detail?.capabilities?.can_withdraw ?? false
   const canExecute = detail?.capabilities?.can_execute ?? false
   const canStop = detail?.capabilities?.can_stop ?? false
+  const canRetryLockWait = detail?.capabilities?.can_retry_lock_wait ?? false
+  const lockWaitMaxRetries = detail?.capabilities?.lock_wait_max_retries ?? 0
   const baseOnlineDDLModes = detail?.online_ddl_modes ?? { 'gh-ost': { enabled: false }, 'pt-osc': { enabled: false } }
   const onlineDDLModes = probeTicketNo && ghostBinlogReady === false && baseOnlineDDLModes['gh-ost']
     ? { ...baseOnlineDDLModes, 'gh-ost': { ...baseOnlineDDLModes['gh-ost'], unavailable: true } }
@@ -1682,6 +1698,8 @@ export function TicketDetailPage() {
                         const rowExecution = detail.executions.find((execution) => execution.id === row.executionID)
                         const rowCanExecute = Boolean(canExecute && !isFullTicketExecutionRunMode(ticket.execution_run_mode) && !isWholeTicketDMLExecutionMode(ticket.dml_execution_mode) && ticket.ticket_type === 'dml' && ticket.status !== 'completed' && ticket.status !== 'failed' && row.executionID && row.executionStatus === 'pending')
                         const rowCanStop = Boolean(canStop && !rowOnlineDDLRun && row.executionID && row.executionStatus === 'running')
+                        const rowLockWaitRetryCount = rowExecution?.lock_wait_retry_count ?? 0
+                        const rowCanRetryLockWait = Boolean(canRetryLockWait && rowExecution && rowExecution.status === 'failed' && rowExecution.interruption_reason === 'lock_wait_timeout' && rowLockWaitRetryCount < lockWaitMaxRetries)
                         return (
                           <DataTableRow
                             key={rowKey}
@@ -1752,7 +1770,17 @@ export function TicketDetailPage() {
                               <DataTableCell className="break-words align-middle leading-6 text-muted">{row.errorMessage || '—'}</DataTableCell>
                             ) : null}
                             <DataTableCell className="align-middle">
-                              {ticket.ticket_type === 'ddl' && rowExecution && !isFullTicketExecutionRunMode(ticket.execution_run_mode) ? (
+                              {rowCanRetryLockWait && rowExecution ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void runStatementAction(rowExecution.id, () => retryTicketStatementLockWait(ticket.ticket_no, rowExecution.id))}
+                                  disabled={rowActionBusy}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                                  {t('tickets.detailActions.retryLockWait', { count: rowLockWaitRetryCount, max: lockWaitMaxRetries })}
+                                </button>
+                              ) : ticket.ticket_type === 'ddl' && rowExecution && !isFullTicketExecutionRunMode(ticket.execution_run_mode) ? (
                                 <OnlineDDLExecutionPanel
                                   ticketRef={ticket.ticket_no}
                                   execution={rowExecution}

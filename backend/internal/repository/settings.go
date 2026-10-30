@@ -70,6 +70,8 @@ const (
 	settingDBMetadataCronTimezone          = "db_metadata_cron_timezone"
 	settingDDLGhostEnabled                 = "ddl_ghost_enabled"
 	settingDDLPTOSCEnabled                 = "ddl_ptosc_enabled"
+	settingDDLNativeLockWaitTimeoutSeconds = "ddl_native_lock_wait_timeout_seconds"
+	settingDDLNativeLockWaitMaxRetries     = "ddl_native_lock_wait_max_retries"
 	settingDataArchiveEnabled              = "data_archive_enabled"
 	settingChangePlanCreationEnabled       = "change_plan_creation_enabled"
 )
@@ -121,6 +123,8 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 		MySQLRollbackEngine:                   model.MySQLRollbackEngineHybrid,
 		MySQLRollbackGenerationTimeoutSeconds: 30,
 		MySQLRollbackMaxSQLBytes:              5 * 1024 * 1024,
+		DDLNativeLockWaitTimeoutSeconds:       model.DefaultDDLNativeLockWaitTimeoutSeconds,
+		DDLNativeLockWaitMaxRetries:           model.DefaultDDLNativeLockWaitMaxRetries,
 		DBMetadataInventoryEnabled:            true,
 		DBMetadataInventoryRegions:            []string{},
 		DBMetadataInventoryEngines:            []string{"aurora-mysql", "aurora-postgresql", "redis"},
@@ -498,6 +502,20 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	if ptoscEnabled != nil {
 		settings.DDLPTOSCEnabled = *ptoscEnabled
 	}
+	nativeLockWaitTimeoutSeconds, err := r.getInt(ctx, settingDDLNativeLockWaitTimeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
+	if nativeLockWaitTimeoutSeconds != nil {
+		settings.DDLNativeLockWaitTimeoutSeconds = *nativeLockWaitTimeoutSeconds
+	}
+	nativeLockWaitMaxRetries, err := r.getInt(ctx, settingDDLNativeLockWaitMaxRetries)
+	if err != nil {
+		return nil, err
+	}
+	if nativeLockWaitMaxRetries != nil {
+		settings.DDLNativeLockWaitMaxRetries = *nativeLockWaitMaxRetries
+	}
 	dataArchiveEnabled, err := r.getBool(ctx, settingDataArchiveEnabled)
 	if err != nil {
 		return nil, err
@@ -689,6 +707,12 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 		return err
 	}
 	if err := upsertBool(ctx, tx, settingDDLPTOSCEnabled, settings.DDLPTOSCEnabled); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDDLNativeLockWaitTimeoutSeconds, settings.DDLNativeLockWaitTimeoutSeconds); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDDLNativeLockWaitMaxRetries, settings.DDLNativeLockWaitMaxRetries); err != nil {
 		return err
 	}
 	if err := upsertBool(ctx, tx, settingDataArchiveEnabled, settings.DataArchiveEnabled); err != nil {
