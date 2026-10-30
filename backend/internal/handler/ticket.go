@@ -3076,7 +3076,7 @@ func (h *TicketHandler) StopStatement(w http.ResponseWriter, r *http.Request) {
 		ActionType:   "ticket_statement_stop",
 		ResourceType: "ticket",
 		ResourceID:   &ticket.ID,
-		Details:      h.ticketAuditDetails(r.Context(), ticket, map[string]any{"execution_id": executionID, "seq": execRow.Seq, "sql": execRow.SQLStmt}),
+		Details:      h.ticketAuditDetails(r.Context(), ticket, map[string]any{"execution_id": executionID, "seq": execRow.Seq, "sql": ticketStatementAuditSQL(execRow.SQLStmt)}),
 		IPAddress:    clientIP(r),
 	})
 	h.refreshTicketStatusFromExecutions(r.Context(), ticket.ID)
@@ -3148,7 +3148,7 @@ func (h *TicketHandler) recoverTicketExecutionPanic(ticket *model.Ticket, execut
 	if execRow != nil {
 		details["execution_id"] = execRow.ID
 		details["seq"] = execRow.Seq
-		details["sql"] = execRow.SQLStmt
+		details["sql"] = ticketStatementAuditSQL(execRow.SQLStmt)
 	}
 	if opts.Automated {
 		details["automated"] = true
@@ -3259,6 +3259,12 @@ func executionAuditDetails(details map[string]any, comment *string) map[string]a
 	return details
 }
 
+// ticketStatementAuditSQL bounds statement SQL stored in audit details. Full SQL
+// lives in ticket_executions; oversized audit rows break the activity log query.
+func ticketStatementAuditSQL(sql string) string {
+	return truncate(sql, 500)
+}
+
 func addTicketStatementOutcomeAuditDetails(details map[string]any, result ticketStatementExecutionResult) {
 	if result.outcomeConfidence != "" {
 		details["outcome_confidence"] = result.outcomeConfidence
@@ -3339,7 +3345,7 @@ func (h *TicketHandler) runTicketSQL(ticket *model.Ticket, executorID uint64, op
 		result := h.runTicketStatementExecution(ticket, execRow, executorID, false)
 		statementAudit := map[string]any{
 			"seq": execRow.Seq,
-			"sql": stmt,
+			"sql": ticketStatementAuditSQL(stmt),
 		}
 		if result.durationMs != nil {
 			statementAudit["duration_ms"] = *result.durationMs
@@ -3593,7 +3599,7 @@ func (h *TicketHandler) runTicketWholeTicketSQL(ticket *model.Ticket, executorID
 
 		statementAudit := map[string]any{
 			"seq": execRow.Seq,
-			"sql": stmt,
+			"sql": ticketStatementAuditSQL(stmt),
 		}
 		if result.durationMs != nil {
 			statementAudit["duration_ms"] = *result.durationMs
@@ -3725,7 +3731,7 @@ func (h *TicketHandler) runTicketStatementExecution(ticket *model.Ticket, execRo
 			ActionType:   "ticket_statement_execute_start",
 			ResourceType: "ticket",
 			ResourceID:   &ticket.ID,
-			Details:      h.ticketAuditDetails(ctx, ticket, map[string]any{"execution_id": execRow.ID, "seq": execRow.Seq, "sql": execRow.SQLStmt}),
+			Details:      h.ticketAuditDetails(ctx, ticket, map[string]any{"execution_id": execRow.ID, "seq": execRow.Seq, "sql": ticketStatementAuditSQL(execRow.SQLStmt)}),
 		})
 	}
 
@@ -3776,7 +3782,7 @@ func (h *TicketHandler) runTicketStatementExecution(ticket *model.Ticket, execRo
 		if result.errMsg != nil {
 			actionType = "ticket_statement_execute_failed"
 		}
-		details := map[string]any{"execution_id": execRow.ID, "seq": execRow.Seq, "sql": execRow.SQLStmt}
+		details := map[string]any{"execution_id": execRow.ID, "seq": execRow.Seq, "sql": ticketStatementAuditSQL(execRow.SQLStmt)}
 		if result.durationMs != nil {
 			details["duration_ms"] = *result.durationMs
 		}
