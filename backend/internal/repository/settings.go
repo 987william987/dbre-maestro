@@ -72,6 +72,7 @@ const (
 	settingDDLPTOSCEnabled                 = "ddl_ptosc_enabled"
 	settingDDLNativeLockWaitTimeoutSeconds = "ddl_native_lock_wait_timeout_seconds"
 	settingDDLNativeLockWaitMaxRetries     = "ddl_native_lock_wait_max_retries"
+	settingDDLNativePrecheckLongTrxSeconds = "ddl_native_precheck_long_trx_seconds"
 	settingDataArchiveEnabled              = "data_archive_enabled"
 	settingChangePlanCreationEnabled       = "change_plan_creation_enabled"
 )
@@ -125,6 +126,7 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 		MySQLRollbackMaxSQLBytes:              5 * 1024 * 1024,
 		DDLNativeLockWaitTimeoutSeconds:       model.DefaultDDLNativeLockWaitTimeoutSeconds,
 		DDLNativeLockWaitMaxRetries:           model.DefaultDDLNativeLockWaitMaxRetries,
+		DDLNativePrecheckLongTrxSeconds:       model.DefaultDDLNativePrecheckLongTrxSeconds,
 		DBMetadataInventoryEnabled:            true,
 		DBMetadataInventoryRegions:            []string{},
 		DBMetadataInventoryEngines:            []string{"aurora-mysql", "aurora-postgresql", "redis"},
@@ -516,6 +518,13 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	if nativeLockWaitMaxRetries != nil {
 		settings.DDLNativeLockWaitMaxRetries = *nativeLockWaitMaxRetries
 	}
+	nativePrecheckLongTrxSeconds, err := r.getInt(ctx, settingDDLNativePrecheckLongTrxSeconds)
+	if err != nil {
+		return nil, err
+	}
+	if nativePrecheckLongTrxSeconds != nil {
+		settings.DDLNativePrecheckLongTrxSeconds = *nativePrecheckLongTrxSeconds
+	}
 	dataArchiveEnabled, err := r.getBool(ctx, settingDataArchiveEnabled)
 	if err != nil {
 		return nil, err
@@ -713,6 +722,9 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 		return err
 	}
 	if err := upsertInt(ctx, tx, settingDDLNativeLockWaitMaxRetries, settings.DDLNativeLockWaitMaxRetries); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDDLNativePrecheckLongTrxSeconds, settings.DDLNativePrecheckLongTrxSeconds); err != nil {
 		return err
 	}
 	if err := upsertBool(ctx, tx, settingDataArchiveEnabled, settings.DataArchiveEnabled); err != nil {

@@ -112,6 +112,7 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     ddl_ptosc_enabled: false,
     ddl_native_lock_wait_timeout_seconds: 1,
     ddl_native_lock_wait_max_retries: 3,
+    ddl_native_precheck_long_trx_seconds: 3,
     data_archive_enabled: false,
     change_plan_creation_enabled: false,
     ...overrides,
@@ -228,10 +229,12 @@ describe('SettingsPage', () => {
     renderSettingsPageSection('query-execution')
     fireEvent.change(await screen.findByLabelText('lock_wait_timeout（秒，1–60）'), { target: { value: '2' } })
     fireEvent.change(screen.getByLabelText('每句最多手動重試次數（1–10）'), { target: { value: '5' } })
+    fireEvent.change(screen.getByLabelText('執行前檢查：長交易門檻（秒，1–3600）'), { target: { value: '10' } })
     fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
     await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
       ddl_native_lock_wait_timeout_seconds: 2,
       ddl_native_lock_wait_max_retries: 5,
+      ddl_native_precheck_long_trx_seconds: 10,
     })))
   })
 

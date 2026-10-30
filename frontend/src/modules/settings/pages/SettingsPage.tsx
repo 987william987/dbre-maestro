@@ -55,6 +55,7 @@ type SettingsForm = {
   ddlPTOSCEnabled: boolean
   ddlNativeLockWaitTimeoutSeconds: string
   ddlNativeLockWaitMaxRetries: string
+  ddlNativePrecheckLongTrxSeconds: string
   dataArchiveEnabled: boolean
   changePlanCreationEnabled: boolean
   inventoryEnabled: boolean
@@ -517,6 +518,12 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 label={t('settingsPage.queryExecution.nativeDDLLockWaitMaxRetries')}
                 value={form.ddlNativeLockWaitMaxRetries}
                 onChange={(value) => setForm((current) => current ? { ...current, ddlNativeLockWaitMaxRetries: value } : current)}
+              />
+              <Field
+                type="number"
+                label={t('settingsPage.queryExecution.nativeDDLPrecheckLongTrx')}
+                value={form.ddlNativePrecheckLongTrxSeconds}
+                onChange={(value) => setForm((current) => current ? { ...current, ddlNativePrecheckLongTrxSeconds: value } : current)}
               />
             </div>
           </section>
@@ -1303,6 +1310,7 @@ function toForm(settings: PlatformSettings): SettingsForm {
     ddlPTOSCEnabled: settings.ddl_ptosc_enabled,
     ddlNativeLockWaitTimeoutSeconds: String(settings.ddl_native_lock_wait_timeout_seconds || 1),
     ddlNativeLockWaitMaxRetries: String(settings.ddl_native_lock_wait_max_retries || 3),
+    ddlNativePrecheckLongTrxSeconds: String(settings.ddl_native_precheck_long_trx_seconds || 3),
     dataArchiveEnabled: settings.data_archive_enabled,
     changePlanCreationEnabled: settings.change_plan_creation_enabled,
     inventoryEnabled: settings.db_metadata_inventory_enabled,
@@ -1389,6 +1397,7 @@ function toPayload(
     ddl_ptosc_enabled: form.ddlPTOSCEnabled,
     ddl_native_lock_wait_timeout_seconds: parsePositiveInt(form.ddlNativeLockWaitTimeoutSeconds, 1),
     ddl_native_lock_wait_max_retries: parsePositiveInt(form.ddlNativeLockWaitMaxRetries, 3),
+    ddl_native_precheck_long_trx_seconds: parsePositiveInt(form.ddlNativePrecheckLongTrxSeconds, 3),
     data_archive_enabled: form.dataArchiveEnabled,
     change_plan_creation_enabled: form.changePlanCreationEnabled,
     approval_policies: form.approvalPolicies,

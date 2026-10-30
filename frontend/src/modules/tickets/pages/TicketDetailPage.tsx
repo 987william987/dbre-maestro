@@ -9,11 +9,12 @@ import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
-import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace } from '@/shared/types/ticket'
+import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace, DDLPrecheckResult } from '@/shared/types/ticket'
 import type { TicketStatus } from '@/shared/types/ticket'
 import type { CurrentUser } from '@/shared/types/auth'
 import type { AuditLog } from '@/shared/types/audit'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
+import { DDLPrecheckSummary } from '@/modules/tickets/components/DDLPrecheckSummary'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
@@ -21,7 +22,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
 import { useToast } from '@/shared/ui/ToastContext'
-import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, previewRollbackTicket, rejectTicket, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
+import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
 import type { RollbackPreviewItem } from '@/modules/tickets/api'
 
@@ -1156,6 +1157,11 @@ export function TicketDetailPage() {
   const [rollbackPreviewLoading, setRollbackPreviewLoading] = useState(false)
   const [rollbackCreateLoading, setRollbackCreateLoading] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'withdraw' | 'execute' | 'revoke' | null>(null)
+  // Native DDL pre-flight check (advisory): shown in the full-execute dialog, or in its own dialog
+  // before a single statement runs when something was found or the check could not run.
+  const [executePrecheck, setExecutePrecheck] = useState<{ loading: boolean; result: DDLPrecheckResult | null; error: string }>({ loading: false, result: null, error: '' })
+  const [statementPrecheck, setStatementPrecheck] = useState<{ executionID: number; action: () => Promise<Ticket | void>; result: DDLPrecheckResult | null; error: string } | null>(null)
+  const executePrecheckRequest = useRef(0)
   const [downloadingExport, setDownloadingExport] = useState(false)
   const [otherDetailsOpen, setOtherDetailsOpen] = useState(false)
   const [debugTraceOpen, setDebugTraceOpen] = useState(false)
@@ -1400,6 +1406,49 @@ export function TicketDetailPage() {
     } finally {
       setActing(null)
     }
+  }
+
+  function openExecuteConfirm() {
+    if (!ticket) return
+    if (ticket.ticket_type === 'dml') {
+      setExecuteMode('per_statement')
+    }
+    setConfirmAction('execute')
+    if (ticket.ticket_type !== 'ddl') {
+      setExecutePrecheck({ loading: false, result: null, error: '' })
+      return
+    }
+    const requestID = ++executePrecheckRequest.current
+    setExecutePrecheck({ loading: true, result: null, error: '' })
+    precheckTicketDDL(ticket.ticket_no)
+      .then((result) => {
+        if (executePrecheckRequest.current === requestID) setExecutePrecheck({ loading: false, result, error: '' })
+      })
+      .catch((precheckError: unknown) => {
+        if (executePrecheckRequest.current === requestID) {
+          setExecutePrecheck({ loading: false, result: null, error: precheckError instanceof ApiError ? precheckError.message : t('tickets.ddlPrecheck.requestFailed') })
+        }
+      })
+  }
+
+  // Runs a native DDL statement after the pre-flight check: a clean check executes immediately, anything
+  // else (holders, long transactions, or a check that could not run) asks the executor to confirm.
+  async function runNativeDDLWithPrecheck(executionID: number, action: () => Promise<Ticket | void>) {
+    if (!ticket) return
+    setActingExecutionID(executionID)
+    let result: DDLPrecheckResult | null = null
+    let precheckError = ''
+    try {
+      result = await precheckTicketDDL(ticket.ticket_no, executionID)
+    } catch (requestError) {
+      precheckError = requestError instanceof ApiError ? requestError.message : t('tickets.ddlPrecheck.requestFailed')
+    }
+    if (result?.status === 'clear') {
+      await runStatementAction(executionID, action)
+      return
+    }
+    setActingExecutionID(null)
+    setStatementPrecheck({ executionID, action, result, error: precheckError })
   }
 
   async function runStatementAction(executionID: number, action: () => Promise<Ticket | void>) {
@@ -1773,7 +1822,7 @@ export function TicketDetailPage() {
                               {rowCanRetryLockWait && rowExecution ? (
                                 <button
                                   type="button"
-                                  onClick={() => void runStatementAction(rowExecution.id, () => retryTicketStatementLockWait(ticket.ticket_no, rowExecution.id))}
+                                  onClick={() => void runNativeDDLWithPrecheck(rowExecution.id, () => retryTicketStatementLockWait(ticket.ticket_no, rowExecution.id))}
                                   disabled={rowActionBusy}
                                   className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
                                 >
@@ -1791,7 +1840,9 @@ export function TicketDetailPage() {
                                   canStop={canStop}
                                   busy={rowActionBusy}
                                   onRunChange={updateOnlineDDLRun}
-                                  onExecute={(mode, parameters) => runStatementAction(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))}
+                                  onExecute={(mode, parameters) => mode === 'native'
+                                    ? runNativeDDLWithPrecheck(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))
+                                    : runStatementAction(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))}
                                 />
                               ) : rowCanExecute && row.executionID ? (
                                 <button
@@ -1927,12 +1978,7 @@ export function TicketDetailPage() {
                             <button
                               type="button"
                               disabled={acting !== null || !canExecute}
-                              onClick={() => {
-                                if (ticket.ticket_type === 'dml') {
-                                  setExecuteMode('per_statement')
-                                }
-                                setConfirmAction('execute')
-                              }}
+                              onClick={openExecuteConfirm}
                               className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               {acting === 'execute' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
@@ -2126,6 +2172,22 @@ export function TicketDetailPage() {
       />
 
       <ConfirmDialog
+        open={statementPrecheck !== null}
+        title={t('tickets.ddlPrecheck.confirmTitle')}
+        description={<DDLPrecheckSummary loading={false} result={statementPrecheck?.result ?? null} requestError={statementPrecheck?.error ?? ''} />}
+        confirmLabel={t('tickets.ddlPrecheck.proceed')}
+        tone="danger"
+        panelClassName="max-w-2xl"
+        onCancel={() => setStatementPrecheck(null)}
+        onConfirm={() => {
+          if (!statementPrecheck) return
+          const { executionID, action } = statementPrecheck
+          setStatementPrecheck(null)
+          void runStatementAction(executionID, action)
+        }}
+      />
+
+      <ConfirmDialog
         open={confirmAction !== null}
         title={
           confirmAction === 'withdraw'
@@ -2147,6 +2209,9 @@ export function TicketDetailPage() {
                         ? t('tickets.detailActions.confirm.executeDML')
                         : t('tickets.detailActions.confirm.executeOther')}
                     </p>
+                    {ticket?.ticket_type === 'ddl' ? (
+                      <DDLPrecheckSummary loading={executePrecheck.loading} result={executePrecheck.result} requestError={executePrecheck.error} />
+                    ) : null}
                     {ticket?.ticket_type === 'dml' ? (
                       <div className="space-y-2">
                         <p className="text-[12px] font-semibold text-faint">{t('tickets.detailActions.confirm.dmlMode')}</p>
@@ -2191,10 +2256,13 @@ export function TicketDetailPage() {
           confirmAction === 'withdraw'
             ? t('tickets.detailActions.confirm.withdraw')
             : confirmAction === 'execute'
-                ? t('tickets.detailActions.execute')
+                ? ticket?.ticket_type === 'ddl' && !executePrecheck.loading && (executePrecheck.error || (executePrecheck.result && executePrecheck.result.status !== 'clear'))
+                  ? t('tickets.ddlPrecheck.proceed')
+                  : t('tickets.detailActions.execute')
                 : t('tickets.detailActions.confirm.revoke')
         }
         loading={confirmAction !== null && acting === confirmAction}
+        panelClassName={confirmAction === 'execute' && ticket?.ticket_type === 'ddl' ? 'max-w-2xl' : undefined}
         onCancel={() => setConfirmAction(null)}
         onConfirm={() => {
           if (!ticket) return

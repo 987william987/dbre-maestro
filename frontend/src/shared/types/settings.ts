@@ -60,6 +60,7 @@ export type PlatformSettings = {
   ddl_ptosc_enabled: boolean
   ddl_native_lock_wait_timeout_seconds: number
   ddl_native_lock_wait_max_retries: number
+  ddl_native_precheck_long_trx_seconds: number
   online_ddl_tools?: Record<'gh-ost' | 'pt-osc', { available: boolean; version?: string }>
   data_archive_enabled: boolean
   data_archive_tool?: { available: boolean; version?: string }

@@ -101,6 +101,8 @@ function normalizeSettings(settings: PlatformSettings): PlatformSettings {
       typeof settings.ddl_native_lock_wait_timeout_seconds === 'number' ? settings.ddl_native_lock_wait_timeout_seconds : 1,
     ddl_native_lock_wait_max_retries:
       typeof settings.ddl_native_lock_wait_max_retries === 'number' ? settings.ddl_native_lock_wait_max_retries : 3,
+    ddl_native_precheck_long_trx_seconds:
+      typeof settings.ddl_native_precheck_long_trx_seconds === 'number' ? settings.ddl_native_precheck_long_trx_seconds : 3,
     online_ddl_tools: {
       'gh-ost': settings.online_ddl_tools?.['gh-ost'] ?? { available: false },
       'pt-osc': settings.online_ddl_tools?.['pt-osc'] ?? { available: false },
