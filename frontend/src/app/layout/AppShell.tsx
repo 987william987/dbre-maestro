@@ -1299,7 +1299,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
           </nav>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto bg-page">
+        {/* relative: absolutely positioned descendants without a positioned ancestor (e.g. sr-only labels)
+            must resolve against this scroll container; otherwise they escape it and grow the document,
+            letting the whole window scroll past the h-screen shell. */}
+        <main className="relative min-h-0 flex-1 overflow-y-auto bg-page">
           <Outlet />
         </main>
       </div>
