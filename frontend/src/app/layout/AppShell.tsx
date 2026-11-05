@@ -1136,9 +1136,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 rounded-md px-2 py-2">
-                    <span className="shrink-0 text-[11px] font-medium text-muted">{t('shell.authGroups')}</span>
-                    <div className="flex flex-wrap justify-end gap-1">
+                  {/* Label on its own line so several groups wrap as one left-aligned block instead of a ragged right edge. */}
+                  <div className="space-y-1.5 rounded-md px-2 py-2">
+                    <span className="block text-[11px] font-medium text-muted">{t('shell.authGroups')}</span>
+                    <div className="flex max-h-[4.5rem] max-w-[220px] flex-wrap gap-1 overflow-y-auto">
                       {user.authGroups.length > 0 ? (
                         user.authGroups.map((group) => (
                           <span
