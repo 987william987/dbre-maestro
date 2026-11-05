@@ -169,7 +169,8 @@ func (r *DBMetadataRepo) ListObjectSnapshots(ctx context.Context, connectionID u
 		table_name,
 		row_count,
 		data_size_bytes,
-		index_size_bytes
+		index_size_bytes,
+		instant_row_versions
 	FROM db_object_snapshots`
 	args := []any{}
 	if connectionID > 0 {
@@ -317,6 +318,9 @@ func (r *DBMetadataRepo) DeleteObjectSnapshotsForConnection(ctx context.Context,
 	if _, err := r.db.ExecContext(ctx, `DELETE FROM db_database_snapshots WHERE db_connection_id = ?`, connectionID); err != nil {
 		return fmt.Errorf("delete db_database_snapshots for connection %d: %w", connectionID, err)
 	}
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM db_partition_snapshots WHERE db_connection_id = ?`, connectionID); err != nil {
+		return fmt.Errorf("delete db_partition_snapshots for connection %d: %w", connectionID, err)
+	}
 	return nil
 }
 
@@ -345,6 +349,9 @@ func (r *DBMetadataRepo) DeleteObjectSnapshotsExceptConnectionIDs(ctx context.Co
 		if _, err := r.db.ExecContext(ctx, `DELETE FROM db_database_snapshots`); err != nil {
 			return fmt.Errorf("delete all db_database_snapshots: %w", err)
 		}
+		if _, err := r.db.ExecContext(ctx, `DELETE FROM db_partition_snapshots`); err != nil {
+			return fmt.Errorf("delete all db_partition_snapshots: %w", err)
+		}
 		return nil
 	}
 
@@ -363,7 +370,60 @@ func (r *DBMetadataRepo) DeleteObjectSnapshotsExceptConnectionIDs(ctx context.Co
 	if _, err := r.db.ExecContext(ctx, r.db.Rebind(databaseQuery), databaseArgs...); err != nil {
 		return fmt.Errorf("delete db_database_snapshots except ids: %w", err)
 	}
+	partitionQuery, partitionArgs, err := sqlx.In(`DELETE FROM db_partition_snapshots WHERE db_connection_id NOT IN (?)`, connectionIDs)
+	if err != nil {
+		return err
+	}
+	if _, err := r.db.ExecContext(ctx, r.db.Rebind(partitionQuery), partitionArgs...); err != nil {
+		return fmt.Errorf("delete db_partition_snapshots except ids: %w", err)
+	}
 	return nil
+}
+
+// ReplacePartitionSnapshotsForConnection swaps the partitioned-table snapshot of one connection.
+func (r *DBMetadataRepo) ReplacePartitionSnapshotsForConnection(ctx context.Context, snapshotAt time.Time, connectionID uint64, items []model.DBPartitionSnapshot) error {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin replace partition snapshots tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM db_partition_snapshots WHERE db_connection_id = ?`, connectionID); err != nil {
+		return err
+	}
+	for _, item := range items {
+		partitionsJSON, err := json.Marshal(item.Partitions)
+		if err != nil {
+			return fmt.Errorf("encode partitions for %s.%s: %w", item.DatabaseName, item.TableName, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO db_partition_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, cluster_name, node_name, database_name, table_name, partition_method, subpartition_method, partition_expression, partition_count, key_column_type, key_column_auto_increment, auto_increment_value, partitions_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			snapshotAt.UTC(), connectionID, item.ConnectionName, item.ClusterName, item.NodeName, item.DatabaseName, item.TableName, item.PartitionMethod, item.SubpartitionMethod, item.PartitionExpression, item.PartitionCount, item.KeyColumnType, item.KeyColumnAutoIncrement, item.AutoIncrementValue, partitionsJSON, timeutil.NowUTC()); err != nil {
+			return fmt.Errorf("insert partition snapshot %s.%s: %w", item.DatabaseName, item.TableName, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *DBMetadataRepo) ListPartitionSnapshots(ctx context.Context, connectionID uint64) ([]model.DBPartitionSnapshot, error) {
+	query := `SELECT id, snapshot_at, db_connection_id, connection_name_snapshot, cluster_name, node_name, database_name, table_name, partition_method, subpartition_method, partition_expression, partition_count, key_column_type, key_column_auto_increment, auto_increment_value, partitions_json FROM db_partition_snapshots`
+	args := []any{}
+	if connectionID > 0 {
+		query += ` WHERE db_connection_id = ?`
+		args = append(args, connectionID)
+	}
+	query += ` ORDER BY database_name, table_name, id`
+	items := make([]model.DBPartitionSnapshot, 0)
+	if err := r.db.SelectContext(ctx, &items, query, args...); err != nil {
+		return nil, fmt.Errorf("list db_partition_snapshots: %w", err)
+	}
+	for i := range items {
+		items[i].Partitions = []model.DBPartitionInfo{}
+		if len(items[i].PartitionsJSON) > 0 {
+			if err := json.Unmarshal(items[i].PartitionsJSON, &items[i].Partitions); err != nil {
+				return nil, fmt.Errorf("decode partitions for %s.%s: %w", items[i].DatabaseName, items[i].TableName, err)
+			}
+		}
+	}
+	return items, nil
 }
 
 func (r *DBMetadataRepo) ReplaceInventorySnapshots(ctx context.Context, snapshotAt time.Time, items []model.CloudDBInventorySnapshot) error {
@@ -475,7 +535,7 @@ func (r *DBMetadataRepo) ReplaceObjectAndDatabaseSnapshotsForConnection(ctx cont
 		return err
 	}
 	for _, item := range objects {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, timeutil.NowUTC()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, instant_row_versions, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, item.InstantRowVersions, timeutil.NowUTC()); err != nil {
 			return fmt.Errorf("insert object snapshot %s.%s.%s: %w", item.DatabaseName, item.SchemaName, item.TableName, err)
 		}
 	}

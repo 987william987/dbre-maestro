@@ -672,6 +672,7 @@ func main() {
 			r.Use(middleware.InjectPermissions(userRepo))
 			r.With(requireDBMetadataRead).Get("/inventory", dbMetadataH.ListInventory)
 			r.With(requireDBMetadataRead).Get("/objects", dbMetadataH.ListObjects)
+			r.With(requireDBMetadataRead).Get("/partitions", dbMetadataH.ListPartitions)
 		})
 
 		r.Route("/auth-groups", func(r chi.Router) {

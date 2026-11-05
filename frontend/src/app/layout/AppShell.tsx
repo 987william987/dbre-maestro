@@ -124,6 +124,7 @@ const NAV_ITEMS: NavItem[] = [
     children: [
       { to: '/db-metadata/inventory', labelKey: 'navigation.inventory', icon: DatabaseZap },
       { to: '/db-metadata/objects', labelKey: 'navigation.objects', icon: DatabaseZap },
+      { to: '/db-metadata/partitions', labelKey: 'navigation.partitions', icon: DatabaseZap },
     ],
   },
   {
@@ -178,7 +179,7 @@ const NAV_GROUPS = [
   },
   {
     key: 'governance',
-    items: ['/users', '/db-connections', '/db-metadata/inventory', '/db-metadata/objects', '/masking-rules', '/sql-review-rules/mysql', '/audit-logs', '/settings/workflow'],
+    items: ['/users', '/db-connections', '/db-metadata/inventory', '/db-metadata/objects', '/db-metadata/partitions', '/masking-rules', '/sql-review-rules/mysql', '/audit-logs', '/settings/workflow'],
   },
 ]
 
@@ -305,6 +306,11 @@ const PAGE_HELP = [
     match: (pathname: string) => pathname === '/db-metadata/objects',
     titleKey: 'pageHelp.objects.title',
     itemsKey: 'pageHelp.objects.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/db-metadata/partitions',
+    titleKey: 'pageHelp.partitions.title',
+    itemsKey: 'pageHelp.partitions.items',
   },
   {
     match: (pathname: string) => pathname === '/masking-rules',
@@ -1130,9 +1136,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 rounded-md px-2 py-2">
-                    <span className="shrink-0 text-[11px] font-medium text-muted">{t('shell.authGroups')}</span>
-                    <div className="flex flex-wrap justify-end gap-1">
+                  {/* Label on its own line so several groups wrap as one left-aligned block instead of a ragged right edge. */}
+                  <div className="space-y-1.5 rounded-md px-2 py-2">
+                    <span className="block text-[11px] font-medium text-muted">{t('shell.authGroups')}</span>
+                    <div className="flex max-h-[4.5rem] max-w-[220px] flex-wrap gap-1 overflow-y-auto">
                       {user.authGroups.length > 0 ? (
                         user.authGroups.map((group) => (
                           <span
@@ -1292,7 +1299,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
           </nav>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto bg-page">
+        {/* relative: absolutely positioned descendants without a positioned ancestor (e.g. sr-only labels)
+            must resolve against this scroll container; otherwise they escape it and grow the document,
+            letting the whole window scroll past the h-screen shell. */}
+        <main className="relative min-h-0 flex-1 overflow-y-auto bg-page">
           <Outlet />
         </main>
       </div>

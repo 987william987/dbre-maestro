@@ -21,6 +21,15 @@ func NormalizeMySQLRollbackEngine(value string) string {
 	}
 }
 
+// Range partition inspection flags tables whose last bound is closer than AlertDays and suggests
+// SuggestCount new partitions in the fix SQL.
+const (
+	DefaultDBMetadataPartitionAlertDays    = 30
+	MaxDBMetadataPartitionAlertDays        = 3650
+	DefaultDBMetadataPartitionSuggestCount = 3
+	MaxDBMetadataPartitionSuggestCount     = 24
+)
+
 // Native MySQL DDL sets a short session lock_wait_timeout so a pending exclusive MDL request
 // cannot queue every later query on a hot table; executors may manually retry the timeout.
 const (
@@ -88,6 +97,8 @@ type PlatformSettings struct {
 	DBMetadataObjectEnabledConnectionIDs  []uint64         `json:"db_metadata_object_enabled_connection_ids"`
 	DBMetadataObjectCron                  string           `json:"db_metadata_object_cron"`
 	DBMetadataObjectSyncIntervalMins      int              `json:"db_metadata_object_sync_interval_minutes"`
+	DBMetadataPartitionAlertDays          int              `json:"db_metadata_partition_alert_days"`
+	DBMetadataPartitionSuggestCount       int              `json:"db_metadata_partition_suggest_count"`
 	DBMetadataAccountEnabled              bool             `json:"db_metadata_account_enabled"`
 	DBMetadataAccountEnabledConnectionIDs []uint64         `json:"db_metadata_account_enabled_connection_ids"`
 	DBMetadataAccountCron                 string           `json:"db_metadata_account_cron"`
