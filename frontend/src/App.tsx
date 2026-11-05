@@ -16,6 +16,7 @@ const DashboardPage = lazy(() => import('@/modules/dashboard/pages/DashboardPage
 const DBConnectionsPage = lazy(() => import('@/modules/db-connections/pages/DBConnectionsPage').then((module) => ({ default: module.DBConnectionsPage })))
 const DBConnectionDetailPage = lazy(() => import('@/modules/db-connections/pages/DBConnectionDetailPage').then((module) => ({ default: module.DBConnectionDetailPage })))
 const DBMetadataInventoryPage = lazy(() => import('@/modules/db-metadata/pages/DBMetadataInventoryPage').then((module) => ({ default: module.DBMetadataInventoryPage })))
+const DBMetadataPartitionsPage = lazy(() => import('@/modules/db-metadata/pages/DBMetadataPartitionsPage').then((module) => ({ default: module.DBMetadataPartitionsPage })))
 const DBMetadataObjectsPage = lazy(() => import('@/modules/db-metadata/pages/DBMetadataObjectsPage').then((module) => ({ default: module.DBMetadataObjectsPage })))
 const MaskingDSLGuidePage = lazy(() => import('@/modules/masking-rules/pages/MaskingDSLGuidePage').then((module) => ({ default: module.MaskingDSLGuidePage })))
 const MaskingRulesPage = lazy(() => import('@/modules/masking-rules/pages/MaskingRulesPage').then((module) => ({ default: module.MaskingRulesPage })))
@@ -107,6 +108,7 @@ export default function App() {
               <Route element={<RoleRoute allowedPermissions={['db_metadata.read']} />}>
                 <Route path="/db-metadata/inventory" element={<DBMetadataInventoryPage />} />
                 <Route path="/db-metadata/objects" element={<DBMetadataObjectsPage />} />
+                <Route path="/db-metadata/partitions" element={<DBMetadataPartitionsPage />} />
               </Route>
               <Route element={<RoleRoute allowedPermissions={['masking_rules.read', 'masking_rules.write']} />}>
                 <Route path="/masking-rules" element={<MaskingRulesPage />} />

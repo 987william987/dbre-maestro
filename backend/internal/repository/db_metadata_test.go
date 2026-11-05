@@ -86,7 +86,8 @@ func TestListObjectSnapshotsWithoutLimitReturnsAllRows(t *testing.T) {
 		table_name,
 		row_count,
 		data_size_bytes,
-		index_size_bytes
+		index_size_bytes,
+		instant_row_versions
 	FROM db_object_snapshots ORDER BY snapshot_at DESC, id DESC`)).
 		WillReturnRows(rows)
 
@@ -145,7 +146,8 @@ func TestListObjectSnapshotsWithLimitKeepsLimitClause(t *testing.T) {
 		table_name,
 		row_count,
 		data_size_bytes,
-		index_size_bytes
+		index_size_bytes,
+		instant_row_versions
 	FROM db_object_snapshots WHERE db_connection_id = ? ORDER BY snapshot_at DESC, id DESC LIMIT ?`)).
 		WithArgs(uint64(3), 100).
 		WillReturnRows(rows)
@@ -171,6 +173,9 @@ func TestDeleteObjectSnapshotsExceptConnectionIDsWithoutIDsDeletesAll(t *testing
 		WillReturnResult(sqlmock.NewResult(0, 3))
 	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM db_database_snapshots`)).
 		WillReturnResult(sqlmock.NewResult(0, 2))
+	// Partition snapshots belong to the same object scan scope and must be cleared with it.
+	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM db_partition_snapshots`)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	if err := repo.DeleteObjectSnapshotsExceptConnectionIDs(context.Background(), nil); err != nil {
 		t.Fatalf("DeleteObjectSnapshotsExceptConnectionIDs() error = %v", err)
@@ -194,6 +199,9 @@ func TestDeleteObjectSnapshotsForConnection(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM db_database_snapshots WHERE db_connection_id = ?`)).
 		WithArgs(uint64(7)).
 		WillReturnResult(sqlmock.NewResult(0, 3))
+	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM db_partition_snapshots WHERE db_connection_id = ?`)).
+		WithArgs(uint64(7)).
+		WillReturnResult(sqlmock.NewResult(0, 2))
 
 	if err := repo.DeleteObjectSnapshotsForConnection(context.Background(), 7); err != nil {
 		t.Fatalf("DeleteObjectSnapshotsForConnection() error = %v", err)

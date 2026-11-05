@@ -15,6 +15,7 @@ DB Metadata 模組把外部資料庫資產資訊同步成平台內可查的快�
 |---|---|---|
 | Inventory | `/db-metadata/inventory` | `db_metadata.read` |
 | Objects | `/db-metadata/objects` | `db_metadata.read` |
+| Partitions | `/db-metadata/partitions` | `db_metadata.read` |
 
 ## 展示資料來源
 
@@ -61,6 +62,28 @@ Object list 在輸出前還會再經過設定過濾：
 - `db_metadata_object_enabled_connection_ids`
 
 若 object scan 關閉，或未選任何 connection，頁面結果會是空集合。
+
+每筆 object 帶 `instant_row_versions`（InnoDB `TOTAL_ROW_VERSIONS`，分區表取各分區最大值）。MySQL 8.0.29 以前或非 MySQL 為 `null`。上限 64：達到後 `ALGORITHM=INSTANT` 會失敗、未指定演算法的 ALTER 會重建表；Objects 頁 ≥52 標黃、≥58 標紅。重建表（gh-ost／pt-osc 的 `ENGINE=InnoDB`，或小表 `ALTER TABLE … FORCE`）可歸零。
+
+## Partition API
+
+### `GET /api/db-metadata/partitions`
+
+Query parameter：`db_connection_id`（選填）。與 Object API 套用相同的 object scan 範圍過濾。回傳 `items`、`total`、`connection_options`、`alert_days`、`suggest_count`。
+
+每筆為一張 MySQL 分區表：分區方式、運算式、子分區方式、分區鍵欄位型別與是否自增、`AUTO_INCREMENT`，以及各分區名稱／上界（`PARTITION_DESCRIPTION`）／估計列數。`assessment` 在讀取時依當下時間與設定計算，並依 critical → warning → ok → info 排序：
+
+| 類型 | 判斷 |
+|---|---|
+| 時間型 RANGE（`TO_DAYS`、`UNIX_TIMESTAMP`、`TO_SECONDS`、`YEAR`、`RANGE COLUMNS` 的 date/datetime/timestamp 單欄，或整數欄位存秒／毫秒時間戳：至少兩個上界、都落在 2000–2100 年且同一時刻，例如皆為 UTC+8 午夜） | 最後上界距今少於 `db_metadata_partition_alert_days` 天為 critical；無 MAXVALUE 且已過期代表寫入會失敗（ERROR 1526） |
+| 自增主鍵 RANGE | `AUTO_INCREMENT` 距最後上界不足一個分區寬度為 critical |
+| 其他數字型 RANGE | 最後一個有上界的分區已有資料為 warning |
+| 任一 RANGE | MAXVALUE 分區已有資料為 critical |
+| LIST／HASH／KEY | info，僅列出 |
+
+critical／warning 會附修復 SQL：依最後兩個上界推算週期（整月／整年或固定間隔），產生 `db_metadata_partition_suggest_count` 個新分區（過期時補到超過今天）；有 MAXVALUE 用 `REORGANIZE PARTITION`，否則 `ADD PARTITION`。分區名稱為自動產生，需依命名慣例調整。
+
+分區巡檢在 object scan 同一次執行、同一連線中以獨立查詢收集，並以 `information_schema_stats_expiry = 0` 取得即時的 `AUTO_INCREMENT` 與分區列數；分區查詢失敗時保留上一次的分區快照，不影響 object 快照。
 
 ## Object Scan 支援資料庫
 

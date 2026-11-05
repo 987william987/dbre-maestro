@@ -557,6 +557,20 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "db_metadata_object_sync_interval_minutes must be greater than 0")
 		return
 	}
+	if req.DBMetadataPartitionAlertDays == 0 {
+		req.DBMetadataPartitionAlertDays = model.DefaultDBMetadataPartitionAlertDays
+	}
+	if req.DBMetadataPartitionAlertDays < 1 || req.DBMetadataPartitionAlertDays > model.MaxDBMetadataPartitionAlertDays {
+		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("db_metadata_partition_alert_days must be between 1 and %d", model.MaxDBMetadataPartitionAlertDays))
+		return
+	}
+	if req.DBMetadataPartitionSuggestCount == 0 {
+		req.DBMetadataPartitionSuggestCount = model.DefaultDBMetadataPartitionSuggestCount
+	}
+	if req.DBMetadataPartitionSuggestCount < 1 || req.DBMetadataPartitionSuggestCount > model.MaxDBMetadataPartitionSuggestCount {
+		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("db_metadata_partition_suggest_count must be between 1 and %d", model.MaxDBMetadataPartitionSuggestCount))
+		return
+	}
 	if err := job.ValidateCronExpression(req.DBMetadataObjectCron); err != nil {
 		jsonErr(w, http.StatusUnprocessableEntity, "db_metadata_object_cron is invalid: "+err.Error())
 		return
@@ -648,6 +662,8 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"db_metadata_object_enabled_connection_ids":   req.DBMetadataObjectEnabledConnectionIDs,
 			"db_metadata_object_cron":                     req.DBMetadataObjectCron,
 			"db_metadata_object_sync_interval_minutes":    req.DBMetadataObjectSyncIntervalMins,
+			"db_metadata_partition_alert_days":            req.DBMetadataPartitionAlertDays,
+			"db_metadata_partition_suggest_count":         req.DBMetadataPartitionSuggestCount,
 			"db_metadata_account_enabled":                 req.DBMetadataAccountEnabled,
 			"db_metadata_account_enabled_connection_ids":  req.DBMetadataAccountEnabledConnectionIDs,
 			"db_metadata_account_cron":                    req.DBMetadataAccountCron,

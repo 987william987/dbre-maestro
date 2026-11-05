@@ -301,6 +301,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 |---|---|
 | `GET /api/db-metadata/inventory` | `requireDBMetadataRead` |
 | `GET /api/db-metadata/objects` | `requireDBMetadataRead` |
+| `GET /api/db-metadata/partitions` | `requireDBMetadataRead` |
 
 ### Masking
 

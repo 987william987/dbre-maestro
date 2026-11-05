@@ -233,11 +233,13 @@ func (j *DBMetadataObjectJob) syncConnection(ctx context.Context, conn *model.DB
 	snapshotAt := time.Now().UTC()
 	var items []model.DBObjectSnapshot
 	var databases []model.DBDatabaseSnapshot
+	// partitions stays nil when the partition query failed, so the previous partition snapshot is kept.
+	var partitions []model.DBPartitionSnapshot
 	switch normalizedDBType(resolvedConn.DBType) {
 	case "postgres":
 		items, databases, err = j.collectPostgresObjects(ctx, resolvedConn, password, snapshotAt, clusterName, nodeName)
 	default:
-		items, databases, err = j.collectMySQLObjects(ctx, resolvedConn, password, snapshotAt, clusterName, nodeName)
+		items, databases, partitions, err = j.collectMySQLObjects(ctx, resolvedConn, password, snapshotAt, clusterName, nodeName)
 	}
 	if err != nil {
 		return err
@@ -245,6 +247,14 @@ func (j *DBMetadataObjectJob) syncConnection(ctx context.Context, conn *model.DB
 
 	if err := j.replaceObjectSnapshotsForConnection(ctx, snapshotAt, resolvedConn.ID, items, databases); err != nil {
 		return fmt.Errorf("replace object and database snapshots for connection %d: %w", resolvedConn.ID, err)
+	}
+	if partitions != nil {
+		j.writeMu.Lock()
+		err := j.snapshots.ReplacePartitionSnapshotsForConnection(ctx, snapshotAt, resolvedConn.ID, partitions)
+		j.writeMu.Unlock()
+		if err != nil {
+			return fmt.Errorf("replace partition snapshots for connection %d: %w", resolvedConn.ID, err)
+		}
 	}
 
 	j.logger.Info("db metadata objects: connection synced", "connection_id", resolvedConn.ID, "connection_name", resolvedConn.Name, "count", len(items))
@@ -264,11 +274,11 @@ func (j *DBMetadataObjectJob) collectMySQLObjects(
 	snapshotAt time.Time,
 	clusterName *string,
 	nodeName *string,
-) ([]model.DBObjectSnapshot, []model.DBDatabaseSnapshot, error) {
+) ([]model.DBObjectSnapshot, []model.DBDatabaseSnapshot, []model.DBPartitionSnapshot, error) {
 	driver, dsn := pool.BuildDSN(conn, password)
 	db, err := pool.Open(driver, dsn, pool.ProfileMetadata)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open mysql metadata connection %d: %w", conn.ID, err)
+		return nil, nil, nil, fmt.Errorf("open mysql metadata connection %d: %w", conn.ID, err)
 	}
 	defer db.Close()
 
@@ -289,7 +299,7 @@ func (j *DBMetadataObjectJob) collectMySQLObjects(
 	  AND TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys')
 	ORDER BY TABLE_SCHEMA, TABLE_NAME`)
 	if err != nil {
-		return nil, nil, fmt.Errorf("query mysql objects for connection %d: %w", conn.ID, err)
+		return nil, nil, nil, fmt.Errorf("query mysql objects for connection %d: %w", conn.ID, err)
 	}
 	defer rows.Close()
 
@@ -303,7 +313,7 @@ func (j *DBMetadataObjectJob) collectMySQLObjects(
 		var dataSize int64
 		var indexSize int64
 		if err := rows.Scan(&databaseName, &tableName, &characterSetName, &collationName, &rowCount, &dataSize, &indexSize); err != nil {
-			return nil, nil, fmt.Errorf("scan mysql object row for connection %d: %w", conn.ID, err)
+			return nil, nil, nil, fmt.Errorf("scan mysql object row for connection %d: %w", conn.ID, err)
 		}
 		items = append(items, model.DBObjectSnapshot{
 			SnapshotAt:     snapshotAt,
@@ -322,22 +332,41 @@ func (j *DBMetadataObjectJob) collectMySQLObjects(
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("iterate mysql object rows for connection %d: %w", conn.ID, err)
+		return nil, nil, nil, fmt.Errorf("iterate mysql object rows for connection %d: %w", conn.ID, err)
 	}
 	databaseRows, err := db.QueryContext(queryCtx, `SELECT S.SCHEMA_NAME, S.DEFAULT_CHARACTER_SET_NAME, S.DEFAULT_COLLATION_NAME, COUNT(T.TABLE_NAME), COALESCE(SUM(T.DATA_LENGTH), 0), COALESCE(SUM(T.INDEX_LENGTH), 0) FROM information_schema.SCHEMATA S LEFT JOIN information_schema.TABLES T ON T.TABLE_SCHEMA = S.SCHEMA_NAME AND T.TABLE_TYPE = 'BASE TABLE' WHERE S.SCHEMA_NAME NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') GROUP BY S.SCHEMA_NAME, S.DEFAULT_CHARACTER_SET_NAME, S.DEFAULT_COLLATION_NAME ORDER BY S.SCHEMA_NAME`)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer databaseRows.Close()
 	databases := make([]model.DBDatabaseSnapshot, 0)
 	for databaseRows.Next() {
 		item := model.DBDatabaseSnapshot{SnapshotAt: snapshotAt, DBConnectionID: conn.ID, Engine: "mysql"}
 		if err := databaseRows.Scan(&item.DatabaseName, &item.CharacterSetName, &item.CollationName, &item.TableCount, &item.DataSizeBytes, &item.IndexSizeBytes); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		databases = append(databases, item)
 	}
-	return items, databases, databaseRows.Err()
+	if err := databaseRows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+
+	versions, versionsSupported, err := collectMySQLInstantRowVersions(queryCtx, db)
+	if err != nil {
+		j.logger.Warn("db metadata objects: instant row versions unavailable", "connection_id", conn.ID, "err", err)
+	} else if versionsSupported {
+		for i := range items {
+			total := versions[objectKey(items[i].DatabaseName, items[i].TableName)]
+			items[i].InstantRowVersions = &total
+		}
+	}
+
+	partitions, err := collectMySQLPartitions(queryCtx, db, conn, snapshotAt, clusterName, nodeName)
+	if err != nil {
+		j.logger.Warn("db metadata objects: partition inspection failed; keeping previous partition snapshot", "connection_id", conn.ID, "err", err)
+		partitions = nil
+	}
+	return items, databases, partitions, nil
 }
 
 func (j *DBMetadataObjectJob) collectPostgresObjects(
