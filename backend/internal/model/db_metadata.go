@@ -41,6 +41,44 @@ type DBObjectSnapshot struct {
 	RowCount       int64     `db:"row_count"              json:"row_count"`
 	DataSizeBytes  int64     `db:"data_size_bytes"        json:"data_size_bytes"`
 	IndexSizeBytes int64     `db:"index_size_bytes"       json:"index_size_bytes"`
+	// InstantRowVersions is InnoDB TOTAL_ROW_VERSIONS (MySQL 8.0.29+); nil when unsupported or not MySQL.
+	InstantRowVersions *int `db:"instant_row_versions" json:"instant_row_versions"`
+}
+
+// MySQL allows 64 INSTANT ADD/DROP COLUMN row versions per table; at the limit ALGORITHM=INSTANT fails
+// and an unqualified ALTER falls back to a table rebuild.
+const (
+	MySQLInstantRowVersionLimit    = 64
+	MySQLInstantRowVersionWarning  = 52
+	MySQLInstantRowVersionCritical = 58
+)
+
+// DBPartitionInfo is one partition of a partitioned table (subpartitions are folded into their parent).
+type DBPartitionInfo struct {
+	Name        string `json:"name"`
+	Ordinal     int    `json:"ordinal"`
+	Description string `json:"description"`
+	Rows        int64  `json:"rows"`
+}
+
+type DBPartitionSnapshot struct {
+	ID                     uint64            `db:"id" json:"id"`
+	SnapshotAt             time.Time         `db:"snapshot_at" json:"snapshot_at"`
+	DBConnectionID         uint64            `db:"db_connection_id" json:"db_connection_id"`
+	ConnectionName         string            `db:"connection_name_snapshot" json:"connection_name"`
+	ClusterName            *string           `db:"cluster_name" json:"cluster_name,omitempty"`
+	NodeName               *string           `db:"node_name" json:"node_name,omitempty"`
+	DatabaseName           string            `db:"database_name" json:"database_name"`
+	TableName              string            `db:"table_name" json:"table_name"`
+	PartitionMethod        string            `db:"partition_method" json:"partition_method"`
+	SubpartitionMethod     *string           `db:"subpartition_method" json:"subpartition_method,omitempty"`
+	PartitionExpression    string            `db:"partition_expression" json:"partition_expression"`
+	PartitionCount         int               `db:"partition_count" json:"partition_count"`
+	KeyColumnType          *string           `db:"key_column_type" json:"key_column_type,omitempty"`
+	KeyColumnAutoIncrement bool              `db:"key_column_auto_increment" json:"key_column_auto_increment"`
+	AutoIncrementValue     *uint64           `db:"auto_increment_value" json:"auto_increment_value,omitempty"`
+	PartitionsJSON         []byte            `db:"partitions_json" json:"-"`
+	Partitions             []DBPartitionInfo `db:"-" json:"partitions"`
 }
 
 type DBDatabaseSnapshot struct {

@@ -63,6 +63,8 @@ const (
 	settingDBMetadataObjectConnectionIDs   = "db_metadata_object_enabled_connection_ids"
 	settingDBMetadataObjectCron            = "db_metadata_object_cron"
 	settingDBMetadataObjectSyncMins        = "db_metadata_object_sync_interval_minutes"
+	settingDBMetadataPartitionAlertDays    = "db_metadata_partition_alert_days"
+	settingDBMetadataPartitionSuggestCount = "db_metadata_partition_suggest_count"
 	settingDBMetadataAccountEnabled        = "db_metadata_account_enabled"
 	settingDBMetadataAccountConnectionIDs  = "db_metadata_account_enabled_connection_ids"
 	settingDBMetadataAccountCron           = "db_metadata_account_cron"
@@ -136,6 +138,8 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 		DBMetadataObjectEnabledConnectionIDs:  []uint64{},
 		DBMetadataObjectCron:                  "0 10 * * *",
 		DBMetadataObjectSyncIntervalMins:      60,
+		DBMetadataPartitionAlertDays:          model.DefaultDBMetadataPartitionAlertDays,
+		DBMetadataPartitionSuggestCount:       model.DefaultDBMetadataPartitionSuggestCount,
 		DBMetadataAccountEnabled:              false,
 		DBMetadataAccountEnabledConnectionIDs: []uint64{},
 		DBMetadataAccountCron:                 "0 11 * * *",
@@ -457,6 +461,20 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	if objectSyncMins != nil {
 		settings.DBMetadataObjectSyncIntervalMins = *objectSyncMins
 	}
+	partitionAlertDays, err := r.getInt(ctx, settingDBMetadataPartitionAlertDays)
+	if err != nil {
+		return nil, err
+	}
+	if partitionAlertDays != nil {
+		settings.DBMetadataPartitionAlertDays = *partitionAlertDays
+	}
+	partitionSuggestCount, err := r.getInt(ctx, settingDBMetadataPartitionSuggestCount)
+	if err != nil {
+		return nil, err
+	}
+	if partitionSuggestCount != nil {
+		settings.DBMetadataPartitionSuggestCount = *partitionSuggestCount
+	}
 	accountEnabled, err := r.getBool(ctx, settingDBMetadataAccountEnabled)
 	if err != nil {
 		return nil, err
@@ -695,6 +713,12 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 		return err
 	}
 	if err := upsertInt(ctx, tx, settingDBMetadataObjectSyncMins, settings.DBMetadataObjectSyncIntervalMins); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDBMetadataPartitionAlertDays, settings.DBMetadataPartitionAlertDays); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDBMetadataPartitionSuggestCount, settings.DBMetadataPartitionSuggestCount); err != nil {
 		return err
 	}
 	if err := upsertBool(ctx, tx, settingDBMetadataAccountEnabled, settings.DBMetadataAccountEnabled); err != nil {

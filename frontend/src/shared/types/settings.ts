@@ -51,6 +51,8 @@ export type PlatformSettings = {
   db_metadata_object_enabled_connection_ids: number[]
   db_metadata_object_cron: string
   db_metadata_object_sync_interval_minutes: number
+  db_metadata_partition_alert_days: number
+  db_metadata_partition_suggest_count: number
   db_metadata_account_enabled: boolean
   db_metadata_account_enabled_connection_ids: number[]
   db_metadata_account_cron: string

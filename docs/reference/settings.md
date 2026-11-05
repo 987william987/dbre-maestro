@@ -171,6 +171,8 @@ Settings 頁會顯示 effective preview 與 conflict preview，讓管理者在�
 | Enable object scan | `db_metadata_object_enabled` | `true` |
 | Included DB Connections | `db_metadata_object_enabled_connection_ids` | `[]` |
 | Cron | `db_metadata_object_cron` | `0 10 * * *` |
+| 分區告警天數 | `db_metadata_partition_alert_days` | `30`（1–3650） |
+| 修復 SQL 建議新增分區數 | `db_metadata_partition_suggest_count` | `3`（1–24） |
 
 Object scan 只會對被勾選的 DB connections 生效。
 

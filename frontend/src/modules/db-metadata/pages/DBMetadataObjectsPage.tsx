@@ -37,11 +37,19 @@ const OBJECT_COLUMNS = [
   { key: 'dataSize', label: 'Data Size' },
   { key: 'indexSize', label: 'Index Size' },
   { key: 'totalSize', label: 'Total Size' },
+  { key: 'instantVersions', label: 'Instant Versions' },
   { key: 'snapshotTime', label: 'Snapshot Time' },
 ] as const
 
+// MySQL allows 64 INSTANT row versions per table; beyond that ALGORITHM=INSTANT fails and an
+// unqualified ALTER rebuilds the table. Mirrors model.MySQLInstantRowVersion* in the backend.
+const INSTANT_ROW_VERSION_LIMIT = 64
+const INSTANT_ROW_VERSION_WARNING = 52
+const INSTANT_ROW_VERSION_CRITICAL = 58
+type InstantFilter = 'all' | 'warning' | 'critical'
+
 type ObjectColumnKey = (typeof OBJECT_COLUMNS)[number]['key']
-type SortKey = 'rows' | 'dataSize' | 'indexSize' | 'totalSize'
+type SortKey = 'rows' | 'dataSize' | 'indexSize' | 'totalSize' | 'instantVersions'
 type SortDirection = 'asc' | 'desc'
 
 const DEFAULT_VISIBLE_COLUMNS: ObjectColumnKey[] = OBJECT_COLUMNS.map((column) => column.key)
@@ -56,6 +64,7 @@ export function DBMetadataObjectsPage() {
   const [connectionKeyword, setConnectionKeyword] = useState('')
   const [databaseSchemaKeyword, setDatabaseSchemaKeyword] = useState('')
   const [tableKeyword, setTableKeyword] = useState('')
+  const [instantFilter, setInstantFilter] = useState<InstantFilter>('all')
   const [visibleColumns, setVisibleColumns] = useState<ObjectColumnKey[]>(DEFAULT_VISIBLE_COLUMNS)
   const [columnMenuOpen, setColumnMenuOpen] = useState(false)
   const [sortState, setSortState] = useState<{ key: SortKey; direction: SortDirection }>({ key: 'rows', direction: 'desc' })
@@ -130,9 +139,15 @@ export function DBMetadataObjectsPage() {
       if (loweredDatabaseSchemaKeyword && ![item.database_name, item.schema_name].some((value) => value.toLowerCase().includes(loweredDatabaseSchemaKeyword))) {
         return false
       }
+      if (instantFilter !== 'all') {
+        const minimum = instantFilter === 'critical' ? INSTANT_ROW_VERSION_CRITICAL : INSTANT_ROW_VERSION_WARNING
+        if ((item.instant_row_versions ?? 0) < minimum) {
+          return false
+        }
+      }
       return !loweredTableKeyword || item.table_name.toLowerCase().includes(loweredTableKeyword)
     })
-  }, [connectionKeyword, databaseSchemaKeyword, engineFilter, items, tableKeyword])
+  }, [connectionKeyword, databaseSchemaKeyword, engineFilter, instantFilter, items, tableKeyword])
 
   const sortedItems = useMemo(() => {
     return [...filteredItems].sort((left, right) => compareObjectSnapshots(left, right, sortState))
@@ -165,7 +180,7 @@ export function DBMetadataObjectsPage() {
       <DBMetadataSectionTabs />
 
       <section>
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_180px_auto] gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_180px_180px_auto] gap-3">
           <label className="block">
             <SearchInput
               aria-label={t('dbMetadataPage.objects.search.connectionLabel')}
@@ -214,6 +229,22 @@ export function DBMetadataObjectsPage() {
                 value: option,
                 label: option === 'all' ? t('dbMetadataPage.allEngines') : option,
               }))}
+            />
+          </div>
+
+          <div>
+            <DropdownSelect
+              ariaLabel={t('dbMetadataPage.objects.instant.filterLabel')}
+              value={instantFilter}
+              onChange={(value) => {
+                setInstantFilter(value as InstantFilter)
+                setOffset(0)
+              }}
+              options={[
+                { value: 'all', label: t('dbMetadataPage.objects.instant.filterAll') },
+                { value: 'warning', label: t('dbMetadataPage.objects.instant.filterWarning', { count: INSTANT_ROW_VERSION_WARNING }) },
+                { value: 'critical', label: t('dbMetadataPage.objects.instant.filterCritical', { count: INSTANT_ROW_VERSION_CRITICAL }) },
+              ]}
             />
           </div>
 
@@ -298,6 +329,7 @@ export function DBMetadataObjectsPage() {
                     {visibleColumns.includes('dataSize') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.dataSize')} sortKey="dataSize" sortState={sortState} onSort={toggleSort} /> : null}
                     {visibleColumns.includes('indexSize') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.indexSize')} sortKey="indexSize" sortState={sortState} onSort={toggleSort} /> : null}
                     {visibleColumns.includes('totalSize') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.totalSize')} sortKey="totalSize" sortState={sortState} onSort={toggleSort} /> : null}
+                    {visibleColumns.includes('instantVersions') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.instantVersions')} sortKey="instantVersions" sortState={sortState} onSort={toggleSort} /> : null}
                     {visibleColumns.includes('snapshotTime') ? <DataTableHeaderCell>{t('dbMetadataPage.objects.columns.snapshotTime')}</DataTableHeaderCell> : null}
                   </tr>
                 </DataTableHead>
@@ -329,6 +361,9 @@ export function DBMetadataObjectsPage() {
                       ) : null}
                       {visibleColumns.includes('totalSize') ? (
                         <DataTableCell>{formatGB(item.data_size_bytes + item.index_size_bytes)}</DataTableCell>
+                      ) : null}
+                      {visibleColumns.includes('instantVersions') ? (
+                        <DataTableCell><InstantVersionBadge versions={item.instant_row_versions} /></DataTableCell>
                       ) : null}
                       {visibleColumns.includes('snapshotTime') ? (
                         <DataTableCell className="whitespace-nowrap">{formatDateTime(item.snapshot_at)}</DataTableCell>
@@ -377,7 +412,29 @@ function getSortValue(item: DBObjectSnapshot, key: SortKey) {
       return item.index_size_bytes
     case 'totalSize':
       return getTotalSize(item)
+    case 'instantVersions':
+      return item.instant_row_versions ?? -1
   }
+}
+
+function InstantVersionBadge({ versions }: { versions?: number | null }) {
+  const { t } = useTranslation()
+  if (versions === null || versions === undefined) {
+    return <span className="text-muted" title={t('dbMetadataPage.objects.instant.notApplicable')}>—</span>
+  }
+  const tone = versions >= INSTANT_ROW_VERSION_CRITICAL
+    ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300'
+    : versions >= INSTANT_ROW_VERSION_WARNING
+      ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300'
+      : 'border-transparent text-ink'
+  return (
+    <span
+      className={cn('inline-flex rounded-md border px-1.5 py-0.5 tabular-nums', tone)}
+      title={versions >= INSTANT_ROW_VERSION_WARNING ? t('dbMetadataPage.objects.instant.fixHint') : undefined}
+    >
+      {versions}/{INSTANT_ROW_VERSION_LIMIT}
+    </span>
+  )
 }
 
 function getTotalSize(item: DBObjectSnapshot) {
