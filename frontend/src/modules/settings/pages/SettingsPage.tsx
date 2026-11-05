@@ -65,6 +65,8 @@ type SettingsForm = {
   objectEnabled: boolean
   objectConnectionIDs: number[]
   objectCron: string
+  partitionAlertDays: string
+  partitionSuggestCount: string
   accountEnabled: boolean
   accountConnectionIDs: number[]
   accountCron: string
@@ -758,6 +760,18 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 placeholder="0 10 * * *"
               />
               <Field
+                type="number"
+                label={t('settingsPage.scans.partitionAlertDays')}
+                value={form.partitionAlertDays}
+                onChange={(value) => setForm((current) => current ? { ...current, partitionAlertDays: value } : current)}
+              />
+              <Field
+                type="number"
+                label={t('settingsPage.scans.partitionSuggestCount')}
+                value={form.partitionSuggestCount}
+                onChange={(value) => setForm((current) => current ? { ...current, partitionSuggestCount: value } : current)}
+              />
+              <Field
                 label={t('settingsPage.scans.cronTimezone')}
                 value={form.cronTimezone}
                 onChange={(value) => setForm((current) => current ? { ...current, cronTimezone: value } : current)}
@@ -1320,6 +1334,8 @@ function toForm(settings: PlatformSettings): SettingsForm {
     objectEnabled: settings.db_metadata_object_enabled,
     objectConnectionIDs: settings.db_metadata_object_enabled_connection_ids,
     objectCron: settings.db_metadata_object_cron,
+    partitionAlertDays: String(settings.db_metadata_partition_alert_days || 30),
+    partitionSuggestCount: String(settings.db_metadata_partition_suggest_count || 3),
     accountEnabled: settings.db_metadata_account_enabled,
     accountConnectionIDs: settings.db_metadata_account_enabled_connection_ids,
     accountCron: settings.db_metadata_account_cron,
@@ -1387,6 +1403,8 @@ function toPayload(
     db_metadata_object_enabled: form.objectEnabled,
     db_metadata_object_enabled_connection_ids: form.objectConnectionIDs.filter((connectionID) => connectionIDs.has(connectionID)),
     db_metadata_object_cron: form.objectCron.trim(),
+    db_metadata_partition_alert_days: parsePositiveInt(form.partitionAlertDays, 30),
+    db_metadata_partition_suggest_count: parsePositiveInt(form.partitionSuggestCount, 3),
     db_metadata_object_sync_interval_minutes: current?.db_metadata_object_sync_interval_minutes ?? 60,
     db_metadata_account_enabled: form.accountEnabled,
     db_metadata_account_enabled_connection_ids: form.accountConnectionIDs.filter((connectionID) => connectionIDs.has(connectionID)),

@@ -344,7 +344,7 @@ export function DBMetadataInventoryPage() {
                     {visibleColumns.includes('engine') ? <DataTableHeaderCell className="w-[150px]">{t('dbMetadataPage.inventory.columns.engine')}</DataTableHeaderCell> : null}
                     {visibleColumns.includes('version') ? <DataTableHeaderCell className="w-[130px]">{t('dbMetadataPage.inventory.columns.version')}</DataTableHeaderCell> : null}
                     {visibleColumns.includes('regionAz') ? <DataTableHeaderCell className="w-[150px]">{t('dbMetadataPage.inventory.columns.regionAz')}</DataTableHeaderCell> : null}
-                    {visibleColumns.includes('role') ? <DataTableHeaderCell className="w-[90px]">{t('dbMetadataPage.inventory.columns.role')}</DataTableHeaderCell> : null}
+                    {visibleColumns.includes('role') ? <DataTableHeaderCell className="w-[90px] whitespace-nowrap">{t('dbMetadataPage.inventory.columns.role')}</DataTableHeaderCell> : null}
                     {visibleColumns.includes('size') ? <DataTableHeaderCell className="w-[130px]">{t('dbMetadataPage.inventory.columns.size')}</DataTableHeaderCell> : null}
                     {visibleColumns.includes('clusterEndpoint') ? <DataTableHeaderCell className="w-[260px]">{t('dbMetadataPage.inventory.columns.clusterEndpoint')}</DataTableHeaderCell> : null}
                     {visibleColumns.includes('clusterReaderEndpoint') ? <DataTableHeaderCell className="w-[260px]">{t('dbMetadataPage.inventory.columns.clusterReaderEndpoint')}</DataTableHeaderCell> : null}
@@ -374,7 +374,7 @@ export function DBMetadataInventoryPage() {
                           <ExpandableValue value={formatRegionAz(item.region, item.az)} />
                         </DataTableCell>
                       ) : null}
-                      {visibleColumns.includes('role') ? <DataTableCell className="w-[90px]">{item.role ? t(`dbMetadataPage.inventory.roles.${item.role}`, { defaultValue: item.role }) : '-'}</DataTableCell> : null}
+                      {visibleColumns.includes('role') ? <DataTableCell className="w-[90px] whitespace-nowrap">{item.role ? t(`dbMetadataPage.inventory.roles.${item.role}`, { defaultValue: item.role }) : '-'}</DataTableCell> : null}
                       {visibleColumns.includes('size') ? <DataTableCell className="w-[130px]">{item.instance_class ?? '-'}</DataTableCell> : null}
                       {visibleColumns.includes('clusterEndpoint') ? (
                         <DataTableCell className="w-[260px] max-w-[260px]">

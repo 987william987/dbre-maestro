@@ -4,6 +4,7 @@ import { PageTabs } from '@/shared/ui/PageTabs'
 const ITEMS = [
   { to: '/db-metadata/inventory', labelKey: 'navigation.inventory' },
   { to: '/db-metadata/objects', labelKey: 'navigation.objects' },
+  { to: '/db-metadata/partitions', labelKey: 'navigation.partitions' },
 ]
 
 export function DBMetadataSectionTabs() {
