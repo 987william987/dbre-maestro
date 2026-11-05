@@ -1,5 +1,5 @@
 import { apiClient } from '@/shared/api/client'
-import type { DBObjectConnectionOption, DBObjectSnapshot, InventorySnapshot } from '@/shared/types/dbMetadata'
+import type { DBObjectConnectionOption, DBObjectSnapshot, DBPartitionSnapshot, InventorySnapshot } from '@/shared/types/dbMetadata'
 
 type InventoryResponse = {
   items: InventorySnapshot[]
@@ -24,5 +24,20 @@ export function listDBObjectSnapshots() {
     ...response,
     items: Array.isArray(response.items) ? response.items : [],
     connection_options: Array.isArray(response.connection_options) ? response.connection_options : [],
+  }))
+}
+
+type PartitionResponse = {
+  items: DBPartitionSnapshot[]
+  total: number
+  connection_options?: DBObjectConnectionOption[]
+  alert_days: number
+  suggest_count: number
+}
+
+export function listDBPartitionSnapshots() {
+  return apiClient.get<PartitionResponse>('/db-metadata/partitions').then((response) => ({
+    ...response,
+    items: Array.isArray(response.items) ? response.items : [],
   }))
 }

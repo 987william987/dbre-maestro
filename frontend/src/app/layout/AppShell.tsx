@@ -124,6 +124,7 @@ const NAV_ITEMS: NavItem[] = [
     children: [
       { to: '/db-metadata/inventory', labelKey: 'navigation.inventory', icon: DatabaseZap },
       { to: '/db-metadata/objects', labelKey: 'navigation.objects', icon: DatabaseZap },
+      { to: '/db-metadata/partitions', labelKey: 'navigation.partitions', icon: DatabaseZap },
     ],
   },
   {
@@ -178,7 +179,7 @@ const NAV_GROUPS = [
   },
   {
     key: 'governance',
-    items: ['/users', '/db-connections', '/db-metadata/inventory', '/db-metadata/objects', '/masking-rules', '/sql-review-rules/mysql', '/audit-logs', '/settings/workflow'],
+    items: ['/users', '/db-connections', '/db-metadata/inventory', '/db-metadata/objects', '/db-metadata/partitions', '/masking-rules', '/sql-review-rules/mysql', '/audit-logs', '/settings/workflow'],
   },
 ]
 
@@ -305,6 +306,11 @@ const PAGE_HELP = [
     match: (pathname: string) => pathname === '/db-metadata/objects',
     titleKey: 'pageHelp.objects.title',
     itemsKey: 'pageHelp.objects.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/db-metadata/partitions',
+    titleKey: 'pageHelp.partitions.title',
+    itemsKey: 'pageHelp.partitions.items',
   },
   {
     match: (pathname: string) => pathname === '/masking-rules',

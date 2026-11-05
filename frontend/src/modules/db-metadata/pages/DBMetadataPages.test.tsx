@@ -3,17 +3,21 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DBMetadataInventoryPage } from '@/modules/db-metadata/pages/DBMetadataInventoryPage'
 import { DBMetadataObjectsPage } from '@/modules/db-metadata/pages/DBMetadataObjectsPage'
+import { DBMetadataPartitionsPage } from '@/modules/db-metadata/pages/DBMetadataPartitionsPage'
+import type { DBObjectSnapshot, DBPartitionSnapshot } from '@/shared/types/dbMetadata'
 import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
 
 vi.mock('@/modules/db-metadata/api', () => ({
   listInventorySnapshots: vi.fn(),
   listDBObjectSnapshots: vi.fn(),
+  listDBPartitionSnapshots: vi.fn(),
 }))
 
-import { listDBObjectSnapshots, listInventorySnapshots } from '@/modules/db-metadata/api'
+import { listDBObjectSnapshots, listDBPartitionSnapshots, listInventorySnapshots } from '@/modules/db-metadata/api'
 
 const mockedListInventorySnapshots = vi.mocked(listInventorySnapshots)
 const mockedListDBObjectSnapshots = vi.mocked(listDBObjectSnapshots)
+const mockedListDBPartitionSnapshots = vi.mocked(listDBPartitionSnapshots)
 
 describe('DBMetadata pages', () => {
   beforeEach(async () => {
@@ -298,5 +302,76 @@ describe('DBMetadata pages', () => {
     expect(screen.getByText('mysql')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /資料大小/ })).toBeInTheDocument()
     expect(mockedListDBObjectSnapshots).toHaveBeenCalledTimes(1)
+  })
+
+  // A table near the 64 INSTANT row version limit silently turns the next ADD COLUMN into a table rebuild;
+  // the objects list must make it visible (red from 58) and filterable.
+  it('objects page flags tables near the INSTANT row version limit', async () => {
+    const base: DBObjectSnapshot = {
+      id: 1, snapshot_at: '2026-11-04T00:00:00Z', db_connection_id: 3, connection_name: 'prod-mysql', engine: 'mysql',
+      database_name: 'app', schema_name: 'app', table_name: 't_order', row_count: 1, data_size_bytes: 1, index_size_bytes: 1,
+    }
+    mockedListDBObjectSnapshots.mockResolvedValue({
+      items: [
+        { ...base, id: 1, table_name: 't_near_limit', instant_row_versions: 60 },
+        { ...base, id: 2, table_name: 't_fresh', instant_row_versions: 3 },
+        { ...base, id: 3, table_name: 't_pg', engine: 'postgres', instant_row_versions: null },
+      ],
+      total: 3,
+      connection_options: [],
+    })
+
+    render(<MemoryRouter><DBMetadataObjectsPage /></MemoryRouter>)
+
+    const nearLimit = await screen.findByText('60/64')
+    expect(nearLimit.className).toContain('rose')
+    expect(screen.getByText('3/64').className).not.toContain('rose')
+    expect(screen.getByTitle(/no INSTANT version limit/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText('Instant version filter'))
+    fireEvent.click(await screen.findByRole('option', { name: 'Instant versions ≥ 58 (red)' }))
+    expect(screen.getByText('t_near_limit')).toBeInTheDocument()
+    expect(screen.queryByText('t_fresh')).not.toBeInTheDocument()
+  })
+
+  // Tables that will run out of partitions must stand out and the detail must hand the DBA the fix SQL.
+  it('partitions page lists tables needing action first with the fix SQL in the detail', async () => {
+    const snapshot = (overrides: Partial<DBPartitionSnapshot>): DBPartitionSnapshot => ({
+      id: 1, snapshot_at: '2026-11-04T00:00:00Z', db_connection_id: 3, connection_name: 'prod-mysql', database_name: 'app', table_name: 't',
+      partition_method: 'RANGE', partition_expression: 'to_days(`created_at`)', partition_count: 2, key_column_auto_increment: false, partitions: [],
+      assessment: { level: 'ok', kind: 'time', reasons: [], has_maxvalue: false, maxvalue_rows: 0, fix_notes: [] },
+      ...overrides,
+    })
+    mockedListDBPartitionSnapshots.mockResolvedValue({
+      items: [
+        snapshot({
+          id: 1,
+          table_name: 't_order',
+          partitions: [{ name: 'p202611', ordinal: 1, description: '740316', rows: 10 }],
+          assessment: {
+            level: 'critical', kind: 'time', reasons: ['bound_soon'], has_maxvalue: false, maxvalue_rows: 0,
+            last_bound: '740316', last_bound_at: '2026-12-01T00:00:00Z', remaining_days: 26,
+            fix_sql: "ALTER TABLE `app`.`t_order` ADD PARTITION (\n  PARTITION `p202612` VALUES LESS THAN (TO_DAYS('2027-01-01'))\n);",
+            fix_notes: ['rename_to_convention', 'use_ddl_ticket'],
+          },
+        }),
+        snapshot({ id: 2, table_name: 't_hash', partition_method: 'HASH', partition_expression: '`id`', assessment: { level: 'info', kind: 'not_range', reasons: [], has_maxvalue: false, maxvalue_rows: 0, fix_notes: [] } }),
+      ],
+      total: 2,
+      alert_days: 30,
+      suggest_count: 3,
+    })
+
+    render(<MemoryRouter><DBMetadataPartitionsPage /></MemoryRouter>)
+
+    const criticalRow = (await screen.findByText('app.t_order')).closest('tr')!
+    expect(criticalRow.className).toContain('rose')
+    expect(screen.getByText(/1 partitioned table\(s\) need action/)).toBeInTheDocument()
+    expect(screen.getByText('2026-12-01 (26 days left)')).toBeInTheDocument()
+
+    fireEvent.click(criticalRow)
+    expect(screen.getByText('The last partition has only 26 days left.')).toBeInTheDocument()
+    expect(screen.getByText(/PARTITION `p202612` VALUES LESS THAN \(TO_DAYS\('2027-01-01'\)\)/)).toBeInTheDocument()
+    expect(screen.getByText(/gh-ost\/pt-osc do not support partition operations/)).toBeInTheDocument()
   })
 })
