@@ -1161,11 +1161,7 @@ export function NewTicketPage() {
                               <DataTableCell className="align-top">{result.object_type || '—'}</DataTableCell>
                               <DataTableCell className="align-top">—</DataTableCell>
                               <DataTableCell className="align-top">
-                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${
-                                  result.status === 'pass'
-                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                    : 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300'
-                                }`}>
+                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewSummaryStatusClass(result.status)}`}>
                                   {reviewStatusLabel(result.status)}
                                 </span>
                               </DataTableCell>
@@ -1235,11 +1231,7 @@ export function NewTicketPage() {
                               <DataTableCell className="align-top">{result.object_type || '—'}</DataTableCell>
                               <DataTableCell className="align-top">{result.scan_rows}</DataTableCell>
                               <DataTableCell className="align-top">
-                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${
-                                  result.status === 'pass'
-                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                    : 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300'
-                                }`}>
+                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewSummaryStatusClass(result.status)}`}>
                                   {reviewStatusLabel(result.status)}
                                 </span>
                               </DataTableCell>
