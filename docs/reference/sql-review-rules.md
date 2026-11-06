@@ -1,0 +1,51 @@
+# SQL 審查規則（MySQL）
+
+規則在「SQL 審查規則」頁（`/sql-review-rules/mysql`）調整：開關、嚴重程度（error 會擋住送審；warning 只提示、仍可送審）與門檻。規則內容對應 Lark《Acme 數據庫開發規範》：規範中的「禁止」均指「原則禁止」，因此新規則多數預設 warning，例外可說明理由後送審。
+
+SELECT 寫法（`SELECT *`、深分頁、JOIN 張數等）屬應用程式碼審查，不在平台規則範圍。
+
+## 靜態規則（只看語法）
+
+| 規則 | 預設 | 範圍 | 說明 |
+|---|---|---|---|
+| `dml_no_where` | error | UPDATE / DELETE | 必須帶 WHERE |
+| `ddl_no_comment` | warning | CREATE TABLE | 表必須有 COMMENT |
+| `require_utf8mb4` | warning | CREATE TABLE | 表字元集為 utf8mb4 |
+| `require_innodb` | warning | CREATE TABLE | ENGINE=InnoDB |
+| `require_primary_key` | error | CREATE TABLE | 必須有主鍵 |
+| `prohibit_foreign_key` / `prohibit_trigger` / `prohibit_stored_function` / `prohibit_stored_procedure` / `prohibit_event` / `prohibit_view` | warning | — | 原則禁用的物件 |
+| `prohibit_reserved_column_name` | warning（預設關閉） | CREATE TABLE | 欄位名不得為保留字 |
+| `prohibit_ddl_algorithm_lock` | error | ALTER TABLE | 不得指定 `ALGORITHM` / `LOCK`；執行方式由 DBA 依平台判斷選擇 |
+| `alter_add_not_null_without_default` | warning | ALTER ADD COLUMN | NOT NULL 卻無 DEFAULT：既有資料被填入隱含預設值（0／空字串），舊版程式未帶該欄位的 INSERT 會 ERROR 1364；日期型別 ALTER 直接失敗 |
+| `require_standard_columns` | warning | CREATE TABLE | 必須有 `id`、`db_created_at`、`db_updated_at`、`is_deleted`（`CREATE TABLE ... LIKE` 除外） |
+| `require_bigint_unsigned_primary_key` | warning | CREATE TABLE | 主鍵（複合主鍵看第一欄）須為 BIGINT UNSIGNED AUTO_INCREMENT；業務自行產生的遞增 ID（如 Snowflake）說明後送審 |
+| `require_column_comment` | warning | CREATE / ALTER 欄位 | 每個欄位都要有 COMMENT |
+| `require_column_not_null` | warning | CREATE / ALTER 欄位 | 欄位應 NOT NULL（主鍵與 generated column 除外） |
+| `prohibit_blob_type` / `prohibit_float_double_type` / `prohibit_enum_type` / `prohibit_timestamp_type` | warning | CREATE / ALTER 欄位 | 禁用型別；TEXT 不受 BLOB 規則影響 |
+| `prohibit_utf8mb3` | error | 表、欄位、資料庫 | 禁用 utf8（utf8mb3），含 `CONVERT TO CHARACTER SET utf8` |
+| `require_table_collation` | warning | CREATE TABLE | 表層級宣告 `COLLATE utf8mb4_0900_ai_ci` |
+| `prohibit_column_charset` | warning | CREATE / ALTER 欄位 | 欄位原則上不另外指定 charset / collate（特殊需求如 `utf8mb4_bin` 說明理由送審） |
+| `naming_lowercase_snake_case` | warning | 表名、欄位名 | 全小寫加底線 |
+| `naming_index_prefix` | warning | 新增索引 | 一般索引 `idx_`、唯一索引 `uk_`；未命名索引也提示 |
+| `prohibit_reserved_table_name` | warning | CREATE / RENAME TABLE | 表名不得為保留字 |
+
+## Shadow 規則（DDL 工單，於 shadow 表執行時判斷）
+
+| 規則 | 預設 | 門檻 | 說明 |
+|---|---|---|---|
+| `ddl_table_rebuild` | warning | 5,000,000 列 | 判斷 MySQL 實際會用的演算法：INSTANT 只附註；INPLACE 與 COPY 一律提示（含是否重建表與列數）；COPY（擋寫入）一律建議、INPLACE 於表列數超過門檻（或無法取得列數）時建議改用 gh-ost / pt-osc |
+| `max_index_count` | warning | 6 | 執行後次要索引數超過門檻 |
+| `max_composite_index_columns` | warning | 5 | 新增的複合索引欄位數超過門檻 |
+| `prohibit_redundant_index` | warning | — | 新增索引與既有索引重複，或一方是另一方的最左前綴 |
+| `max_text_index_prefix_length` | warning | 20 | 新增索引對 TEXT/BLOB 欄位的前綴長度超過門檻 |
+
+索引規則比對 DDL 執行前後的 shadow 表索引，只檢查本次新增的索引，既有問題不重複報。
+
+### 演算法判斷方式
+
+在 shadow 空表上依序以 `ALGORITHM=INSTANT` → `INPLACE, LOCK=NONE` → `INPLACE, LOCK=SHARED` → `COPY` 執行（忽略使用者自帶的 ALGORITHM/LOCK）。MySQL 對不支援的演算法立即以 1845/1846 拒絕，第一個成功的即為未指定演算法時 MySQL 會選的方式。是否重建表以 InnoDB `TABLE_ID` 是否改變判斷，**平台資料庫帳號需 `PROCESS` 權限**；缺權限時只標示「無法判斷是否重建」，COPY 判斷不受影響。
+
+- 表列數取自 metadata 物件快照，無快照時讀目標的 `information_schema.TABLES`。
+- shadow 空表的 INSTANT 次數為 0；若物件快照顯示目標表 `instant_row_versions` 已達 64，ADD/DROP COLUMN 視為重建。
+- 演算法以平台 MySQL 版本判斷；與目標版本不同時，審查訊息會附註。
+- 判斷結果寫在 shadow 執行階段的審查訊息（如「執行方式：INSTANT」），DBA 執行時可依提示選擇 gh-ost / pt-osc。

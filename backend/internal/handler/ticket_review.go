@@ -94,6 +94,8 @@ type reviewTableMetadata struct {
 	tableName     string
 	rowCount      *int64
 	dataSizeBytes *int64
+	// instantRowVersions is the table's InnoDB TOTAL_ROW_VERSIONS from the metadata snapshot, when known.
+	instantRowVersions *int
 }
 
 func (h *TicketHandler) runTicketSQLReview(ctx context.Context, dbConnID uint64, sqlContent string, databaseName *string) []ticketReviewItem {
@@ -196,6 +198,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 	ruleLoadStartedAt := time.Now()
 	rules, err := h.sqlReviewRules.List(ctx)
 	ruleLoadDuration = time.Since(ruleLoadStartedAt)
+	ruleConfig := reviewRuleConfig{enabled: map[string]bool{}, severity: map[string]string{}, threshold: map[string]int64{}}
 	if err == nil {
 		ruleMap := make(map[string]bool, len(rules))
 		ruleSeverity := make(map[string]string, len(rules))
@@ -209,7 +212,11 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 			if rule.RuleName == "high_row_count" && rule.Threshold != nil {
 				rowThreshold = *rule.Threshold
 			}
+			if rule.Threshold != nil {
+				ruleConfig.threshold[rule.RuleName] = *rule.Threshold
+			}
 		}
+		ruleConfig.enabled, ruleConfig.severity = ruleMap, ruleSeverity
 		staticStartedAt := time.Now()
 		results = append(results, buildStaticValidationItems(parsedStatements, ruleMap, ruleSeverity)...)
 		staticDuration = time.Since(staticStartedAt)
@@ -222,7 +229,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 
 	if ticketType == model.TicketTypeDDL && dialect == sqlparse.DialectMySQL {
 		shadowStartedAt := time.Now()
-		results = append(results, h.runMySQLDDLShadowValidation(ctx, dbConnID, parsedStatements, databaseName)...)
+		results = append(results, h.runMySQLDDLShadowValidation(ctx, dbConnID, parsedStatements, databaseName, tableMetadataBySeq, ruleConfig)...)
 		shadowDuration = time.Since(shadowStartedAt)
 	}
 
@@ -283,6 +290,7 @@ func (h *TicketHandler) loadReviewTableMetadata(ctx context.Context, dbConnID ui
 			metadata.tableName = snapshot.TableName
 			metadata.rowCount = &rowCount
 			metadata.dataSizeBytes = &dataSizeBytes
+			metadata.instantRowVersions = snapshot.InstantRowVersions
 		}
 		items[statementTarget.seq] = append(items[statementTarget.seq], metadata)
 	}
@@ -661,6 +669,8 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 	dbConnID uint64,
 	statements []sqlparse.ParsedStatement,
 	databaseName *string,
+	metadataBySeq map[int][]reviewTableMetadata,
+	rules reviewRuleConfig,
 ) (items []ticketReviewItem) {
 	startedAt := time.Now()
 	timings := &mysqlShadowValidationTimings{}
@@ -715,7 +725,11 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 
 	for _, stmt := range statements {
 		statementKind := string(stmt.Kind)
-		target, rewriteSQL, prepErr, execErr := h.prepareMySQLShadowValidation(ctx, readonlyDB, metaDB, stmt, nullableStringValue(databaseName), tableShadowCloneTables, tableSchemaInfo, tableShadowCloneErr, tableExistenceErrors[stmt.Seq], tableShadow, timings)
+		var metadata *reviewTableMetadata
+		if tables := metadataBySeq[stmt.Seq]; len(tables) > 0 {
+			metadata = &tables[0]
+		}
+		target, rewriteSQL, prepErr, execErr := h.prepareMySQLShadowValidation(ctx, readonlyDB, metaDB, stmt, nullableStringValue(databaseName), tableShadowCloneTables, tableSchemaInfo, tableShadowCloneErr, tableExistenceErrors[stmt.Seq], tableShadow, timings, metadata, rules)
 		if prepErr != nil {
 			items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStagePrepare), statementKind, target.objectType, 0, []string{sanitizeMySQLShadowValidationError(prepErr)}))
 			continue
@@ -725,7 +739,11 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 			items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStageExecute), statementKind, target.objectType, 0, []string{sanitizeMySQLShadowValidationError(execErr)}))
 			continue
 		}
-		items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStageExecute), statementKind, target.objectType, 0, nil))
+		status := "pass"
+		if target.findings.status != "" {
+			status = target.findings.status
+		}
+		items = append(items, buildValidationReviewItemWithStatus(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStageExecute), statementKind, target.objectType, 0, status, target.findings.issues))
 		_ = rewriteSQL
 	}
 
@@ -804,6 +822,7 @@ type mysqlTableShadowState struct {
 
 type ddlShadowTarget struct {
 	objectType string
+	findings   ddlStandardFindings
 }
 
 func (h *TicketHandler) prepareMySQLShadowValidation(
@@ -818,6 +837,8 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 	tableExistenceErr error,
 	tableShadow *mysqlTableShadowState,
 	timings *mysqlShadowValidationTimings,
+	metadata *reviewTableMetadata,
+	rules reviewRuleConfig,
 ) (ddlShadowTarget, string, error, error) {
 	target := ddlShadowTarget{objectType: inferDDLObjectType(stmt)}
 
@@ -847,6 +868,11 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 			tableShadow.cleanup = cleanup
 		}
 		session := tableShadow.session
+		// Capture the real target before the rewrite points the shared AST at the shadow database.
+		var sourceTable reviewTableTarget
+		if targets := mysqlReviewTableTargets(stmt, selectedDatabase); len(targets) > 0 {
+			sourceTable = targets[0]
+		}
 		rewrittenSQL, err := rewriteMySQLTableDDLForSession(ctx, stmt, selectedDatabase, session)
 		if err != nil {
 			return target, "", err, nil
@@ -856,7 +882,7 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 			return target, "", err, nil
 		}
 		executeStartedAt := time.Now()
-		executeErr := session.exec(ctx, rewrittenSQL)
+		executeErr := h.executeMySQLShadowTableDDL(ctx, readonlyDB, session, stmt, rewrittenSQL, sourceTable, metadata, rules, &target.findings)
 		if timings != nil {
 			timings.executeDDL += time.Since(executeStartedAt)
 		}
@@ -2209,6 +2235,21 @@ func buildStaticValidationItems(statements []sqlparse.ParsedStatement, ruleMap m
 				issues = append(issues, formatReviewIssue(ruleSeverity[ruleName], issue))
 			}
 			status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[ruleName]))
+		}
+		if node, ok := stmt.AST.(tidbast.StmtNode); ok {
+			for _, ruleName := range sqlreview.MySQLStandardStaticRuleNames {
+				if !ruleMap[ruleName] {
+					continue
+				}
+				ruleIssues := sqlreview.RunMySQLStandardCheck(ruleName, node)
+				if len(ruleIssues) == 0 {
+					continue
+				}
+				for _, issue := range ruleIssues {
+					issues = append(issues, formatReviewIssue(ruleSeverity[ruleName], issue))
+				}
+				status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[ruleName]))
+			}
 		}
 		items = append(items, buildValidationReviewItemWithStatus(stmt.Seq, stmt.RawSQL, validationMethodStaticRule, nil, string(stmt.Kind), inferReviewObjectType(stmt), 0, status, issues))
 	}

@@ -1,0 +1,76 @@
+package handler
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/dbre-maestro/maestro/internal/sqlparse"
+	tidbast "github.com/pingcap/tidb/pkg/parser/ast"
+)
+
+func rebuildRules() reviewRuleConfig {
+	return reviewRuleConfig{
+		enabled:   map[string]bool{"ddl_table_rebuild": true},
+		severity:  map[string]string{"ddl_table_rebuild": "warning"},
+		threshold: map[string]int64{"ddl_table_rebuild": 5_000_000},
+	}
+}
+
+func parseAlter(t *testing.T, sql string) *tidbast.AlterTableStmt {
+	t.Helper()
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, sql)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed.Statements[0].AST.(*tidbast.AlterTableStmt)
+}
+
+// DBAs must see every non-INSTANT execution; gh-ost / pt-osc is suggested for COPY (blocks writes) and for
+// INPLACE only above the row threshold, so small-table INPLACE changes do not push needless tool runs.
+func TestEvaluateTableRebuildReportsNonInstantAndRecommendsToolsByThreshold(t *testing.T) {
+	alter := parseAlter(t, "ALTER TABLE t MODIFY name VARCHAR(50) NOT NULL")
+	same := &shadowTableState{tableIDs: []int64{1}}
+	rebuilt := &shadowTableState{tableIDs: []int64{2}}
+	cases := []struct {
+		name          string
+		probe         ddlAlgorithmProbe
+		after         *shadowTableState
+		rows          int64
+		wantWarn      bool
+		wantRecommend bool
+		wantText      string
+	}{
+		{"instant", ddlAlgorithmProbe{algorithm: "INSTANT"}, same, 100_000_000, false, false, "INSTANT"},
+		{"inplace small no rebuild", ddlAlgorithmProbe{algorithm: "INPLACE", lock: "NONE"}, same, 100, true, false, "不重建表"},
+		{"inplace small rebuild", ddlAlgorithmProbe{algorithm: "INPLACE", lock: "NONE"}, rebuilt, 100, true, false, "重建整張表"},
+		{"inplace large", ddlAlgorithmProbe{algorithm: "INPLACE", lock: "NONE"}, same, 6_000_000, true, true, "超過 5000000 列門檻"},
+		{"copy small", ddlAlgorithmProbe{algorithm: "COPY"}, rebuilt, 100, true, true, "擋住寫入"},
+	}
+	for _, tc := range cases {
+		rows := tc.rows
+		var findings ddlStandardFindings
+		(&TicketHandler{}).evaluateTableRebuild(context.Background(), nil, nil, alter, &tc.probe, same, tc.after, reviewTableTarget{}, &reviewTableMetadata{rowCount: &rows}, rebuildRules(), &findings)
+		text := strings.Join(findings.issues, "\n")
+		if (findings.status == "warn") != tc.wantWarn {
+			t.Fatalf("%s: status = %q, want warn=%v (%s)", tc.name, findings.status, tc.wantWarn, text)
+		}
+		if strings.Contains(text, "gh-ost") != tc.wantRecommend {
+			t.Fatalf("%s: recommendation = %v, want %v (%s)", tc.name, strings.Contains(text, "gh-ost"), tc.wantRecommend, text)
+		}
+		if !strings.Contains(text, tc.wantText) {
+			t.Fatalf("%s: %q missing %q", tc.name, text, tc.wantText)
+		}
+	}
+}
+
+// The empty shadow clone always allows INSTANT; a real table at 64 INSTANT versions rebuilds instead.
+func TestEvaluateTableRebuildTreatsInstantLimitAsRebuild(t *testing.T) {
+	alter := parseAlter(t, "ALTER TABLE t ADD COLUMN c INT NOT NULL DEFAULT 0")
+	rows, versions := int64(100), 64
+	var findings ddlStandardFindings
+	(&TicketHandler{}).evaluateTableRebuild(context.Background(), nil, nil, alter, &ddlAlgorithmProbe{algorithm: "INSTANT"}, &shadowTableState{tableIDs: []int64{1}}, &shadowTableState{tableIDs: []int64{1}}, reviewTableTarget{}, &reviewTableMetadata{rowCount: &rows, instantRowVersions: &versions}, rebuildRules(), &findings)
+	if findings.status != "warn" || !strings.Contains(strings.Join(findings.issues, ""), "INSTANT 次數已達 64/64") {
+		t.Fatalf("findings = %+v, want instant-limit rebuild warning", findings)
+	}
+}

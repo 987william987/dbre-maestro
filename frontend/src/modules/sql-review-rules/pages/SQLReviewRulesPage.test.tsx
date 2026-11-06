@@ -158,6 +158,31 @@ describe('SQLReviewRulesPage', () => {
     expect(screen.getByDisplayValue('N/A')).toBeDisabled()
   })
 
+  // Count/width/prefix limits come from the database standard but differ per team, so DBAs must be able to
+  // tune them; the placeholder must name the unit (an index count is not a row limit).
+  it('lets DBAs tune standard rule thresholds with rule-specific labels', async () => {
+    const rule = (id: number, ruleName: string, threshold: number | null) => ({
+      id, rule_name: ruleName, enabled: true, threshold, description: 'legacy text', updated_by: 1, updated_at: '2026-01-01T00:00:00Z',
+    })
+    mockedListSQLReviewRules.mockResolvedValue({
+      rules: [rule(1, 'max_index_count', 6), rule(2, 'ddl_table_rebuild', null), rule(3, 'prohibit_utf8mb3', null)],
+    })
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <SQLReviewRulesPage />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Warn when a table would exceed the configured number of secondary indexes.')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('6')).toBeEnabled()
+    expect(screen.getByPlaceholderText('Row threshold')).toBeEnabled()
+    expect(screen.getByText('Prohibit utf8 (utf8mb3); use utf8mb4.')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('N/A')).toBeDisabled()
+  })
+
   it('keeps all rule controls reachable through horizontal scrolling on narrow viewports', async () => {
     render(<MemoryRouter><ToastProvider><SQLReviewRulesPage /></ToastProvider></MemoryRouter>)
 
