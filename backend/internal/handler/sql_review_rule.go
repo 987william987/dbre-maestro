@@ -96,5 +96,9 @@ func (h *SQLReviewRuleHandler) Patch(w http.ResponseWriter, r *http.Request) {
 }
 
 func sqlReviewRuleSupportsThreshold(name string) bool {
-	return name == "high_row_count"
+	switch name {
+	case "high_row_count", "ddl_table_rebuild", "max_index_count", "max_composite_index_columns", "max_text_index_prefix_length":
+		return true
+	}
+	return false
 }

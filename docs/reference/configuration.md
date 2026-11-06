@@ -111,6 +111,8 @@ TO '<app_user>'@'%';
 
 `<app_user>` 必須與該環境 `DB_DSN` 使用的帳號一致；目前 Testnet 使用 `maestro_app_nonprod`，Production 使用 `maestro_app_prod`。本機 Compose 的 `maestro_app` 只適用於本機容器。
 
+另需 `GRANT PROCESS ON *.* TO '<app_user>'@'%';`，供 DDL 審查讀取 shadow 表的 InnoDB `TABLE_ID` 判斷是否重建表；未授權時 `ddl_table_rebuild` 只能判斷演算法，無法判斷 INPLACE 是否重建。
+
 這組權限只適用於平台建立的 `shadow_%` 暫存 schema。`CREATE`／`DROP`／`REFERENCES`／`ALTER` 與 `INSERT` 支援 DDL shadow validation（包含 rename）；`SELECT`／`INSERT`／`UPDATE`／`DELETE` 則讓 Change Plan Hybrid Review 能對改寫後的 DML 執行 `EXPLAIN`。MySQL 即使不實際執行 DML，仍會在 `EXPLAIN` 階段檢查對應權限。
 
 Migration 帳號只負責 `maestro` schema migration，不負責管理其他帳號授權，也不需要 `WITH GRANT OPTION`：

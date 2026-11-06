@@ -694,7 +694,7 @@ func verifyCrossDatabaseTicketShadowValidation(t *testing.T, ctx context.Context
 	handler := &TicketHandler{}
 	state := &mysqlTableShadowState{}
 	for _, stmt := range parsed.Statements {
-		_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+		_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil, nil, reviewRuleConfig{})
 		if prepErr != nil {
 			t.Fatalf("statement %d prepare error = %v, want cross-database clone to succeed", stmt.Seq, prepErr)
 		}
@@ -744,7 +744,7 @@ func verifyReviewDatabaseMatrixAgainstMySQL(t *testing.T, ctx context.Context, t
 		}
 		state := &mysqlTableShadowState{}
 		for _, stmt := range parsed.Statements {
-			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil, nil, reviewRuleConfig{})
 			if prepErr != nil || execErr != nil {
 				if state.cleanup != nil {
 					state.cleanup()
@@ -926,7 +926,7 @@ func verifyShadowReviewUnderPoolLimit(t *testing.T, ctx context.Context, targetD
 		}()
 		startedAt := time.Now()
 		for _, stmt := range parsed.Statements {
-			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(reviewCtx, targetDB.DB, shadow, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(reviewCtx, targetDB.DB, shadow, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil, nil, reviewRuleConfig{})
 			if prepErr != nil || execErr != nil {
 				return fmt.Errorf("%q failed after %v: prepare = %v, execute = %v", stmt.RawSQL, time.Since(startedAt).Round(time.Millisecond), prepErr, execErr)
 			}
