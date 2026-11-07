@@ -458,14 +458,14 @@ func verifyChangePlanDDLSharesShadowRules(t *testing.T, ctx context.Context, db,
 	if err != nil {
 		t.Fatalf("prospective review: %v", err)
 	}
-	copyFindings := strings.Join(results[0].Findings.issues, "\n")
+	copyFindings := reviewIssuesText(results[0].Findings.issues)
 	if results[0].Findings.status != "warn" || !strings.Contains(copyFindings, "COPY") {
 		t.Fatalf("INT->BIGINT findings = %+v, want COPY warning", results[0].Findings)
 	}
-	if instant := strings.Join(results[1].Findings.issues, "\n"); results[1].Findings.status != "" || !strings.Contains(instant, "INSTANT") {
+	if instant := reviewIssuesText(results[1].Findings.issues); results[1].Findings.status != "" || !strings.Contains(instant, "INSTANT") {
 		t.Fatalf("ADD COLUMN findings = %+v, want INSTANT note", results[1].Findings)
 	}
-	if index := strings.Join(results[2].Findings.issues, "\n"); results[2].Findings.status != "warn" || !strings.Contains(index, "idx_a (a) 與 idx_ab (a, b) 重複或冗餘") {
+	if index := reviewIssuesText(results[2].Findings.issues); results[2].Findings.status != "warn" || !strings.Contains(index, "idx_a (a) 與 idx_ab (a, b) 重複或冗餘") {
 		t.Fatalf("ADD INDEX findings = %+v, want redundant index warning", results[2].Findings)
 	}
 }
@@ -496,7 +496,7 @@ func verifyTicketAndChangePlanReviewParity(t *testing.T, ctx context.Context, db
 	}
 	type outcome struct {
 		status string
-		issues []string
+		issues model.ReviewIssues
 	}
 
 	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, sqlText)
@@ -1093,4 +1093,11 @@ func verifyShadowReviewUnderPoolLimit(t *testing.T, ctx context.Context, targetD
 			}
 		})
 	}
+}
+
+func reviewIssuesText(issues model.ReviewIssues) string {
+	if message := issues.Message(); message != nil {
+		return *message
+	}
+	return ""
 }

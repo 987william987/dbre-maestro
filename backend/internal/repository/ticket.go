@@ -1636,8 +1636,8 @@ func (r *TicketRepo) ReplaceReviewResults(ctx context.Context, ticketID uint64, 
 	for _, result := range results {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO ticket_review_results
-			 (ticket_id, seq, sql_stmt, phase, validation_stage, statement_kind, object_type, tables_json, validation_method, scan_rows, status, message, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 (ticket_id, seq, sql_stmt, phase, validation_stage, statement_kind, object_type, tables_json, validation_method, scan_rows, status, message, issues, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ticketID,
 			result.Seq,
 			result.SQLStmt,
@@ -1650,6 +1650,7 @@ func (r *TicketRepo) ReplaceReviewResults(ctx context.Context, ticketID uint64, 
 			result.ScanRows,
 			result.Status,
 			result.Message,
+			result.Issues,
 			timeutil.NowUTC(),
 		); err != nil {
 			return fmt.Errorf("insert ticket review result: %w", err)
@@ -1666,7 +1667,7 @@ func (r *TicketRepo) ReplaceReviewResults(ctx context.Context, ticketID uint64, 
 func (r *TicketRepo) ListReviewResults(ctx context.Context, ticketID uint64) ([]model.TicketReviewResult, error) {
 	results := []model.TicketReviewResult{}
 	if err := r.db.SelectContext(ctx, &results,
-		`SELECT id, ticket_id, seq, sql_stmt, phase, validation_stage, statement_kind, object_type, tables_json, validation_method, scan_rows, status, message, created_at
+		`SELECT id, ticket_id, seq, sql_stmt, phase, validation_stage, statement_kind, object_type, tables_json, validation_method, scan_rows, status, message, issues, created_at
 		 FROM ticket_review_results
 		 WHERE ticket_id = ?
 		 ORDER BY seq ASC, id ASC`,

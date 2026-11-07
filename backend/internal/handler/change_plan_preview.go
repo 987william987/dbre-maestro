@@ -23,6 +23,7 @@ type changePlanPreviewStatement struct {
 	NormalizedSQL      string                       `json:"normalized_sql"`
 	Status             string                       `json:"status"`
 	Message            *string                      `json:"message,omitempty"`
+	Issues             model.ReviewIssues           `json:"issues,omitempty"`
 	ReviewMode         changePlanReviewMode         `json:"review_mode,omitempty"`
 	ScanRowsConfidence changePlanScanRowsConfidence `json:"scan_rows_confidence,omitempty"`
 	ReasonCode         string                       `json:"reason_code,omitempty"`
@@ -254,14 +255,16 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 				normalized = append(normalized, normalizedSQL)
 				status := "pass"
 				var message *string
+				var issues model.ReviewIssues
 				if statementIndex < len(staticResults) && staticResults[statementIndex].Status != "pass" {
 					status = staticResults[statementIndex].Status
 					message = staticResults[statementIndex].Message
+					issues = staticResults[statementIndex].Issues
 					if status == "error" {
 						result.FullReviewStatus = "failed"
 					}
 				}
-				statements = append(statements, changePlanPreviewStatement{Seq: statement.Seq, Kind: statement.Kind, RawSQL: strings.TrimSpace(statement.RawSQL), NormalizedSQL: normalizedSQL, Status: status, Message: message})
+				statements = append(statements, changePlanPreviewStatement{Seq: statement.Seq, Kind: statement.Kind, RawSQL: strings.TrimSpace(statement.RawSQL), NormalizedSQL: normalizedSQL, Status: status, Message: message, Issues: issues})
 				if dialect == sqlparse.DialectMySQL {
 					source := changePlanPreviewSource{blockPosition: stage.Position, statementSeq: statement.Seq, startLine: 1}
 					if positions := sources[stage.Position]; statementIndex < len(positions) {
@@ -331,7 +334,8 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 			statement.ScanRowsConfidence = plan.ScanRowsConfidence
 			statement.ReasonCode = plan.ReasonCode
 			if findings := prospectiveResults[index].Findings; len(findings.issues) > 0 {
-				statement.Status, statement.Message = mergeReviewOutcome(statement.Status, statement.Message, findings.status, findings.issues)
+				statement.Status, statement.Issues = mergeReviewOutcome(statement.Status, statement.Issues, findings.status, findings.issues)
+				statement.Message = statement.Issues.Message()
 				if statement.Status == "error" {
 					result.FullReviewStatus = "failed"
 				}
@@ -358,11 +362,8 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 					}
 					// Keep every finding of the ordinary review (warnings included), merged the same way as
 					// ticket results; lines already reported by the static rules above are not repeated.
-					var lines []string
-					if reviewItem.Message != nil {
-						lines = append(lines, *reviewItem.Message)
-					}
-					statement.Status, statement.Message = mergeReviewOutcome(statement.Status, statement.Message, reviewItem.Status, lines)
+					statement.Status, statement.Issues = mergeReviewOutcome(statement.Status, statement.Issues, reviewItem.Status, reviewItemIssues(reviewItem))
+					statement.Message = statement.Issues.Message()
 				}
 				if statement.Status == "error" {
 					result.FullReviewStatus = "failed"

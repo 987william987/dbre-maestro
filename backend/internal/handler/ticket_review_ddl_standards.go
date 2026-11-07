@@ -91,17 +91,19 @@ type ddlAlgorithmProbe struct {
 
 // ddlStandardFindings is attached to the shadow execute-stage review item.
 type ddlStandardFindings struct {
-	issues []string
+	issues model.ReviewIssues
 	status string
 }
 
-func (f *ddlStandardFindings) add(rules reviewRuleConfig, ruleName, message string) {
-	f.issues = append(f.issues, formatReviewIssue(rules.severity[ruleName], message))
+func (f *ddlStandardFindings) add(rules reviewRuleConfig, ruleName string, issue model.ReviewIssue) {
+	f.issues = append(f.issues, withReviewSeverity(rules.severity[ruleName], issue))
 	f.status = strongestReviewStatus(f.status, configuredReviewStatus(rules.severity[ruleName]))
 }
 
-func (f *ddlStandardFindings) note(message string) {
-	f.issues = append(f.issues, message)
+// note adds an informational line (no severity), such as how the DDL will be executed.
+func (f *ddlStandardFindings) note(issue model.ReviewIssue) {
+	issue.Level = "note"
+	f.issues = append(f.issues, issue)
 }
 
 // executeMySQLShadowTableDDL runs a table DDL on the shadow clone, applying the shadow-based standard rules
@@ -246,31 +248,43 @@ func (h *TicketHandler) evaluateTableRebuild(
 	// recommended for COPY (writes are blocked throughout) and for INPLACE on tables above the threshold.
 	switch {
 	case probe.algorithm == "COPY":
-		findings.add(rules, "ddl_table_rebuild", fmt.Sprintf("MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入（表%s）。建議改用 gh-ost / pt-osc 執行", rowsText))
+		findings.add(rules, "ddl_table_rebuild", model.ReviewIssue{
+			Code:   "ddl_table_rebuild.copy",
+			Params: map[string]any{"rows": rows},
+			Text:   fmt.Sprintf("MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入（表%s）。建議改用 gh-ost / pt-osc 執行", rowsText),
+		})
 	case probe.algorithm == "INPLACE" || instantLimitReached:
+		// params mirror the message parts so the UI can compose the same sentence in another language.
+		params := map[string]any{"lock": lockLabel(probe), "rows": rows, "threshold": threshold}
 		var detail string
 		switch {
 		case instantLimitReached:
+			params["detail"], params["versions"], params["limit"] = "instant_limit", *metadata.instantRowVersions, model.MySQLInstantRowVersionLimit
 			detail = fmt.Sprintf("此表 INSTANT 次數已達 %d/%d，MySQL 會改為重建整張表", *metadata.instantRowVersions, model.MySQLInstantRowVersionLimit)
 		case rebuild:
+			params["detail"] = "rebuild"
 			detail = fmt.Sprintf("LOCK=%s，重建整張表", lockLabel(probe))
 		case !rebuildKnown:
+			params["detail"] = "rebuild_unknown"
 			detail = fmt.Sprintf("LOCK=%s，無法判斷是否重建表（平台資料庫帳號需 PROCESS 權限）", lockLabel(probe))
 		default:
+			params["detail"] = "no_rebuild"
 			detail = fmt.Sprintf("LOCK=%s，不重建表", lockLabel(probe))
 		}
 		message := fmt.Sprintf("MySQL 將以 INPLACE 執行（%s；不擋寫入，但耗時與 IO 隨表大小增加，表%s）", detail, rowsText)
 		switch {
 		case rows == nil:
+			params["advice"] = "rows_unknown"
 			message += fmt.Sprintf("。無法取得表列數，超過 %d 列時建議改用 gh-ost / pt-osc 執行", threshold)
 		case *rows > threshold:
+			params["advice"] = "over_threshold"
 			message += fmt.Sprintf("，超過 %d 列門檻，建議改用 gh-ost / pt-osc 執行", threshold)
 		}
-		findings.add(rules, "ddl_table_rebuild", message)
+		findings.add(rules, "ddl_table_rebuild", model.ReviewIssue{Code: "ddl_table_rebuild.inplace", Params: params, Text: message})
 	default:
-		findings.note("執行方式：INSTANT（只改 metadata，不重建表）")
+		findings.note(model.ReviewIssue{Code: "ddl_algorithm.instant", Text: "執行方式：INSTANT（只改 metadata，不重建表）"})
 	}
-	if note := mysqlVersionMismatchNote(ctx, readonlyDB, session); note != "" {
+	if note := mysqlVersionMismatchNote(ctx, readonlyDB, session); note.Text != "" {
 		findings.note(note)
 	}
 }
@@ -315,18 +329,22 @@ func tableRowCount(ctx context.Context, readonlyDB *sql.DB, table reviewTableTar
 }
 
 // mysqlVersionMismatchNote flags that the algorithm was decided on the shadow server's MySQL version.
-func mysqlVersionMismatchNote(ctx context.Context, readonlyDB *sql.DB, session *mysqlShadowSession) string {
+func mysqlVersionMismatchNote(ctx context.Context, readonlyDB *sql.DB, session *mysqlShadowSession) model.ReviewIssue {
 	var target, shadow string
 	if readonlyDB == nil || readonlyDB.QueryRowContext(ctx, "SELECT VERSION()").Scan(&target) != nil {
-		return ""
+		return model.ReviewIssue{}
 	}
 	if session.withConn(ctx, func(conn *sql.Conn) error { return conn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&shadow) }) != nil {
-		return ""
+		return model.ReviewIssue{}
 	}
 	if mysqlBaseVersion(target) == mysqlBaseVersion(shadow) {
-		return ""
+		return model.ReviewIssue{}
 	}
-	return fmt.Sprintf("注意：執行方式以平台 MySQL %s 判斷，目標為 %s，版本不同時結果可能有差異", mysqlBaseVersion(shadow), mysqlBaseVersion(target))
+	return model.ReviewIssue{
+		Code:   "ddl_algorithm.version_mismatch",
+		Params: map[string]any{"shadow": mysqlBaseVersion(shadow), "target": mysqlBaseVersion(target)},
+		Text:   fmt.Sprintf("注意：執行方式以平台 MySQL %s 判斷，目標為 %s，版本不同時結果可能有差異", mysqlBaseVersion(shadow), mysqlBaseVersion(target)),
+	}
 }
 
 func mysqlBaseVersion(version string) string {
@@ -474,14 +492,22 @@ func evaluateShadowIndexRules(before, after *shadowTableState, rules reviewRuleC
 			}
 		}
 		if int64(count) > limit {
-			findings.add(rules, "max_index_count", fmt.Sprintf("表的索引數量（不含主鍵）將達 %d 個，超過建議上限 %d；每個索引都會拖慢寫入", count, limit))
+			findings.add(rules, "max_index_count", model.ReviewIssue{
+				Code:   "max_index_count",
+				Params: map[string]any{"count": count, "limit": limit},
+				Text:   fmt.Sprintf("表的索引數量（不含主鍵）將達 %d 個，超過建議上限 %d；每個索引都會拖慢寫入", count, limit),
+			})
 		}
 	}
 	if rules.enabled["max_composite_index_columns"] {
 		limit := rules.thresholdOr("max_composite_index_columns", defaultMaxCompositeIndexColumns)
 		for _, name := range addedNames {
 			if index := after.indexes[name]; int64(len(index.columns)) > limit {
-				findings.add(rules, "max_composite_index_columns", fmt.Sprintf("索引 %s 有 %d 個欄位，超過建議上限 %d", name, len(index.columns), limit))
+				findings.add(rules, "max_composite_index_columns", model.ReviewIssue{
+					Code:   "max_composite_index_columns",
+					Params: map[string]any{"index": name, "columns": len(index.columns), "limit": limit},
+					Text:   fmt.Sprintf("索引 %s 有 %d 個欄位，超過建議上限 %d", name, len(index.columns), limit),
+				})
 			}
 		}
 	}
@@ -494,14 +520,18 @@ func evaluateShadowIndexRules(before, after *shadowTableState, rules reviewRuleC
 			}
 			for _, part := range index.parts {
 				if isTextOrBlobType(after.columns[part.column].dataType) && part.prefix > limit {
-					findings.add(rules, "max_text_index_prefix_length", fmt.Sprintf("索引 %s 對 TEXT/BLOB 欄位 %s 建了長度 %d 的前綴索引，超過上限 %d", name, part.column, part.prefix, limit))
+					findings.add(rules, "max_text_index_prefix_length", model.ReviewIssue{
+						Code:   "max_text_index_prefix_length",
+						Params: map[string]any{"index": name, "column": part.column, "prefix": part.prefix, "limit": limit},
+						Text:   fmt.Sprintf("索引 %s 對 TEXT/BLOB 欄位 %s 建了長度 %d 的前綴索引，超過上限 %d", name, part.column, part.prefix, limit),
+					})
 				}
 			}
 		}
 	}
 	if rules.enabled["prohibit_redundant_index"] {
-		for _, message := range redundantIndexMessages(after.indexes, added) {
-			findings.add(rules, "prohibit_redundant_index", message)
+		for _, issue := range redundantIndexIssues(after.indexes, added) {
+			findings.add(rules, "prohibit_redundant_index", issue)
 		}
 	}
 }
@@ -514,15 +544,15 @@ func isTextOrBlobType(dataType string) bool {
 	return false
 }
 
-// redundantIndexMessages reports a non-unique BTREE index whose columns are a leading prefix of another
+// redundantIndexIssues reports a non-unique BTREE index whose columns are a leading prefix of another
 // index (including the primary key), when either index is added by this DDL.
-func redundantIndexMessages(indexes map[string]shadowIndex, added map[string]bool) []string {
+func redundantIndexIssues(indexes map[string]shadowIndex, added map[string]bool) []model.ReviewIssue {
 	names := make([]string, 0, len(indexes))
 	for name := range indexes {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var messages []string
+	var issues []model.ReviewIssue
 	for _, redundantName := range names {
 		redundant := indexes[redundantName]
 		if !redundant.nonUnique || redundant.indexType != "BTREE" {
@@ -543,9 +573,14 @@ func redundantIndexMessages(indexes map[string]shadowIndex, added map[string]boo
 			if len(covering.columns) == len(redundant.columns) && covering.nonUnique && coveringName < redundantName {
 				continue
 			}
-			messages = append(messages, fmt.Sprintf("索引 %s (%s) 與 %s (%s) 重複或冗餘", redundantName, strings.Join(redundant.columns, ", "), coveringName, strings.Join(covering.columns, ", ")))
+			redundantColumns, coveringColumns := strings.Join(redundant.columns, ", "), strings.Join(covering.columns, ", ")
+			issues = append(issues, model.ReviewIssue{
+				Code:   "prohibit_redundant_index",
+				Params: map[string]any{"index": redundantName, "columns": redundantColumns, "covering": coveringName, "coveringColumns": coveringColumns},
+				Text:   fmt.Sprintf("索引 %s (%s) 與 %s (%s) 重複或冗餘", redundantName, redundantColumns, coveringName, coveringColumns),
+			})
 			break
 		}
 	}
-	return messages
+	return issues
 }

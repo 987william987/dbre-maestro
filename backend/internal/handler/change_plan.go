@@ -478,7 +478,7 @@ func (h *ChangePlanHandler) changePlanTicketInputs(ctx context.Context, plan *mo
 				for _, table := range statement.Tables {
 					tables = append(tables, model.TicketReviewTable{DatabaseName: table.DatabaseName, SchemaName: table.SchemaName, TableName: table.TableName, RowCount: table.RowCount, DataSizeBytes: table.DataSizeBytes})
 				}
-				reviews = append(reviews, model.TicketReviewResult{Seq: statement.Seq, SQLStmt: statement.RawSQL, StatementKind: stringPtr(string(statement.Kind)), Tables: tables, ScanRows: pointerInt64Value(statement.ScanRows), Status: statement.Status, Message: statement.Message, ValidationMethod: stringPtr(string(statement.ReviewMode))})
+				reviews = append(reviews, model.TicketReviewResult{Seq: statement.Seq, SQLStmt: statement.RawSQL, StatementKind: stringPtr(string(statement.Kind)), Tables: tables, ScanRows: pointerInt64Value(statement.ScanRows), Status: statement.Status, Message: statement.Message, Issues: statement.Issues, ValidationMethod: stringPtr(string(statement.ReviewMode))})
 			}
 			inputs = append(inputs, repository.ChangePlanTicketInput{ItemID: item.ID, Ticket: ticket, ReviewResults: reviews, Workflow: resolution, InitialStatus: status})
 		}

@@ -172,7 +172,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 					staticStartedAt := time.Now()
 					issues := sqlreview.RunStaticChecks(sqlContent, map[string]bool{rule: true})
 					for index := range issues {
-						issues[index] = formatReviewIssue(ruleSeverity[rule], issues[index])
+						issues[index] = withReviewSeverity(ruleSeverity[rule], issues[index])
 					}
 					staticDuration = time.Since(staticStartedAt)
 					return []ticketReviewItem{buildValidationReviewItemWithStatus(1, strings.TrimSpace(sqlContent), validationMethodStaticRule, nil, "create", "system", 0, configuredReviewStatus(ruleSeverity[rule]), issues)}
@@ -648,11 +648,11 @@ func (h *TicketHandler) runMySQLDMLExplainValidation(
 			items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLExplain, nil, statementKind, "table", 0, []string{err.Error()}))
 			continue
 		}
-		messages := make([]string, 0, len(explainResult.Issues))
+		messages := make(model.ReviewIssues, 0, len(explainResult.Issues))
 		status := "pass"
 		for _, issue := range explainResult.Issues {
 			if ruleMap[issue.Kind] {
-				messages = append(messages, formatReviewIssue(ruleSeverity[issue.Kind], issue.Msg))
+				messages = append(messages, withReviewSeverity(ruleSeverity[issue.Kind], model.ReviewIssue{Code: issue.Kind, Params: issue.Params, Text: issue.Msg}))
 				status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[issue.Kind]))
 			}
 		}
@@ -2218,7 +2218,7 @@ func buildStaticValidationItems(statements []sqlparse.ParsedStatement, ruleMap m
 	staticRuleNames := []string{"dml_no_where", "ddl_no_comment", "require_utf8mb4", "require_innodb", "require_primary_key", "prohibit_foreign_key", "prohibit_stored_procedure", "prohibit_view", "prohibit_reserved_column_name"}
 	items := make([]ticketReviewItem, 0, len(statements))
 	for _, stmt := range statements {
-		var issues []string
+		var issues model.ReviewIssues
 		status := "pass"
 		for _, ruleName := range staticRuleNames {
 			if !ruleMap[ruleName] {
@@ -2229,7 +2229,7 @@ func buildStaticValidationItems(statements []sqlparse.ParsedStatement, ruleMap m
 				continue
 			}
 			for _, issue := range ruleIssues {
-				issues = append(issues, formatReviewIssue(ruleSeverity[ruleName], issue))
+				issues = append(issues, withReviewSeverity(ruleSeverity[ruleName], issue))
 			}
 			status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[ruleName]))
 		}
@@ -2243,7 +2243,7 @@ func buildStaticValidationItems(statements []sqlparse.ParsedStatement, ruleMap m
 					continue
 				}
 				for _, issue := range ruleIssues {
-					issues = append(issues, formatReviewIssue(ruleSeverity[ruleName], issue))
+					issues = append(issues, withReviewSeverity(ruleSeverity[ruleName], issue))
 				}
 				status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[ruleName]))
 			}
@@ -2273,24 +2273,29 @@ func buildParserPassReviewItem(seq int, stmt, statementKind, objectType string) 
 }
 
 func buildParserErrorReviewItem(seq int, stmt, message string) ticketReviewItem {
-	return ticketReviewItem{
+	item := ticketReviewItem{
 		Seq:     seq,
 		SQLStmt: stmt,
 		Phase:   reviewPhaseParser,
 		Status:  "error",
 		Message: optionalTrimmedString(message),
 	}
+	if item.Message != nil {
+		item.Issues = plainReviewIssues(*item.Message)
+	}
+	return item
 }
 
-func buildValidationReviewItem(seq int, stmt, method string, stage *string, statementKind, objectType string, scanRows int64, issues []string) ticketReviewItem {
+// buildValidationReviewItem reports plain, untranslatable messages (system and MySQL errors) as errors.
+func buildValidationReviewItem(seq int, stmt, method string, stage *string, statementKind, objectType string, scanRows int64, messages []string) ticketReviewItem {
 	status := "pass"
-	if len(issues) > 0 {
+	if len(messages) > 0 {
 		status = "error"
 	}
-	return buildValidationReviewItemWithStatus(seq, stmt, method, stage, statementKind, objectType, scanRows, status, issues)
+	return buildValidationReviewItemWithStatus(seq, stmt, method, stage, statementKind, objectType, scanRows, status, plainReviewIssues(messages...))
 }
 
-func buildValidationReviewItemWithStatus(seq int, stmt, method string, stage *string, statementKind, objectType string, scanRows int64, status string, issues []string) ticketReviewItem {
+func buildValidationReviewItemWithStatus(seq int, stmt, method string, stage *string, statementKind, objectType string, scanRows int64, status string, issues model.ReviewIssues) ticketReviewItem {
 	item := ticketReviewItem{
 		Seq:              seq,
 		SQLStmt:          stmt,
@@ -2303,8 +2308,8 @@ func buildValidationReviewItemWithStatus(seq int, stmt, method string, stage *st
 		Status:           status,
 	}
 	if len(issues) > 0 {
-		message := strings.Join(issues, "\n")
-		item.Message = &message
+		item.Issues = issues
+		item.Message = issues.Message()
 	}
 	return item
 }
@@ -2316,11 +2321,19 @@ func configuredReviewStatus(severity string) string {
 	return "error"
 }
 
-func formatReviewIssue(severity, message string) string {
-	if severity == "warning" {
-		return "[warn] " + message
+// withReviewSeverity marks a rule finding with the rule's configured severity (warning → warn, else error).
+func withReviewSeverity(severity string, issue model.ReviewIssue) model.ReviewIssue {
+	issue.Level = configuredReviewStatus(severity)
+	return issue
+}
+
+// plainReviewIssues wraps messages that have no translation code; they are shown as written.
+func plainReviewIssues(messages ...string) model.ReviewIssues {
+	issues := make(model.ReviewIssues, 0, len(messages))
+	for _, message := range messages {
+		issues = append(issues, model.ReviewIssue{Text: message})
 	}
-	return "[error] " + message
+	return issues
 }
 
 // strongestReviewStatus shares reviewStatusRank with mergeReviewOutcome so tickets and Change Plans order

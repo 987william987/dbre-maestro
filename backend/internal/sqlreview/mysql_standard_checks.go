@@ -45,7 +45,7 @@ const StandardTableCollation = "utf8mb4_0900_ai_ci"
 var snakeCaseIdentifier = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // RunMySQLStandardCheck evaluates one standard rule against a parsed MySQL statement.
-func RunMySQLStandardCheck(ruleName string, node tidbast.StmtNode) []string {
+func RunMySQLStandardCheck(ruleName string, node tidbast.StmtNode) []Issue {
 	switch ruleName {
 	case "prohibit_ddl_algorithm_lock":
 		return checkDDLAlgorithmLock(node)
@@ -56,25 +56,25 @@ func RunMySQLStandardCheck(ruleName string, node tidbast.StmtNode) []string {
 	case "require_bigint_unsigned_primary_key":
 		return checkBigintUnsignedPrimaryKey(node)
 	case "require_column_comment":
-		return columnIssues(node, "欄位 %s 缺少 COMMENT", func(column *tidbast.ColumnDef, _ bool) bool {
+		return columnIssues(node, "require_column_comment", "欄位 %s 缺少 COMMENT", func(column *tidbast.ColumnDef, _ bool) bool {
 			return !hasColumnOption(column, tidbast.ColumnOptionComment)
 		})
 	case "require_column_not_null":
-		return columnIssues(node, "欄位 %s 未宣告 NOT NULL，請給合理預設值並避免 NULL", func(column *tidbast.ColumnDef, primaryKey bool) bool {
+		return columnIssues(node, "require_column_not_null", "欄位 %s 未宣告 NOT NULL，請給合理預設值並避免 NULL", func(column *tidbast.ColumnDef, primaryKey bool) bool {
 			return !primaryKey && !hasColumnOption(column, tidbast.ColumnOptionNotNull) && !hasColumnOption(column, tidbast.ColumnOptionPrimaryKey) && !hasColumnOption(column, tidbast.ColumnOptionGenerated)
 		})
 	case "prohibit_blob_type":
-		return columnIssues(node, "欄位 %s 使用 BLOB 類型；檔案或圖片請存物件儲存的路徑或 key", func(column *tidbast.ColumnDef, _ bool) bool { return isBlobColumn(column) })
+		return columnIssues(node, "prohibit_blob_type", "欄位 %s 使用 BLOB 類型；檔案或圖片請存物件儲存的路徑或 key", func(column *tidbast.ColumnDef, _ bool) bool { return isBlobColumn(column) })
 	case "prohibit_float_double_type":
-		return columnIssues(node, "欄位 %s 使用 FLOAT/DOUBLE；金額等需精確計算的數值請用 DECIMAL", func(column *tidbast.ColumnDef, _ bool) bool {
+		return columnIssues(node, "prohibit_float_double_type", "欄位 %s 使用 FLOAT/DOUBLE；金額等需精確計算的數值請用 DECIMAL", func(column *tidbast.ColumnDef, _ bool) bool {
 			return column.Tp != nil && (column.Tp.GetType() == tidbmysql.TypeFloat || column.Tp.GetType() == tidbmysql.TypeDouble)
 		})
 	case "prohibit_enum_type":
-		return columnIssues(node, "欄位 %s 使用 ENUM；布林與狀態值請用 TINYINT", func(column *tidbast.ColumnDef, _ bool) bool {
+		return columnIssues(node, "prohibit_enum_type", "欄位 %s 使用 ENUM；布林與狀態值請用 TINYINT", func(column *tidbast.ColumnDef, _ bool) bool {
 			return column.Tp != nil && column.Tp.GetType() == tidbmysql.TypeEnum
 		})
 	case "prohibit_timestamp_type":
-		return columnIssues(node, "欄位 %s 使用 TIMESTAMP（2038 年到期）；業務時間請用 DATETIME(3)", func(column *tidbast.ColumnDef, _ bool) bool {
+		return columnIssues(node, "prohibit_timestamp_type", "欄位 %s 使用 TIMESTAMP（2038 年到期）；業務時間請用 DATETIME(3)", func(column *tidbast.ColumnDef, _ bool) bool {
 			return column.Tp != nil && column.Tp.GetType() == tidbmysql.TypeTimestamp
 		})
 	case "prohibit_utf8mb3":
@@ -82,7 +82,7 @@ func RunMySQLStandardCheck(ruleName string, node tidbast.StmtNode) []string {
 	case "require_table_collation":
 		return checkRequireTableCollation(node)
 	case "prohibit_column_charset":
-		return columnIssues(node, "欄位 %s 在欄位層級指定了 charset/collate；原則上沿用表設定，特殊需求（如 utf8mb4_bin）請說明理由", func(column *tidbast.ColumnDef, _ bool) bool { return hasColumnCharset(column) })
+		return columnIssues(node, "prohibit_column_charset", "欄位 %s 在欄位層級指定了 charset/collate；原則上沿用表設定，特殊需求（如 utf8mb4_bin）請說明理由", func(column *tidbast.ColumnDef, _ bool) bool { return hasColumnCharset(column) })
 	case "naming_lowercase_snake_case":
 		return checkLowercaseSnakeCase(node)
 	case "naming_index_prefix":
@@ -93,7 +93,7 @@ func RunMySQLStandardCheck(ruleName string, node tidbast.StmtNode) []string {
 	return nil
 }
 
-func checkDDLAlgorithmLock(node tidbast.StmtNode) []string {
+func checkDDLAlgorithmLock(node tidbast.StmtNode) []Issue {
 	alter, ok := node.(*tidbast.AlterTableStmt)
 	if !ok {
 		return nil
@@ -104,18 +104,18 @@ func checkDDLAlgorithmLock(node tidbast.StmtNode) []string {
 		}
 		if (spec.Tp == tidbast.AlterTableAlgorithm && spec.Algorithm != tidbast.AlgorithmTypeDefault) ||
 			(spec.Tp == tidbast.AlterTableLock && spec.LockType != tidbast.LockTypeDefault) {
-			return []string{"DDL 請勿指定 ALGORITHM / LOCK；請提交標準 DDL，執行方式由 DBA 依平台判斷選擇（指定 INPLACE 反而會讓可用 INSTANT 的變更改走較重的演算法）"}
+			return []Issue{newIssue("prohibit_ddl_algorithm_lock", "DDL 請勿指定 ALGORITHM / LOCK；請提交標準 DDL，執行方式由 DBA 依平台判斷選擇（指定 INPLACE 反而會讓可用 INSTANT 的變更改走較重的演算法）", nil)}
 		}
 	}
 	return nil
 }
 
-func checkAlterAddNotNullWithoutDefault(node tidbast.StmtNode) []string {
+func checkAlterAddNotNullWithoutDefault(node tidbast.StmtNode) []Issue {
 	alter, ok := node.(*tidbast.AlterTableStmt)
 	if !ok {
 		return nil
 	}
-	var issues []string
+	var issues []Issue
 	for _, spec := range alter.Specs {
 		if spec == nil || spec.Tp != tidbast.AlterTableAddColumns {
 			continue
@@ -125,7 +125,7 @@ func checkAlterAddNotNullWithoutDefault(node tidbast.StmtNode) []string {
 				!hasColumnOption(column, tidbast.ColumnOptionDefaultValue) &&
 				!hasColumnOption(column, tidbast.ColumnOptionAutoIncrement) &&
 				!hasColumnOption(column, tidbast.ColumnOptionGenerated) {
-				issues = append(issues, fmt.Sprintf("新增欄位 %s 為 NOT NULL 但沒有 DEFAULT；既有資料列會被填入隱含預設值（0、空字串，日期型別可能直接失敗），請明確給 DEFAULT", column.Name.Name.O))
+				issues = append(issues, newIssue("alter_add_not_null_without_default", fmt.Sprintf("新增欄位 %s 為 NOT NULL 但沒有 DEFAULT；既有資料列會被填入隱含預設值（0、空字串，日期型別可能直接失敗），請明確給 DEFAULT", column.Name.Name.O), map[string]any{"column": column.Name.Name.O}))
 			}
 		}
 	}
@@ -140,7 +140,7 @@ func isPlainCreateTable(node tidbast.StmtNode) (*tidbast.CreateTableStmt, bool) 
 	return create, true
 }
 
-func checkRequireStandardColumns(node tidbast.StmtNode) []string {
+func checkRequireStandardColumns(node tidbast.StmtNode) []Issue {
 	create, ok := isPlainCreateTable(node)
 	if !ok {
 		return nil
@@ -158,10 +158,10 @@ func checkRequireStandardColumns(node tidbast.StmtNode) []string {
 	if len(missing) == 0 {
 		return nil
 	}
-	return []string{"缺少必要欄位：" + strings.Join(missing, ", ") + "（每張業務表須有 id、db_created_at、db_updated_at、is_deleted）"}
+	return []Issue{newIssue("require_standard_columns", "缺少必要欄位："+strings.Join(missing, ", ")+"（每張業務表須有 id、db_created_at、db_updated_at、is_deleted）", map[string]any{"columns": strings.Join(missing, ", ")})}
 }
 
-func checkBigintUnsignedPrimaryKey(node tidbast.StmtNode) []string {
+func checkBigintUnsignedPrimaryKey(node tidbast.StmtNode) []Issue {
 	create, ok := isPlainCreateTable(node)
 	if !ok {
 		return nil
@@ -185,25 +185,25 @@ func checkBigintUnsignedPrimaryKey(node tidbast.StmtNode) []string {
 		return nil
 	}
 	if column.Tp.GetType() != tidbmysql.TypeLonglong || !tidbmysql.HasUnsignedFlag(column.Tp.GetFlag()) {
-		return []string{fmt.Sprintf("主鍵欄位 %s 不是 BIGINT UNSIGNED；主鍵請用 BIGINT UNSIGNED AUTO_INCREMENT 或業務遞增 ID，避免隨機 UUID 或字串", column.Name.Name.O)}
+		return []Issue{newIssue("require_bigint_unsigned_primary_key.not_bigint", fmt.Sprintf("主鍵欄位 %s 不是 BIGINT UNSIGNED；主鍵請用 BIGINT UNSIGNED AUTO_INCREMENT 或業務遞增 ID，避免隨機 UUID 或字串", column.Name.Name.O), map[string]any{"column": column.Name.Name.O})}
 	}
 	if !hasColumnOption(column, tidbast.ColumnOptionAutoIncrement) {
-		return []string{fmt.Sprintf("主鍵欄位 %s 未設定 AUTO_INCREMENT；若為業務自行產生的遞增 ID（如 Snowflake），請說明後送審", column.Name.Name.O)}
+		return []Issue{newIssue("require_bigint_unsigned_primary_key.no_auto_increment", fmt.Sprintf("主鍵欄位 %s 未設定 AUTO_INCREMENT；若為業務自行產生的遞增 ID（如 Snowflake），請說明後送審", column.Name.Name.O), map[string]any{"column": column.Name.Name.O})}
 	}
 	return nil
 }
 
 // columnIssues reports every new or redefined column (CREATE TABLE columns, ALTER ADD/MODIFY/CHANGE
 // COLUMN) that matches the predicate.
-func columnIssues(node tidbast.StmtNode, format string, matches func(column *tidbast.ColumnDef, primaryKey bool) bool) []string {
+func columnIssues(node tidbast.StmtNode, code, format string, matches func(column *tidbast.ColumnDef, primaryKey bool) bool) []Issue {
 	columns, primaryKeys := statementColumns(node)
-	var issues []string
+	var issues []Issue
 	for _, column := range columns {
 		if column == nil || column.Name == nil {
 			continue
 		}
 		if matches(column, primaryKeys[strings.ToLower(column.Name.Name.O)]) {
-			issues = append(issues, fmt.Sprintf(format, column.Name.Name.O))
+			issues = append(issues, newIssue(code, fmt.Sprintf(format, column.Name.Name.O), map[string]any{"column": column.Name.Name.O}))
 		}
 	}
 	return issues
@@ -284,9 +284,9 @@ func isUTF8MB3(value string) bool {
 	return normalized == "utf8" || normalized == "utf8mb3" || strings.HasPrefix(normalized, "utf8_") || strings.HasPrefix(normalized, "utf8mb3_")
 }
 
-func checkProhibitUTF8MB3(node tidbast.StmtNode) []string {
+func checkProhibitUTF8MB3(node tidbast.StmtNode) []Issue {
 	const message = "使用 utf8（utf8mb3，僅 3 bytes、不支援 emoji）；請改用 utf8mb4"
-	var issues []string
+	var issues []Issue
 	tableOptionsUseUTF8MB3 := func(options []*tidbast.TableOption) bool {
 		for _, option := range options {
 			if option != nil && (option.Tp == tidbast.TableOptionCharset || option.Tp == tidbast.TableOptionCollate) && isUTF8MB3(option.StrValue) {
@@ -298,12 +298,12 @@ func checkProhibitUTF8MB3(node tidbast.StmtNode) []string {
 	switch statement := node.(type) {
 	case *tidbast.CreateTableStmt:
 		if tableOptionsUseUTF8MB3(statement.Options) {
-			issues = append(issues, "表"+message)
+			issues = append(issues, newIssue("prohibit_utf8mb3.table", "表"+message, nil))
 		}
 	case *tidbast.AlterTableStmt:
 		for _, spec := range statement.Specs {
 			if spec != nil && spec.Tp == tidbast.AlterTableOption && tableOptionsUseUTF8MB3(spec.Options) {
-				issues = append(issues, "表"+message)
+				issues = append(issues, newIssue("prohibit_utf8mb3.table", "表"+message, nil))
 				break
 			}
 		}
@@ -316,12 +316,12 @@ func checkProhibitUTF8MB3(node tidbast.StmtNode) []string {
 		}
 		for _, option := range options {
 			if option != nil && (option.Tp == tidbast.DatabaseOptionCharset || option.Tp == tidbast.DatabaseOptionCollate) && isUTF8MB3(option.Value) {
-				issues = append(issues, "資料庫"+message)
+				issues = append(issues, newIssue("prohibit_utf8mb3.database", "資料庫"+message, nil))
 				break
 			}
 		}
 	}
-	issues = append(issues, columnIssues(node, "欄位 %s "+message, func(column *tidbast.ColumnDef, _ bool) bool {
+	issues = append(issues, columnIssues(node, "prohibit_utf8mb3.column", "欄位 %s "+message, func(column *tidbast.ColumnDef, _ bool) bool {
 		if column.Tp != nil && (isUTF8MB3(column.Tp.GetCharset()) || isUTF8MB3(column.Tp.GetCollate())) {
 			return true
 		}
@@ -335,7 +335,7 @@ func checkProhibitUTF8MB3(node tidbast.StmtNode) []string {
 	return issues
 }
 
-func checkRequireTableCollation(node tidbast.StmtNode) []string {
+func checkRequireTableCollation(node tidbast.StmtNode) []Issue {
 	create, ok := isPlainCreateTable(node)
 	if !ok {
 		return nil
@@ -345,17 +345,18 @@ func checkRequireTableCollation(node tidbast.StmtNode) []string {
 			if strings.EqualFold(option.StrValue, StandardTableCollation) {
 				return nil
 			}
-			return []string{fmt.Sprintf("表的 COLLATE 為 %s；請在表層級宣告 COLLATE = %s", option.StrValue, StandardTableCollation)}
+			return []Issue{newIssue("require_table_collation.mismatch", fmt.Sprintf("表的 COLLATE 為 %s；請在表層級宣告 COLLATE = %s", option.StrValue, StandardTableCollation), map[string]any{"collation": option.StrValue, "expected": StandardTableCollation})}
 		}
 	}
-	return []string{fmt.Sprintf("表未明確宣告排序規則；請在表層級宣告 DEFAULT CHARSET = utf8mb4 COLLATE = %s", StandardTableCollation)}
+	return []Issue{newIssue("require_table_collation.missing", fmt.Sprintf("表未明確宣告排序規則；請在表層級宣告 DEFAULT CHARSET = utf8mb4 COLLATE = %s", StandardTableCollation), map[string]any{"expected": StandardTableCollation})}
 }
 
-func checkLowercaseSnakeCase(node tidbast.StmtNode) []string {
-	var issues []string
+func checkLowercaseSnakeCase(node tidbast.StmtNode) []Issue {
+	var issues []Issue
+	kinds := map[string]string{"表": "table", "欄位": "column"}
 	check := func(kind, name string) {
 		if name != "" && !snakeCaseIdentifier.MatchString(name) {
-			issues = append(issues, fmt.Sprintf("%s名稱 %s 不符合全小寫加底線的命名規則", kind, name))
+			issues = append(issues, newIssue("naming_lowercase_snake_case."+kinds[kind], fmt.Sprintf("%s名稱 %s 不符合全小寫加底線的命名規則", kind, name), map[string]any{"name": name}))
 		}
 	}
 	switch statement := node.(type) {
@@ -406,8 +407,8 @@ func statementIndexConstraints(node tidbast.StmtNode) []*tidbast.Constraint {
 	return constraints
 }
 
-func checkIndexPrefix(node tidbast.StmtNode) []string {
-	var issues []string
+func checkIndexPrefix(node tidbast.StmtNode) []Issue {
+	var issues []Issue
 	for _, constraint := range statementIndexConstraints(node) {
 		if constraint == nil {
 			continue
@@ -424,15 +425,15 @@ func checkIndexPrefix(node tidbast.StmtNode) []string {
 		name := constraint.Name
 		switch {
 		case name == "":
-			issues = append(issues, fmt.Sprintf("索引未命名；請明確命名為 %s{欄位}", prefix))
+			issues = append(issues, newIssue("naming_index_prefix.unnamed", fmt.Sprintf("索引未命名；請明確命名為 %s{欄位}", prefix), map[string]any{"prefix": prefix}))
 		case !strings.HasPrefix(name, prefix):
-			issues = append(issues, fmt.Sprintf("索引名稱 %s 應以 %s 開頭", name, prefix))
+			issues = append(issues, newIssue("naming_index_prefix.wrong_prefix", fmt.Sprintf("索引名稱 %s 應以 %s 開頭", name, prefix), map[string]any{"name": name, "prefix": prefix}))
 		}
 	}
 	return issues
 }
 
-func checkReservedTableName(node tidbast.StmtNode) []string {
+func checkReservedTableName(node tidbast.StmtNode) []Issue {
 	var names []string
 	switch statement := node.(type) {
 	case *tidbast.CreateTableStmt:
@@ -452,10 +453,10 @@ func checkReservedTableName(node tidbast.StmtNode) []string {
 			}
 		}
 	}
-	var issues []string
+	var issues []Issue
 	for _, name := range names {
 		if _, reserved := mysqlReservedWords[strings.ToUpper(name)]; reserved {
-			issues = append(issues, fmt.Sprintf("禁止使用 MySQL 保留字 %q 作為表名稱", name))
+			issues = append(issues, newIssue("prohibit_reserved_table_name", fmt.Sprintf("禁止使用 MySQL 保留字 %q 作為表名稱", name), map[string]any{"name": name}))
 		}
 	}
 	return issues
