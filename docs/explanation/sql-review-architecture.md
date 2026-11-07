@@ -72,7 +72,7 @@ MAESTRO_E2E_USER=<能審批與執行的帳號> MAESTRO_E2E_PASSWORD=<密碼> mak
 | B | 一般 DML 工單：WHERE、`full_table_scan`（含 `type=index`）、`high_row_count` |
 | C | 同一段 SQL 送一般工單與 Change Plan 預覽，結果一致；依賴本計畫 DDL 的 DML 延後掃描列數規則 |
 | D | 建單保存審查結果、error 拒絕建單；Change Plan 全流程：執行前 gate 保留 warning 並完成、gate 出現 error 時擋下執行 |
-| E | 規則結果都帶代碼，且前端翻譯檔有對應翻譯（審查訊息多語系） |
+| E | 規則結果都帶代碼，且 en、zh-TW、zh-CN 三份前端翻譯檔都有對應翻譯（審查訊息多語系） |
 
 新增或調整審查規則時，在對應組別補案例；案例期望值以「規則基線」為準，不受本機規則頁設定影響。
 
