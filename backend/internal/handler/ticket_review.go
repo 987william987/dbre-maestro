@@ -212,11 +212,8 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 			if rule.RuleName == "high_row_count" && rule.Threshold != nil {
 				rowThreshold = *rule.Threshold
 			}
-			if rule.Threshold != nil {
-				ruleConfig.threshold[rule.RuleName] = *rule.Threshold
-			}
 		}
-		ruleConfig.enabled, ruleConfig.severity = ruleMap, ruleSeverity
+		ruleConfig = newReviewRuleConfig(rules)
 		staticStartedAt := time.Now()
 		results = append(results, buildStaticValidationItems(parsedStatements, ruleMap, ruleSeverity)...)
 		staticDuration = time.Since(staticStartedAt)
@@ -2326,11 +2323,13 @@ func formatReviewIssue(severity, message string) string {
 	return "[error] " + message
 }
 
+// strongestReviewStatus shares reviewStatusRank with mergeReviewOutcome so tickets and Change Plans order
+// severities identically.
 func strongestReviewStatus(current, next string) string {
-	if current == "error" || next == "error" {
+	switch max(reviewStatusRank(current), reviewStatusRank(next)) {
+	case 2:
 		return "error"
-	}
-	if current == "warn" || next == "warn" {
+	case 1:
 		return "warn"
 	}
 	return "pass"

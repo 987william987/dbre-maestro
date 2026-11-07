@@ -65,6 +65,7 @@
 - [安全邊界說明](explanation/security-boundaries.md)
 - [SQL Editor 查詢取消機制](explanation/sql-editor-query-cancellation.md)
 - [MySQL Rollback 設計說明](explanation/mysql-rollback-design.md)
+- [SQL 審查架構：一般工單與 Change Plan 共用規則](explanation/sql-review-architecture.md)
 - [權限模型](explanation/permission-model.md)
 - [通知與工單更新架構：REST 初始化 + SSE 即時更新](explanation/notification-architecture-rest-vs-sse.md)
 

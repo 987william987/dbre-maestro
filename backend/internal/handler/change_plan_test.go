@@ -30,6 +30,10 @@ type fakeChangePlanStore struct {
 }
 
 func (f *fakeChangePlanStore) Create(_ context.Context, input repository.ChangePlanCreateInput) (*model.ChangePlan, error) {
+	// Mirror the real repository so a handler producing input it would reject fails here too.
+	if err := repository.ValidateChangePlanCreateInput(input); err != nil {
+		return nil, err
+	}
 	f.created = true
 	f.input = input
 	return f.plan, nil
@@ -305,13 +309,18 @@ func TestChangePlanSubmitMaterializesEveryItemInOneRepositoryCall(t *testing.T) 
 	h.tickets = &TicketHandler{}
 	rows, size := int64(585), int64(6442450944)
 	h.reviewSQL = func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem {
-		return []ticketReviewItem{{Seq: 1, Status: "passed", ScanRows: 12, Tables: []ticketReviewTableMetadata{{DatabaseName: "app", TableName: "events", RowCount: &rows, DataSizeBytes: &size}}}}
+		return []ticketReviewItem{{Seq: 1, Status: "pass", ScanRows: 12, Tables: []ticketReviewTableMetadata{{DatabaseName: "app", TableName: "events", RowCount: &rows, DataSizeBytes: &size}}}}
 	}
 	rawSQL := "INSERT INTO events VALUES ('william')"
 	input := repository.ChangePlanCreateInput{Title: "release", SubmitterID: 7, Stages: []repository.ChangePlanStageInput{{Position: 1, Name: "data", Items: []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDML, DBConnectionID: 2, DatabaseName: "app", Title: "dml", SQLContent: rawSQL}}}}}
 	preview, previewErr := h.buildPreview(context.Background(), 7, input)
 	if previewErr != nil {
 		t.Fatal(previewErr)
+	}
+	// Preview, snapshot and child ticket must share the ticket review vocabulary (pass / warn / error);
+	// three vocabularies used to need conversions at every hand-off.
+	if status := preview.Stages[0].Items[0].Statements[0].Status; status != "pass" {
+		t.Fatalf("preview statement status=%q, want pass", status)
 	}
 	hash := preview.PreviewHash
 	store.plan = &model.ChangePlan{ID: 9, Title: input.Title, SubmitterID: 7, Status: model.ChangePlanStatusDraft, PreviewHash: &hash, Stages: []model.ChangePlanStage{{ID: 10, Position: 1, Name: "data", Items: []model.ChangePlanItem{{ID: 11, Position: 1, TicketType: model.TicketTypeDML, DBConnectionID: 2, DatabaseName: "app", Title: "dml", SQLContent: rawSQL}}}}}
@@ -347,9 +356,31 @@ func hybridPreviewTestHandler(store changePlanStore) (*ChangePlanHandler, *fakeM
 	factory := &fakeMySQLProspectiveFactory{workspaces: make(map[string]*fakeMySQLProspectiveWorkspace)}
 	h.prospective = factory
 	h.reviewSQL = func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem {
-		return []ticketReviewItem{{Seq: 1, Status: "passed", ScanRows: 12}}
+		return []ticketReviewItem{{Seq: 1, Status: "pass", ScanRows: 12}}
 	}
 	return h, factory
+}
+
+// Change Plan DDL runs the same shadow rules as ordinary DDL tickets; their findings must reach the preview
+// statement (and therefore the child ticket's review results), not be computed and then dropped.
+func TestChangePlanPreviewIncludesShadowDDLFindings(t *testing.T) {
+	h, factory := hybridPreviewTestHandler(&fakeChangePlanStore{})
+	factory.findings = ddlStandardFindings{status: "warn", issues: []string{"[warn] MySQL 將以 COPY 執行"}}
+	rec := httptest.NewRecorder()
+	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"ALTER TABLE t MODIFY amount BIGINT"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("response=%d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"status":"warn"`) || !strings.Contains(rec.Body.String(), `MySQL 將以 COPY 執行`) || !strings.Contains(rec.Body.String(), `"full_review_status":"passed"`) {
+		t.Fatalf("shadow DDL finding missing from preview: %s", rec.Body.String())
+	}
+
+	factory.findings = ddlStandardFindings{status: "error", issues: []string{"[error] blocked by DBA"}}
+	rec = httptest.NewRecorder()
+	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"ALTER TABLE t MODIFY amount BIGINT"}`))
+	if !strings.Contains(rec.Body.String(), `"full_review_status":"failed"`) {
+		t.Fatalf("error finding must fail the preview: %s", rec.Body.String())
+	}
 }
 
 func TestChangePlanHybridPreviewReturnsReviewConfidence(t *testing.T) {
@@ -368,7 +399,7 @@ func TestChangePlanHybridPreviewReturnsRealSchemaTableMetadata(t *testing.T) {
 	h, _ := hybridPreviewTestHandler(&fakeChangePlanStore{})
 	rows, size := int64(585), int64(6442450944)
 	h.reviewSQL = func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem {
-		return []ticketReviewItem{{Seq: 1, Status: "passed", ScanRows: 12, Tables: []ticketReviewTableMetadata{{DatabaseName: "app", TableName: "events", RowCount: &rows, DataSizeBytes: &size}}}}
+		return []ticketReviewItem{{Seq: 1, Status: "pass", ScanRows: 12, Tables: []ticketReviewTableMetadata{{DatabaseName: "app", TableName: "events", RowCount: &rows, DataSizeBytes: &size}}}}
 	}
 	rec := httptest.NewRecorder()
 	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"INSERT INTO events VALUES(1)"}`))
@@ -447,6 +478,96 @@ func TestChangePlanHybridPreviewHashChangesWithReviewConfiguration(t *testing.T)
 	severity = "error"
 	if second := preview(); first == second {
 		t.Fatal("preview hash did not change with review configuration")
+	}
+}
+
+// A DML that does not depend on the plan's DDL gets the ordinary ticket review; its warnings (for example
+// high_row_count, a warning by default) used to be dropped because only errors were copied over.
+func TestChangePlanPreviewKeepsRealDMLWarnings(t *testing.T) {
+	h, _ := hybridPreviewTestHandler(&fakeChangePlanStore{})
+	warning := "[warn] estimated rows 50000 exceed threshold 10000"
+	h.reviewSQL = func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem {
+		return []ticketReviewItem{{Seq: 1, Status: "pass"}, {Seq: 1, Status: "warn", Message: &warning, ScanRows: 50000}}
+	}
+	rec := httptest.NewRecorder()
+	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"UPDATE users SET active=1 WHERE id > 0"}`))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"warn"`) || !strings.Contains(rec.Body.String(), "estimated rows 50000 exceed threshold 10000") || !strings.Contains(rec.Body.String(), `"full_review_status":"passed"`) {
+		t.Fatalf("real DML warning missing: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Routing layer (docs/explanation/sql-review-architecture.md): a DML that does not depend on the plan's DDL
+// goes through the ordinary ticket review on the real table; a DML that depends on it is checked in the
+// prospective shadow only, with scan-row rules deferred to the execution precheck (its rows are untrusted).
+func TestChangePlanPreviewRoutesDMLByDependency(t *testing.T) {
+	h, _ := hybridPreviewTestHandler(&fakeChangePlanStore{})
+	var reviewed []string
+	h.reviewSQL = func(_ context.Context, _ uint64, ticketType model.TicketType, sqlContent string, _ *string) []ticketReviewItem {
+		if ticketType != model.TicketTypeDML {
+			t.Fatalf("real review ticket type = %s, want dml", ticketType)
+		}
+		reviewed = append(reviewed, sqlContent)
+		return []ticketReviewItem{{Seq: 1, Status: "pass", ScanRows: 3}}
+	}
+	rec := httptest.NewRecorder()
+	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"CREATE TABLE new_items(id INT); INSERT INTO new_items VALUES(1); UPDATE users SET active=1 WHERE id=1"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("response=%d %s", rec.Code, rec.Body.String())
+	}
+	if len(reviewed) != 1 || !strings.Contains(reviewed[0], "UPDATE users") {
+		t.Fatalf("ordinary review ran for %v, want only the independent UPDATE", reviewed)
+	}
+	var body struct {
+		Stages []struct {
+			Items []struct {
+				Statements []changePlanPreviewStatement `json:"statements"`
+			} `json:"items"`
+		} `json:"stages"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	byKind := map[string]changePlanPreviewStatement{}
+	for _, stage := range body.Stages {
+		for _, item := range stage.Items {
+			for _, statement := range item.Statements {
+				byKind[string(statement.Kind)] = statement
+			}
+		}
+	}
+	if insert := byKind["insert"]; insert.ScanRowsConfidence != changePlanScanRowsUntrusted || insert.ReviewMode != changePlanReviewProspective {
+		t.Fatalf("dependent INSERT = %+v, want prospective with untrusted rows", insert)
+	}
+	if update := byKind["update"]; update.ScanRowsConfidence != changePlanScanRowsTrusted || update.ReviewMode != changePlanReviewReal || update.ScanRows == nil || *update.ScanRows != 3 {
+		t.Fatalf("independent UPDATE = %+v, want real review with trusted rows", update)
+	}
+}
+
+// Regression: snapshots were once validated against a different vocabulary than previews produced, so a
+// plan whose statements carried any warning (most standard rules are warnings) could not be created.
+func TestChangePlanWithWarningCanBeCreated(t *testing.T) {
+	store := &fakeChangePlanStore{}
+	h, factory := hybridPreviewTestHandler(store)
+	factory.findings = ddlStandardFindings{status: "warn", issues: []string{"[warn] MySQL 將以 COPY 執行"}}
+	body := `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"ALTER TABLE t MODIFY amount BIGINT"}`
+	previewRecorder := httptest.NewRecorder()
+	h.Preview(previewRecorder, changePlanTestRequest(http.MethodPost, body))
+	var previewBody struct {
+		PreviewHash string                            `json:"preview_hash"`
+		Stages      []repository.ChangePlanStageInput `json:"stages"`
+	}
+	if err := json.Unmarshal(previewRecorder.Body.Bytes(), &previewBody); err != nil {
+		t.Fatal(err)
+	}
+	createBody, _ := json.Marshal(map[string]any{"title": "release", "preview_hash": previewBody.PreviewHash, "stages": previewBody.Stages})
+	recorder := httptest.NewRecorder()
+	h.Create(recorder, changePlanTestRequest(http.MethodPost, string(createBody)))
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("create=%d %s", recorder.Code, recorder.Body.String())
+	}
+	snapshots := store.input.Stages[0].Items[0].ReviewSnapshots
+	if len(snapshots) != 1 || snapshots[0].ReviewStatus != "warn" {
+		t.Fatalf("snapshots = %#v, want review_status warn", snapshots)
 	}
 }
 

@@ -47,25 +47,30 @@ function isStatementReviewError(error: ApiError) {
 
 function reviewStatusClass(status: ChangePlanStatement['status']) {
   if (status === 'error') return 'border-danger/30 bg-danger/10 text-danger'
-  if (status === 'warn' || status === 'warning') return 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+  if (status === 'warn') return 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
   return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
 }
 
 function reviewStatusLabel(status: ChangePlanStatement['status']) {
-  if (status === 'pass' || status === 'passed') return i18n.t('tickets.changePlanCreate.review.pass')
-  if (status === 'warn' || status === 'warning') return i18n.t('tickets.changePlanCreate.review.warn')
+  if (status === 'pass') return i18n.t('tickets.changePlanCreate.review.pass')
+  if (status === 'warn') return i18n.t('tickets.changePlanCreate.review.warn')
   if (status === 'error') return i18n.t('tickets.changePlanCreate.review.error')
   return status
 }
 
+// Show every review message (warnings and notes such as the DDL execution method), matching ordinary
+// tickets; the untrusted scan-rows note is added rather than replacing the findings.
 function reviewNote(statement: ChangePlanStatement) {
+  const lines: string[] = []
+  if (statement.message) {
+    lines.push(statement.message)
+  } else if (statement.status === 'error' || statement.status === 'warn') {
+    lines.push(statement.reason_code?.replace(/_/g, ' ') || i18n.t('tickets.changePlanCreate.review.attention'))
+  }
   if (statement.scan_rows_confidence === 'untrusted') {
-    return i18n.t('tickets.changePlanCreate.review.untrusted')
+    lines.push(i18n.t('tickets.changePlanCreate.review.untrusted'))
   }
-  if (statement.status === 'error' || statement.status === 'warn' || statement.status === 'warning') {
-    return statement.message || statement.reason_code?.replace(/_/g, ' ') || i18n.t('tickets.changePlanCreate.review.attention')
-  }
-  return null
+  return lines.length > 0 ? lines.join('\n') : null
 }
 
 function formatTableRows(statement: ChangePlanStatement) {

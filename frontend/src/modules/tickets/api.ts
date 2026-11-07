@@ -83,7 +83,7 @@ export type ChangePlanStatement = {
   kind: string
   raw_sql: string
   normalized_sql: string
-  status: 'pass' | 'passed' | 'warn' | 'warning' | 'error'
+  status: 'pass' | 'warn' | 'error'
   message?: string
   review_mode?: 'real' | 'prospective' | 'blocked'
   scan_rows_confidence?: 'trusted' | 'untrusted' | 'not_applicable'
@@ -172,7 +172,7 @@ export type ChangePlan = {
         statement_seq: number
         reviewed_sql_sha256: string
         review_mode: 'real' | 'prospective'
-        review_status: 'passed' | 'warning' | 'error'
+        review_status: 'pass' | 'warn' | 'error'
         scan_rows_confidence: 'trusted' | 'untrusted' | 'not_applicable'
         scan_rows?: number | null
         reason_code?: string | null

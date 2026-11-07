@@ -1,5 +1,7 @@
 # SQL 審查規則（MySQL）
 
+一般工單與 Change Plan 共用同一套規則，架構見 [SQL 審查架構](../explanation/sql-review-architecture.md)。
+
 規則在「SQL 審查規則」頁（`/sql-review-rules/mysql`）調整：開關、嚴重程度（error 會擋住送審；warning 只提示、仍可送審）與門檻。規則內容對應 Lark《Acme 數據庫開發規範》：規範中的「禁止」均指「原則禁止」，因此新規則多數預設 warning，例外可說明理由後送審。
 
 SELECT 寫法（`SELECT *`、深分頁、JOIN 張數等）屬應用程式碼審查，不在平台規則範圍。
@@ -29,6 +31,15 @@ SELECT 寫法（`SELECT *`、深分頁、JOIN 張數等）屬應用程式碼審�
 | `naming_index_prefix` | warning | 新增索引 | 一般索引 `idx_`、唯一索引 `uk_`；未命名索引也提示 |
 | `prohibit_reserved_table_name` | warning | CREATE / RENAME TABLE | 表名不得為保留字 |
 
+## EXPLAIN 規則（DML 工單，於目標庫唯讀連線 EXPLAIN）
+
+| 規則 | 預設 | 說明 |
+|---|---|---|
+| `full_table_scan` | error | EXPLAIN `type` 為 `ALL` 或 `index`（規範 3.2）。MySQL 8 對沒有可用索引、或範圍條件選擇性太低而被 optimizer 放棄索引的 UPDATE／DELETE，會顯示 `type=index, key=PRIMARY`（沿主鍵掃全表），同樣視為全表掃描 |
+| `high_row_count` | warning（門檻 10000） | EXPLAIN 預估掃描列數超過門檻 |
+
+Change Plan 中依賴本計畫 DDL 的 DML，預覽時無法以真實表 EXPLAIN，這兩條規則延到執行前 gate 以真實表重審，見 [SQL 審查架構](../explanation/sql-review-architecture.md)。
+
 ## Shadow 規則（DDL 工單，於 shadow 表執行時判斷）
 
 | 規則 | 預設 | 門檻 | 說明 |
@@ -49,3 +60,4 @@ SELECT 寫法（`SELECT *`、深分頁、JOIN 張數等）屬應用程式碼審�
 - shadow 空表的 INSTANT 次數為 0；若物件快照顯示目標表 `instant_row_versions` 已達 64，ADD/DROP COLUMN 視為重建。
 - 演算法以平台 MySQL 版本判斷；與目標版本不同時，審查訊息會附註。
 - 判斷結果寫在 shadow 執行階段的審查訊息（如「執行方式：INSTANT」），DBA 執行時可依提示選擇 gh-ost / pt-osc。
+- Change Plan 的 DDL 在 prospective workspace 套用同一套 shadow 規則（演算法判斷與索引規則），結果帶入子工單審查結果。

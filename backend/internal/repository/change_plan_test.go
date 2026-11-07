@@ -69,7 +69,7 @@ func TestChangePlanCreateRollsBackWhenReviewSnapshotCannotBePersisted(t *testing
 	mock.ExpectExec(`INSERT INTO change_plan_items`).WillReturnResult(sqlmock.NewResult(9, 1))
 	mock.ExpectExec(`INSERT INTO change_plan_review_snapshots`).WillReturnError(errors.New("snapshot insert failed"))
 	mock.ExpectRollback()
-	_, err = repo.Create(context.Background(), ChangePlanCreateInput{Title: "release", SubmitterID: 1, Stages: []ChangePlanStageInput{{Position: 1, Name: "stage", Items: []ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDML, DBConnectionID: 2, DatabaseName: "app", Title: "change", SQLContent: "UPDATE t SET id=1", ReviewSnapshots: []model.ChangePlanReviewSnapshot{{StatementSeq: 1, ReviewedSQLSHA256: strings.Repeat("a", 64), ReviewMode: "real", ReviewStatus: "passed", ScanRowsConfidence: "trusted"}}}}}}})
+	_, err = repo.Create(context.Background(), ChangePlanCreateInput{Title: "release", SubmitterID: 1, Stages: []ChangePlanStageInput{{Position: 1, Name: "stage", Items: []ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDML, DBConnectionID: 2, DatabaseName: "app", Title: "change", SQLContent: "UPDATE t SET id=1", ReviewSnapshots: []model.ChangePlanReviewSnapshot{{StatementSeq: 1, ReviewedSQLSHA256: strings.Repeat("a", 64), ReviewMode: "real", ReviewStatus: "pass", ScanRowsConfidence: "trusted"}}}}}}})
 	if err == nil || !strings.Contains(err.Error(), "snapshot insert failed") {
 		t.Fatalf("Create() error = %v", err)
 	}

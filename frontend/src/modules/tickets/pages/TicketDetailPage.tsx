@@ -804,22 +804,13 @@ function isWholeTicketDMLExecutionMode(mode?: string | null) {
 }
 
 function mergeReviewStatus(current?: string | null, next?: string | null) {
-  const normalizedCurrent = normalizeReviewStatus(current)
-  const normalizedNext = normalizeReviewStatus(next)
-  if (normalizedCurrent === 'error' || normalizedNext === 'error') {
+  if (current === 'error' || next === 'error') {
     return 'error'
   }
-  if (normalizedCurrent === 'warn' || normalizedNext === 'warn') {
+  if (current === 'warn' || next === 'warn') {
     return 'warn'
   }
-  return normalizedNext ?? normalizedCurrent ?? 'pass'
-}
-
-function normalizeReviewStatus(status?: string | null) {
-  if (status === 'passed') return 'pass'
-  if (status === 'warning') return 'warn'
-  if (status === 'failed') return 'error'
-  return status
+  return next ?? current ?? 'pass'
 }
 
 function reviewStatusClass(status: string) {

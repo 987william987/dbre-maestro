@@ -69,12 +69,14 @@ func CheckExplainWithStats(ctx context.Context, db *sql.DB, sqlStr string, rowTh
 			result.MaxRows = rowsEst
 		}
 
-		if scanType == "ALL" {
+		// type=index is a full index scan; MySQL 8 reports UPDATE/DELETE without a usable index this way
+		// (key=PRIMARY), so treating only ALL as a full scan let those statements through.
+		if scanType == "ALL" || scanType == "index" {
 			result.Issues = append(result.Issues, ExplainIssue{
 				Table: tableName,
 				Kind:  "full_table_scan",
 				Rows:  rowsEst,
-				Msg:   fmt.Sprintf("table %q uses full table scan (type=ALL, ~%d rows)", tableName, rowsEst),
+				Msg:   fmt.Sprintf("table %q uses full table scan (type=%s, ~%d rows)", tableName, scanType, rowsEst),
 			})
 		}
 		if rowsEst > rowThreshold {
