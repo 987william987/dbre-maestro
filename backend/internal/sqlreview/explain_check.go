@@ -17,6 +17,8 @@ type ExplainIssue struct {
 	Kind  string // "full_table_scan" | "high_row_count"
 	Rows  int64
 	Msg   string
+	// Params lets the UI render Msg in the viewer's language (see model.ReviewIssue).
+	Params map[string]any
 }
 
 type ExplainResult struct {
@@ -69,20 +71,24 @@ func CheckExplainWithStats(ctx context.Context, db *sql.DB, sqlStr string, rowTh
 			result.MaxRows = rowsEst
 		}
 
-		if scanType == "ALL" {
+		// type=index is a full index scan; MySQL 8 reports UPDATE/DELETE without a usable index this way
+		// (key=PRIMARY), so treating only ALL as a full scan let those statements through.
+		if scanType == "ALL" || scanType == "index" {
 			result.Issues = append(result.Issues, ExplainIssue{
-				Table: tableName,
-				Kind:  "full_table_scan",
-				Rows:  rowsEst,
-				Msg:   fmt.Sprintf("table %q uses full table scan (type=ALL, ~%d rows)", tableName, rowsEst),
+				Table:  tableName,
+				Kind:   "full_table_scan",
+				Rows:   rowsEst,
+				Msg:    fmt.Sprintf("table %q uses full table scan (type=%s, ~%d rows)", tableName, scanType, rowsEst),
+				Params: map[string]any{"table": tableName, "type": scanType, "rows": rowsEst},
 			})
 		}
 		if rowsEst > rowThreshold {
 			result.Issues = append(result.Issues, ExplainIssue{
-				Table: tableName,
-				Kind:  "high_row_count",
-				Rows:  rowsEst,
-				Msg:   fmt.Sprintf("table %q estimated rows %d exceeds threshold %d", tableName, rowsEst, rowThreshold),
+				Table:  tableName,
+				Kind:   "high_row_count",
+				Rows:   rowsEst,
+				Msg:    fmt.Sprintf("table %q estimated rows %d exceeds threshold %d", tableName, rowsEst, rowThreshold),
+				Params: map[string]any{"table": tableName, "rows": rowsEst, "threshold": rowThreshold},
 			})
 		}
 	}

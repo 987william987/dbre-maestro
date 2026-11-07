@@ -140,7 +140,11 @@ TO '<app_user>'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, ALTER
 ON `shadow\_%`.*
 TO '<app_user>'@'%';
+
+GRANT PROCESS ON *.* TO '<app_user>'@'%';
 ```
+
+`PROCESS` 讓 SQL 審查讀取 shadow 表的 InnoDB `TABLE_ID`，判斷 DDL 是否重建表（`ddl_table_rebuild`，見 [SQL 審查規則](../reference/sql-review-rules.md)）；未授權時仍可判斷 INSTANT／INPLACE／COPY，只是無法判斷 INPLACE 是否重建。
 
 `<app_user>` 必須與該環境 `DB_DSN` 使用的帳號一致：Testnet 是 `maestro_app_nonprod`，Production 是 `maestro_app_prod`。`shadow_%` 權限供 MySQL DDL shadow validation 與 Change Plan Hybrid Review 使用；這個授權由 DBA/SRE 預先配置，不由 migration 管理。授權範圍不得擴大到來源或其他業務 schema。Hybrid Review 只對 shadow table 執行 `EXPLAIN`，但 MySQL 仍會檢查該 DML 對應的 `SELECT`／`INSERT`／`UPDATE`／`DELETE` 權限。
 

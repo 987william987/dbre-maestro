@@ -63,6 +63,7 @@
 - 驗證範圍依修改風險決定，至少執行直接相關測試。
 - 前端共用行為或 routed page 變更完成後，執行 `npm run lint`、`npm test` 與 `npm run build`。
 - 後端共用行為完成後，執行相關 package tests；跨 package 變更執行 `go test ./...`。
+- **固定流程**：任何修改 `backend/` 或 `frontend/` 檔案的任務，回報完成前一律以 `docker compose up -d --build app` 重建本機 app，再執行 `make test-sql-review-e2e`（真實 SQL 提交測試，見 `docs/explanation/sql-review-architecture.md`），並在回報中列出結果；失敗不得宣稱完成。新增或調整審查行為時，同步在該套件補案例。
 - 完成前執行 `git diff --check`，並說明任何既有 warning 或刻意未執行的檢查。
 - 不因測試年代久就刪除；只有行為已不存在、測試無法捕捉回歸，或已被較高層測試完整取代時才移除。
 

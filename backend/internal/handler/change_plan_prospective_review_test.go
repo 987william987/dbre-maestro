@@ -17,15 +17,17 @@ type fakeMySQLProspectiveWorkspace struct {
 	errOn        string
 	closed       bool
 	shadowSchema string
+	findings     ddlStandardFindings
+	table        *reviewTableMetadata
 }
 
-func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement sqlparse.ParsedStatement) error {
+func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement sqlparse.ParsedStatement, _ reviewRuleConfig) (ddlStandardFindings, *reviewTableMetadata, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return ddlStandardFindings{}, nil, err
 	}
 	w.events = append(w.events, "ddl:"+statement.RawSQL)
 	if w.errOn == statement.RawSQL {
-		return errors.New("ddl failed")
+		return ddlStandardFindings{}, nil, errors.New("ddl failed")
 	}
 	if node, ok := statement.AST.(tidbast.Node); ok && w.shadowSchema != "" {
 		// Mirror the real workspace, which rewrites table names in the shared AST to the shadow schema.
@@ -33,7 +35,7 @@ func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement 
 		node.Accept(collector)
 		_ = pointMySQLTablesAtShadow(ctx, collector.tables, nil, "", &mysqlShadowSession{database: w.shadowSchema})
 	}
-	return nil
+	return w.findings, w.table, nil
 }
 func (w *fakeMySQLProspectiveWorkspace) ValidateDML(ctx context.Context, statement sqlparse.ParsedStatement) error {
 	if err := ctx.Err(); err != nil {
@@ -52,12 +54,14 @@ type fakeMySQLProspectiveFactory struct {
 	created      []string
 	errOn        string
 	shadowSchema string
+	findings     ddlStandardFindings
+	table        *reviewTableMetadata
 }
 
 func (f *fakeMySQLProspectiveFactory) Create(_ context.Context, connectionID uint64, database string, _ []changePlanReviewStatement) (mysqlProspectiveWorkspace, error) {
 	key := changePlanWorkspaceKey(connectionID, database)
 	f.created = append(f.created, key)
-	w := &fakeMySQLProspectiveWorkspace{errOn: f.errOn, shadowSchema: f.shadowSchema}
+	w := &fakeMySQLProspectiveWorkspace{errOn: f.errOn, shadowSchema: f.shadowSchema, findings: f.findings, table: f.table}
 	f.workspaces[key] = w
 	return w, nil
 }
@@ -69,7 +73,7 @@ func TestRunMySQLProspectiveReviewPreservesOrderAndSkipsRealDML(t *testing.T) {
 		t.Fatal(err)
 	}
 	factory := &fakeMySQLProspectiveFactory{workspaces: make(map[string]*fakeMySQLProspectiveWorkspace)}
-	results, err := runMySQLProspectiveReview(context.Background(), statements, plans, factory)
+	results, err := runMySQLProspectiveReview(context.Background(), statements, plans, factory, reviewRuleConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +102,7 @@ func TestRunMySQLProspectiveReviewIsolatesTargetsAndCleansUpOnFailure(t *testing
 		t.Fatal(err)
 	}
 	factory := &fakeMySQLProspectiveFactory{workspaces: make(map[string]*fakeMySQLProspectiveWorkspace), errOn: right[0].Statement.RawSQL}
-	if _, err := runMySQLProspectiveReview(context.Background(), statements, plans, factory); err == nil {
+	if _, err := runMySQLProspectiveReview(context.Background(), statements, plans, factory, reviewRuleConfig{}); err == nil {
 		t.Fatal("expected workspace execution failure")
 	}
 	if len(factory.created) != 2 {
@@ -120,7 +124,7 @@ func TestRunMySQLProspectiveReviewStopsAndCleansUpWhenContextIsCancelled(t *test
 	factory := &fakeMySQLProspectiveFactory{workspaces: make(map[string]*fakeMySQLProspectiveWorkspace)}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := runMySQLProspectiveReview(ctx, statements, plans, factory); !errors.Is(err, context.Canceled) {
+	if _, err := runMySQLProspectiveReview(ctx, statements, plans, factory, reviewRuleConfig{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 	workspace := factory.workspaces[changePlanWorkspaceKey(7, "app")]
@@ -202,7 +206,7 @@ func TestChangePlanProspectiveErrorUsesOnlyOriginalStatementNumber(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = runMySQLProspectiveReview(context.Background(), []changePlanReviewStatement{input}, plans, factory)
+	_, err = runMySQLProspectiveReview(context.Background(), []changePlanReviewStatement{input}, plans, factory, reviewRuleConfig{})
 	if err == nil {
 		t.Fatal("expected prospective review failure")
 	}

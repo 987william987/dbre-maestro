@@ -49,7 +49,7 @@ func TestChangePlanIntegration(t *testing.T) {
 	}
 	defer targetDB.Close()
 	ctx := context.Background()
-	if _, err := targetDB.ExecContext(ctx, `CREATE USER IF NOT EXISTS 'maestro_shadow'@'%' IDENTIFIED BY 'change_plan_shadow'; GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, ALTER ON `+"`shadow\\_%`"+`.* TO 'maestro_shadow'@'%'`); err != nil {
+	if _, err := targetDB.ExecContext(ctx, `CREATE USER IF NOT EXISTS 'maestro_shadow'@'%' IDENTIFIED BY 'change_plan_shadow'; GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, ALTER ON `+"`shadow\\_%`"+`.* TO 'maestro_shadow'@'%'; GRANT PROCESS ON *.* TO 'maestro_shadow'@'%'`); err != nil {
 		t.Fatalf("configure restricted shadow user: %v", err)
 	}
 	shadowDB, err := sqlx.Connect("mysql", os.Getenv("CHANGE_PLAN_IT_SHADOW_DSN"))
@@ -58,6 +58,8 @@ func TestChangePlanIntegration(t *testing.T) {
 	}
 	defer shadowDB.Close()
 	verifyHybridReviewAgainstTargetMySQL(t, ctx, targetDB, shadowDB)
+	verifyChangePlanDDLSharesShadowRules(t, ctx, targetDB, shadowDB)
+	verifyTicketAndChangePlanReviewParity(t, ctx, targetDB, shadowDB)
 	verifyCrossDatabaseTicketShadowValidation(t, ctx, targetDB, shadowDB)
 	verifyReviewDatabaseMatrixAgainstMySQL(t, ctx, targetDB, shadowDB)
 	verifyShadowReviewUnderPoolLimit(t, ctx, targetDB)
@@ -90,8 +92,8 @@ func TestChangePlanIntegration(t *testing.T) {
 
 	plans := repository.NewChangePlanRepo(db)
 	input := repository.ChangePlanCreateInput{Title: "C7 release", PreviewHash: "c7-hash", SubmitterID: ids.submitter, Stages: []repository.ChangePlanStageInput{
-		{Position: 1, Name: "schema", Items: []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDDL, DBConnectionID: connection.ID, DatabaseName: database, Title: "plan ddl", SQLContent: "CREATE TABLE public.plan_c7 (id bigint PRIMARY KEY)", ReviewSnapshots: []model.ChangePlanReviewSnapshot{{StatementSeq: 1, ReviewedSQLSHA256: strings.Repeat("a", 64), ReviewMode: "prospective", ReviewStatus: "passed", ScanRowsConfidence: "not_applicable"}}}}},
-		{Position: 2, Name: "data", Items: []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDML, DBConnectionID: connection.ID, DatabaseName: database, Title: "plan dml", SQLContent: "INSERT INTO public.plan_c7 (id) VALUES (1)", ReviewSnapshots: []model.ChangePlanReviewSnapshot{{StatementSeq: 1, SourceBlockPosition: uintPtr(2), SourceStatementSeq: intPtr(4), SourceStartLine: intPtr(12), ReviewedSQLSHA256: strings.Repeat("b", 64), ReviewMode: "prospective", ReviewStatus: "passed", ScanRowsConfidence: "untrusted", RequiresExecutionPrecheck: true}}}}},
+		{Position: 1, Name: "schema", Items: []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDDL, DBConnectionID: connection.ID, DatabaseName: database, Title: "plan ddl", SQLContent: "CREATE TABLE public.plan_c7 (id bigint PRIMARY KEY)", ReviewSnapshots: []model.ChangePlanReviewSnapshot{{StatementSeq: 1, ReviewedSQLSHA256: strings.Repeat("a", 64), ReviewMode: "prospective", ReviewStatus: "pass", ScanRowsConfidence: "not_applicable"}}}}},
+		{Position: 2, Name: "data", Items: []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDML, DBConnectionID: connection.ID, DatabaseName: database, Title: "plan dml", SQLContent: "INSERT INTO public.plan_c7 (id) VALUES (1)", ReviewSnapshots: []model.ChangePlanReviewSnapshot{{StatementSeq: 1, SourceBlockPosition: uintPtr(2), SourceStatementSeq: intPtr(4), SourceStartLine: intPtr(12), ReviewedSQLSHA256: strings.Repeat("b", 64), ReviewMode: "prospective", ReviewStatus: "pass", ScanRowsConfidence: "untrusted", RequiresExecutionPrecheck: true}}}}},
 	}}
 	plan, err := plans.Create(ctx, input)
 	if err != nil {
@@ -155,11 +157,17 @@ func TestChangePlanIntegration(t *testing.T) {
 	coordinator.runOnce(ctx)
 	current = mustOwnedPlan(t, plans, plan.ID, ids.submitter)
 	dmlTicket = mustItemTicket(t, tickets, current.Stages[1].Items[0].ID)
+	precheckWarning := "[warn] estimated rows 50000 exceed threshold 10000"
 	creator.executionPrecheckReview = func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem {
-		return []ticketReviewItem{{Seq: 1, Status: "passed", ScanRows: 1}}
+		return []ticketReviewItem{{Seq: 1, Status: "warn", Message: &precheckWarning, ScanRows: 50000}}
 	}
 	if err := creator.enforceChangePlanExecutionGate(ctx, dmlTicket, ids.executor); err != nil {
 		t.Fatalf("eligible precheck: %v", err)
+	}
+	// Warnings do not block execution, but the deferred real-table findings must become the ticket's review.
+	precheckReview, err := tickets.ListReviewResults(ctx, dmlTicket.ID)
+	if err != nil || len(precheckReview) != 1 || precheckReview[0].Status != "warn" || precheckReview[0].Message == nil || *precheckReview[0].Message != precheckWarning || precheckReview[0].ScanRows != 50000 {
+		t.Fatalf("precheck review results = %+v err=%v", precheckReview, err)
 	}
 	var precheckStatus string
 	if err := db.Get(&precheckStatus, `SELECT execution_precheck_status FROM change_plan_items WHERE id=?`, current.Stages[1].Items[0].ID); err != nil || precheckStatus != "passed" {
@@ -423,7 +431,117 @@ func (f *integrationProspectiveFactory) Create(ctx context.Context, _ uint64, da
 		return nil, err
 	}
 	f.shadowNames = append(f.shadowNames, shadowSession.database)
-	return &ticketMySQLProspectiveWorkspace{shadowSession: shadowSession, cleanup: cleanup}, nil
+	return &ticketMySQLProspectiveWorkspace{readonlyDB: f.sourceDB.DB, shadowSession: shadowSession, cleanup: cleanup}, nil
+}
+
+// Change Plan DDL must get the same shadow rules as an ordinary DDL ticket (algorithm detection and index
+// rules): both run executeMySQLShadowTableDDL, only the accumulated shadow state differs.
+func verifyChangePlanDDLSharesShadowRules(t *testing.T, ctx context.Context, db, shadowDB *sqlx.DB) {
+	t.Helper()
+	if _, err := db.ExecContext(ctx, "DROP DATABASE IF EXISTS std_app; CREATE DATABASE std_app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE std_app.orders (id BIGINT UNSIGNED PRIMARY KEY, amount INT NOT NULL DEFAULT 0, a INT, b INT, KEY idx_ab (a, b))`); err != nil {
+		t.Fatal(err)
+	}
+	statements := mysqlChangePlanStatements(t, 99, "std_app", "ALTER TABLE orders MODIFY amount BIGINT NOT NULL DEFAULT 0; ALTER TABLE orders ADD COLUMN note INT NOT NULL DEFAULT 0; ALTER TABLE orders ADD INDEX idx_a (a)")
+	plans, err := analyzeMySQLChangePlanReview(statements)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := reviewRuleConfig{
+		enabled:   map[string]bool{"ddl_table_rebuild": true, "prohibit_redundant_index": true},
+		severity:  map[string]string{"ddl_table_rebuild": "warning", "prohibit_redundant_index": "warning"},
+		threshold: map[string]int64{"ddl_table_rebuild": 5_000_000},
+	}
+	results, err := runMySQLProspectiveReview(ctx, statements, plans, &integrationProspectiveFactory{sourceDB: db, shadowDB: shadowDB}, rules)
+	if err != nil {
+		t.Fatalf("prospective review: %v", err)
+	}
+	copyFindings := reviewIssuesText(results[0].Findings.issues)
+	if results[0].Findings.status != "warn" || !strings.Contains(copyFindings, "COPY") {
+		t.Fatalf("INT->BIGINT findings = %+v, want COPY warning", results[0].Findings)
+	}
+	if instant := reviewIssuesText(results[1].Findings.issues); results[1].Findings.status != "" || !strings.Contains(instant, "INSTANT") {
+		t.Fatalf("ADD COLUMN findings = %+v, want INSTANT note", results[1].Findings)
+	}
+	if index := reviewIssuesText(results[2].Findings.issues); results[2].Findings.status != "warn" || !strings.Contains(index, "idx_a (a) 與 idx_ab (a, b) 重複或冗餘") {
+		t.Fatalf("ADD INDEX findings = %+v, want redundant index warning", results[2].Findings)
+	}
+}
+
+// Parity guard (docs/explanation/sql-review-architecture.md): the same DDL reviewed as an ordinary ticket and
+// as a single-block Change Plan must produce identical rule findings for every statement. A shadow rule
+// wired into only one of the two flows fails here.
+func verifyTicketAndChangePlanReviewParity(t *testing.T, ctx context.Context, db, shadowDB *sqlx.DB) {
+	t.Helper()
+	if _, err := db.ExecContext(ctx, "DROP DATABASE IF EXISTS parity_app; CREATE DATABASE parity_app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE parity_app.orders (id BIGINT UNSIGNED PRIMARY KEY, amount INT NOT NULL DEFAULT 0, name VARCHAR(50) NULL, a INT, b INT, c INT, d INT, e INT, f INT, body TEXT, KEY idx_ab (a, b))`); err != nil {
+		t.Fatal(err)
+	}
+	sqlText := strings.Join([]string{
+		"ALTER TABLE orders MODIFY amount BIGINT NOT NULL DEFAULT 0",
+		"ALTER TABLE orders ADD COLUMN note INT NOT NULL DEFAULT 0",
+		"ALTER TABLE orders MODIFY name VARCHAR(50) NOT NULL DEFAULT ''",
+		"ALTER TABLE orders ADD INDEX idx_a (a)",
+		"ALTER TABLE orders ADD INDEX idx_wide (a, b, c, d, e, f)",
+		"ALTER TABLE orders ADD INDEX idx_body (body(30))",
+		"CREATE TABLE fresh_items (id BIGINT UNSIGNED PRIMARY KEY, k INT, KEY idx_k (k), KEY idx_k2 (k))",
+	}, ";\n")
+	rules := reviewRuleConfig{enabled: map[string]bool{}, severity: map[string]string{}, threshold: map[string]int64{"ddl_table_rebuild": 5_000_000}}
+	for _, name := range append([]string{"ddl_table_rebuild"}, mysqlShadowIndexRuleNames...) {
+		rules.enabled[name], rules.severity[name] = true, "warning"
+	}
+	type outcome struct {
+		status string
+		issues model.ReviewIssues
+	}
+
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, sqlText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloneTables, existenceErrors, schemaInfo, err := mysqlDDLShadowCloneTablesForValidStatements(ctx, db.DB, parsed.Statements, "parity_app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &mysqlTableShadowState{}
+	ticketOutcomes := make([]outcome, 0, len(parsed.Statements))
+	for _, stmt := range parsed.Statements {
+		target, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(ctx, db.DB, shadowDB, stmt, "parity_app", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil, nil, rules)
+		if prepErr != nil || execErr != nil {
+			t.Fatalf("ticket statement %d: prep=%v exec=%v", stmt.Seq, prepErr, execErr)
+		}
+		ticketOutcomes = append(ticketOutcomes, outcome{target.findings.status, target.findings.issues})
+	}
+	if state.cleanup != nil {
+		state.cleanup()
+	}
+
+	statements := mysqlChangePlanStatements(t, 99, "parity_app", sqlText)
+	plans, err := analyzeMySQLChangePlanReview(statements)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := runMySQLProspectiveReview(ctx, statements, plans, &integrationProspectiveFactory{sourceDB: db, shadowDB: shadowDB}, rules)
+	if err != nil {
+		t.Fatalf("change plan review: %v", err)
+	}
+	if len(results) != len(ticketOutcomes) {
+		t.Fatalf("change plan results = %d, ticket outcomes = %d", len(results), len(ticketOutcomes))
+	}
+	for index, result := range results {
+		got := outcome{result.Findings.status, result.Findings.issues}
+		if !reflect.DeepEqual(got, ticketOutcomes[index]) {
+			t.Fatalf("statement %d diverges:\n ticket      = %+v\n change plan = %+v", index+1, ticketOutcomes[index], got)
+		}
+	}
+	// Guard against both sides silently producing nothing.
+	if ticketOutcomes[0].status != "warn" || ticketOutcomes[3].status != "warn" || len(ticketOutcomes[6].issues) == 0 {
+		t.Fatalf("parity fixture produced no findings: %+v", ticketOutcomes)
+	}
 }
 
 func verifyHybridReviewAgainstTargetMySQL(t *testing.T, ctx context.Context, db, shadowDB *sqlx.DB) {
@@ -462,7 +580,7 @@ func verifyHybridReviewAgainstTargetMySQL(t *testing.T, ctx context.Context, db,
 		t.Fatal(err)
 	}
 	factory := &integrationProspectiveFactory{sourceDB: db, shadowDB: shadowDB}
-	results, err := runMySQLProspectiveReview(ctx, statements, plans, factory)
+	results, err := runMySQLProspectiveReview(ctx, statements, plans, factory, reviewRuleConfig{})
 	if err != nil {
 		t.Fatalf("prospective shadow review: %v", err)
 	}
@@ -694,7 +812,7 @@ func verifyCrossDatabaseTicketShadowValidation(t *testing.T, ctx context.Context
 	handler := &TicketHandler{}
 	state := &mysqlTableShadowState{}
 	for _, stmt := range parsed.Statements {
-		_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+		_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil, nil, reviewRuleConfig{})
 		if prepErr != nil {
 			t.Fatalf("statement %d prepare error = %v, want cross-database clone to succeed", stmt.Seq, prepErr)
 		}
@@ -744,7 +862,7 @@ func verifyReviewDatabaseMatrixAgainstMySQL(t *testing.T, ctx context.Context, t
 		}
 		state := &mysqlTableShadowState{}
 		for _, stmt := range parsed.Statements {
-			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(ctx, targetDB.DB, shadowDB, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil, nil, reviewRuleConfig{})
 			if prepErr != nil || execErr != nil {
 				if state.cleanup != nil {
 					state.cleanup()
@@ -818,7 +936,7 @@ func verifyReviewDatabaseMatrixAgainstMySQL(t *testing.T, ctx context.Context, t
 				return plans, nil, fmt.Errorf("statement %d blocked: %s", index+1, plan.ReasonCode)
 			}
 		}
-		results, err := runMySQLProspectiveReview(ctx, statements, plans, &integrationProspectiveFactory{sourceDB: targetDB, shadowDB: shadowDB})
+		results, err := runMySQLProspectiveReview(ctx, statements, plans, &integrationProspectiveFactory{sourceDB: targetDB, shadowDB: shadowDB}, reviewRuleConfig{})
 		return plans, results, err
 	}
 	// Single block 1, 4 and 7: the DML after the DDL only validates against the changed shadow (note exists only there).
@@ -902,7 +1020,7 @@ func verifyShadowReviewUnderPoolLimit(t *testing.T, ctx context.Context, targetD
 		reviewCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		startedAt := time.Now()
-		if _, err := runMySQLProspectiveReview(reviewCtx, statements, plans, &integrationProspectiveFactory{sourceDB: targetDB, shadowDB: shadow}); err != nil {
+		if _, err := runMySQLProspectiveReview(reviewCtx, statements, plans, &integrationProspectiveFactory{sourceDB: targetDB, shadowDB: shadow}, reviewRuleConfig{}); err != nil {
 			return fmt.Errorf("%d blocks: review failed after %v: %w", len(blocks), time.Since(startedAt).Round(time.Millisecond), err)
 		}
 		return nil
@@ -926,7 +1044,7 @@ func verifyShadowReviewUnderPoolLimit(t *testing.T, ctx context.Context, targetD
 		}()
 		startedAt := time.Now()
 		for _, stmt := range parsed.Statements {
-			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(reviewCtx, targetDB.DB, shadow, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil)
+			_, _, prepErr, execErr := (&TicketHandler{}).prepareMySQLShadowValidation(reviewCtx, targetDB.DB, shadow, stmt, "xdb_one", cloneTables, schemaInfo, nil, existenceErrors[stmt.Seq], state, nil, nil, reviewRuleConfig{})
 			if prepErr != nil || execErr != nil {
 				return fmt.Errorf("%q failed after %v: prepare = %v, execute = %v", stmt.RawSQL, time.Since(startedAt).Round(time.Millisecond), prepErr, execErr)
 			}
@@ -975,4 +1093,11 @@ func verifyShadowReviewUnderPoolLimit(t *testing.T, ctx context.Context, targetD
 			}
 		})
 	}
+}
+
+func reviewIssuesText(issues model.ReviewIssues) string {
+	if message := issues.Message(); message != nil {
+		return *message
+	}
+	return ""
 }

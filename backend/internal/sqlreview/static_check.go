@@ -43,7 +43,7 @@ func CheckDMLNoWhere(sqlStr string) error {
 	if strings.Contains(upper, " WHERE ") || strings.HasSuffix(upper, " WHERE") {
 		return nil
 	}
-	return fmt.Errorf("UPDATE/DELETE 缺少 WHERE 條件")
+	return issueErr("dml_no_where", "UPDATE/DELETE 缺少 WHERE 條件", nil)
 }
 
 // CheckDDLTableComment returns an error if a CREATE TABLE statement lacks a COMMENT clause.
@@ -55,7 +55,7 @@ func CheckDDLTableComment(sqlStr string) error {
 	if strings.Contains(upper, "COMMENT") {
 		return nil
 	}
-	return fmt.Errorf("CREATE TABLE 缺少表備注 (COMMENT)")
+	return issueErr("ddl_no_comment", "CREATE TABLE 缺少表備注 (COMMENT)", nil)
 }
 
 // CheckRequireUTF8MB4 returns an error if a CREATE TABLE statement does not
@@ -69,7 +69,7 @@ func CheckRequireUTF8MB4(sqlStr string) error {
 	if strings.Contains(upper, "UTF8MB4") {
 		return nil
 	}
-	return fmt.Errorf("CREATE TABLE 必須使用 utf8mb4 字符集")
+	return issueErr("require_utf8mb4", "CREATE TABLE 必須使用 utf8mb4 字符集", nil)
 }
 
 // CheckLikelyMissingStatementDelimiter detects multiple top-level statement roots
@@ -80,44 +80,48 @@ func CheckLikelyMissingStatementDelimiter(sqlStr string) error {
 	if len(roots) <= 1 {
 		return nil
 	}
-	return fmt.Errorf("疑似缺少分號，單一語句內檢測到多個頂層指令: %s", strings.Join(roots, ", "))
+	return issueErr("missing_statement_delimiter", "疑似缺少分號，單一語句內檢測到多個頂層指令: "+strings.Join(roots, ", "), map[string]any{"roots": strings.Join(roots, ", ")})
 }
 
 // RunStaticChecks runs all enabled static rules against a single SQL statement.
 // ruleMap contains the enabled SQL review rule names.
-func RunStaticChecks(sqlStr string, ruleMap map[string]bool) []string {
-	var issues []string
+func RunStaticChecks(sqlStr string, ruleMap map[string]bool) []Issue {
+	var issues []Issue
 	if ruleMap["dml_no_where"] {
 		if err := CheckDMLNoWhere(sqlStr); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["ddl_no_comment"] {
 		if err := CheckDDLTableComment(sqlStr); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["require_utf8mb4"] {
 		if err := CheckRequireUTF8MB4(sqlStr); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["require_innodb"] && isCreateTableSQL(sqlStr) && !strings.Contains(strings.ToUpper(sqlStr), "ENGINE") {
-		issues = append(issues, "CREATE TABLE 必須使用 InnoDB 儲存引擎")
+		issues = append(issues, newIssue("require_innodb", "CREATE TABLE 必須使用 InnoDB 儲存引擎", nil))
 	}
 	if ruleMap["require_primary_key"] && isCreateTableSQL(sqlStr) && !strings.Contains(strings.ToUpper(sqlStr), "PRIMARY KEY") {
-		issues = append(issues, "CREATE TABLE 必須包含主鍵")
+		issues = append(issues, newIssue("require_primary_key", "CREATE TABLE 必須包含主鍵", nil))
 	}
 	if ruleMap["prohibit_foreign_key"] && strings.Contains(strings.ToUpper(sqlStr), "FOREIGN KEY") {
-		issues = append(issues, "禁止使用外鍵約束，請由應用層維護一致性")
+		issues = append(issues, newIssue("prohibit_foreign_key", "禁止使用外鍵約束，請由應用層維護一致性", nil))
 	}
 	objectTypes := map[string]string{
 		"prohibit_trigger": "TRIGGER", "prohibit_stored_function": "FUNCTION", "prohibit_event": "EVENT",
 	}
 	if rule := UnsupportedMySQLObjectRule(sqlStr); rule != "" && ruleMap[rule] {
-		issues = append(issues, "禁止建立 MySQL "+objectTypes[rule])
+		issues = append(issues, prohibitedObjectIssue(objectTypes[rule]))
 	}
 	return issues
+}
+
+func prohibitedObjectIssue(object string) Issue {
+	return newIssue("prohibit_mysql_object", "禁止建立 MySQL "+object, map[string]any{"object": object})
 }
 
 func leadingSQLKeywords(sqlStr string, limit int) string {
@@ -194,7 +198,7 @@ func isCreateTableSQL(sqlStr string) bool {
 	return strings.HasPrefix(upper, "CREATE TABLE") || strings.HasPrefix(upper, "CREATE TEMPORARY TABLE")
 }
 
-func RunStaticChecksParsed(stmt sqlparse.ParsedStatement, ruleMap map[string]bool) []string {
+func RunStaticChecksParsed(stmt sqlparse.ParsedStatement, ruleMap map[string]bool) []Issue {
 	if stmt.AST == nil {
 		return RunStaticChecks(stmt.RawSQL, ruleMap)
 	}
@@ -209,51 +213,51 @@ func RunStaticChecksParsed(stmt sqlparse.ParsedStatement, ruleMap map[string]boo
 	}
 }
 
-func runMySQLStaticChecks(stmt sqlparse.ParsedStatement, astNode tidbast.StmtNode, ruleMap map[string]bool) []string {
-	var issues []string
+func runMySQLStaticChecks(stmt sqlparse.ParsedStatement, astNode tidbast.StmtNode, ruleMap map[string]bool) []Issue {
+	var issues []Issue
 	if ruleMap["dml_no_where"] {
 		if err := checkDMLNoWhereAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["ddl_no_comment"] {
 		if err := checkDDLTableCommentAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["require_utf8mb4"] {
 		if err := checkRequireUTF8MB4AST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["require_innodb"] {
 		if err := checkRequireInnoDBAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["require_primary_key"] {
 		if err := checkRequirePrimaryKeyAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["prohibit_foreign_key"] {
 		if err := checkProhibitForeignKeyAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["prohibit_stored_procedure"] {
 		if _, ok := astNode.(*tidbast.ProcedureInfo); ok {
-			issues = append(issues, "禁止建立 MySQL STORED PROCEDURE")
+			issues = append(issues, prohibitedObjectIssue("STORED PROCEDURE"))
 		}
 	}
 	if ruleMap["prohibit_view"] {
 		if _, ok := astNode.(*tidbast.CreateViewStmt); ok {
-			issues = append(issues, "禁止建立 MySQL VIEW")
+			issues = append(issues, prohibitedObjectIssue("VIEW"))
 		}
 	}
 	if ruleMap["prohibit_reserved_column_name"] {
 		if err := checkProhibitReservedColumnNameAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if len(issues) == 0 && stmt.RawSQL != "" {
@@ -262,21 +266,21 @@ func runMySQLStaticChecks(stmt sqlparse.ParsedStatement, astNode tidbast.StmtNod
 	return issues
 }
 
-func runPostgresStaticChecks(astNode *pg_query.Node, ruleMap map[string]bool) []string {
-	var issues []string
+func runPostgresStaticChecks(astNode *pg_query.Node, ruleMap map[string]bool) []Issue {
+	var issues []Issue
 	if ruleMap["dml_no_where"] {
 		if err := checkDMLNoWherePostgresAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["ddl_no_comment"] {
 		if err := checkDDLTableCommentPostgresAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	if ruleMap["require_utf8mb4"] {
 		if err := checkRequireUTF8MB4PostgresAST(astNode); err != nil {
-			issues = append(issues, err.Error())
+			issues = append(issues, IssueFromError(err))
 		}
 	}
 	return issues
@@ -286,11 +290,11 @@ func checkDMLNoWhereAST(stmt tidbast.StmtNode) error {
 	switch s := stmt.(type) {
 	case *tidbast.UpdateStmt:
 		if s.Where == nil {
-			return fmt.Errorf("UPDATE/DELETE 缺少 WHERE 條件")
+			return issueErr("dml_no_where", "UPDATE/DELETE 缺少 WHERE 條件", nil)
 		}
 	case *tidbast.DeleteStmt:
 		if s.Where == nil {
-			return fmt.Errorf("UPDATE/DELETE 缺少 WHERE 條件")
+			return issueErr("dml_no_where", "UPDATE/DELETE 缺少 WHERE 條件", nil)
 		}
 	}
 	return nil
@@ -302,11 +306,11 @@ func checkDMLNoWherePostgresAST(node *pg_query.Node) error {
 		return nil
 	case node.GetUpdateStmt() != nil:
 		if node.GetUpdateStmt().WhereClause == nil {
-			return fmt.Errorf("UPDATE/DELETE 缺少 WHERE 條件")
+			return issueErr("dml_no_where", "UPDATE/DELETE 缺少 WHERE 條件", nil)
 		}
 	case node.GetDeleteStmt() != nil:
 		if node.GetDeleteStmt().WhereClause == nil {
-			return fmt.Errorf("UPDATE/DELETE 缺少 WHERE 條件")
+			return issueErr("dml_no_where", "UPDATE/DELETE 缺少 WHERE 條件", nil)
 		}
 	}
 	return nil
@@ -322,7 +326,7 @@ func checkDDLTableCommentAST(stmt tidbast.StmtNode) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("CREATE TABLE 缺少表備注 (COMMENT)")
+	return issueErr("ddl_no_comment", "CREATE TABLE 缺少表備注 (COMMENT)", nil)
 }
 
 func checkDDLTableCommentPostgresAST(_ *pg_query.Node) error {
@@ -338,7 +342,7 @@ func checkRequireUTF8MB4AST(stmt tidbast.StmtNode) error {
 		if hasUTF8MB4Option(s.Options) {
 			return nil
 		}
-		return fmt.Errorf("CREATE TABLE 必須使用 utf8mb4 字符集")
+		return issueErr("require_utf8mb4", "CREATE TABLE 必須使用 utf8mb4 字符集", nil)
 	default:
 		return nil
 	}
@@ -359,7 +363,7 @@ func checkRequireInnoDBAST(stmt tidbast.StmtNode) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("CREATE TABLE 必須使用 InnoDB 儲存引擎")
+	return issueErr("require_innodb", "CREATE TABLE 必須使用 InnoDB 儲存引擎", nil)
 }
 
 func checkRequirePrimaryKeyAST(stmt tidbast.StmtNode) error {
@@ -379,7 +383,7 @@ func checkRequirePrimaryKeyAST(stmt tidbast.StmtNode) error {
 			}
 		}
 	}
-	return fmt.Errorf("CREATE TABLE 必須包含主鍵")
+	return issueErr("require_primary_key", "CREATE TABLE 必須包含主鍵", nil)
 }
 
 func checkProhibitForeignKeyAST(stmt tidbast.StmtNode) error {
@@ -389,7 +393,7 @@ func checkProhibitForeignKeyAST(stmt tidbast.StmtNode) error {
 	}
 	for _, constraint := range createStmt.Constraints {
 		if constraint != nil && constraint.Tp == tidbast.ConstraintForeignKey {
-			return fmt.Errorf("禁止使用外鍵約束，請由應用層維護一致性")
+			return issueErr("prohibit_foreign_key", "禁止使用外鍵約束，請由應用層維護一致性", nil)
 		}
 	}
 	return nil
@@ -403,7 +407,7 @@ func checkProhibitReservedColumnNameAST(stmt tidbast.StmtNode) error {
 	for _, column := range createStmt.Cols {
 		name := strings.ToUpper(column.Name.Name.O)
 		if _, reserved := mysqlReservedWords[name]; reserved {
-			return fmt.Errorf("禁止使用 MySQL 保留字 %q 作為欄位名稱", column.Name.Name.O)
+			return issueErr("prohibit_reserved_column_name", fmt.Sprintf("禁止使用 MySQL 保留字 %q 作為欄位名稱", column.Name.Name.O), map[string]any{"column": column.Name.Name.O})
 		}
 	}
 	return nil
