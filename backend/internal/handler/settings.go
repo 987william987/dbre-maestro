@@ -571,6 +571,20 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("db_metadata_partition_suggest_count must be between 1 and %d", model.MaxDBMetadataPartitionSuggestCount))
 		return
 	}
+	if req.DBMetadataSnowflakeEpochMs == 0 {
+		req.DBMetadataSnowflakeEpochMs = model.DefaultDBMetadataSnowflakeEpochMs
+	}
+	if req.DBMetadataSnowflakeEpochMs < 0 {
+		jsonErr(w, http.StatusUnprocessableEntity, "db_metadata_snowflake_epoch_ms must be greater than 0")
+		return
+	}
+	if req.DBMetadataSnowflakeShift == 0 {
+		req.DBMetadataSnowflakeShift = model.DefaultDBMetadataSnowflakeShift
+	}
+	if req.DBMetadataSnowflakeShift < 1 || req.DBMetadataSnowflakeShift > model.MaxDBMetadataSnowflakeShift {
+		jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("db_metadata_snowflake_shift must be between 1 and %d", model.MaxDBMetadataSnowflakeShift))
+		return
+	}
 	if err := job.ValidateCronExpression(req.DBMetadataObjectCron); err != nil {
 		jsonErr(w, http.StatusUnprocessableEntity, "db_metadata_object_cron is invalid: "+err.Error())
 		return
@@ -664,6 +678,8 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"db_metadata_object_sync_interval_minutes":    req.DBMetadataObjectSyncIntervalMins,
 			"db_metadata_partition_alert_days":            req.DBMetadataPartitionAlertDays,
 			"db_metadata_partition_suggest_count":         req.DBMetadataPartitionSuggestCount,
+			"db_metadata_snowflake_epoch_ms":              req.DBMetadataSnowflakeEpochMs,
+			"db_metadata_snowflake_shift":                 req.DBMetadataSnowflakeShift,
 			"db_metadata_account_enabled":                 req.DBMetadataAccountEnabled,
 			"db_metadata_account_enabled_connection_ids":  req.DBMetadataAccountEnabledConnectionIDs,
 			"db_metadata_account_cron":                    req.DBMetadataAccountCron,

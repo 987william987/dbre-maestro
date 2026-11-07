@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -61,6 +62,12 @@ func (h *TicketHandler) enforceChangePlanExecutionGate(ctx context.Context, tick
 		review = h.runTicketSQLReviewWithType
 	}
 	results := review(ctx, *ticket.DBConnectionID, ticket.TicketType, ticket.SQLContent, database)
+	// The precheck is the deferred real-table review of a DML the preview could only check against the
+	// prospective shadow. Keep all its findings (warnings included) as the ticket's review results so the
+	// executor sees them; only errors block.
+	if err := h.tickets.ReplaceReviewResults(ctx, ticket.ID, ticketReviewResultsFromItems(ticket.ID, results)); err != nil {
+		slog.Warn("persist change plan execution precheck review failed", "ticket_id", ticket.ID, "err", err)
+	}
 	issues := []string{}
 	for _, result := range results {
 		if result.Status == "error" {

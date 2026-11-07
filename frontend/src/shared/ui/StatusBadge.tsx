@@ -37,7 +37,7 @@ export function StatusBadge({ status, className }: { status: TicketStatus; class
   return (
     <span
       className={cn(
-        'inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-[0.04em] transition-all duration-300',
+        'inline-flex whitespace-nowrap rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-[0.04em] transition-all duration-300',
         STATUS_STYLES[status],
         className,
       )}

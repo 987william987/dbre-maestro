@@ -2,6 +2,7 @@ package sqlreview_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -44,6 +45,34 @@ func TestCheckExplain_FullTableScan(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Error(err)
+	}
+}
+
+// MySQL 8 reports an UPDATE/DELETE without a usable index as type=index on PRIMARY, which still reads
+// every row; missing it let full-scan writes skip full_table_scan entirely.
+func TestCheckExplain_FullIndexScanOnPrimaryIsFullTableScan(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	rows := sqlmock.NewRows(explainCols).AddRow(
+		int64(1), "UPDATE", "t_order", nil,
+		"index", nil, "PRIMARY", "8",
+		nil, int64(120), "100.00", "Using where",
+	)
+	mock.ExpectQuery("EXPLAIN").WillReturnRows(rows)
+
+	issues, err := sqlreview.CheckExplain(context.Background(), db, "UPDATE t_order SET amount = 1 WHERE amount > 0", sqlreview.DefaultRowThreshold)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(issues) != 1 || issues[0].Kind != "full_table_scan" || issues[0].Table != "t_order" {
+		t.Fatalf("issues = %+v, want one full_table_scan on t_order", issues)
+	}
+	if !strings.Contains(issues[0].Msg, "type=index") {
+		t.Errorf("message %q should name the scan type", issues[0].Msg)
 	}
 }
 

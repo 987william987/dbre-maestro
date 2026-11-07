@@ -282,7 +282,8 @@ func (r *DBMetadataRepo) FindObjectSnapshots(ctx context.Context, connectionID u
 		table_name,
 		row_count,
 		data_size_bytes,
-		index_size_bytes
+		index_size_bytes,
+		instant_row_versions
 	FROM db_object_snapshots
 	WHERE db_connection_id = ?
 	  AND database_name = ?

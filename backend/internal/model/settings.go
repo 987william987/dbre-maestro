@@ -28,6 +28,11 @@ const (
 	MaxDBMetadataPartitionAlertDays        = 3650
 	DefaultDBMetadataPartitionSuggestCount = 3
 	MaxDBMetadataPartitionSuggestCount     = 24
+	// Snowflake IDs used as RANGE partition keys embed (unix_ms - epoch) << shift; the defaults match
+	// acme SnowflakeIdUtil (TWEPOCH 1600000000000, TIMESTAMP_LEFT_SHIFT 22).
+	DefaultDBMetadataSnowflakeEpochMs = 1600000000000
+	DefaultDBMetadataSnowflakeShift   = 22
+	MaxDBMetadataSnowflakeShift       = 62
 )
 
 // Native MySQL DDL sets a short session lock_wait_timeout so a pending exclusive MDL request
@@ -99,6 +104,8 @@ type PlatformSettings struct {
 	DBMetadataObjectSyncIntervalMins      int              `json:"db_metadata_object_sync_interval_minutes"`
 	DBMetadataPartitionAlertDays          int              `json:"db_metadata_partition_alert_days"`
 	DBMetadataPartitionSuggestCount       int              `json:"db_metadata_partition_suggest_count"`
+	DBMetadataSnowflakeEpochMs            int              `json:"db_metadata_snowflake_epoch_ms"`
+	DBMetadataSnowflakeShift              int              `json:"db_metadata_snowflake_shift"`
 	DBMetadataAccountEnabled              bool             `json:"db_metadata_account_enabled"`
 	DBMetadataAccountEnabledConnectionIDs []uint64         `json:"db_metadata_account_enabled_connection_ids"`
 	DBMetadataAccountCron                 string           `json:"db_metadata_account_cron"`

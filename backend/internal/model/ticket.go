@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -132,7 +133,76 @@ type TicketReviewResult struct {
 	ScanRows         int64              `db:"scan_rows"         json:"scan_rows"`
 	Status           string             `db:"status"            json:"status"`
 	Message          *string            `db:"message"           json:"message,omitempty"`
+	Issues           ReviewIssues       `db:"issues"            json:"issues,omitempty"`
 	CreatedAt        time.Time          `db:"created_at"        json:"created_at"`
+}
+
+// ReviewIssue is one line of a review result. Code and Params let the UI render it in the viewer's
+// language; Text is the canonical zh-TW rendering used for API errors, logs and records without a code.
+// An empty Code marks a message that cannot be translated (system or MySQL errors): it is shown as Text.
+type ReviewIssue struct {
+	Level  string         `json:"level,omitempty"` // error | warn | note; empty for a plain message
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
+	Text   string         `json:"text"`
+}
+
+// Line renders the issue as it appears in the review message text.
+func (issue ReviewIssue) Line() string {
+	switch issue.Level {
+	case "error":
+		return "[error] " + issue.Text
+	case "warn":
+		return "[warn] " + issue.Text
+	}
+	return issue.Text
+}
+
+type ReviewIssues []ReviewIssue
+
+// Message joins the issues into the review message text, nil when there are none.
+func (issues ReviewIssues) Message() *string {
+	if len(issues) == 0 {
+		return nil
+	}
+	lines := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		lines = append(lines, issue.Line())
+	}
+	message := strings.Join(lines, "\n")
+	return &message
+}
+
+func (issues ReviewIssues) Value() (driver.Value, error) {
+	if len(issues) == 0 {
+		return nil, nil
+	}
+	data, err := json.Marshal(issues)
+	if err != nil {
+		return nil, err
+	}
+	return string(data), nil
+}
+
+func (issues *ReviewIssues) Scan(value any) error {
+	if value == nil {
+		*issues = nil
+		return nil
+	}
+	var data []byte
+	switch typed := value.(type) {
+	case []byte:
+		data = typed
+	case string:
+		data = []byte(typed)
+	default:
+		return fmt.Errorf("scan review issues: unsupported type %T", value)
+	}
+	if len(data) == 0 {
+		*issues = nil
+		return nil
+	}
+	return json.Unmarshal(data, issues)
 }
 
 type TicketReviewTable struct {

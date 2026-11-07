@@ -91,6 +91,10 @@ function normalizeSettings(settings: PlatformSettings): PlatformSettings {
       typeof settings.db_metadata_partition_alert_days === 'number' ? settings.db_metadata_partition_alert_days : 30,
     db_metadata_partition_suggest_count:
       typeof settings.db_metadata_partition_suggest_count === 'number' ? settings.db_metadata_partition_suggest_count : 3,
+    db_metadata_snowflake_epoch_ms:
+      typeof settings.db_metadata_snowflake_epoch_ms === 'number' ? settings.db_metadata_snowflake_epoch_ms : 1600000000000,
+    db_metadata_snowflake_shift:
+      typeof settings.db_metadata_snowflake_shift === 'number' ? settings.db_metadata_snowflake_shift : 22,
     db_metadata_account_enabled: typeof settings.db_metadata_account_enabled === 'boolean' ? settings.db_metadata_account_enabled : false,
     db_metadata_account_enabled_connection_ids: Array.isArray(settings.db_metadata_account_enabled_connection_ids)
       ? settings.db_metadata_account_enabled_connection_ids

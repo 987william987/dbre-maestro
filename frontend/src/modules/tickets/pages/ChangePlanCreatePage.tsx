@@ -13,6 +13,7 @@ import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
+import { reviewIssuesOf, type ReviewIssue } from '@/shared/review/reviewIssues'
 import { createChangePlan, getChangePlanContinuation, listConnections, listTicketDatabases, previewChangePlan, submitChangePlan } from '@/modules/tickets/api'
 import { groupConnectionOptions } from '@/modules/tickets/connectionOptions'
 import type { ChangePlanPreview, ChangePlanStatement } from '@/modules/tickets/api'
@@ -47,25 +48,28 @@ function isStatementReviewError(error: ApiError) {
 
 function reviewStatusClass(status: ChangePlanStatement['status']) {
   if (status === 'error') return 'border-danger/30 bg-danger/10 text-danger'
-  if (status === 'warn' || status === 'warning') return 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+  if (status === 'warn') return 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
   return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
 }
 
 function reviewStatusLabel(status: ChangePlanStatement['status']) {
-  if (status === 'pass' || status === 'passed') return i18n.t('tickets.changePlanCreate.review.pass')
-  if (status === 'warn' || status === 'warning') return i18n.t('tickets.changePlanCreate.review.warn')
+  if (status === 'pass') return i18n.t('tickets.changePlanCreate.review.pass')
+  if (status === 'warn') return i18n.t('tickets.changePlanCreate.review.warn')
   if (status === 'error') return i18n.t('tickets.changePlanCreate.review.error')
   return status
 }
 
-function reviewNote(statement: ChangePlanStatement) {
+// Show every review message (warnings and notes such as the DDL execution method), matching ordinary
+// tickets; the untrusted scan-rows note is added rather than replacing the findings.
+function reviewNote(statement: ChangePlanStatement): ReviewIssue[] {
+  const issues = reviewIssuesOf(statement)
+  if (issues.length === 0 && (statement.status === 'error' || statement.status === 'warn')) {
+    issues.push({ text: statement.reason_code?.replace(/_/g, ' ') || i18n.t('tickets.changePlanCreate.review.attention') })
+  }
   if (statement.scan_rows_confidence === 'untrusted') {
-    return i18n.t('tickets.changePlanCreate.review.untrusted')
+    issues.push({ text: i18n.t('tickets.changePlanCreate.review.untrusted') })
   }
-  if (statement.status === 'error' || statement.status === 'warn' || statement.status === 'warning') {
-    return statement.message || statement.reason_code?.replace(/_/g, ' ') || i18n.t('tickets.changePlanCreate.review.attention')
-  }
-  return null
+  return issues
 }
 
 function formatTableRows(statement: ChangePlanStatement) {
@@ -322,7 +326,7 @@ export function ChangePlanCreatePage() {
               const expanded = expandedStatementSQLs.has(rowKey)
               const expandable = isExpandableSql(statement.raw_sql)
               const note = reviewNote(statement)
-              return <DataTableRow key={rowKey}><DataTableCell className="px-2 align-top">{expandable ? <button type="button" onClick={() => setExpandedStatementSQLs((current) => { const next = new Set(current); if (expanded) next.delete(rowKey); else next.add(rowKey); return next })} className="inline-flex h-6 w-5 items-center justify-center rounded-md text-primary hover:bg-panel-soft" aria-expanded={expanded} aria-label={t(expanded ? 'tickets.changePlanCreate.review.collapseStatement' : 'tickets.changePlanCreate.review.showStatement', { number: index + 1 })}>{expanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}</button> : null}</DataTableCell><DataTableCell className="align-top tabular-nums">{index + 1}</DataTableCell><DataTableCell className="min-w-0 overflow-hidden align-top"><ExpandableSql value={statement.raw_sql} label={t('tickets.changePlanCreate.review.statementSQL', { number: index + 1 })} expanded={expanded} showToggle={false} expandedMaxHeight={false} /></DataTableCell><DataTableCell className="whitespace-pre-line align-top tabular-nums">{formatTableRows(statement)}</DataTableCell><DataTableCell className="whitespace-pre-line align-top">{formatTableSizes(statement)}</DataTableCell><DataTableCell className="align-top tabular-nums text-muted">{statement.scan_rows ?? t('tickets.changePlanCreate.review.unavailable')}</DataTableCell><DataTableCell className="align-top"><span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewStatusClass(statement.status)}`}>{reviewStatusLabel(statement.status)}</span></DataTableCell><DataTableCell className="align-top">{note ? <ReviewMessages value={note} empty="" /> : <span className="text-muted">—</span>}</DataTableCell></DataTableRow>
+              return <DataTableRow key={rowKey}><DataTableCell className="px-2 align-top">{expandable ? <button type="button" onClick={() => setExpandedStatementSQLs((current) => { const next = new Set(current); if (expanded) next.delete(rowKey); else next.add(rowKey); return next })} className="inline-flex h-6 w-5 items-center justify-center rounded-md text-primary hover:bg-panel-soft" aria-expanded={expanded} aria-label={t(expanded ? 'tickets.changePlanCreate.review.collapseStatement' : 'tickets.changePlanCreate.review.showStatement', { number: index + 1 })}>{expanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}</button> : null}</DataTableCell><DataTableCell className="align-top tabular-nums">{index + 1}</DataTableCell><DataTableCell className="min-w-0 overflow-hidden align-top"><ExpandableSql value={statement.raw_sql} label={t('tickets.changePlanCreate.review.statementSQL', { number: index + 1 })} expanded={expanded} showToggle={false} expandedMaxHeight={false} /></DataTableCell><DataTableCell className="whitespace-pre-line align-top tabular-nums">{formatTableRows(statement)}</DataTableCell><DataTableCell className="whitespace-pre-line align-top">{formatTableSizes(statement)}</DataTableCell><DataTableCell className="align-top tabular-nums text-muted">{statement.scan_rows ?? t('tickets.changePlanCreate.review.unavailable')}</DataTableCell><DataTableCell className="align-top"><span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewStatusClass(statement.status)}`}>{reviewStatusLabel(statement.status)}</span></DataTableCell><DataTableCell className="align-top">{note.length > 0 ? <ReviewMessages issues={note} empty="" /> : <span className="text-muted">—</span>}</DataTableCell></DataTableRow>
             })}</DataTableBody>
           </DataTable></div>
         </section> : null}

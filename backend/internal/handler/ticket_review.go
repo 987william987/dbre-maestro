@@ -94,6 +94,8 @@ type reviewTableMetadata struct {
 	tableName     string
 	rowCount      *int64
 	dataSizeBytes *int64
+	// instantRowVersions is the table's InnoDB TOTAL_ROW_VERSIONS from the metadata snapshot, when known.
+	instantRowVersions *int
 }
 
 func (h *TicketHandler) runTicketSQLReview(ctx context.Context, dbConnID uint64, sqlContent string, databaseName *string) []ticketReviewItem {
@@ -170,7 +172,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 					staticStartedAt := time.Now()
 					issues := sqlreview.RunStaticChecks(sqlContent, map[string]bool{rule: true})
 					for index := range issues {
-						issues[index] = formatReviewIssue(ruleSeverity[rule], issues[index])
+						issues[index] = withReviewSeverity(ruleSeverity[rule], issues[index])
 					}
 					staticDuration = time.Since(staticStartedAt)
 					return []ticketReviewItem{buildValidationReviewItemWithStatus(1, strings.TrimSpace(sqlContent), validationMethodStaticRule, nil, "create", "system", 0, configuredReviewStatus(ruleSeverity[rule]), issues)}
@@ -196,6 +198,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 	ruleLoadStartedAt := time.Now()
 	rules, err := h.sqlReviewRules.List(ctx)
 	ruleLoadDuration = time.Since(ruleLoadStartedAt)
+	ruleConfig := reviewRuleConfig{enabled: map[string]bool{}, severity: map[string]string{}, threshold: map[string]int64{}}
 	if err == nil {
 		ruleMap := make(map[string]bool, len(rules))
 		ruleSeverity := make(map[string]string, len(rules))
@@ -210,6 +213,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 				rowThreshold = *rule.Threshold
 			}
 		}
+		ruleConfig = newReviewRuleConfig(rules)
 		staticStartedAt := time.Now()
 		results = append(results, buildStaticValidationItems(parsedStatements, ruleMap, ruleSeverity)...)
 		staticDuration = time.Since(staticStartedAt)
@@ -222,7 +226,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 
 	if ticketType == model.TicketTypeDDL && dialect == sqlparse.DialectMySQL {
 		shadowStartedAt := time.Now()
-		results = append(results, h.runMySQLDDLShadowValidation(ctx, dbConnID, parsedStatements, databaseName)...)
+		results = append(results, h.runMySQLDDLShadowValidation(ctx, dbConnID, parsedStatements, databaseName, tableMetadataBySeq, ruleConfig)...)
 		shadowDuration = time.Since(shadowStartedAt)
 	}
 
@@ -283,6 +287,7 @@ func (h *TicketHandler) loadReviewTableMetadata(ctx context.Context, dbConnID ui
 			metadata.tableName = snapshot.TableName
 			metadata.rowCount = &rowCount
 			metadata.dataSizeBytes = &dataSizeBytes
+			metadata.instantRowVersions = snapshot.InstantRowVersions
 		}
 		items[statementTarget.seq] = append(items[statementTarget.seq], metadata)
 	}
@@ -643,11 +648,11 @@ func (h *TicketHandler) runMySQLDMLExplainValidation(
 			items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLExplain, nil, statementKind, "table", 0, []string{err.Error()}))
 			continue
 		}
-		messages := make([]string, 0, len(explainResult.Issues))
+		messages := make(model.ReviewIssues, 0, len(explainResult.Issues))
 		status := "pass"
 		for _, issue := range explainResult.Issues {
 			if ruleMap[issue.Kind] {
-				messages = append(messages, formatReviewIssue(ruleSeverity[issue.Kind], issue.Msg))
+				messages = append(messages, withReviewSeverity(ruleSeverity[issue.Kind], model.ReviewIssue{Code: issue.Kind, Params: issue.Params, Text: issue.Msg}))
 				status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[issue.Kind]))
 			}
 		}
@@ -661,6 +666,8 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 	dbConnID uint64,
 	statements []sqlparse.ParsedStatement,
 	databaseName *string,
+	metadataBySeq map[int][]reviewTableMetadata,
+	rules reviewRuleConfig,
 ) (items []ticketReviewItem) {
 	startedAt := time.Now()
 	timings := &mysqlShadowValidationTimings{}
@@ -715,7 +722,11 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 
 	for _, stmt := range statements {
 		statementKind := string(stmt.Kind)
-		target, rewriteSQL, prepErr, execErr := h.prepareMySQLShadowValidation(ctx, readonlyDB, metaDB, stmt, nullableStringValue(databaseName), tableShadowCloneTables, tableSchemaInfo, tableShadowCloneErr, tableExistenceErrors[stmt.Seq], tableShadow, timings)
+		var metadata *reviewTableMetadata
+		if tables := metadataBySeq[stmt.Seq]; len(tables) > 0 {
+			metadata = &tables[0]
+		}
+		target, rewriteSQL, prepErr, execErr := h.prepareMySQLShadowValidation(ctx, readonlyDB, metaDB, stmt, nullableStringValue(databaseName), tableShadowCloneTables, tableSchemaInfo, tableShadowCloneErr, tableExistenceErrors[stmt.Seq], tableShadow, timings, metadata, rules)
 		if prepErr != nil {
 			items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStagePrepare), statementKind, target.objectType, 0, []string{sanitizeMySQLShadowValidationError(prepErr)}))
 			continue
@@ -725,7 +736,11 @@ func (h *TicketHandler) runMySQLDDLShadowValidation(
 			items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStageExecute), statementKind, target.objectType, 0, []string{sanitizeMySQLShadowValidationError(execErr)}))
 			continue
 		}
-		items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStageExecute), statementKind, target.objectType, 0, nil))
+		status := "pass"
+		if target.findings.status != "" {
+			status = target.findings.status
+		}
+		items = append(items, buildValidationReviewItemWithStatus(stmt.Seq, stmt.RawSQL, validationMethodMySQLShadow, stringPtr(validationStageExecute), statementKind, target.objectType, 0, status, target.findings.issues))
 		_ = rewriteSQL
 	}
 
@@ -804,6 +819,7 @@ type mysqlTableShadowState struct {
 
 type ddlShadowTarget struct {
 	objectType string
+	findings   ddlStandardFindings
 }
 
 func (h *TicketHandler) prepareMySQLShadowValidation(
@@ -818,6 +834,8 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 	tableExistenceErr error,
 	tableShadow *mysqlTableShadowState,
 	timings *mysqlShadowValidationTimings,
+	metadata *reviewTableMetadata,
+	rules reviewRuleConfig,
 ) (ddlShadowTarget, string, error, error) {
 	target := ddlShadowTarget{objectType: inferDDLObjectType(stmt)}
 
@@ -847,6 +865,11 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 			tableShadow.cleanup = cleanup
 		}
 		session := tableShadow.session
+		// Capture the real target before the rewrite points the shared AST at the shadow database.
+		var sourceTable reviewTableTarget
+		if targets := mysqlReviewTableTargets(stmt, selectedDatabase); len(targets) > 0 {
+			sourceTable = targets[0]
+		}
 		rewrittenSQL, err := rewriteMySQLTableDDLForSession(ctx, stmt, selectedDatabase, session)
 		if err != nil {
 			return target, "", err, nil
@@ -856,7 +879,7 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 			return target, "", err, nil
 		}
 		executeStartedAt := time.Now()
-		executeErr := session.exec(ctx, rewrittenSQL)
+		executeErr := h.executeMySQLShadowTableDDL(ctx, readonlyDB, session, stmt, rewrittenSQL, sourceTable, metadata, rules, &target.findings)
 		if timings != nil {
 			timings.executeDDL += time.Since(executeStartedAt)
 		}
@@ -2195,7 +2218,7 @@ func buildStaticValidationItems(statements []sqlparse.ParsedStatement, ruleMap m
 	staticRuleNames := []string{"dml_no_where", "ddl_no_comment", "require_utf8mb4", "require_innodb", "require_primary_key", "prohibit_foreign_key", "prohibit_stored_procedure", "prohibit_view", "prohibit_reserved_column_name"}
 	items := make([]ticketReviewItem, 0, len(statements))
 	for _, stmt := range statements {
-		var issues []string
+		var issues model.ReviewIssues
 		status := "pass"
 		for _, ruleName := range staticRuleNames {
 			if !ruleMap[ruleName] {
@@ -2206,9 +2229,24 @@ func buildStaticValidationItems(statements []sqlparse.ParsedStatement, ruleMap m
 				continue
 			}
 			for _, issue := range ruleIssues {
-				issues = append(issues, formatReviewIssue(ruleSeverity[ruleName], issue))
+				issues = append(issues, withReviewSeverity(ruleSeverity[ruleName], issue))
 			}
 			status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[ruleName]))
+		}
+		if node, ok := stmt.AST.(tidbast.StmtNode); ok {
+			for _, ruleName := range sqlreview.MySQLStandardStaticRuleNames {
+				if !ruleMap[ruleName] {
+					continue
+				}
+				ruleIssues := sqlreview.RunMySQLStandardCheck(ruleName, node)
+				if len(ruleIssues) == 0 {
+					continue
+				}
+				for _, issue := range ruleIssues {
+					issues = append(issues, withReviewSeverity(ruleSeverity[ruleName], issue))
+				}
+				status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[ruleName]))
+			}
 		}
 		items = append(items, buildValidationReviewItemWithStatus(stmt.Seq, stmt.RawSQL, validationMethodStaticRule, nil, string(stmt.Kind), inferReviewObjectType(stmt), 0, status, issues))
 	}
@@ -2235,24 +2273,29 @@ func buildParserPassReviewItem(seq int, stmt, statementKind, objectType string) 
 }
 
 func buildParserErrorReviewItem(seq int, stmt, message string) ticketReviewItem {
-	return ticketReviewItem{
+	item := ticketReviewItem{
 		Seq:     seq,
 		SQLStmt: stmt,
 		Phase:   reviewPhaseParser,
 		Status:  "error",
 		Message: optionalTrimmedString(message),
 	}
+	if item.Message != nil {
+		item.Issues = plainReviewIssues(*item.Message)
+	}
+	return item
 }
 
-func buildValidationReviewItem(seq int, stmt, method string, stage *string, statementKind, objectType string, scanRows int64, issues []string) ticketReviewItem {
+// buildValidationReviewItem reports plain, untranslatable messages (system and MySQL errors) as errors.
+func buildValidationReviewItem(seq int, stmt, method string, stage *string, statementKind, objectType string, scanRows int64, messages []string) ticketReviewItem {
 	status := "pass"
-	if len(issues) > 0 {
+	if len(messages) > 0 {
 		status = "error"
 	}
-	return buildValidationReviewItemWithStatus(seq, stmt, method, stage, statementKind, objectType, scanRows, status, issues)
+	return buildValidationReviewItemWithStatus(seq, stmt, method, stage, statementKind, objectType, scanRows, status, plainReviewIssues(messages...))
 }
 
-func buildValidationReviewItemWithStatus(seq int, stmt, method string, stage *string, statementKind, objectType string, scanRows int64, status string, issues []string) ticketReviewItem {
+func buildValidationReviewItemWithStatus(seq int, stmt, method string, stage *string, statementKind, objectType string, scanRows int64, status string, issues model.ReviewIssues) ticketReviewItem {
 	item := ticketReviewItem{
 		Seq:              seq,
 		SQLStmt:          stmt,
@@ -2265,8 +2308,8 @@ func buildValidationReviewItemWithStatus(seq int, stmt, method string, stage *st
 		Status:           status,
 	}
 	if len(issues) > 0 {
-		message := strings.Join(issues, "\n")
-		item.Message = &message
+		item.Issues = issues
+		item.Message = issues.Message()
 	}
 	return item
 }
@@ -2278,18 +2321,28 @@ func configuredReviewStatus(severity string) string {
 	return "error"
 }
 
-func formatReviewIssue(severity, message string) string {
-	if severity == "warning" {
-		return "[warn] " + message
-	}
-	return "[error] " + message
+// withReviewSeverity marks a rule finding with the rule's configured severity (warning → warn, else error).
+func withReviewSeverity(severity string, issue model.ReviewIssue) model.ReviewIssue {
+	issue.Level = configuredReviewStatus(severity)
+	return issue
 }
 
-func strongestReviewStatus(current, next string) string {
-	if current == "error" || next == "error" {
-		return "error"
+// plainReviewIssues wraps messages that have no translation code; they are shown as written.
+func plainReviewIssues(messages ...string) model.ReviewIssues {
+	issues := make(model.ReviewIssues, 0, len(messages))
+	for _, message := range messages {
+		issues = append(issues, model.ReviewIssue{Text: message})
 	}
-	if current == "warn" || next == "warn" {
+	return issues
+}
+
+// strongestReviewStatus shares reviewStatusRank with mergeReviewOutcome so tickets and Change Plans order
+// severities identically.
+func strongestReviewStatus(current, next string) string {
+	switch max(reviewStatusRank(current), reviewStatusRank(next)) {
+	case 2:
+		return "error"
+	case 1:
 		return "warn"
 	}
 	return "pass"

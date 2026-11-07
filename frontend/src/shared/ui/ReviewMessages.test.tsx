@@ -29,3 +29,20 @@ describe('ReviewMessages', () => {
     }
   })
 })
+
+describe('ReviewMessages issues', () => {
+  it('有 issues 時依語系顯示，切換語系即時更新，按鈕文字也跟著語系', async () => {
+    const { i18n } = await import('@/shared/i18n/i18n')
+    const { act } = await import('@testing-library/react')
+    const issues = [1, 2, 3, 4].map((index) => ({ level: 'warn' as const, code: 'require_column_comment', params: { column: `c${index}` }, text: `欄位 c${index} 缺少 COMMENT` }))
+    render(<ReviewMessages value="ignored" issues={issues} />)
+    expect(screen.getByText('[warn] Column c1 is missing a COMMENT')).toBeInTheDocument()
+    await act(async () => { await i18n.changeLanguage('zh-TW') })
+    try {
+      expect(screen.getByText('[warn] 欄位 c1 缺少 COMMENT')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '顯示完整審查訊息' })).toHaveTextContent('顯示完整訊息（+1）')
+    } finally {
+      await act(async () => { await i18n.changeLanguage('en') })
+    }
+  })
+})

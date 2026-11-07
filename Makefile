@@ -1,4 +1,4 @@
-.PHONY: dev dev-backend dev-frontend db-only build test test-frontend test-binlog-export-integration test-session-management-integration test-table-schema-integration test-online-ddl-integration test-data-archive-integration test-change-plan-integration migrate lint
+.PHONY: dev dev-backend dev-frontend db-only build test test-frontend test-binlog-export-integration test-session-management-integration test-table-schema-integration test-online-ddl-integration test-data-archive-integration test-change-plan-integration test-sql-review-e2e migrate lint
 
 dev:
 	docker compose up --build
@@ -38,6 +38,9 @@ test-data-archive-integration:
 
 test-change-plan-integration:
 	bash backend/test/integration/change_plan.sh
+
+test-sql-review-e2e:
+	bash backend/test/e2e/sql_review/run.sh
 
 lint:
 	cd backend && golangci-lint run ./...

@@ -67,6 +67,8 @@ type SettingsForm = {
   objectCron: string
   partitionAlertDays: string
   partitionSuggestCount: string
+  snowflakeEpochMs: string
+  snowflakeShift: string
   accountEnabled: boolean
   accountConnectionIDs: number[]
   accountCron: string
@@ -772,6 +774,18 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 onChange={(value) => setForm((current) => current ? { ...current, partitionSuggestCount: value } : current)}
               />
               <Field
+                type="number"
+                label={t('settingsPage.scans.snowflakeEpochMs')}
+                value={form.snowflakeEpochMs}
+                onChange={(value) => setForm((current) => current ? { ...current, snowflakeEpochMs: value } : current)}
+              />
+              <Field
+                type="number"
+                label={t('settingsPage.scans.snowflakeShift')}
+                value={form.snowflakeShift}
+                onChange={(value) => setForm((current) => current ? { ...current, snowflakeShift: value } : current)}
+              />
+              <Field
                 label={t('settingsPage.scans.cronTimezone')}
                 value={form.cronTimezone}
                 onChange={(value) => setForm((current) => current ? { ...current, cronTimezone: value } : current)}
@@ -1336,6 +1350,8 @@ function toForm(settings: PlatformSettings): SettingsForm {
     objectCron: settings.db_metadata_object_cron,
     partitionAlertDays: String(settings.db_metadata_partition_alert_days || 30),
     partitionSuggestCount: String(settings.db_metadata_partition_suggest_count || 3),
+    snowflakeEpochMs: String(settings.db_metadata_snowflake_epoch_ms || 1600000000000),
+    snowflakeShift: String(settings.db_metadata_snowflake_shift || 22),
     accountEnabled: settings.db_metadata_account_enabled,
     accountConnectionIDs: settings.db_metadata_account_enabled_connection_ids,
     accountCron: settings.db_metadata_account_cron,
@@ -1405,6 +1421,8 @@ function toPayload(
     db_metadata_object_cron: form.objectCron.trim(),
     db_metadata_partition_alert_days: parsePositiveInt(form.partitionAlertDays, 30),
     db_metadata_partition_suggest_count: parsePositiveInt(form.partitionSuggestCount, 3),
+    db_metadata_snowflake_epoch_ms: parsePositiveInt(form.snowflakeEpochMs, 1600000000000),
+    db_metadata_snowflake_shift: parsePositiveInt(form.snowflakeShift, 22),
     db_metadata_object_sync_interval_minutes: current?.db_metadata_object_sync_interval_minutes ?? 60,
     db_metadata_account_enabled: form.accountEnabled,
     db_metadata_account_enabled_connection_ids: form.accountConnectionIDs.filter((connectionID) => connectionIDs.has(connectionID)),

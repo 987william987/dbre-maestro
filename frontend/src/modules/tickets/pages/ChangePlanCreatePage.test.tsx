@@ -22,8 +22,8 @@ const preview = {
   stages: [
     { position: 1, name: 'Stage 1 - DDL', items: [{ position: 1, ticket_type: 'ddl' as const, db_connection_id: 1, database_name: 'app', title: 'Stage 1', sql_content: longDDL, statements: [{ seq: 1, kind: 'create', raw_sql: longDDL, normalized_sql: longDDL, status: 'warn' as const, message: '[warn] CREATE TABLE requires a table comment', review_mode: 'real' as const, scan_rows_confidence: 'not_applicable' as const }], full_review_status: 'passed' as const }] },
     { position: 2, name: 'Stage 2 - DML', items: [{ position: 1, ticket_type: 'dml' as const, db_connection_id: 2, database_name: 'analytics', title: 'Stage 2', sql_content: 'INSERT INTO events VALUES (1)', statements: [
-      { seq: 1, kind: 'insert', raw_sql: "insert into events values ('測試')", normalized_sql: "INSERT INTO `events` VALUES (_UTF8MB4'測試')", status: 'passed' as const, review_mode: 'real' as const, scan_rows_confidence: 'trusted' as const, scan_rows: 12, tables: [{ table_name: 'events', row_count: 585, data_size_bytes: 6442450944 }] },
-      { seq: 2, kind: 'update', raw_sql: 'update new_events set ready = 1', normalized_sql: 'UPDATE `new_events` SET `ready`=1', status: 'warning' as const, review_mode: 'prospective' as const, scan_rows_confidence: 'untrusted' as const, scan_rows: null, reason_code: 'schema_changed_upstream', message: 'Reviewed against the prospective schema.' },
+      { seq: 1, kind: 'insert', raw_sql: "insert into events values ('測試')", normalized_sql: "INSERT INTO `events` VALUES (_UTF8MB4'測試')", status: 'pass' as const, review_mode: 'real' as const, scan_rows_confidence: 'trusted' as const, scan_rows: 12, tables: [{ table_name: 'events', row_count: 585, data_size_bytes: 6442450944 }] },
+      { seq: 2, kind: 'update', raw_sql: 'update new_events set ready = 1', normalized_sql: 'UPDATE `new_events` SET `ready`=1', status: 'warn' as const, review_mode: 'prospective' as const, scan_rows_confidence: 'untrusted' as const, scan_rows: null, reason_code: 'schema_changed_upstream', message: 'Reviewed against the prospective schema.' },
     ], full_review_status: 'passed' as const }] },
   ],
 }
@@ -104,6 +104,8 @@ describe('ChangePlanCreatePage', () => {
     expect(screen.queryByText(/_UTF8MB4/)).not.toBeInTheDocument()
     expect(screen.queryByText('schema_changed_upstream')).not.toBeInTheDocument()
     expect(screen.getByText('Uses an upstream schema change. Scan rows will be checked before execution.')).toBeInTheDocument()
+    // The untrusted note is added to, not substituted for, the statement's own review findings.
+    expect(screen.getByText('Reviewed against the prospective schema.')).toBeInTheDocument()
     const sqlCell = screen.getByText("insert into events values ('測試')").closest('td')
     expect(sqlCell).toHaveClass('min-w-0', 'overflow-hidden')
     expect(sqlCell?.closest('table')).toHaveClass('min-w-[980px]', 'w-full', 'table-fixed')
@@ -116,6 +118,20 @@ describe('ChangePlanCreatePage', () => {
     expect(screen.getByText('primary')).toBeInTheDocument()
     expect(screen.getByText('reporting')).toBeInTheDocument()
     expect(screen.queryByText('Table Rows')).not.toBeInTheDocument()
+  })
+
+  // Ordinary tickets show the DDL execution method even when the statement passes; Change Plan items run the
+  // same shadow rules and must show the same note.
+  it('shows review notes for passed statements such as the DDL execution method', async () => {
+    vi.mocked(previewChangePlan).mockResolvedValue({
+      ...preview,
+      stages: [{ ...preview.stages[0], items: [{ ...preview.stages[0].items[0], statements: [{ ...preview.stages[0].items[0].statements[0], status: 'pass' as const, message: '執行方式：INSTANT（只改 metadata，不重建表）' }] }] }],
+    })
+    render(<MemoryRouter><ChangePlanCreatePage /></MemoryRouter>)
+    await fillTwoBlocks()
+    fireEvent.click(screen.getByRole('button', { name: 'SQL Review' }))
+
+    expect(await screen.findByText('執行方式：INSTANT（只改 metadata，不重建表）')).toBeInTheDocument()
   })
 
   it('submits the exact read-only stage preview without a redundant review step', async () => {

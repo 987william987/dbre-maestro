@@ -33,7 +33,7 @@ func monthlyToDaysSnapshot(bounds []string, withMax bool, maxRows int64) model.D
 func TestAssessPartitionTimeBoundInsideAlertWindow(t *testing.T) {
 	snapshot := monthlyToDaysSnapshot([]string{"2026-11-01", "2026-12-01"}, false, 0)
 
-	got := assessPartitionSnapshot(snapshot, partitionTestNow, 30, 3)
+	got := assessPartitionSnapshot(snapshot, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
 
 	if got.Level != partitionLevelCritical || got.Kind != partitionKindTime || got.Reasons[0] != partitionReasonBoundSoon {
 		t.Fatalf("assessment = %+v, want critical time bound_soon", got)
@@ -53,7 +53,7 @@ func TestAssessPartitionTimeBoundInsideAlertWindow(t *testing.T) {
 func TestAssessPartitionTimeBoundOutsideAlertWindowIsOK(t *testing.T) {
 	snapshot := monthlyToDaysSnapshot([]string{"2027-01-01", "2027-02-01"}, false, 0)
 
-	got := assessPartitionSnapshot(snapshot, partitionTestNow, 30, 3)
+	got := assessPartitionSnapshot(snapshot, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
 
 	if got.Level != partitionLevelOK || got.FixSQL != "" {
 		t.Fatalf("assessment = %+v, want ok without fix", got)
@@ -65,7 +65,7 @@ func TestAssessPartitionTimeBoundOutsideAlertWindowIsOK(t *testing.T) {
 func TestAssessPartitionPassedBoundCatchesUpPastToday(t *testing.T) {
 	snapshot := monthlyToDaysSnapshot([]string{"2026-08-01", "2026-09-01"}, false, 0)
 
-	got := assessPartitionSnapshot(snapshot, partitionTestNow, 30, 3)
+	got := assessPartitionSnapshot(snapshot, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
 
 	if got.Level != partitionLevelCritical || got.Reasons[0] != partitionReasonBoundPassed {
 		t.Fatalf("assessment = %+v, want critical bound_passed", got)
@@ -80,7 +80,7 @@ func TestAssessPartitionPassedBoundCatchesUpPastToday(t *testing.T) {
 func TestAssessPartitionMaxValueWithRowsUsesReorganize(t *testing.T) {
 	snapshot := monthlyToDaysSnapshot([]string{"2027-01-01", "2027-02-01"}, true, 120)
 
-	got := assessPartitionSnapshot(snapshot, partitionTestNow, 30, 2)
+	got := assessPartitionSnapshot(snapshot, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 2})
 
 	if got.Level != partitionLevelCritical || got.Reasons[0] != partitionReasonMaxValueHasRows {
 		t.Fatalf("assessment = %+v, want critical maxvalue_has_rows", got)
@@ -105,7 +105,7 @@ func TestAssessPartitionRangeColumnsDate(t *testing.T) {
 		},
 	}
 
-	got := assessPartitionSnapshot(snapshot, partitionTestNow, 30, 2)
+	got := assessPartitionSnapshot(snapshot, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 2})
 
 	if got.Level != partitionLevelCritical || got.Interval != "1d" {
 		t.Fatalf("assessment = %+v, want critical daily", got)
@@ -122,7 +122,7 @@ func TestAssessPartitionAutoIncrement(t *testing.T) {
 		DatabaseName: "app", TableName: "t_id", PartitionMethod: "RANGE", PartitionExpression: "`id`", KeyColumnAutoIncrement: true, AutoIncrementValue: &near,
 		Partitions: []model.DBPartitionInfo{{Name: "p1", Description: "1000"}, {Name: "p2", Description: "2000"}},
 	}
-	got := assessPartitionSnapshot(snapshot, partitionTestNow, 30, 3)
+	got := assessPartitionSnapshot(snapshot, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
 	if got.Level != partitionLevelCritical || got.Kind != partitionKindAutoIncrement || got.Reasons[0] != partitionReasonAutoIncrementNearBound {
 		t.Fatalf("assessment = %+v, want critical auto_increment_near_bound", got)
 	}
@@ -132,7 +132,7 @@ func TestAssessPartitionAutoIncrement(t *testing.T) {
 
 	room := uint64(500)
 	snapshot.AutoIncrementValue = &room
-	if got := assessPartitionSnapshot(snapshot, partitionTestNow, 30, 3); got.Level != partitionLevelOK {
+	if got := assessPartitionSnapshot(snapshot, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3}); got.Level != partitionLevelOK {
 		t.Fatalf("assessment = %+v, want ok with a full partition left", got)
 	}
 }
@@ -142,14 +142,14 @@ func TestAssessPartitionNumericWithoutCurrentValueOnlyWarns(t *testing.T) {
 		DatabaseName: "app", TableName: "t_num", PartitionMethod: "RANGE", PartitionExpression: "`user_id`",
 		Partitions: []model.DBPartitionInfo{{Name: "p1", Description: "1000"}, {Name: "p2", Description: "2000", Rows: 10}},
 	}
-	got := assessPartitionSnapshot(snapshot, partitionTestNow, 30, 3)
+	got := assessPartitionSnapshot(snapshot, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
 	if got.Level != partitionLevelWarning || got.Reasons[0] != partitionReasonLastPartitionHasRows {
 		t.Fatalf("assessment = %+v, want warning last_partition_has_rows", got)
 	}
 }
 
 func TestAssessPartitionHashIsInfoOnly(t *testing.T) {
-	got := assessPartitionSnapshot(model.DBPartitionSnapshot{PartitionMethod: "HASH", PartitionExpression: "`id`", Partitions: []model.DBPartitionInfo{{Name: "p0"}, {Name: "p1"}}}, partitionTestNow, 30, 3)
+	got := assessPartitionSnapshot(model.DBPartitionSnapshot{PartitionMethod: "HASH", PartitionExpression: "`id`", Partitions: []model.DBPartitionInfo{{Name: "p0"}, {Name: "p1"}}}, partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
 	if got.Level != partitionLevelInfo || got.Kind != partitionKindNotRange || got.FixSQL != "" {
 		t.Fatalf("assessment = %+v, want info not_range", got)
 	}
@@ -184,7 +184,7 @@ func TestAssessPartitionEpochMillisecondsMonthly(t *testing.T) {
 		parsed, _ := time.Parse("2006-01-02", date)
 		return parsed.UnixMilli()
 	}
-	got := assessPartitionSnapshot(epochSnapshot("bigint", ms("2026-11-01"), ms("2026-12-01")), partitionTestNow, 30, 2)
+	got := assessPartitionSnapshot(epochSnapshot("bigint", ms("2026-11-01"), ms("2026-12-01")), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 2})
 
 	if got.Kind != partitionKindTime || got.Level != partitionLevelCritical || got.Interval != "1mo" {
 		t.Fatalf("assessment = %+v, want critical monthly time", got)
@@ -196,7 +196,7 @@ func TestAssessPartitionEpochMillisecondsMonthly(t *testing.T) {
 	}
 
 	// The reported table: monthly up to 2029-01-01 is time-based and fine.
-	healthy := assessPartitionSnapshot(epochSnapshot("bigint", 1859212800000, 1861891200000), partitionTestNow, 30, 3)
+	healthy := assessPartitionSnapshot(epochSnapshot("bigint", 1859212800000, 1861891200000), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
 	if healthy.Kind != partitionKindTime || healthy.Level != partitionLevelOK || healthy.LastBoundAt.Format("2006-01-02") != "2029-01-01" {
 		t.Fatalf("assessment = %+v, want ok time bound 2029-01-01", healthy)
 	}
@@ -208,7 +208,7 @@ func TestAssessPartitionEpochSecondsDailyInTaipeiOffset(t *testing.T) {
 	taipei := time.FixedZone("UTC+8", 8*3600)
 	sec := func(day int) int64 { return time.Date(2026, 11, day, 0, 0, 0, 0, taipei).Unix() }
 
-	got := assessPartitionSnapshot(epochSnapshot("int", sec(5), sec(6)), partitionTestNow, 30, 1)
+	got := assessPartitionSnapshot(epochSnapshot("int", sec(5), sec(6)), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 1})
 
 	if got.Kind != partitionKindTime || got.Interval != "1d" {
 		t.Fatalf("assessment = %+v, want daily time", got)
@@ -221,12 +221,74 @@ func TestAssessPartitionEpochSecondsDailyInTaipeiOffset(t *testing.T) {
 // ID ranges must not be mistaken for timestamps: bounds that do not share a time of day stay numeric.
 func TestAssessPartitionIDRangeIsNotEpoch(t *testing.T) {
 	for _, bounds := range [][]int64{{1000000000, 2000000000}, {1700000000000, 1700000500000}} {
-		got := assessPartitionSnapshot(epochSnapshot("bigint", bounds...), partitionTestNow, 30, 3)
+		got := assessPartitionSnapshot(epochSnapshot("bigint", bounds...), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
 		if got.Kind != partitionKindNumeric {
 			t.Fatalf("bounds %v: kind = %q, want numeric", bounds, got.Kind)
 		}
 	}
-	if got := assessPartitionSnapshot(epochSnapshot("varchar", 1859212800000, 1861891200000), partitionTestNow, 30, 3); got.Kind == partitionKindTime {
+	if got := assessPartitionSnapshot(epochSnapshot("varchar", 1859212800000, 1861891200000), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3}); got.Kind == partitionKindTime {
 		t.Fatal("non-integer key column must not be read as a timestamp")
+	}
+}
+
+var acmeSnowflake = partitionAssessOptions{AlertDays: 30, SuggestCount: 3, SnowflakeEpochMs: 1600000000000, SnowflakeShift: 22}
+
+// snowflakeBound mirrors the history schema.sql generator: (first_of_month_ms_taipei - 1600000000000) << 22.
+func snowflakeBound(year int, month time.Month) int64 {
+	taipei := time.FixedZone("UTC+8", 8*3600)
+	return (time.Date(year, month, 1, 0, 0, 0, 0, taipei).UnixMilli() - 1600000000000) << 22
+}
+
+// history t_order / t_order_fill_transaction partition RANGE(`id`) on Snowflake IDs. Read as plain numbers
+// they only warn once the last partition has rows (one month before inserts fail); decoded they get the
+// same 30-day alert and fix SQL as any time-based partition.
+func TestAssessPartitionSnowflakeHistoryOrder(t *testing.T) {
+	// The real bounds of p202811 / p202812 in production.
+	got := assessPartitionSnapshot(epochSnapshot("bigint", 1087217283891200000, 1098451307724800000), partitionTestNow, acmeSnowflake)
+	if got.Kind != partitionKindTime || got.Level != partitionLevelOK || got.Interval != "1mo" {
+		t.Fatalf("assessment = %+v, want ok monthly time", got)
+	}
+	if got.LastBoundAt.Format("2006-01-02 15:04 -07:00") != "2029-01-01 00:00 +08:00" {
+		t.Fatalf("last bound = %v, want 2029-01-01 Taipei midnight", got.LastBoundAt)
+	}
+
+	near := assessPartitionSnapshot(epochSnapshot("bigint", snowflakeBound(2026, time.November), snowflakeBound(2026, time.December)), partitionTestNow, acmeSnowflake)
+	if near.Level != partitionLevelCritical || near.Reasons[0] != partitionReasonBoundSoon {
+		t.Fatalf("assessment = %+v, want critical bound_soon", near)
+	}
+	want := "PARTITION `p202612` VALUES LESS THAN (" + strconv.FormatInt(snowflakeBound(2027, time.January), 10) + ")"
+	if !strings.Contains(near.FixSQL, want) {
+		t.Fatalf("fix sql =\n%s\nwant to contain %s", near.FixSQL, want)
+	}
+}
+
+// Without a Snowflake configuration (or for IDs that are not shifted timestamps) the key stays numeric.
+func TestAssessPartitionSnowflakeRequiresConfigAndAlignedBounds(t *testing.T) {
+	bounds := []int64{1087217283891200000, 1098451307724800000}
+	if got := assessPartitionSnapshot(epochSnapshot("bigint", bounds...), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3}); got.Kind != partitionKindNumeric {
+		t.Fatalf("kind = %q without snowflake config, want numeric", got.Kind)
+	}
+	if got := assessPartitionSnapshot(epochSnapshot("bigint", 1000000, 2000000), partitionTestNow, acmeSnowflake); got.Kind != partitionKindNumeric {
+		t.Fatalf("kind = %q for plain id ranges, want numeric", got.Kind)
+	}
+}
+
+// The decodable range is 1971–2200. Pre-2000 history is recognised, and a seconds value that happens to be
+// a whole number of thousands (so it also passes the millisecond check) must still be read as seconds:
+// read as milliseconds it lands in January 1970, below the lower bound.
+func TestAssessPartitionEpochRangeAndSecondsMillisecondsAmbiguity(t *testing.T) {
+	ms := func(date string) int64 {
+		parsed, _ := time.Parse("2006-01-02", date)
+		return parsed.UnixMilli()
+	}
+	old := assessPartitionSnapshot(epochSnapshot("bigint", ms("1990-01-01"), ms("1990-02-01")), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
+	if old.Kind != partitionKindTime || old.LastBoundAt.Format("2006-01-02") != "1990-02-01" {
+		t.Fatalf("assessment = %+v, want 1990 bounds read as milliseconds", old)
+	}
+
+	// UTC midnights in 2029 whose seconds values are divisible by 1000.
+	seconds := assessPartitionSnapshot(epochSnapshot("bigint", 1861920000, 1862352000), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3})
+	if seconds.Kind != partitionKindTime || seconds.LastBoundAt.Year() != 2029 {
+		t.Fatalf("assessment = %+v, want seconds read as 2029", seconds)
 	}
 }

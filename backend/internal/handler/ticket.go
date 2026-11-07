@@ -173,6 +173,7 @@ type ticketReviewItem struct {
 	ScanRows         int64                       `json:"scan_rows"`
 	Status           string                      `json:"status"`
 	Message          *string                     `json:"message,omitempty"`
+	Issues           model.ReviewIssues          `json:"issues,omitempty"`
 }
 
 type ticketReviewTableMetadata struct {
@@ -1113,6 +1114,7 @@ func (h *TicketHandler) Create(w http.ResponseWriter, r *http.Request) {
 				ScanRows:         result.ScanRows,
 				Status:           result.Status,
 				Message:          result.Message,
+				Issues:           result.Issues,
 			})
 		}
 		if err := h.tickets.ReplaceReviewResults(r.Context(), created.ID, persistedResults); err != nil {

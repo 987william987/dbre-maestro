@@ -1,7 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { reviewIssueLine, type ReviewIssue } from '@/shared/review/reviewIssues'
 
 type ReviewMessagesProps = {
   value?: string | null
+  // issues, when present, are rendered in the current language instead of the raw value text.
+  issues?: ReviewIssue[] | null
   empty?: string
 }
 
@@ -20,14 +24,17 @@ function reviewMessageTone(message: string) {
 // The block keeps one fixed width in both states so expanding never reflows the table
 // column. The toggle only appears when something is actually hidden: lines beyond the
 // collapsed limit, or a line cut off by the width.
-export function ReviewMessages({ value, empty = '—' }: ReviewMessagesProps) {
+export function ReviewMessages({ value, issues, empty = '—' }: ReviewMessagesProps) {
+  const { t, i18n } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [lineTruncated, setLineTruncated] = useState(false)
   const listRef = useRef<HTMLDivElement | null>(null)
-  const lines = (value ?? '')
-    .split(/\n|\s\|\s/)
-    .map((item) => item.trim())
-    .filter(Boolean)
+  const lines = issues && issues.length > 0
+    ? issues.map(reviewIssueLine)
+    : (value ?? '')
+      .split(/\n|\s\|\s/)
+      .map((item) => item.trim())
+      .filter(Boolean)
   const hasHiddenLines = lines.length > COLLAPSED_LINE_LIMIT
   const visibleLines = expanded ? lines : lines.slice(0, COLLAPSED_LINE_LIMIT)
 
@@ -46,7 +53,7 @@ export function ReviewMessages({ value, empty = '—' }: ReviewMessagesProps) {
     const observer = new ResizeObserver(measure)
     observer.observe(list)
     return () => observer.disconnect()
-  }, [expanded, value])
+  }, [expanded, value, issues, i18n.language])
 
   if (lines.length === 0) {
     return <span>{empty}</span>
@@ -72,9 +79,9 @@ export function ReviewMessages({ value, empty = '—' }: ReviewMessagesProps) {
           onClick={() => setExpanded((current) => !current)}
           className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-primary"
           aria-expanded={expanded}
-          aria-label={`${expanded ? 'Collapse' : 'Show full'} review messages`}
+          aria-label={t(expanded ? 'reviewMessages.collapseAria' : 'reviewMessages.expandAria')}
         >
-          {expanded ? 'Collapse message' : hasHiddenLines ? `Show full message (+${lines.length - COLLAPSED_LINE_LIMIT})` : 'Show full message'}
+          {expanded ? t('reviewMessages.collapse') : hasHiddenLines ? t('reviewMessages.expandMore', { hidden: lines.length - COLLAPSED_LINE_LIMIT }) : t('reviewMessages.expand')}
         </button>
       ) : null}
     </div>

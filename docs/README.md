@@ -45,6 +45,7 @@
 - [SQL Editor](reference/sql-editor.md)
 - [Scheduled SQL Reports](reference/scheduled-sql-reports.md)
 - [Tickets](reference/tickets.md)
+- [SQL 審查規則（MySQL）](reference/sql-review-rules.md)
 - [SQL Review 資料庫解析測試矩陣](reference/sql-review-database-resolution-test-matrix.md)
 - [MySQL Rollback](reference/mysql-rollback.md)
 - [MySQL Binlog Export](reference/mysql-binlog-export.md)
@@ -64,6 +65,7 @@
 - [安全邊界說明](explanation/security-boundaries.md)
 - [SQL Editor 查詢取消機制](explanation/sql-editor-query-cancellation.md)
 - [MySQL Rollback 設計說明](explanation/mysql-rollback-design.md)
+- [SQL 審查架構：一般工單與 Change Plan 共用規則](explanation/sql-review-architecture.md)
 - [權限模型](explanation/permission-model.md)
 - [通知與工單更新架構：REST 初始化 + SSE 即時更新](explanation/notification-architecture-rest-vs-sse.md)
 

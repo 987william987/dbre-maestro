@@ -80,14 +80,21 @@ func (h *DBMetadataHandler) ListPartitions(w http.ResponseWriter, r *http.Reques
 		jsonErr(w, http.StatusInternalServerError, "load object scan scope failed")
 		return
 	}
-	alertDays, suggestCount := model.DefaultDBMetadataPartitionAlertDays, model.DefaultDBMetadataPartitionSuggestCount
+	options := partitionAssessOptions{
+		AlertDays:        model.DefaultDBMetadataPartitionAlertDays,
+		SuggestCount:     model.DefaultDBMetadataPartitionSuggestCount,
+		SnowflakeEpochMs: model.DefaultDBMetadataSnowflakeEpochMs,
+		SnowflakeShift:   model.DefaultDBMetadataSnowflakeShift,
+	}
 	if settings, err := h.settings.Get(r.Context()); err == nil && settings != nil {
 		if settings.DBMetadataPartitionAlertDays > 0 {
-			alertDays = settings.DBMetadataPartitionAlertDays
+			options.AlertDays = settings.DBMetadataPartitionAlertDays
 		}
 		if settings.DBMetadataPartitionSuggestCount > 0 {
-			suggestCount = settings.DBMetadataPartitionSuggestCount
+			options.SuggestCount = settings.DBMetadataPartitionSuggestCount
 		}
+		options.SnowflakeEpochMs = int64(settings.DBMetadataSnowflakeEpochMs)
+		options.SnowflakeShift = settings.DBMetadataSnowflakeShift
 	}
 	allowedIDs := connectionIDSet(allowedConnections)
 	now := time.Now().UTC()
@@ -96,15 +103,15 @@ func (h *DBMetadataHandler) ListPartitions(w http.ResponseWriter, r *http.Reques
 		if _, ok := allowedIDs[item.DBConnectionID]; !ok {
 			continue
 		}
-		views = append(views, partitionSnapshotView{DBPartitionSnapshot: item, Assessment: assessPartitionSnapshot(item, now, alertDays, suggestCount)})
+		views = append(views, partitionSnapshotView{DBPartitionSnapshot: item, Assessment: assessPartitionSnapshot(item, now, options)})
 	}
 	sortPartitionViews(views)
 	jsonOK(w, map[string]any{
 		"items":              views,
 		"total":              len(views),
 		"connection_options": objectSnapshotConnectionOptions(allowedConnections),
-		"alert_days":         alertDays,
-		"suggest_count":      suggestCount,
+		"alert_days":         options.AlertDays,
+		"suggest_count":      options.SuggestCount,
 	})
 }
 
@@ -131,7 +138,7 @@ type partitionBoundCodec struct {
 	render func(t time.Time) string
 }
 
-func timePartitionCodec(snapshot model.DBPartitionSnapshot) (partitionBoundCodec, bool) {
+func timePartitionCodec(snapshot model.DBPartitionSnapshot, options partitionAssessOptions) (partitionBoundCodec, bool) {
 	expression := strings.ToLower(strings.TrimSpace(snapshot.PartitionExpression))
 	keyType := ""
 	if snapshot.KeyColumnType != nil {
@@ -194,17 +201,34 @@ func timePartitionCodec(snapshot model.DBPartitionSnapshot) (partitionBoundCodec
 			render: func(t time.Time) string { return "'" + t.Format(layout) + "'" },
 		}, true
 	case snapshot.PartitionMethod == "RANGE" && strings.HasPrefix(expression, "`") && partitionKeyIsSingleColumn(expression):
-		return epochPartitionCodec(snapshot, keyType)
+		return epochPartitionCodec(snapshot, keyType, options)
 	}
 	return partitionBoundCodec{}, false
 }
 
-// epochPartitionCodec recognises a plain integer column holding a Unix timestamp in seconds or
-// milliseconds (e.g. RANGE(`created_time`) with bounds like 1861891200000). To avoid mistaking ID ranges
-// for time, every bound must fall in 2000–2100 and all bounds must share the same time of day (midnight
-// in some fixed UTC offset), which ID ranges practically never do. Bounds are read in that offset so
-// calendar-month steps and generated partition names follow the table's own timezone.
-func epochPartitionCodec(snapshot model.DBPartitionSnapshot, keyType string) (partitionBoundCodec, bool) {
+// partitionAssessOptions carries the settings that drive the assessment.
+type partitionAssessOptions struct {
+	AlertDays    int
+	SuggestCount int
+	// Snowflake IDs embed (unix_ms - epoch) << shift; shift 0 disables Snowflake detection.
+	SnowflakeEpochMs int64
+	SnowflakeShift   int
+}
+
+// integerTimeEncoding maps an integer partition bound to Unix milliseconds and back.
+type integerTimeEncoding struct {
+	decode func(value int64) (int64, bool)
+	encode func(unixMs int64) int64
+}
+
+// epochPartitionCodec recognises a plain integer column holding time: a Unix timestamp in milliseconds or
+// seconds (e.g. RANGE(`created_time`) with bounds like 1861891200000), or a Snowflake ID whose high bits are
+// milliseconds since the configured epoch (e.g. the history t_order RANGE(`id`) bounds generated as
+// (first_of_month_ms - 1600000000000) << 22). To avoid mistaking ID ranges for time, every bound must fall
+// in 1971–2200 and all bounds must share the same time of day (midnight in some fixed UTC offset), which
+// ID ranges practically never do. Bounds are read in that offset so calendar-month steps and generated
+// partition names follow the table's own timezone.
+func epochPartitionCodec(snapshot model.DBPartitionSnapshot, keyType string, options partitionAssessOptions) (partitionBoundCodec, bool) {
 	switch keyType {
 	case "int", "bigint", "mediumint":
 	default:
@@ -225,18 +249,39 @@ func epochPartitionCodec(snapshot model.DBPartitionSnapshot, keyType string) (pa
 	if len(values) < 2 {
 		return partitionBoundCodec{}, false
 	}
-	minTime := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	maxTime := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
-	for _, unit := range []int64{1000, 1} {
-		toTime := func(value int64) time.Time { return time.UnixMilli(value * 1000 / unit).UTC() }
+	encodings := []integerTimeEncoding{
+		{ // milliseconds
+			decode: func(v int64) (int64, bool) { return v, v%1000 == 0 },
+			encode: func(ms int64) int64 { return ms },
+		},
+		{ // seconds
+			decode: func(v int64) (int64, bool) { return v * 1000, v >= 0 && v <= math.MaxInt64/1000 },
+			encode: func(ms int64) int64 { return ms / 1000 },
+		},
+	}
+	if shift := options.SnowflakeShift; shift > 0 && shift < 63 {
+		epoch := options.SnowflakeEpochMs
+		mask := int64(1)<<shift - 1
+		encodings = append(encodings, integerTimeEncoding{
+			decode: func(v int64) (int64, bool) { return epoch + v>>shift, v >= 0 && v&mask == 0 },
+			encode: func(ms int64) int64 { return (ms - epoch) << shift },
+		})
+	}
+	// The lower bound separates seconds from milliseconds: milliseconds are tried first, and a seconds
+	// value read as milliseconds lands before mid-February 1970, so it must be rejected here to fall
+	// through to the seconds encoding. Do not move it earlier than 1971.
+	minTime := time.Date(1971, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxTime := time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, encoding := range encodings {
 		timeOfDay := time.Duration(-1)
 		matched := true
 		for _, value := range values {
-			if value%unit != 0 && unit == 1000 {
+			ms, ok := encoding.decode(value)
+			if !ok {
 				matched = false
 				break
 			}
-			t := toTime(value)
+			t := time.UnixMilli(ms).UTC()
 			if t.Before(minTime) || !t.Before(maxTime) {
 				matched = false
 				break
@@ -254,18 +299,17 @@ func epochPartitionCodec(snapshot model.DBPartitionSnapshot, keyType string) (pa
 		// Midnight in the zone whose offset makes this time of day 00:00 (e.g. 16:00 UTC -> UTC+8).
 		offset := (24*time.Hour - timeOfDay) % (24 * time.Hour)
 		zone := time.FixedZone(fmt.Sprintf("UTC%+d", int(offset.Hours())), int(offset.Seconds()))
-		currentUnit := unit
+		current := encoding
 		return partitionBoundCodec{
 			parse: func(d string) (time.Time, bool) {
 				value, err := strconv.ParseInt(strings.TrimSpace(d), 10, 64)
 				if err != nil {
 					return time.Time{}, false
 				}
-				return time.UnixMilli(value * 1000 / currentUnit).In(zone), true
+				ms, ok := current.decode(value)
+				return time.UnixMilli(ms).In(zone), ok
 			},
-			render: func(t time.Time) string {
-				return strconv.FormatInt(t.UnixMilli()*currentUnit/1000, 10)
-			},
+			render: func(t time.Time) string { return strconv.FormatInt(current.encode(t.UnixMilli()), 10) },
 		}, true
 	}
 	return partitionBoundCodec{}, false
@@ -275,7 +319,8 @@ func partitionKeyIsSingleColumn(expression string) bool {
 	return strings.Count(expression, "`") == 2 && !strings.Contains(expression, ",")
 }
 
-func assessPartitionSnapshot(snapshot model.DBPartitionSnapshot, now time.Time, alertDays, suggestCount int) partitionAssessment {
+func assessPartitionSnapshot(snapshot model.DBPartitionSnapshot, now time.Time, options partitionAssessOptions) partitionAssessment {
+	alertDays, suggestCount := options.AlertDays, options.SuggestCount
 	assessment := partitionAssessment{Level: partitionLevelInfo, Kind: partitionKindNotRange, Reasons: []string{}, FixNotes: []string{}}
 	if snapshot.PartitionMethod != "RANGE" && snapshot.PartitionMethod != "RANGE COLUMNS" {
 		return assessment
@@ -306,7 +351,7 @@ func assessPartitionSnapshot(snapshot model.DBPartitionSnapshot, now time.Time, 
 		previous = &bounded[len(bounded)-2]
 	}
 
-	if codec, ok := timePartitionCodec(snapshot); ok {
+	if codec, ok := timePartitionCodec(snapshot, options); ok {
 		assessTimePartition(&assessment, snapshot, codec, last, previous, now, alertDays, suggestCount)
 		return assessment
 	}

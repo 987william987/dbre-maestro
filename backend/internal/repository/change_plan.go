@@ -157,6 +157,12 @@ func insertChangePlanStages(ctx context.Context, tx *sqlx.Tx, planID uint64, sta
 	return nil
 }
 
+// ValidateChangePlanCreateInput exposes Create's validation so handler tests with a fake store reject the
+// same inputs the real repository would.
+func ValidateChangePlanCreateInput(input ChangePlanCreateInput) error {
+	return validateChangePlanCreateInput(input)
+}
+
 func validateChangePlanCreateInput(input ChangePlanCreateInput) error {
 	if input.Title == "" || len(input.Stages) == 0 {
 		return ErrInvalidChangePlan
@@ -171,7 +177,7 @@ func validateChangePlanCreateInput(input ChangePlanCreateInput) error {
 			}
 			for snapshotIndex, snapshot := range item.ReviewSnapshots {
 				validMode := snapshot.ReviewMode == "real" || snapshot.ReviewMode == "prospective"
-				validStatus := snapshot.ReviewStatus == "passed" || snapshot.ReviewStatus == "warning" || snapshot.ReviewStatus == "error"
+				validStatus := snapshot.ReviewStatus == "pass" || snapshot.ReviewStatus == "warn" || snapshot.ReviewStatus == "error"
 				validConfidence := snapshot.ScanRowsConfidence == "trusted" || snapshot.ScanRowsConfidence == "untrusted" || snapshot.ScanRowsConfidence == "not_applicable"
 				if snapshot.StatementSeq != snapshotIndex+1 || len(snapshot.ReviewedSQLSHA256) != 64 || !validMode || !validStatus || !validConfidence || snapshot.RequiresExecutionPrecheck != (snapshot.ScanRowsConfidence == "untrusted") {
 					return ErrInvalidChangePlan
@@ -388,7 +394,7 @@ func (r *ChangePlanRepo) SubmitWithTickets(ctx context.Context, id, ownerID uint
 			return false, nil, err
 		}
 		for _, review := range input.ReviewResults {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_review_results (ticket_id,seq,sql_stmt,phase,validation_stage,statement_kind,object_type,tables_json,validation_method,scan_rows,status,message,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, ticketID, review.Seq, review.SQLStmt, review.Phase, review.ValidationStage, review.StatementKind, review.ObjectType, review.Tables, review.ValidationMethod, review.ScanRows, review.Status, review.Message, now); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_review_results (ticket_id,seq,sql_stmt,phase,validation_stage,statement_kind,object_type,tables_json,validation_method,scan_rows,status,message,issues,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ticketID, review.Seq, review.SQLStmt, review.Phase, review.ValidationStage, review.StatementKind, review.ObjectType, review.Tables, review.ValidationMethod, review.ScanRows, review.Status, review.Message, review.Issues, now); err != nil {
 				return false, nil, err
 			}
 		}

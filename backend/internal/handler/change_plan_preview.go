@@ -23,6 +23,7 @@ type changePlanPreviewStatement struct {
 	NormalizedSQL      string                       `json:"normalized_sql"`
 	Status             string                       `json:"status"`
 	Message            *string                      `json:"message,omitempty"`
+	Issues             model.ReviewIssues           `json:"issues,omitempty"`
 	ReviewMode         changePlanReviewMode         `json:"review_mode,omitempty"`
 	ScanRowsConfidence changePlanScanRowsConfidence `json:"scan_rows_confidence,omitempty"`
 	ReasonCode         string                       `json:"reason_code,omitempty"`
@@ -178,11 +179,13 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 		Severity  string `json:"severity"`
 		Threshold *int64 `json:"threshold,omitempty"`
 	}, 0)
+	ruleConfig := newReviewRuleConfig(nil)
 	if h.listRules != nil {
 		rules, err := h.listRules(ctx)
 		if err != nil {
 			return nil, previewError(500, "sql_review_rule_load_failed", "load SQL review rules failed")
 		}
+		ruleConfig = newReviewRuleConfig(rules)
 		for _, rule := range rules {
 			if rule.Enabled {
 				ruleMap[rule.RuleName] = true
@@ -250,16 +253,18 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 				}
 				normalizedSQL := strings.TrimSpace(statement.NormalizedSQL)
 				normalized = append(normalized, normalizedSQL)
-				status := "passed"
+				status := "pass"
 				var message *string
+				var issues model.ReviewIssues
 				if statementIndex < len(staticResults) && staticResults[statementIndex].Status != "pass" {
 					status = staticResults[statementIndex].Status
 					message = staticResults[statementIndex].Message
+					issues = staticResults[statementIndex].Issues
 					if status == "error" {
 						result.FullReviewStatus = "failed"
 					}
 				}
-				statements = append(statements, changePlanPreviewStatement{Seq: statement.Seq, Kind: statement.Kind, RawSQL: strings.TrimSpace(statement.RawSQL), NormalizedSQL: normalizedSQL, Status: status, Message: message})
+				statements = append(statements, changePlanPreviewStatement{Seq: statement.Seq, Kind: statement.Kind, RawSQL: strings.TrimSpace(statement.RawSQL), NormalizedSQL: normalizedSQL, Status: status, Message: message, Issues: issues})
 				if dialect == sqlparse.DialectMySQL {
 					source := changePlanPreviewSource{blockPosition: stage.Position, statementSeq: statement.Seq, startLine: 1}
 					if positions := sources[stage.Position]; statementIndex < len(positions) {
@@ -308,7 +313,7 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 				}
 			}
 		}
-		prospectiveResults, err := runMySQLProspectiveReview(ctx, mysqlInputs, plans, h.prospective)
+		prospectiveResults, err := runMySQLProspectiveReview(ctx, mysqlInputs, plans, h.prospective, ruleConfig)
 		if err != nil {
 			index := 0
 			var prospectiveErr *changePlanProspectiveError
@@ -328,6 +333,13 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 			statement.ReviewMode = plan.Mode
 			statement.ScanRowsConfidence = plan.ScanRowsConfidence
 			statement.ReasonCode = plan.ReasonCode
+			if findings := prospectiveResults[index].Findings; len(findings.issues) > 0 {
+				statement.Status, statement.Issues = mergeReviewOutcome(statement.Status, statement.Issues, findings.status, findings.issues)
+				statement.Message = statement.Issues.Message()
+				if statement.Status == "error" {
+					result.FullReviewStatus = "failed"
+				}
+			}
 			if prospectiveResults[index].Status == changePlanProspectiveSkipped {
 				database := mysqlInputs[index].DatabaseName
 				reviewItems := h.reviewSQL(ctx, mysqlInputs[index].ConnectionID, model.TicketTypeDML, mysqlInputs[index].Statement.RawSQL, &database)
@@ -348,15 +360,17 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 					if reviewItem.ScanRows > scanRows {
 						scanRows = reviewItem.ScanRows
 					}
-					if reviewItem.Status == "error" {
-						statement.Status = "error"
-						statement.Message = reviewItem.Message
-						result.FullReviewStatus = "failed"
-					}
+					// Keep every finding of the ordinary review (warnings included), merged the same way as
+					// ticket results; lines already reported by the static rules above are not repeated.
+					statement.Status, statement.Issues = mergeReviewOutcome(statement.Status, statement.Issues, reviewItem.Status, reviewItemIssues(reviewItem))
+					statement.Message = statement.Issues.Message()
+				}
+				if statement.Status == "error" {
+					result.FullReviewStatus = "failed"
 				}
 				statement.ScanRows = &scanRows
 			} else {
-				statement.Tables = tablesByInput[index]
+				statement.Tables = withLiveTableStats(tablesByInput[index], prospectiveResults[index].Table)
 			}
 			sqlHash := sha256.Sum256([]byte(mysqlInputs[index].Statement.RawSQL))
 			snapshot := model.ChangePlanReviewSnapshot{
@@ -417,4 +431,25 @@ func changePlanInputFromModel(plan *model.ChangePlan) repository.ChangePlanCreat
 		input.Stages = append(input.Stages, stageInput)
 	}
 	return input
+}
+
+// withLiveTableStats fills rows and size the snapshot lacked with the estimate the DDL rules read from the
+// target, so the preview shows the same numbers as the rule message.
+func withLiveTableStats(tables []ticketReviewTableMetadata, live *reviewTableMetadata) []ticketReviewTableMetadata {
+	if live == nil {
+		return tables
+	}
+	for index := range tables {
+		table := &tables[index]
+		if !strings.EqualFold(table.DatabaseName, live.databaseName) || !strings.EqualFold(table.TableName, live.tableName) {
+			continue
+		}
+		if table.RowCount == nil {
+			table.RowCount = live.rowCount
+		}
+		if table.DataSizeBytes == nil {
+			table.DataSizeBytes = live.dataSizeBytes
+		}
+	}
+	return tables
 }

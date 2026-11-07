@@ -162,3 +162,19 @@
 **Context：** 可評估 Aurora MySQL 原生的 `SELECT ... INTO OUTFILE S3`（資料不經過平台、需設定 IAM role 與 `aws_default_s3_role`），搭配凍結的 PK 上界做增量匯出；或先用 Data Archive 的 move 模式搬到 archive table，再另外匯出。規格見 `docs/specs/active/20261020-data-archive-spec.md`。
 
 **Depends on / blocked by：** Data Archive 搬移模式完成後再評估。
+
+---
+
+## 10. DDL 審查無法發現既有資料違反新約束
+
+**What：** shadow 表是空表，審查時無法發現「既有資料違反新約束」，例如 `MODIFY ... NOT NULL` 但已有 NULL、新增唯一索引但已有重複值；這類 DDL 會在執行時才失敗（如 `Error 1138: Invalid use of NULL value`）。可考慮以唯讀連線在真實表上做低成本檢查（例如 `SELECT 1 FROM t WHERE col IS NULL LIMIT 1`）。
+
+**Why：** 執行才失敗會讓 Change Plan 整個標記失敗、後續 Stage 撤回。
+
+**Pros：** 提早在審查階段擋下。
+
+**Cons：** 需對真實表查詢，大表的重複值檢查成本高，需設計抽樣或逾時。
+
+**Context：** 2026-11-07 端到端測試中，Change Plan 的 `MODIFY name ... NOT NULL` 於執行時因既有 NULL 失敗。
+
+**Depends on / blocked by：** 無。

@@ -523,7 +523,7 @@ func TestPrepareMySQLShadowValidationUsesStatementSchemaForExistenceCheck(t *tes
 	tableShadow := &mysqlTableShadowState{}
 	_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(
 		context.Background(), db, nil, parsed.Statements[0], "app",
-		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], tableShadow, nil,
+		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], tableShadow, nil, nil, reviewRuleConfig{},
 	)
 	if prepErr != nil {
 		t.Fatalf("unexpected prepErr: %v", prepErr)
@@ -571,7 +571,7 @@ func TestPrepareMySQLShadowValidationSupportsRenameTable(t *testing.T) {
 	tableShadow := &mysqlTableShadowState{}
 	_, _, prepErr, execErr := handler.prepareMySQLShadowValidation(
 		context.Background(), db, nil, parsed.Statements[0], "app",
-		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], tableShadow, nil,
+		cloneTables, schemaInfo, nil, validationErrors[parsed.Statements[0].Seq], tableShadow, nil, nil, reviewRuleConfig{},
 	)
 	if prepErr != nil {
 		t.Fatalf("unexpected prepErr: %v", prepErr)
@@ -1389,7 +1389,7 @@ func TestPrepareMySQLShadowValidationLimitsCloneAttempts(t *testing.T) {
 	schemaInfo := &mysqlSchemaInfo{charset: "utf8mb4", collation: "utf8mb4_unicode_ci"}
 	var errs []string
 	for _, stmt := range parsed.Statements {
-		_, _, prepErr, _ := handler.prepareMySQLShadowValidation(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), stmt, "app", nil, schemaInfo, nil, nil, state, nil)
+		_, _, prepErr, _ := handler.prepareMySQLShadowValidation(context.Background(), sourceDB, sqlx.NewDb(rawMetaDB, "sqlmock"), stmt, "app", nil, schemaInfo, nil, nil, state, nil, nil, reviewRuleConfig{})
 		if prepErr == nil {
 			t.Fatalf("statement %d: prepErr = nil, want clone failure", stmt.Seq)
 		}
