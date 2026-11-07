@@ -61,3 +61,11 @@ Change Plan 中依賴本計畫 DDL 的 DML，預覽時無法以真實表 EXPLAIN
 - 演算法以平台 MySQL 版本判斷；與目標版本不同時，審查訊息會附註。
 - 判斷結果寫在 shadow 執行階段的審查訊息（如「執行方式：INSTANT」），DBA 執行時可依提示選擇 gh-ost / pt-osc。
 - Change Plan 的 DDL 在 prospective workspace 套用同一套 shadow 規則（演算法判斷與索引規則），結果帶入子工單審查結果。
+
+## 審查訊息與多語系
+
+每條審查結果除了訊息文字（`message`），還有結構化的 `issues`（`level`、`code`、`params`、`text`），存在 `ticket_review_results.issues`（migration 106）。前端依 `code` 與 `params` 用目前介面語系組成訊息（`frontend/src/shared/review/reviewIssues.ts`，翻譯在 `frontend/src/shared/i18n/resources/*.ts` 的 `reviewIssues`）；`text` 是後端的繁中原文，給 API 錯誤訊息、通知與沒有翻譯時使用。
+
+- 規則結果一律帶 `code`；系統與 MySQL 錯誤沒有 `code`，照原文顯示
+- 新增或修改規則訊息時，同步更新三個語系的 `reviewIssues` 翻譯（zh-TW 與後端原文一致）；`make test-sql-review-e2e` 的 E1 會檢查出現過的代碼是否都有翻譯
+- migration 106 之前建立的審查結果沒有 `issues`，照舊顯示 `message`
