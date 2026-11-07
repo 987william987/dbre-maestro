@@ -14,7 +14,15 @@ func standardIssues(t *testing.T, rule, sql string) []string {
 	if err != nil || len(parsed.Statements) != 1 {
 		t.Fatalf("parse %q: %v", sql, err)
 	}
-	return RunMySQLStandardCheck(rule, parsed.Statements[0].AST.(tidbast.StmtNode))
+	// Every rule finding must carry a code: an issue without one cannot be shown in the viewer's language.
+	var texts []string
+	for _, issue := range RunMySQLStandardCheck(rule, parsed.Statements[0].AST.(tidbast.StmtNode)) {
+		if issue.Code == "" {
+			t.Fatalf("%s produced an issue without a code: %q", rule, issue.Text)
+		}
+		texts = append(texts, issue.Text)
+	}
+	return texts
 }
 
 // The table from standard section 1.6 must pass every column/charset rule, otherwise the standard

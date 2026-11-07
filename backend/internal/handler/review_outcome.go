@@ -38,34 +38,40 @@ func reviewStatusRank(status string) int {
 }
 
 // mergeReviewOutcome folds one more check result (pass / warn / error) into a statement's status and
-// message. Message lines already present are not repeated.
-func mergeReviewOutcome(status string, message *string, nextStatus string, nextMessages []string) (string, *string) {
+// issues. Lines already present are not repeated.
+func mergeReviewOutcome(status string, issues model.ReviewIssues, nextStatus string, next model.ReviewIssues) (string, model.ReviewIssues) {
 	if reviewStatusRank(nextStatus) > reviewStatusRank(status) {
 		status = nextStatus
 	}
-	lines := []string{}
-	seen := map[string]bool{}
-	appendLines := func(text string) {
-		for _, line := range strings.Split(text, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || seen[line] {
-				continue
-			}
-			seen[line] = true
+	seen := make(map[string]bool, len(issues)+len(next))
+	merged := make(model.ReviewIssues, 0, len(issues)+len(next))
+	for _, issue := range append(append(model.ReviewIssues{}, issues...), next...) {
+		line := strings.TrimSpace(issue.Line())
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		merged = append(merged, issue)
+	}
+	if len(merged) == 0 {
+		return status, nil
+	}
+	return status, merged
+}
+
+// reviewItemIssues returns an item's issues; an item that only carries message text (built elsewhere) is
+// split into plain, untranslated lines so no finding is lost.
+func reviewItemIssues(item ticketReviewItem) model.ReviewIssues {
+	if len(item.Issues) > 0 || item.Message == nil {
+		return item.Issues
+	}
+	var lines []string
+	for _, line := range strings.Split(*item.Message, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
 			lines = append(lines, line)
 		}
 	}
-	if message != nil {
-		appendLines(*message)
-	}
-	for _, next := range nextMessages {
-		appendLines(next)
-	}
-	if len(lines) == 0 {
-		return status, nil
-	}
-	merged := strings.Join(lines, "\n")
-	return status, &merged
+	return plainReviewIssues(lines...)
 }
 
 // ticketReviewResultsFromItems converts review items into the persisted ticket review results.
@@ -81,7 +87,7 @@ func ticketReviewResultsFromItems(ticketID uint64, items []ticketReviewItem) []m
 			TicketID: ticketID, Seq: item.Seq, SQLStmt: item.SQLStmt, Phase: item.Phase,
 			ValidationStage: item.ValidationStage, StatementKind: item.StatementKind, ObjectType: item.ObjectType,
 			Tables: tables, ValidationMethod: item.ValidationMethod, ScanRows: item.ScanRows,
-			Status: item.Status, Message: item.Message,
+			Status: item.Status, Message: item.Message, Issues: item.Issues,
 		})
 	}
 	return results

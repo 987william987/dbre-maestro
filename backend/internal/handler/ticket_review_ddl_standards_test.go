@@ -53,7 +53,7 @@ func TestEvaluateTableRebuildReportsNonInstantAndRecommendsToolsByThreshold(t *t
 		rows := tc.rows
 		var findings ddlStandardFindings
 		(&TicketHandler{}).evaluateTableRebuild(context.Background(), nil, nil, alter, &tc.probe, same, tc.after, reviewTableTarget{}, &reviewTableMetadata{rowCount: &rows}, rebuildRules(), &findings)
-		text := strings.Join(findings.issues, "\n")
+		text := *findings.issues.Message()
 		if (findings.status == "warn") != tc.wantWarn {
 			t.Fatalf("%s: status = %q, want warn=%v (%s)", tc.name, findings.status, tc.wantWarn, text)
 		}
@@ -72,7 +72,10 @@ func TestEvaluateTableRebuildTreatsInstantLimitAsRebuild(t *testing.T) {
 	rows, versions := int64(100), 64
 	var findings ddlStandardFindings
 	(&TicketHandler{}).evaluateTableRebuild(context.Background(), nil, nil, alter, &ddlAlgorithmProbe{algorithm: "INSTANT"}, &shadowTableState{tableIDs: []int64{1}}, &shadowTableState{tableIDs: []int64{1}}, reviewTableTarget{}, &reviewTableMetadata{rowCount: &rows, instantRowVersions: &versions}, rebuildRules(), &findings)
-	if findings.status != "warn" || !strings.Contains(strings.Join(findings.issues, ""), "INSTANT 次數已達 64/64") {
+	if issue := findings.issues[0]; issue.Code != "ddl_table_rebuild.inplace" || issue.Params["detail"] != "instant_limit" || issue.Params["versions"] != 64 {
+		t.Fatalf("issue = %#v, want coded instant_limit rebuild for translation", issue)
+	}
+	if findings.status != "warn" || !strings.Contains(*findings.issues.Message(), "INSTANT 次數已達 64/64") {
 		t.Fatalf("findings = %+v, want instant-limit rebuild warning", findings)
 	}
 }

@@ -394,7 +394,7 @@ func (r *ChangePlanRepo) SubmitWithTickets(ctx context.Context, id, ownerID uint
 			return false, nil, err
 		}
 		for _, review := range input.ReviewResults {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_review_results (ticket_id,seq,sql_stmt,phase,validation_stage,statement_kind,object_type,tables_json,validation_method,scan_rows,status,message,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, ticketID, review.Seq, review.SQLStmt, review.Phase, review.ValidationStage, review.StatementKind, review.ObjectType, review.Tables, review.ValidationMethod, review.ScanRows, review.Status, review.Message, now); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_review_results (ticket_id,seq,sql_stmt,phase,validation_stage,statement_kind,object_type,tables_json,validation_method,scan_rows,status,message,issues,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ticketID, review.Seq, review.SQLStmt, review.Phase, review.ValidationStage, review.StatementKind, review.ObjectType, review.Tables, review.ValidationMethod, review.ScanRows, review.Status, review.Message, review.Issues, now); err != nil {
 				return false, nil, err
 			}
 		}
