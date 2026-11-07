@@ -831,7 +831,7 @@ describe('TicketDetailPage role visibility', () => {
           sql_stmt: "UPDATE `users` SET `flagged` = _UTF8MB4'william' WHERE `id` < 10",
           phase: 'validation',
           scan_rows: 10,
-          status: 'passed',
+          status: 'pass',
           message: null,
         },
       ],

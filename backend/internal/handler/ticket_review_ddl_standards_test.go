@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	sqlmock "github.com/DATA-DOG/go-sqlmock"
+
 	"github.com/dbre-maestro/maestro/internal/sqlparse"
 	tidbast "github.com/pingcap/tidb/pkg/parser/ast"
 )
@@ -72,5 +74,24 @@ func TestEvaluateTableRebuildTreatsInstantLimitAsRebuild(t *testing.T) {
 	(&TicketHandler{}).evaluateTableRebuild(context.Background(), nil, nil, alter, &ddlAlgorithmProbe{algorithm: "INSTANT"}, &shadowTableState{tableIDs: []int64{1}}, &shadowTableState{tableIDs: []int64{1}}, reviewTableTarget{}, &reviewTableMetadata{rowCount: &rows, instantRowVersions: &versions}, rebuildRules(), &findings)
 	if findings.status != "warn" || !strings.Contains(strings.Join(findings.issues, ""), "INSTANT 次數已達 64/64") {
 		t.Fatalf("findings = %+v, want instant-limit rebuild warning", findings)
+	}
+}
+
+// A table created by an earlier Change Plan statement does not exist in the target yet; it is empty, so an
+// INPLACE change on it must not be reported as "row count unknown".
+func TestTableRowCountTreatsNotYetCreatedTableAsEmpty(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("SELECT TABLE_ROWS FROM information_schema.TABLES").WithArgs("app", "fresh_items").WillReturnRows(sqlmock.NewRows([]string{"TABLE_ROWS"}))
+	mock.ExpectQuery("SELECT TABLE_ROWS FROM information_schema.TABLES").WithArgs("app", "orders").WillReturnRows(sqlmock.NewRows([]string{"TABLE_ROWS"}).AddRow(int64(42)))
+
+	if rows := tableRowCount(context.Background(), db, reviewTableTarget{database: "app", table: "fresh_items"}, nil); rows == nil || *rows != 0 {
+		t.Fatalf("new table rows = %v, want 0", rows)
+	}
+	if rows := tableRowCount(context.Background(), db, reviewTableTarget{database: "app", table: "orders"}, nil); rows == nil || *rows != 42 {
+		t.Fatalf("existing table rows = %v, want 42", rows)
 	}
 }

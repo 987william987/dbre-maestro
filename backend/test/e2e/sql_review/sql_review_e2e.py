@@ -1,0 +1,400 @@
+"""SQL 審查真實提交測試：對執行中的 Maestro（本機 docker compose）以 API 提交真實 SQL，
+確認一般工單與 Change Plan 套用同一套審查規則，並走完建單、審批、執行前 gate、執行流程。
+
+由 run.sh 啟動：run.sh 會先建立全新的目標 MySQL 並灌入 fixture.sql。
+測試開始時把 MySQL 審查規則固定為 RULE_BASELINE，結束時還原成原本設定，
+所以本機規則頁的調整不會影響結果，也不會被測試改掉。
+
+只用標準函式庫。環境變數：
+  MAESTRO_API_URL        預設 http://localhost:8080/api
+  MAESTRO_E2E_USER       登入帳號（需能審批與執行目標連線的工單，例如 admin）
+  MAESTRO_E2E_PASSWORD   登入密碼
+  E2E_TARGET_HOST        Maestro app 連目標庫用的 host，預設 host.docker.internal
+  E2E_TARGET_PORT        目標庫 port，預設 13330
+  E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D
+"""
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+BASE = os.environ.get("MAESTRO_API_URL", "http://localhost:8080/api").rstrip("/")
+DB = "e2e_app"
+CONNECTION_NAME = "sql-review-e2e target"
+TITLE = "[sql-review-e2e]"
+
+# 測試依賴的規則設定。除 high_row_count 門檻外與 migration 預設一致：fixture 只有 2 萬列，
+# 走索引的範圍條件（user_id BETWEEN 1 AND 5，約 200 列）要超過門檻才能驗證 warning，
+# 範圍再大 optimizer 會放棄索引改掃全表（見 B7）。只有 D5 會在流程中暫時把 high_row_count 改成 error。
+RULE_BASELINE = {
+    "alter_add_not_null_without_default": ("warning", None),
+    "ddl_no_comment": ("warning", None),
+    "ddl_table_rebuild": ("warning", 5000000),
+    "dml_no_where": ("error", None),
+    "full_table_scan": ("error", None),
+    "high_row_count": ("warning", 100),
+    "max_composite_index_columns": ("warning", 5),
+    "max_index_count": ("warning", 6),
+    "max_text_index_prefix_length": ("warning", 20),
+    "prohibit_column_charset": ("warning", None),
+    "prohibit_ddl_algorithm_lock": ("error", None),
+    "prohibit_redundant_index": ("warning", None),
+    "prohibit_utf8mb3": ("error", None),
+    "require_bigint_unsigned_primary_key": ("warning", None),
+    "require_column_not_null": ("warning", None),
+    "require_primary_key": ("error", None),
+    "require_standard_columns": ("warning", None),
+}
+
+COMPLIANT = (
+    "CREATE TABLE t_ok (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'pk', `v` INT NOT NULL DEFAULT 0 COMMENT 'v', "
+    "`db_created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT 'c', "
+    "`db_updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT 'u', "
+    "`is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT 'd', PRIMARY KEY (`id`), KEY `idx_v` (`v`)) "
+    "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='ok'"
+)
+PARTNER = (
+    "CREATE TABLE IF NOT EXISTS `tb_lite_partner` (`id` BIGINT NOT NULL AUTO_INCREMENT COMMENT 'id', "
+    "`name` VARCHAR(64) NOT NULL COMMENT 'name', `invite_code` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'code', "
+    "`creator` BIGINT DEFAULT NULL COMMENT 'creator', PRIMARY KEY (`id`), UNIQUE KEY `uk_lite_partner_name` (`name`)) "
+    "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='partner'"
+)
+
+token = None
+connection_id = None
+results = []
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            raw = resp.read().decode()
+            return resp.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode()
+        try:
+            return e.code, json.loads(raw)
+        except ValueError:
+            return e.code, raw
+
+
+def must(status, body, what):
+    if status >= 300:
+        raise RuntimeError(f"{what} failed: HTTP {status} {json.dumps(body, ensure_ascii=False)[:400]}")
+    return body
+
+
+def login():
+    global token
+    user, password = os.environ.get("MAESTRO_E2E_USER"), os.environ.get("MAESTRO_E2E_PASSWORD")
+    if not user or not password:
+        sys.exit("MAESTRO_E2E_USER and MAESTRO_E2E_PASSWORD are required")
+    body = must(*call("POST", "/auth/login", {"username": user, "password": password}), "login")
+    token = body.get("access_token") or body.get("token")
+
+
+def ensure_connection():
+    """Reuse the e2e connection across runs; run.sh recreates the target with the same host/port/password."""
+    global connection_id
+    body = must(*call("GET", "/db-connections"), "list connections")
+    for conn in body.get("connections", []):
+        if conn["name"] == CONNECTION_NAME:
+            connection_id = conn["id"]
+            return
+    body = must(*call("POST", "/db-connections", {
+        "name": CONNECTION_NAME, "db_type": "mysql",
+        "host": os.environ.get("E2E_TARGET_HOST", "host.docker.internal"),
+        "port": int(os.environ.get("E2E_TARGET_PORT", "13330")),
+        "username": "root", "password": os.environ.get("E2E_TARGET_PASSWORD", "e2e_root"),
+        "ssl_mode": "disable", "database_name": DB,
+    }), "create connection")
+    connection_id = body["id"]
+
+
+def set_rule(name, severity, threshold=None, enabled=True):
+    payload = {"severity": severity, "enabled": enabled}
+    if threshold is not None:
+        payload["threshold"] = threshold
+    must(*call("PATCH", f"/sql-review-rules/{name}", payload), f"update rule {name}")
+
+
+def pin_rules():
+    rules = {r["rule_name"]: r for r in must(*call("GET", "/sql-review-rules"), "list rules")["rules"]}
+    original = {name: rules[name] for name in RULE_BASELINE}
+    for name, (severity, threshold) in RULE_BASELINE.items():
+        set_rule(name, severity, threshold)
+    return original
+
+
+def restore_rules(original):
+    for name, rule in original.items():
+        set_rule(name, rule["severity"], rule.get("threshold"), rule["enabled"])
+
+
+# ---------- 審查 API ----------
+
+def ticket_review(ticket_type, sql):
+    s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": connection_id, "database_name": DB})
+    if s != 200:
+        return f"http_{s}", json.dumps(b, ensure_ascii=False)[:300]
+    rank = {"error": 2, "warn": 1}
+    statuses = [r.get("status") for r in b.get("results", [])]
+    status = max(statuses, key=lambda x: rank.get(x, 0), default="pass")
+    return (status if status in rank else "pass"), "\n".join(r.get("message") or "" for r in b.get("results", []))
+
+
+def plan_preview(sql, title="preview"):
+    s, b = call("POST", "/change-plans/preview", {"title": f"{TITLE} {title}", "default_db_connection_id": connection_id, "default_database_name": DB, "sql_content": sql})
+    if s != 200:
+        return f"http_{s}", json.dumps(b, ensure_ascii=False)[:400], [], b
+    statements = [st for stage in b["stages"] for item in stage["items"] for st in item["statements"]]
+    return b["full_review_status"], "\n".join(st.get("message") or "" for st in statements), statements, b
+
+
+def lines(text):
+    return [line for line in text.split("\n") if line.strip()]
+
+
+def check(case, problems, detail=""):
+    results.append((case, not problems, "; ".join(problems)))
+    if problems and detail:
+        print(f"\n--- {case} detail ---\n{detail}\n")
+
+
+def expect(case, status, text, want_status=None, has=(), lacks=()):
+    problems = []
+    if want_status and status != want_status:
+        problems.append(f"status={status} want {want_status}")
+    problems += [f"missing: {h}" for h in has if h not in text]
+    problems += [f"unexpected: {l}" for l in lacks if l in text]
+    check(case, problems, text)
+
+
+# ---------- A：一般 DDL 工單審查 ----------
+
+def group_a():
+    alter = "ALTER TABLE t_order "
+    expect("A1 合規建表", *ticket_review("ddl", COMPLIANT), "pass")
+    expect("A2 tb_lite_partner 類建表（靜態規則）", *ticket_review("ddl", PARTNER), "warn",
+           ["缺少必要欄位", "主鍵欄位 id 不是 BIGINT UNSIGNED", "欄位 creator 未宣告 NOT NULL", "欄位 invite_code 在欄位層級指定"])
+    utf8 = COMPLIANT.replace("t_ok", "t_utf8").replace("utf8mb4 COLLATE=utf8mb4_0900_ai_ci", "utf8")
+    expect("A3 utf8mb3 建表", *ticket_review("ddl", utf8), "error", ["使用 utf8"])
+    expect("A4 ADD COLUMN → INSTANT", *ticket_review("ddl", alter + "ADD COLUMN c1 INT NOT NULL DEFAULT 0 COMMENT 'c1'"), "pass", ["執行方式：INSTANT"])
+    expect("A5 INT→BIGINT → COPY", *ticket_review("ddl", alter + "MODIFY amount BIGINT NOT NULL DEFAULT 0 COMMENT 'amount'"), "warn",
+           ["MySQL 將以 COPY 執行", "gh-ost"])
+    modify_name = alter + "MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
+    expect("A6 NULL→NOT NULL → INPLACE 重建（未超門檻）", *ticket_review("ddl", modify_name), "warn",
+           ["INPLACE", "重建整張表", "列）"], ["gh-ost", "無法判斷"])
+    expect("A7 冗餘索引", *ticket_review("ddl", alter + "ADD INDEX idx_a (a)"), "warn", ["不重建表", "idx_a (a) 與 idx_ab (a, b) 重複或冗餘"])
+    expect("A8 自帶 ALGORITHM/LOCK", *ticket_review("ddl", alter + "ADD COLUMN c2 INT NOT NULL DEFAULT 0 COMMENT 'c2', ALGORITHM=INPLACE, LOCK=NONE"), "error",
+           ["ALGORITHM / LOCK", "執行方式：INSTANT"])
+    expect("A9 NOT NULL 無 DEFAULT", *ticket_review("ddl", alter + "ADD COLUMN c3 INT NOT NULL COMMENT 'c3'"), "warn", ["NOT NULL 但沒有 DEFAULT"])
+    expect("A10 TEXT 前綴 30", *ticket_review("ddl", alter + "ADD INDEX idx_body (body(30))"), "warn", ["長度 30 的前綴索引"])
+    dep = COMPLIANT.replace("t_ok", "t_dep") + "; ALTER TABLE t_dep ADD INDEX idx_v2 (v)"
+    expect("A11 同工單建表後改表（一般工單不支援依賴）", *ticket_review("ddl", dep), "error", ['table "t_dep" does not exist'])
+    set_rule("ddl_table_rebuild", "warning", 10000)
+    try:
+        expect("A12 重建門檻 1 萬：INPLACE 建議 gh-ost", *ticket_review("ddl", modify_name), "warn", ["超過 10000 列門檻", "gh-ost"])
+    finally:
+        set_rule("ddl_table_rebuild", *RULE_BASELINE["ddl_table_rebuild"])
+
+
+# ---------- B：一般 DML 工單審查 ----------
+
+def group_b():
+    expect("B1 UPDATE 無 WHERE", *ticket_review("dml", "UPDATE t_order SET amount = 1"), "error", ["WHERE"])
+    expect("B2 全表掃描 + 掃描列數超門檻", *ticket_review("dml", "UPDATE t_order SET amount = 1 WHERE amount > 0"), "error",
+           ["full table scan", "exceeds threshold"])
+    expect("B3 走索引但掃描列數超門檻（只 warn）", *ticket_review("dml", "UPDATE t_order SET amount = 1 WHERE user_id BETWEEN 1 AND 5"), "warn",
+           ["exceeds threshold"], ["full table scan"])
+    expect("B4 主鍵單筆", *ticket_review("dml", "UPDATE t_order SET amount = 1 WHERE id = 5"), "pass")
+    expect("B5 INSERT", *ticket_review("dml", "INSERT INTO t_small (v) VALUES (9)"), "pass")
+    expect("B6 小表全表掃描（type=index）", *ticket_review("dml", "UPDATE t_small SET v = 1 WHERE v > 0"), "error",
+           ["full table scan"], ["exceeds threshold"])
+    expect("B7 低選擇性範圍條件：optimizer 放棄索引改掃全表", *ticket_review("dml", "UPDATE t_order SET amount = 1 WHERE user_id > 10"), "error",
+           ["full table scan (type=index"])
+
+
+# ---------- C：Change Plan 預覽與一般工單一致 ----------
+
+def group_c():
+    copy_ddl = "ALTER TABLE t_order MODIFY amount BIGINT NOT NULL DEFAULT 0 COMMENT 'amount'"
+    _, ticket_text = ticket_review("ddl", copy_ddl)
+    st, tx, _, _ = plan_preview(copy_ddl)
+    expect("C1 同一 DDL：訊息與一般工單一致", st, tx, "passed", lines(ticket_text))
+
+    _, ticket_text = ticket_review("ddl", PARTNER)
+    st, tx, _, _ = plan_preview(PARTNER)
+    expect("C2 靜態規則：與一般工單一致", st, tx, "passed", lines(ticket_text))
+
+    st, tx, sts, _ = plan_preview(copy_ddl + "; UPDATE t_order SET amount = 1 WHERE amount > 0")
+    dml = next(s for s in sts if s["kind"] == "update")
+    expect("C3 依賴本次 DDL 的 DML：掃描列數規則延到執行前", st, tx + f"\nconfidence={dml.get('scan_rows_confidence')}", "passed",
+           ["MySQL 將以 COPY 執行", "confidence=untrusted"], ["full table scan", "exceeds threshold"])
+
+    independent = "UPDATE t_order SET amount = 1 WHERE user_id BETWEEN 1 AND 5"
+    st, tx, sts, _ = plan_preview("ALTER TABLE t_small ADD COLUMN w INT NOT NULL DEFAULT 0 COMMENT 'w'; " + independent)
+    dml = next(s for s in sts if s["kind"] == "update")
+    _, ticket_text = ticket_review("dml", independent)
+    expect("C4 不依賴 DDL 的 DML：走一般審查並保留 warning", st,
+           tx + f"\nconfidence={dml.get('scan_rows_confidence')}\nstatus={dml['status']}", "passed",
+           lines(ticket_text) + ["confidence=trusted", "status=warn"])
+
+    new_table = COMPLIANT.replace("t_ok", "t_new") + "; INSERT INTO t_new (v) VALUES (1); ALTER TABLE t_new ADD INDEX idx_v3 (v)"
+    st, tx, _, _ = plan_preview(new_table)
+    expect("C5 本次新建表：INSERT 延後、ALTER 判斷為 0 列", st, tx, "passed", ["約 0 列"], ["無法取得表列數", "does not exist"])
+
+    st, tx, _, _ = plan_preview("UPDATE t_order SET amount = 1")
+    expect("C6 DML 無 WHERE", st, tx, "failed", ["WHERE"])
+
+    full_scan = "UPDATE t_order SET amount = 1 WHERE amount > 0"
+    _, ticket_text = ticket_review("dml", full_scan)
+    st, tx, _, _ = plan_preview(full_scan)
+    expect("C7 不依賴 DDL 的 DML：error 與 warning 都保留", st, tx, "failed", lines(ticket_text))
+
+
+# ---------- D：建單、審批、執行前 gate、執行 ----------
+
+def ticket_detail(ticket_id):
+    return must(*call("GET", f"/tickets/{ticket_id}/"), f"ticket {ticket_id}")
+
+
+def ticket_status(ticket_id):
+    d = ticket_detail(ticket_id)
+    return d.get("ticket", d).get("status")
+
+
+def wait_for(predicate, seconds=120):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(2)
+    return None
+
+
+def approve_and_execute(ticket_id):
+    must(*call("POST", f"/tickets/{ticket_id}/approve", {"comment": "sql-review-e2e"}), f"approve {ticket_id}")
+    return call("POST", f"/tickets/{ticket_id}/execute", {"comment": "sql-review-e2e"})
+
+
+def create_plan(sql, title):
+    st, tx, sts, preview = plan_preview(sql, title)
+    if st not in ("passed", "deferred"):
+        raise RuntimeError(f"{title}: preview {st}: {tx}")
+    created = must(*call("POST", "/change-plans/", {"title": f"{TITLE} {title}", "preview_hash": preview["preview_hash"], "stages": preview["stages"]}), f"{title}: create plan")
+    plan_id = created["id"]
+    plan = must(*call("GET", f"/change-plans/{plan_id}"), "get plan")
+    must(*call("POST", f"/change-plans/{plan_id}/submit", {"preview_hash": plan["preview_hash"]}), f"{title}: submit plan")
+    plan = must(*call("GET", f"/change-plans/{plan_id}"), "get plan")
+    return plan_id, sts, str(plan["stages"][0]["items"][0]["ticket_id"]), str(plan["stages"][1]["items"][0]["ticket_id"])
+
+
+def run_ddl_stage(plan_id, ddl_ticket):
+    approve_and_execute(ddl_ticket)
+    done = wait_for(lambda: ticket_status(ddl_ticket) in ("completed", "failed") and ticket_status(ddl_ticket))
+    active = wait_for(lambda: must(*call("GET", f"/change-plans/{plan_id}"), "get plan")["stages"][1]["status"] == "active")
+    return done, bool(active)
+
+
+def create_ticket(title, ticket_type, sql):
+    return call("POST", "/tickets/", {"title": f"{TITLE} {title}", "ticket_type": ticket_type, "db_connection_id": connection_id, "database_name": DB, "sql_content": sql})
+
+
+def persisted_review(ticket_id):
+    return ticket_detail(ticket_id).get("review_results") or []
+
+
+def group_d():
+    s, b = create_ticket("D1 DDL warn", "ddl", "ALTER TABLE t_order MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'")
+    statuses = [r["status"] for r in persisted_review(b["ticket_no"])] if s < 300 else []
+    check("D1 DDL 工單含 warning 可建立並保存審查結果", [] if s < 300 and "warn" in statuses else [f"HTTP {s} statuses={statuses}"], json.dumps(b, ensure_ascii=False)[:400])
+
+    s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
+    check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])
+
+    s, b = create_ticket("D3 DML warn", "dml", "UPDATE t_order SET amount = 1 WHERE user_id BETWEEN 1 AND 5")
+    statuses = [r["status"] for r in persisted_review(b["ticket_no"])] if s < 300 else []
+    check("D3 DML 工單含 warning 可建立並保存審查結果", [] if s < 300 and "warn" in statuses else [f"HTTP {s} statuses={statuses}"], json.dumps(b, ensure_ascii=False)[:400])
+
+    # D4：依賴本次 DDL 的 DML 在執行前 gate 以真實表重審，warning 寫入子工單但不擋執行。
+    plan_id, sts, ddl, dml = create_plan("ALTER TABLE t_order ADD INDEX idx_amount (amount); UPDATE t_order SET a = 1 WHERE user_id BETWEEN 1 AND 5", "D4 gate warning")
+    problems = []
+    if next(s for s in sts if s["kind"] == "update").get("scan_rows_confidence") != "untrusted":
+        problems.append("DML should be untrusted in preview")
+    ddl_done, active = run_ddl_stage(plan_id, ddl)
+    if ddl_done != "completed" or not active:
+        problems.append(f"DDL child={ddl_done} stage2 active={active}")
+    s, b = approve_and_execute(dml)
+    if s >= 300:
+        problems.append(f"execute DML HTTP {s} {json.dumps(b, ensure_ascii=False)[:200]}")
+    dml_done = wait_for(lambda: ticket_status(dml) in ("completed", "failed") and ticket_status(dml))
+    if dml_done != "completed":
+        problems.append(f"DML child={dml_done}")
+    if not any(r["status"] == "warn" and "exceeds threshold" in (r.get("message") or "") for r in persisted_review(dml)):
+        problems.append("gate warning (high_row_count) not persisted on DML child")
+    plan_done = wait_for(lambda: must(*call("GET", f"/change-plans/{plan_id}"), "get plan")["status"] in ("completed", "failed") and
+                         must(*call("GET", f"/change-plans/{plan_id}"), "get plan")["status"])
+    if plan_done != "completed":
+        problems.append(f"plan={plan_done}")
+    # 單條語句的審查狀態在預覽、快照、子工單都只能是一般工單的 pass / warn / error。
+    plan = must(*call("GET", f"/change-plans/{plan_id}"), "get plan")
+    used = {snap["review_status"] for stage in plan["stages"] for item in stage["items"] for snap in item.get("review_snapshots") or []}
+    used |= {st["status"] for st in sts} | {r["status"] for t in (ddl, dml) for r in persisted_review(t)}
+    if not used or not used <= {"pass", "warn", "error"}:
+        problems.append(f"review statuses={sorted(used)}, want only pass/warn/error")
+    check(f"D4 Change Plan 全流程：gate 保留 warning 並完成（plan {plan_id}）", problems)
+
+    # D5：gate 以真實表重審出 error 時擋下執行，計畫標為失敗。
+    set_rule("high_row_count", "error", 100)
+    try:
+        plan_id, _, ddl, dml = create_plan("ALTER TABLE t_order ADD INDEX idx_b2 (b, a); UPDATE t_order SET b = 1 WHERE user_id BETWEEN 1 AND 5", "D5 gate block")
+        problems = []
+        ddl_done, active = run_ddl_stage(plan_id, ddl)
+        if ddl_done != "completed" or not active:
+            problems.append(f"DDL child={ddl_done} stage2 active={active}")
+        s, b = approve_and_execute(dml)
+        if s != 422 or "execution_precheck_failed" not in json.dumps(b):
+            problems.append(f"execute DML HTTP {s} {json.dumps(b, ensure_ascii=False)[:200]}, want 422 execution_precheck_failed")
+        time.sleep(2)
+        executions = ticket_detail(dml).get("executions") or []
+        if executions:
+            problems.append(f"{len(executions)} executions, want 0")
+        plan = must(*call("GET", f"/change-plans/{plan_id}"), "get plan")
+        if plan["status"] != "failed":
+            problems.append(f"plan={plan['status']}, want failed")
+        check(f"D5 gate 出現 error 擋下執行（plan {plan_id}）", problems)
+    finally:
+        set_rule("high_row_count", *RULE_BASELINE["high_row_count"])
+
+
+GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d}
+
+
+def main():
+    login()
+    ensure_connection()
+    original = pin_rules()
+    try:
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D").split(","):
+            GROUPS[group.strip()]()
+    finally:
+        restore_rules(original)
+    for case, ok, note in results:
+        print(f"{'PASS' if ok else 'FAIL'}  {case}" + (f"  ({note})" if note else ""))
+    failed = sum(1 for _, ok, _ in results if not ok)
+    print(f"\n{len(results) - failed}/{len(results)} passed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

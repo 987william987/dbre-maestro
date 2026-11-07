@@ -178,11 +178,13 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 		Severity  string `json:"severity"`
 		Threshold *int64 `json:"threshold,omitempty"`
 	}, 0)
+	ruleConfig := newReviewRuleConfig(nil)
 	if h.listRules != nil {
 		rules, err := h.listRules(ctx)
 		if err != nil {
 			return nil, previewError(500, "sql_review_rule_load_failed", "load SQL review rules failed")
 		}
+		ruleConfig = newReviewRuleConfig(rules)
 		for _, rule := range rules {
 			if rule.Enabled {
 				ruleMap[rule.RuleName] = true
@@ -250,7 +252,7 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 				}
 				normalizedSQL := strings.TrimSpace(statement.NormalizedSQL)
 				normalized = append(normalized, normalizedSQL)
-				status := "passed"
+				status := "pass"
 				var message *string
 				if statementIndex < len(staticResults) && staticResults[statementIndex].Status != "pass" {
 					status = staticResults[statementIndex].Status
@@ -308,7 +310,7 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 				}
 			}
 		}
-		prospectiveResults, err := runMySQLProspectiveReview(ctx, mysqlInputs, plans, h.prospective)
+		prospectiveResults, err := runMySQLProspectiveReview(ctx, mysqlInputs, plans, h.prospective, ruleConfig)
 		if err != nil {
 			index := 0
 			var prospectiveErr *changePlanProspectiveError
@@ -328,6 +330,12 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 			statement.ReviewMode = plan.Mode
 			statement.ScanRowsConfidence = plan.ScanRowsConfidence
 			statement.ReasonCode = plan.ReasonCode
+			if findings := prospectiveResults[index].Findings; len(findings.issues) > 0 {
+				statement.Status, statement.Message = mergeReviewOutcome(statement.Status, statement.Message, findings.status, findings.issues)
+				if statement.Status == "error" {
+					result.FullReviewStatus = "failed"
+				}
+			}
 			if prospectiveResults[index].Status == changePlanProspectiveSkipped {
 				database := mysqlInputs[index].DatabaseName
 				reviewItems := h.reviewSQL(ctx, mysqlInputs[index].ConnectionID, model.TicketTypeDML, mysqlInputs[index].Statement.RawSQL, &database)
@@ -348,11 +356,16 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 					if reviewItem.ScanRows > scanRows {
 						scanRows = reviewItem.ScanRows
 					}
-					if reviewItem.Status == "error" {
-						statement.Status = "error"
-						statement.Message = reviewItem.Message
-						result.FullReviewStatus = "failed"
+					// Keep every finding of the ordinary review (warnings included), merged the same way as
+					// ticket results; lines already reported by the static rules above are not repeated.
+					var lines []string
+					if reviewItem.Message != nil {
+						lines = append(lines, *reviewItem.Message)
 					}
+					statement.Status, statement.Message = mergeReviewOutcome(statement.Status, statement.Message, reviewItem.Status, lines)
+				}
+				if statement.Status == "error" {
+					result.FullReviewStatus = "failed"
 				}
 				statement.ScanRows = &scanRows
 			} else {

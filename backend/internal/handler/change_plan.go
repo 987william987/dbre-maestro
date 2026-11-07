@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -173,6 +174,7 @@ func (h *ChangePlanHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := h.plans.Create(r.Context(), preview.input)
 	if err != nil {
+		slog.Error("create change plan failed", "owner_id", ownerID, "err", err)
 		changePlanError(w, http.StatusInternalServerError, "change_plan_create_failed", "create change plan failed")
 		return
 	}
@@ -472,33 +474,16 @@ func (h *ChangePlanHandler) changePlanTicketInputs(ctx context.Context, plan *mo
 			}
 			reviews := make([]model.TicketReviewResult, 0, len(previewItem.Statements))
 			for _, statement := range previewItem.Statements {
-				reviewStatus, err := changePlanTicketReviewStatus(statement.Status)
-				if err != nil {
-					return nil, fmt.Errorf("convert review status for item %d statement %d: %w", item.Position, statement.Seq, err)
-				}
 				tables := make(model.TicketReviewTables, 0, len(statement.Tables))
 				for _, table := range statement.Tables {
 					tables = append(tables, model.TicketReviewTable{DatabaseName: table.DatabaseName, SchemaName: table.SchemaName, TableName: table.TableName, RowCount: table.RowCount, DataSizeBytes: table.DataSizeBytes})
 				}
-				reviews = append(reviews, model.TicketReviewResult{Seq: statement.Seq, SQLStmt: statement.RawSQL, StatementKind: stringPtr(string(statement.Kind)), Tables: tables, ScanRows: pointerInt64Value(statement.ScanRows), Status: reviewStatus, Message: statement.Message, ValidationMethod: stringPtr(string(statement.ReviewMode))})
+				reviews = append(reviews, model.TicketReviewResult{Seq: statement.Seq, SQLStmt: statement.RawSQL, StatementKind: stringPtr(string(statement.Kind)), Tables: tables, ScanRows: pointerInt64Value(statement.ScanRows), Status: statement.Status, Message: statement.Message, ValidationMethod: stringPtr(string(statement.ReviewMode))})
 			}
 			inputs = append(inputs, repository.ChangePlanTicketInput{ItemID: item.ID, Ticket: ticket, ReviewResults: reviews, Workflow: resolution, InitialStatus: status})
 		}
 	}
 	return inputs, nil
-}
-
-func changePlanTicketReviewStatus(status string) (string, error) {
-	switch status {
-	case "pass", "passed":
-		return "pass", nil
-	case "warn", "warning":
-		return "warn", nil
-	case "error", "failed":
-		return "error", nil
-	default:
-		return "", fmt.Errorf("unsupported status %q", status)
-	}
 }
 
 func pointerInt64Value(value *int64) int64 {

@@ -291,7 +291,14 @@ func tableRowCount(ctx context.Context, readonlyDB *sql.DB, table reviewTableTar
 		return nil
 	}
 	var rows sql.NullInt64
-	if err := readonlyDB.QueryRowContext(ctx, `SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, table.database, table.table).Scan(&rows); err != nil || !rows.Valid {
+	err := readonlyDB.QueryRowContext(ctx, `SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, table.database, table.table).Scan(&rows)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Not in the target yet: created by an earlier Change Plan statement, so it is empty. (Ordinary tickets
+		// reject DDL on a table that does not exist yet before reaching this point.)
+		empty := int64(0)
+		return &empty
+	}
+	if err != nil || !rows.Valid {
 		return nil
 	}
 	value := rows.Int64
