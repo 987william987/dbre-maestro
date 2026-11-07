@@ -1,4 +1,5 @@
 import type { AuditLog } from '@/shared/types/audit'
+import type { ReviewIssue } from '@/shared/review/reviewIssues'
 
 export type TicketStatus =
   | 'pending_review'
@@ -237,6 +238,7 @@ export type TicketReviewResult = {
   scan_rows: number
   status: 'pass' | 'error' | string
   message?: string | null
+  issues?: ReviewIssue[] | null
 }
 
 export type TicketCapabilities = {

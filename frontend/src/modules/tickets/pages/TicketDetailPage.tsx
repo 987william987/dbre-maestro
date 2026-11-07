@@ -18,6 +18,7 @@ import { DDLPrecheckSummary } from '@/modules/tickets/components/DDLPrecheckSumm
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
+import { reviewIssuesOf, type ReviewIssue } from '@/shared/review/reviewIssues'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
@@ -698,6 +699,7 @@ type StatementResultRow = {
   scanRows: number | null
   reviewStatus: string | null
   reviewMessage: string | null
+  reviewIssues: ReviewIssue[]
   rowsAffected: number | null
   executionStatus: string | null
   duration: string | null
@@ -843,6 +845,7 @@ function buildStatementResults(detail: TicketDetail) {
       scanRows: Math.max(existing?.scanRows ?? 0, result.scan_rows),
       reviewStatus: mergeReviewStatus(existing?.reviewStatus, result.status),
       reviewMessage: nextMessage || null,
+      reviewIssues: [...(existing?.reviewIssues ?? []), ...reviewIssuesOf(result)],
       rowsAffected: existing?.rowsAffected ?? null,
       executionStatus: existing?.executionStatus ?? null,
       duration: existing?.duration ?? null,
@@ -867,6 +870,7 @@ function buildStatementResults(detail: TicketDetail) {
       scanRows: existing?.scanRows ?? null,
       reviewStatus: existing?.reviewStatus ?? null,
       reviewMessage: existing?.reviewMessage ?? null,
+      reviewIssues: existing?.reviewIssues ?? [],
       rowsAffected: execution.rows_affected ?? 0,
       executionStatus: hidePendingExecutionStatus && execution.status === 'pending' ? null : execution.status,
       // A lock wait timeout duration tells the executor whether the DDL failed before doing any work
@@ -1794,7 +1798,7 @@ export function TicketDetailPage() {
                               ) : '—'}
                             </DataTableCell>
                             {showReviewMessageColumn ? (
-                              <DataTableCell className="break-words align-middle leading-6"><ReviewMessages value={row.reviewMessage} /></DataTableCell>
+                              <DataTableCell className="break-words align-middle leading-6"><ReviewMessages value={row.reviewMessage} issues={row.reviewIssues} /></DataTableCell>
                             ) : null}
                             {showStatementRowsAffected ? (
                               <DataTableCell className="break-words align-middle leading-6">{row.rowsAffected ?? '—'}</DataTableCell>
