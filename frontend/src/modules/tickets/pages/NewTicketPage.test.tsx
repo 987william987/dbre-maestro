@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { oneDark } from '@codemirror/theme-one-dark'
@@ -423,6 +423,48 @@ describe('NewTicketPage', () => {
 
     expect(screen.getByText('Parser Results')).toBeInTheDocument()
     expect(screen.getByText('Validation Results')).toBeInTheDocument()
+  })
+
+  // Most standard rules are warnings (prohibited in principle) and do not block submission; showing them in
+  // the same red as blocking errors in the detailed checks would read as "this ticket cannot be submitted".
+  it('shows warning results in amber, not red, in the detailed checks', async () => {
+    mockedReviewTicketSQL.mockResolvedValueOnce({
+      passed: true,
+      results: [{
+        id: 2,
+        ticket_id: 0,
+        seq: 1,
+        sql_stmt: 'CREATE TABLE t (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY)',
+        phase: 'validation',
+        validation_method: 'static_rule',
+        statement_kind: 'create',
+        object_type: 'table',
+        scan_rows: 0,
+        status: 'warn',
+        message: '[warn] 主鍵欄位 id 不是 BIGINT UNSIGNED',
+      }],
+    })
+
+    render(
+      <MemoryRouter>
+        <NewTicketPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ticket Info')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Title/i), { target: { value: 'Create table' } })
+    fireEvent.change(screen.getByLabelText('SQL Content'), { target: { value: 'CREATE TABLE t (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY);' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Target Instance' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'orders-primary' }))
+    await waitFor(() => expect(mockedListTicketDatabases).toHaveBeenCalledWith(1))
+    fireEvent.click(screen.getByRole('button', { name: 'SQL Review' }))
+    expect(await screen.findByText('Summary')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show detailed checks' }))
+
+    const validationTable = screen.getByText('Validation Results').parentElement!
+    const badge = within(validationTable).getAllByText('warn').find((element) => element.className.includes('rounded-full'))!
+    expect(badge.className).toContain('amber')
+    expect(badge.className).not.toContain('text-danger')
   })
 
   it('shows scan rows in the review summary for DML tickets', async () => {

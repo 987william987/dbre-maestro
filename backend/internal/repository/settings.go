@@ -65,6 +65,8 @@ const (
 	settingDBMetadataObjectSyncMins        = "db_metadata_object_sync_interval_minutes"
 	settingDBMetadataPartitionAlertDays    = "db_metadata_partition_alert_days"
 	settingDBMetadataPartitionSuggestCount = "db_metadata_partition_suggest_count"
+	settingDBMetadataSnowflakeEpochMs      = "db_metadata_snowflake_epoch_ms"
+	settingDBMetadataSnowflakeShift        = "db_metadata_snowflake_shift"
 	settingDBMetadataAccountEnabled        = "db_metadata_account_enabled"
 	settingDBMetadataAccountConnectionIDs  = "db_metadata_account_enabled_connection_ids"
 	settingDBMetadataAccountCron           = "db_metadata_account_cron"
@@ -140,6 +142,8 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 		DBMetadataObjectSyncIntervalMins:      60,
 		DBMetadataPartitionAlertDays:          model.DefaultDBMetadataPartitionAlertDays,
 		DBMetadataPartitionSuggestCount:       model.DefaultDBMetadataPartitionSuggestCount,
+		DBMetadataSnowflakeEpochMs:            model.DefaultDBMetadataSnowflakeEpochMs,
+		DBMetadataSnowflakeShift:              model.DefaultDBMetadataSnowflakeShift,
 		DBMetadataAccountEnabled:              false,
 		DBMetadataAccountEnabledConnectionIDs: []uint64{},
 		DBMetadataAccountCron:                 "0 11 * * *",
@@ -475,6 +479,20 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	if partitionSuggestCount != nil {
 		settings.DBMetadataPartitionSuggestCount = *partitionSuggestCount
 	}
+	snowflakeEpochMs, err := r.getInt(ctx, settingDBMetadataSnowflakeEpochMs)
+	if err != nil {
+		return nil, err
+	}
+	if snowflakeEpochMs != nil {
+		settings.DBMetadataSnowflakeEpochMs = *snowflakeEpochMs
+	}
+	snowflakeShift, err := r.getInt(ctx, settingDBMetadataSnowflakeShift)
+	if err != nil {
+		return nil, err
+	}
+	if snowflakeShift != nil {
+		settings.DBMetadataSnowflakeShift = *snowflakeShift
+	}
 	accountEnabled, err := r.getBool(ctx, settingDBMetadataAccountEnabled)
 	if err != nil {
 		return nil, err
@@ -719,6 +737,12 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 		return err
 	}
 	if err := upsertInt(ctx, tx, settingDBMetadataPartitionSuggestCount, settings.DBMetadataPartitionSuggestCount); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDBMetadataSnowflakeEpochMs, settings.DBMetadataSnowflakeEpochMs); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingDBMetadataSnowflakeShift, settings.DBMetadataSnowflakeShift); err != nil {
 		return err
 	}
 	if err := upsertBool(ctx, tx, settingDBMetadataAccountEnabled, settings.DBMetadataAccountEnabled); err != nil {

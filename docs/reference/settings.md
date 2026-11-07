@@ -173,6 +173,8 @@ Settings 頁會顯示 effective preview 與 conflict preview，讓管理者在�
 | Cron | `db_metadata_object_cron` | `0 10 * * *` |
 | 分區告警天數 | `db_metadata_partition_alert_days` | `30`（1–3650） |
 | 修復 SQL 建議新增分區數 | `db_metadata_partition_suggest_count` | `3`（1–24） |
+| 分區鍵 Snowflake epoch（毫秒） | `db_metadata_snowflake_epoch_ms` | `1600000000000` |
+| 分區鍵 Snowflake 時間位移位數 | `db_metadata_snowflake_shift` | `22`（1–62） |
 
 Object scan 只會對被勾選的 DB connections 生效。
 

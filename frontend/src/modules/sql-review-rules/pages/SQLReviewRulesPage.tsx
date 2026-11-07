@@ -75,6 +75,27 @@ const RULE_METADATA: Record<string, { description: string; thresholdEditable: bo
   prohibit_view: { description: 'Prohibit creating MySQL views.', thresholdEditable: false, category: 'system' },
   prohibit_event: { description: 'Prohibit MySQL scheduled events.', thresholdEditable: false, category: 'system' },
   prohibit_reserved_column_name: { description: 'Prohibit MySQL reserved words as column names.', thresholdEditable: false, category: 'naming' },
+  prohibit_ddl_algorithm_lock: { description: 'DDL must not specify ALGORITHM or LOCK; DBAs choose how to execute.', thresholdEditable: false, category: 'statement' },
+  ddl_table_rebuild: { description: 'Report DDL that MySQL will not run INSTANT (INPLACE/COPY); suggest gh-ost / pt-osc for COPY and for INPLACE above the row threshold.', thresholdEditable: true, category: 'statement' },
+  alter_add_not_null_without_default: { description: 'Columns added to existing tables must not be NOT NULL without a DEFAULT.', thresholdEditable: false, category: 'column' },
+  require_standard_columns: { description: 'CREATE TABLE must include id, db_created_at, db_updated_at and is_deleted.', thresholdEditable: false, category: 'table' },
+  require_bigint_unsigned_primary_key: { description: 'The primary key must be BIGINT UNSIGNED AUTO_INCREMENT.', thresholdEditable: false, category: 'table' },
+  require_column_comment: { description: 'Every column must have a COMMENT.', thresholdEditable: false, category: 'column' },
+  require_column_not_null: { description: 'Columns should be NOT NULL with a sensible default.', thresholdEditable: false, category: 'column' },
+  prohibit_blob_type: { description: 'Prohibit BLOB columns.', thresholdEditable: false, category: 'column' },
+  prohibit_float_double_type: { description: 'Prohibit FLOAT/DOUBLE columns; use DECIMAL.', thresholdEditable: false, category: 'column' },
+  prohibit_enum_type: { description: 'Prohibit ENUM columns; use TINYINT.', thresholdEditable: false, category: 'column' },
+  prohibit_timestamp_type: { description: 'Prohibit TIMESTAMP columns; use DATETIME(3).', thresholdEditable: false, category: 'column' },
+  prohibit_utf8mb3: { description: 'Prohibit utf8 (utf8mb3); use utf8mb4.', thresholdEditable: false, category: 'system' },
+  require_table_collation: { description: 'CREATE TABLE must declare COLLATE utf8mb4_0900_ai_ci.', thresholdEditable: false, category: 'system' },
+  prohibit_column_charset: { description: 'Columns should inherit the table charset/collation.', thresholdEditable: false, category: 'column' },
+  naming_lowercase_snake_case: { description: 'Table and column names must be lowercase snake_case.', thresholdEditable: false, category: 'naming' },
+  naming_index_prefix: { description: 'Index names must start with idx_ (unique: uk_).', thresholdEditable: false, category: 'naming' },
+  prohibit_reserved_table_name: { description: 'Prohibit MySQL reserved words as table names.', thresholdEditable: false, category: 'naming' },
+  max_index_count: { description: 'Warn when a table would exceed the configured number of secondary indexes.', thresholdEditable: true, category: 'index' },
+  max_composite_index_columns: { description: 'Warn when a new composite index exceeds the configured number of columns.', thresholdEditable: true, category: 'index' },
+  prohibit_redundant_index: { description: 'Prohibit duplicate or redundant indexes.', thresholdEditable: false, category: 'index' },
+  max_text_index_prefix_length: { description: 'Warn when an index on a TEXT/BLOB column uses a prefix longer than the configured length.', thresholdEditable: true, category: 'index' },
 }
 
 const RULE_CATEGORIES: ('all' | RuleCategory)[] = ['all', 'engine', 'table', 'statement', 'naming', 'column', 'schema', 'database', 'index', 'system']
@@ -315,7 +336,8 @@ export function SQLReviewRulesPage() {
                               }))
                             }
                             className="h-9 w-[120px] rounded-md border border-border bg-panel px-3 text-[12px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                            placeholder={t('sqlReviewRulesPage.rowLimit')}
+                            placeholder={t(`sqlReviewRulesPage.thresholdLabels.${rule.rule_name}`, { defaultValue: t('sqlReviewRulesPage.rowLimit') })}
+                            aria-label={t('sqlReviewRulesPage.thresholdAria', { rule: rule.rule_name })}
                           />
                         ) : (
                           <input

@@ -170,7 +170,7 @@ func (h *TicketHandler) prepareDDLOrDMLTicket(ctx context.Context, cmd createDDL
 			Seq: reviewResult.Seq, SQLStmt: reviewResult.SQLStmt, Phase: reviewResult.Phase,
 			ValidationStage: reviewResult.ValidationStage, StatementKind: reviewResult.StatementKind, ObjectType: reviewResult.ObjectType,
 			Tables: tables, ValidationMethod: reviewResult.ValidationMethod, ScanRows: reviewResult.ScanRows,
-			Status: reviewResult.Status, Message: reviewResult.Message,
+			Status: reviewResult.Status, Message: reviewResult.Message, Issues: reviewResult.Issues,
 		})
 	}
 	return &preparedDDLOrDMLTicket{Ticket: ticket, ReviewResults: persistedResults}, validationDuration, reviewDuration, nil

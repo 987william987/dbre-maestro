@@ -196,7 +196,7 @@ cd backend && go test ./internal/handler -run 'MapsEachSourceDatabase|KeepsEachB
 make test-change-plan-integration
 ```
 
-整合測試位於 `backend/internal/handler/change_plan_integration_test.go` 的 `verifyCrossDatabaseTicketShadowValidation`、`verifyReviewDatabaseMatrixAgainstMySQL` 與 `verifyShadowReviewUnderPoolLimit`，由 `TestChangePlanIntegration` 呼叫。
+整合測試位於 `backend/internal/handler/change_plan_integration_test.go` 的 `verifyCrossDatabaseTicketShadowValidation`、`verifyReviewDatabaseMatrixAgainstMySQL`、`verifyShadowReviewUnderPoolLimit`，以及一般工單與 Change Plan 規則一致性的 `verifyChangePlanDDLSharesShadowRules`、`verifyTicketAndChangePlanReviewParity`，由 `TestChangePlanIntegration` 呼叫。整合測試的 shadow 帳號有 `PROCESS` 權限，與正式環境上線要求一致。
 
 ## 已知邊界
 

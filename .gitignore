@@ -11,3 +11,5 @@ frontend/dist/
 backend/.gocache/
 backend/.tmp/
 .tmp/
+
+__pycache__/

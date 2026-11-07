@@ -115,6 +115,8 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     ddl_native_precheck_long_trx_seconds: 3,
     db_metadata_partition_alert_days: 30,
     db_metadata_partition_suggest_count: 3,
+    db_metadata_snowflake_epoch_ms: 1600000000000,
+    db_metadata_snowflake_shift: 22,
     data_archive_enabled: false,
     change_plan_creation_enabled: false,
     ...overrides,
