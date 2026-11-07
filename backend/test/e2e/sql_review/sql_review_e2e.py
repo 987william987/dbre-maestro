@@ -399,10 +399,12 @@ def group_d():
 
 
 def check_issue_codes():
-    """規則結果（有 level）都要有代碼，且前端 en 翻譯有對應 key；只有系統／MySQL 錯誤可以沒有代碼。"""
-    en_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../frontend/src/shared/i18n/resources/en.ts")
-    with open(en_path, encoding="utf-8") as f:
-        catalog = f.read().split("reviewIssues:", 1)[-1]
+    """規則結果（有 level）都要有代碼，且三個語系的前端翻譯都有對應 key；只有系統／MySQL 錯誤可以沒有代碼。"""
+    resources = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../frontend/src/shared/i18n/resources")
+    catalogs = {}
+    for locale in ("en", "zh-TW", "zh-CN"):
+        with open(os.path.join(resources, f"{locale}.ts"), encoding="utf-8") as f:
+            catalogs[locale] = f.read().split("reviewIssues:", 1)[-1]
     problems, codes = [], set()
     for issue in seen_issues:
         code = issue.get("code")
@@ -411,9 +413,10 @@ def check_issue_codes():
         if code:
             codes.add(code)
     for code in sorted(codes):
-        if not all(f"{segment}:" in catalog for segment in code.split(".")):
-            problems.append(f"no en translation: {code}")
-    check(f"E1 規則結果都有代碼且前端有翻譯（{len(codes)} 種代碼）", problems if codes else ["no coded issues seen"])
+        for locale, catalog in catalogs.items():
+            if not all(f"{segment}:" in catalog for segment in code.split(".")):
+                problems.append(f"no {locale} translation: {code}")
+    check(f"E1 規則結果都有代碼且 en／zh-TW／zh-CN 都有翻譯（{len(codes)} 種代碼）", problems if codes else ["no coded issues seen"])
 
 
 GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d}
