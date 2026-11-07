@@ -13,6 +13,7 @@ import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
+import { reviewIssuesOf, type ReviewIssue } from '@/shared/review/reviewIssues'
 import { useTheme } from '@/shared/theme/ThemeContext'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import type { MetadataResponse } from '@/shared/types/sqlEditor'
@@ -155,7 +156,7 @@ type ReviewSummaryRow = {
   seq: number
   sqlStmt: string
   status: string
-  messages: string[]
+  issues: ReviewIssue[]
   tables: ReviewSummaryTable[]
   scanRows: number | null
 }
@@ -179,7 +180,7 @@ function buildReviewSummaryRows(results: TicketReviewResult[]): ReviewSummaryRow
       seq: result.seq,
       sqlStmt: result.sql_stmt,
       status: 'pass',
-      messages: [],
+      issues: [],
       tables: [],
       scanRows: null,
     }
@@ -211,20 +212,11 @@ function buildReviewSummaryRows(results: TicketReviewResult[]): ReviewSummaryRow
       } else if (next.status !== 'error') {
         next.status = result.status || 'warn'
       }
-      splitReviewMessages(result.message).forEach((message) => {
-        next.messages.push(message)
-      })
+      next.issues.push(...reviewIssuesOf(result, /\n|;\s+/))
     }
     rows.set(result.seq, next)
   })
   return Array.from(rows.values()).sort((left, right) => left.seq - right.seq)
-}
-
-function splitReviewMessages(message?: string | null) {
-  return (message ?? '')
-    .split(/\n|;\s+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
 }
 
 function reviewTableLabel(table: { database_name?: string | null; schema_name?: string | null; table_name: string }) {
@@ -1084,7 +1076,7 @@ export function NewTicketPage() {
                                 {reviewStatusLabel(result.status)}
                               </span>
                             </DataTableCell>
-                            <DataTableCell className="align-top"><ReviewMessages value={result.messages.join('\n')} empty="" /></DataTableCell>
+                            <DataTableCell className="align-top"><ReviewMessages issues={result.issues} empty="" /></DataTableCell>
                           </DataTableRow>
                         )
                       })}
@@ -1165,7 +1157,7 @@ export function NewTicketPage() {
                                   {reviewStatusLabel(result.status)}
                                 </span>
                               </DataTableCell>
-                              <DataTableCell className="align-top"><ReviewMessages value={result.message} /></DataTableCell>
+                              <DataTableCell className="align-top"><ReviewMessages value={result.message} issues={result.issues} /></DataTableCell>
                             </DataTableRow>
                           )
                         })}
@@ -1235,7 +1227,7 @@ export function NewTicketPage() {
                                   {reviewStatusLabel(result.status)}
                                 </span>
                               </DataTableCell>
-                              <DataTableCell className="align-top"><ReviewMessages value={result.message} /></DataTableCell>
+                              <DataTableCell className="align-top"><ReviewMessages value={result.message} issues={result.issues} /></DataTableCell>
                             </DataTableRow>
                           )
                         })}

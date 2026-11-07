@@ -846,6 +846,36 @@ describe('TicketDetailPage role visibility', () => {
     expect(screen.getByText('pass')).toBeInTheDocument()
   })
 
+  // The stored message is the backend's zh-TW text; an English UI must show the finding in English, while a
+  // record saved before issues existed still shows its stored message.
+  it('審查訊息依介面語系顯示，舊紀錄沒有 issues 時顯示原文', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail(baseTicket, {
+      review_results: [
+        {
+          id: 1, ticket_id: 12, seq: 1, sql_stmt: 'UPDATE t_order SET a = 1', phase: 'validation', scan_rows: 200, status: 'warn',
+          message: '[warn] 欄位 a 缺少 COMMENT',
+          issues: [{ level: 'warn', code: 'require_column_comment', params: { column: 'a' }, text: '欄位 a 缺少 COMMENT' }],
+        },
+        { id: 2, ticket_id: 12, seq: 2, sql_stmt: 'UPDATE t_order SET b = 1', phase: 'validation', scan_rows: 1, status: 'warn', message: '[warn] legacy stored message' },
+      ],
+    }))
+
+    renderPage()
+
+    expect(await screen.findByText('[warn] Column a is missing a COMMENT')).toBeInTheDocument()
+    expect(screen.queryByText('[warn] 欄位 a 缺少 COMMENT')).not.toBeInTheDocument()
+    expect(screen.getByText('[warn] legacy stored message')).toBeInTheDocument()
+  })
+
   it('同一 statement 的 warning 不會被後續 pass 覆蓋', async () => {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',

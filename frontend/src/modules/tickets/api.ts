@@ -1,3 +1,4 @@
+import type { ReviewIssue } from '@/shared/review/reviewIssues'
 import { apiClient } from '@/shared/api/client'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import type {
@@ -85,6 +86,7 @@ export type ChangePlanStatement = {
   normalized_sql: string
   status: 'pass' | 'warn' | 'error'
   message?: string
+  issues?: ReviewIssue[] | null
   review_mode?: 'real' | 'prospective' | 'blocked'
   scan_rows_confidence?: 'trusted' | 'untrusted' | 'not_applicable'
   reason_code?: string
