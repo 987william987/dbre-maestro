@@ -282,7 +282,9 @@ func lockLabel(probe *ddlAlgorithmProbe) string {
 	return probe.lock
 }
 
-// tableRowCount prefers the metadata snapshot and falls back to the target's information_schema estimate.
+// tableRowCount prefers the metadata snapshot. Without one it reads the target's estimate from
+// information_schema and stores rows and size (data + index, as the snapshot counts it) back into metadata,
+// so the review table shows the same numbers the rule used instead of blanks.
 func tableRowCount(ctx context.Context, readonlyDB *sql.DB, table reviewTableTarget, metadata *reviewTableMetadata) *int64 {
 	if metadata != nil && metadata.rowCount != nil {
 		return metadata.rowCount
@@ -290,8 +292,8 @@ func tableRowCount(ctx context.Context, readonlyDB *sql.DB, table reviewTableTar
 	if readonlyDB == nil || table.database == "" || table.table == "" {
 		return nil
 	}
-	var rows sql.NullInt64
-	err := readonlyDB.QueryRowContext(ctx, `SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, table.database, table.table).Scan(&rows)
+	var rows, size sql.NullInt64
+	err := readonlyDB.QueryRowContext(ctx, `SELECT TABLE_ROWS, DATA_LENGTH + INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, table.database, table.table).Scan(&rows, &size)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not in the target yet: created by an earlier Change Plan statement, so it is empty. (Ordinary tickets
 		// reject DDL on a table that does not exist yet before reaching this point.)
@@ -302,6 +304,13 @@ func tableRowCount(ctx context.Context, readonlyDB *sql.DB, table reviewTableTar
 		return nil
 	}
 	value := rows.Int64
+	if metadata != nil {
+		metadata.rowCount = &value
+		if size.Valid {
+			bytes := size.Int64
+			metadata.dataSizeBytes = &bytes
+		}
+	}
 	return &value
 }
 

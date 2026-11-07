@@ -18,15 +18,16 @@ type fakeMySQLProspectiveWorkspace struct {
 	closed       bool
 	shadowSchema string
 	findings     ddlStandardFindings
+	table        *reviewTableMetadata
 }
 
-func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement sqlparse.ParsedStatement, _ reviewRuleConfig) (ddlStandardFindings, error) {
+func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement sqlparse.ParsedStatement, _ reviewRuleConfig) (ddlStandardFindings, *reviewTableMetadata, error) {
 	if err := ctx.Err(); err != nil {
-		return ddlStandardFindings{}, err
+		return ddlStandardFindings{}, nil, err
 	}
 	w.events = append(w.events, "ddl:"+statement.RawSQL)
 	if w.errOn == statement.RawSQL {
-		return ddlStandardFindings{}, errors.New("ddl failed")
+		return ddlStandardFindings{}, nil, errors.New("ddl failed")
 	}
 	if node, ok := statement.AST.(tidbast.Node); ok && w.shadowSchema != "" {
 		// Mirror the real workspace, which rewrites table names in the shared AST to the shadow schema.
@@ -34,7 +35,7 @@ func (w *fakeMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement 
 		node.Accept(collector)
 		_ = pointMySQLTablesAtShadow(ctx, collector.tables, nil, "", &mysqlShadowSession{database: w.shadowSchema})
 	}
-	return w.findings, nil
+	return w.findings, w.table, nil
 }
 func (w *fakeMySQLProspectiveWorkspace) ValidateDML(ctx context.Context, statement sqlparse.ParsedStatement) error {
 	if err := ctx.Err(); err != nil {
@@ -54,12 +55,13 @@ type fakeMySQLProspectiveFactory struct {
 	errOn        string
 	shadowSchema string
 	findings     ddlStandardFindings
+	table        *reviewTableMetadata
 }
 
 func (f *fakeMySQLProspectiveFactory) Create(_ context.Context, connectionID uint64, database string, _ []changePlanReviewStatement) (mysqlProspectiveWorkspace, error) {
 	key := changePlanWorkspaceKey(connectionID, database)
 	f.created = append(f.created, key)
-	w := &fakeMySQLProspectiveWorkspace{errOn: f.errOn, shadowSchema: f.shadowSchema, findings: f.findings}
+	w := &fakeMySQLProspectiveWorkspace{errOn: f.errOn, shadowSchema: f.shadowSchema, findings: f.findings, table: f.table}
 	f.workspaces[key] = w
 	return w, nil
 }

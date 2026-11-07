@@ -159,6 +159,16 @@ def plan_preview(sql, title="preview"):
     return b["full_review_status"], "\n".join(st.get("message") or "" for st in statements), statements, b
 
 
+def table_stats_problems(tables, message):
+    """e2e 連線沒有 metadata 快照：表格列數／大小要用規則讀到的同一個估計值，不能空白。"""
+    table = next((t for t in tables or [] if t.get("table_name") == "t_order"), None)
+    if not table or table.get("row_count") is None or table.get("data_size_bytes") is None:
+        return [f"table stats missing: {tables}"]
+    if f"約 {table['row_count']} 列" not in (message or ""):
+        return [f"row_count {table['row_count']} differs from message"]
+    return []
+
+
 def lines(text):
     return [line for line in text.split("\n") if line.strip()]
 
@@ -252,6 +262,10 @@ def group_c():
     st, tx, _, _ = plan_preview(new_table)
     expect("C5 本次新建表：INSERT 延後、ALTER 判斷為 0 列", st, tx, "passed", ["約 0 列"], ["無法取得表列數", "does not exist"])
 
+    rebuild = "ALTER TABLE t_order MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
+    _, _, sts, _ = plan_preview(rebuild)
+    check("C8 沒有快照：預覽的列數／大小與審查訊息一致", table_stats_problems(sts[0].get("tables"), sts[0].get("message")) if sts else ["preview failed"])
+
     st, tx, _, _ = plan_preview("UPDATE t_order SET amount = 1")
     expect("C6 DML 無 WHERE", st, tx, "failed", ["WHERE"])
 
@@ -316,8 +330,12 @@ def persisted_review(ticket_id):
 
 def group_d():
     s, b = create_ticket("D1 DDL warn", "ddl", "ALTER TABLE t_order MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'")
-    statuses = [r["status"] for r in persisted_review(b["ticket_no"])] if s < 300 else []
+    reviews = persisted_review(b["ticket_no"]) if s < 300 else []
+    statuses = [r["status"] for r in reviews]
     check("D1 DDL 工單含 warning 可建立並保存審查結果", [] if s < 300 and "warn" in statuses else [f"HTTP {s} statuses={statuses}"], json.dumps(b, ensure_ascii=False)[:400])
+    tables = next((r.get("tables") for r in reviews if r.get("tables")), None)
+    message = "\n".join(r.get("message") or "" for r in reviews)
+    check("D1b 沒有快照：工單的列數／大小與審查訊息一致", table_stats_problems(tables, message), message)
 
     s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
     check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])
