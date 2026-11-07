@@ -44,7 +44,7 @@ Change Plan 中依賴本計畫 DDL 的 DML，預覽時無法以真實表 EXPLAIN
 
 | 規則 | 預設 | 門檻 | 說明 |
 |---|---|---|---|
-| `ddl_table_rebuild` | warning | 5,000,000 列 | 判斷 MySQL 實際會用的演算法：INSTANT 只附註；INPLACE 與 COPY 一律提示（含是否重建表與列數）；COPY（擋寫入）一律建議、INPLACE 於表列數超過門檻（或無法取得列數）時建議改用 gh-ost / pt-osc |
+| `ddl_table_rebuild` | warning | 5,000,000 列 | 判斷 MySQL 實際會用的演算法：INSTANT 只附註；INPLACE 與 COPY 一律提示（含是否重建表與列數）；COPY（擋寫入）一律建議、INPLACE 於表列數超過門檻（或無法取得列數）時建議改用 gh-ost / pt-osc。列數優先用 metadata 快照；沒有快照時以唯讀連線讀 `information_schema.TABLES` 的估計值（`TABLE_ROWS`、`DATA_LENGTH + INDEX_LENGTH`），同時填入工單與 Change Plan 預覽的「資料表列數／大小」欄 |
 | `max_index_count` | warning | 6 | 執行後次要索引數超過門檻 |
 | `max_composite_index_columns` | warning | 5 | 新增的複合索引欄位數超過門檻 |
 | `prohibit_redundant_index` | warning | — | 新增索引與既有索引重複，或一方是另一方的最左前綴 |

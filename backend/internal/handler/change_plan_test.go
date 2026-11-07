@@ -383,6 +383,25 @@ func TestChangePlanPreviewIncludesShadowDDLFindings(t *testing.T) {
 	}
 }
 
+// Without a metadata snapshot the preview table showed blanks while the DDL rule message quoted the row
+// estimate read from the target; the preview must show that same estimate.
+func TestChangePlanPreviewShowsLiveTableStatsWithoutSnapshot(t *testing.T) {
+	h, factory := hybridPreviewTestHandler(&fakeChangePlanStore{})
+	h.reviewTables = func(context.Context, uint64, string, sqlparse.ParsedStatement) []ticketReviewTableMetadata {
+		return []ticketReviewTableMetadata{{DatabaseName: "app", TableName: "t"}}
+	}
+	rows, size := int64(20086), int64(2637824)
+	factory.table = &reviewTableMetadata{databaseName: "app", tableName: "t", rowCount: &rows, dataSizeBytes: &size}
+	rec := httptest.NewRecorder()
+	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"ALTER TABLE t MODIFY name VARCHAR(50) NOT NULL"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("response=%d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"row_count":20086`) || !strings.Contains(rec.Body.String(), `"data_size_bytes":2637824`) {
+		t.Fatalf("live table stats missing from preview: %s", rec.Body.String())
+	}
+}
+
 func TestChangePlanHybridPreviewReturnsReviewConfidence(t *testing.T) {
 	h, _ := hybridPreviewTestHandler(&fakeChangePlanStore{})
 	rec := httptest.NewRecorder()

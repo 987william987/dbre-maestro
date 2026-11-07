@@ -369,7 +369,7 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 				}
 				statement.ScanRows = &scanRows
 			} else {
-				statement.Tables = tablesByInput[index]
+				statement.Tables = withLiveTableStats(tablesByInput[index], prospectiveResults[index].Table)
 			}
 			sqlHash := sha256.Sum256([]byte(mysqlInputs[index].Statement.RawSQL))
 			snapshot := model.ChangePlanReviewSnapshot{
@@ -430,4 +430,25 @@ func changePlanInputFromModel(plan *model.ChangePlan) repository.ChangePlanCreat
 		input.Stages = append(input.Stages, stageInput)
 	}
 	return input
+}
+
+// withLiveTableStats fills rows and size the snapshot lacked with the estimate the DDL rules read from the
+// target, so the preview shows the same numbers as the rule message.
+func withLiveTableStats(tables []ticketReviewTableMetadata, live *reviewTableMetadata) []ticketReviewTableMetadata {
+	if live == nil {
+		return tables
+	}
+	for index := range tables {
+		table := &tables[index]
+		if !strings.EqualFold(table.DatabaseName, live.databaseName) || !strings.EqualFold(table.TableName, live.tableName) {
+			continue
+		}
+		if table.RowCount == nil {
+			table.RowCount = live.rowCount
+		}
+		if table.DataSizeBytes == nil {
+			table.DataSizeBytes = live.dataSizeBytes
+		}
+	}
+	return tables
 }

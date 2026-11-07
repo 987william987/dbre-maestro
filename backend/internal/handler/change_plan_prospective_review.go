@@ -29,6 +29,9 @@ type changePlanProspectiveResult struct {
 	// Findings are the shadow-table rule results (DDL algorithm, index rules) from the shared
 	// executeMySQLShadowTableDDL, the same evaluation ordinary DDL tickets get.
 	Findings ddlStandardFindings
+	// Table is the target table's metadata the DDL rules used; without a snapshot it carries the row and size
+	// estimate read from the target, which the preview shows instead of blanks.
+	Table *reviewTableMetadata
 }
 
 func changePlanStatementStartLines(sqlText string, statements []sqlparse.ParsedStatement) []int {
@@ -78,7 +81,7 @@ func (e *changePlanProspectiveError) Error() string { return e.Err.Error() }
 func (e *changePlanProspectiveError) Unwrap() error { return e.Err }
 
 type mysqlProspectiveWorkspace interface {
-	ApplyDDL(context.Context, sqlparse.ParsedStatement, reviewRuleConfig) (ddlStandardFindings, error)
+	ApplyDDL(context.Context, sqlparse.ParsedStatement, reviewRuleConfig) (ddlStandardFindings, *reviewTableMetadata, error)
 	ValidateDML(context.Context, sqlparse.ParsedStatement) error
 	Close()
 }
@@ -119,10 +122,11 @@ func runMySQLProspectiveReview(ctx context.Context, statements []changePlanRevie
 		}
 		var err error
 		var findings ddlStandardFindings
+		var table *reviewTableMetadata
 		if isChangePlanDML(input.Statement.Kind) {
 			err = workspace.ValidateDML(ctx, input.Statement)
 		} else {
-			findings, err = workspace.ApplyDDL(ctx, input.Statement, rules)
+			findings, table, err = workspace.ApplyDDL(ctx, input.Statement, rules)
 		}
 		if err != nil {
 			return nil, &changePlanProspectiveError{StatementIndex: index, Err: err}
@@ -131,7 +135,7 @@ func runMySQLProspectiveReview(ctx context.Context, statements []changePlanRevie
 		if isChangePlanDML(input.Statement.Kind) {
 			confidence = changePlanScanRowsUntrusted
 		}
-		results = append(results, changePlanProspectiveResult{Status: changePlanProspectiveValidated, ScanRowsConfidence: confidence, Findings: findings})
+		results = append(results, changePlanProspectiveResult{Status: changePlanProspectiveValidated, ScanRowsConfidence: confidence, Findings: findings, Table: table})
 	}
 	return results, nil
 }
@@ -208,18 +212,18 @@ type ticketMySQLProspectiveWorkspace struct {
 // default, matching how the block executes for real.
 // Table DDL runs through the same executeMySQLShadowTableDDL as ordinary DDL tickets, so the algorithm and
 // index rules apply to Change Plan items too; only the shadow state differs (it accumulates across blocks).
-func (w *ticketMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement sqlparse.ParsedStatement, rules reviewRuleConfig) (ddlStandardFindings, error) {
+func (w *ticketMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statement sqlparse.ParsedStatement, rules reviewRuleConfig) (ddlStandardFindings, *reviewTableMetadata, error) {
 	var findings ddlStandardFindings
 	session := w.shadowSession
 	if !isMySQLTableScopedDDL(statement) {
 		rewritten, _, _, err := rewriteMySQLDDLForShadow(statement, session.database)
 		if err != nil {
-			return findings, err
+			return findings, nil, err
 		}
 		if err := session.use(ctx, session.database); err != nil {
-			return findings, err
+			return findings, nil, err
 		}
-		return findings, session.exec(ctx, rewritten)
+		return findings, nil, session.exec(ctx, rewritten)
 	}
 	// Capture the real target and its metadata before the rewrite points the AST at the shadow schema.
 	var sourceTable reviewTableTarget
@@ -236,13 +240,13 @@ func (w *ticketMySQLProspectiveWorkspace) ApplyDDL(ctx context.Context, statemen
 	}
 	rewritten, err := rewriteMySQLTableDDLForSession(ctx, statement, session.sourceDatabase, session)
 	if err != nil {
-		return findings, err
+		return findings, nil, err
 	}
 	if err := session.use(ctx, session.database); err != nil {
-		return findings, err
+		return findings, nil, err
 	}
 	err = handler.executeMySQLShadowTableDDL(ctx, w.readonlyDB, session, statement, rewritten, sourceTable, metadata, rules, &findings)
-	return findings, err
+	return findings, metadata, err
 }
 
 func (w *ticketMySQLProspectiveWorkspace) ValidateDML(ctx context.Context, statement sqlparse.ParsedStatement) error {

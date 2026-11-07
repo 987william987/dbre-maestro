@@ -85,13 +85,36 @@ func TestTableRowCountTreatsNotYetCreatedTableAsEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	mock.ExpectQuery("SELECT TABLE_ROWS FROM information_schema.TABLES").WithArgs("app", "fresh_items").WillReturnRows(sqlmock.NewRows([]string{"TABLE_ROWS"}))
-	mock.ExpectQuery("SELECT TABLE_ROWS FROM information_schema.TABLES").WithArgs("app", "orders").WillReturnRows(sqlmock.NewRows([]string{"TABLE_ROWS"}).AddRow(int64(42)))
+	mock.ExpectQuery("SELECT TABLE_ROWS").WithArgs("app", "fresh_items").WillReturnRows(sqlmock.NewRows([]string{"TABLE_ROWS", "size"}))
+	mock.ExpectQuery("SELECT TABLE_ROWS").WithArgs("app", "orders").WillReturnRows(sqlmock.NewRows([]string{"TABLE_ROWS", "size"}).AddRow(int64(42), int64(16384)))
 
 	if rows := tableRowCount(context.Background(), db, reviewTableTarget{database: "app", table: "fresh_items"}, nil); rows == nil || *rows != 0 {
 		t.Fatalf("new table rows = %v, want 0", rows)
 	}
 	if rows := tableRowCount(context.Background(), db, reviewTableTarget{database: "app", table: "orders"}, nil); rows == nil || *rows != 42 {
 		t.Fatalf("existing table rows = %v, want 42", rows)
+	}
+}
+
+// Without a metadata snapshot the review table used to show blanks while the rule message quoted the
+// row estimate it had just read; the same query must also fill the table's rows and size.
+func TestTableRowCountFillsMetadataWithoutSnapshot(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("SELECT TABLE_ROWS, DATA_LENGTH \\+ INDEX_LENGTH").WithArgs("e2e_app", "t_order").WillReturnRows(sqlmock.NewRows([]string{"TABLE_ROWS", "size"}).AddRow(int64(20086), int64(2637824)))
+
+	metadata := &reviewTableMetadata{databaseName: "e2e_app", tableName: "t_order"}
+	rows := tableRowCount(context.Background(), db, reviewTableTarget{database: "e2e_app", table: "t_order"}, metadata)
+	if rows == nil || *rows != 20086 {
+		t.Fatalf("rows = %v, want 20086", rows)
+	}
+	if metadata.rowCount == nil || *metadata.rowCount != 20086 || metadata.dataSizeBytes == nil || *metadata.dataSizeBytes != 2637824 {
+		t.Fatalf("metadata = %+v, want rows 20086 and size 2637824", metadata)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
