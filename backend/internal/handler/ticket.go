@@ -483,7 +483,7 @@ func (h *TicketHandler) ticketWorkflowResolution(ctx context.Context, ticket *mo
 		return nil, nil
 	}
 	if h.tickets != nil {
-		snapshot, err := h.tickets.GetWorkflowSnapshot(ctx, ticket.ID)
+		snapshot, err := cachedWorkflowSnapshot(ctx, h.tickets, ticket.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -1347,6 +1347,8 @@ func addWorkflowResolutionAuditDetails(details map[string]any, resolution *model
 
 // GET /tickets
 func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
+	// Visibility is checked ticket by ticket; share the user's permission data across those checks.
+	r = r.WithContext(withAccessCache(r.Context()))
 	timings := newRequestPhaseTimings()
 	outcome := "failed"
 	fullQueueVisible := false
@@ -1443,6 +1445,17 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 			if listErr != nil {
 				jsonErr(w, http.StatusInternalServerError, "list tickets failed")
 				return
+			}
+			// Load this batch's workflow snapshots in one query instead of one per ticket; on failure the
+			// checks below simply read them individually.
+			snapshotIDs := make([]uint64, 0, len(candidates))
+			for index := range candidates {
+				if candidates[index].SubmitterID != userID {
+					snapshotIDs = append(snapshotIDs, candidates[index].ID)
+				}
+			}
+			if prefetchErr := prefetchWorkflowSnapshots(r.Context(), h.tickets, snapshotIDs); prefetchErr != nil {
+				slog.Warn("prefetch ticket workflow snapshots failed", "user_id", userID, "err", prefetchErr)
 			}
 			for index := range candidates {
 				authorizationTicket := candidates[index].TicketForAccessCheck()
@@ -1688,6 +1701,8 @@ func (h *TicketHandler) createRollbackTicket(w http.ResponseWriter, r *http.Requ
 
 // GET /tickets/{id}
 func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
+	// The capability checks below read the same permission data; load it once for this request.
+	r = r.WithContext(withAccessCache(r.Context()))
 	ticket, resolved := h.resolveTicketRef(w, r)
 	if !resolved {
 		return
@@ -4335,14 +4350,14 @@ func (h *TicketHandler) canViewFullTicketQueue(ctx context.Context, userID uint6
 	if h.users == nil || userID == 0 {
 		return false, nil
 	}
-	hasAllPermissions, err := h.users.HasAllPermissions(ctx, userID)
+	hasAllPermissions, err := cachedHasAllPermissions(ctx, h.users, userID)
 	if err != nil {
 		return false, err
 	}
 	if hasAllPermissions {
 		return true, nil
 	}
-	groups, err := h.users.GetAuthGroups(ctx, userID)
+	groups, err := cachedAuthGroups(ctx, h.users, userID)
 	if err != nil {
 		return false, err
 	}
@@ -4400,14 +4415,14 @@ func (h *TicketHandler) canAdminOverrideTicketReview(ctx context.Context, userID
 	if h.users == nil || userID == 0 {
 		return false, nil
 	}
-	hasAllPermissions, err := h.users.HasAllPermissions(ctx, userID)
+	hasAllPermissions, err := cachedHasAllPermissions(ctx, h.users, userID)
 	if err != nil {
 		return false, err
 	}
 	if hasAllPermissions {
 		return true, nil
 	}
-	groups, err := h.users.GetAuthGroups(ctx, userID)
+	groups, err := cachedAuthGroups(ctx, h.users, userID)
 	if err != nil {
 		return false, err
 	}
