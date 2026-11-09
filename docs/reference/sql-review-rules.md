@@ -44,7 +44,7 @@ Change Plan 中依賴本計畫 DDL 的 DML，預覽時無法以真實表 EXPLAIN
 
 | 規則 | 預設 | 門檻 | 說明 |
 |---|---|---|---|
-| `ddl_table_rebuild` | warning | 5,000,000 列 | 判斷 MySQL 實際會用的演算法：INSTANT 只附註；INPLACE 與 COPY 一律提示（含是否重建表與列數）；COPY（擋寫入）一律建議、INPLACE 於表列數超過門檻（或無法取得列數）時建議改用 gh-ost / pt-osc。列數優先用 metadata 快照；沒有快照時以唯讀連線讀 `information_schema.TABLES` 的估計值（`TABLE_ROWS`、`DATA_LENGTH + INDEX_LENGTH`），同時填入工單與 Change Plan 預覽的「資料表列數／大小」欄 |
+| `ddl_table_rebuild` | warning | 5,000,000 列 | 判斷 MySQL 實際會用的演算法：INSTANT 只附註；INPLACE 與 COPY 一律提示（含是否重建表；列數顯示在審查結果的「資料表列數」欄，訊息不再重複）；COPY（擋寫入）一律建議、INPLACE 於表列數超過門檻（或無法取得列數）時建議改用 gh-ost / pt-osc。列數優先用 metadata 快照；沒有快照時以唯讀連線讀 `information_schema.TABLES` 的估計值（`TABLE_ROWS`、`DATA_LENGTH + INDEX_LENGTH`），同時填入工單與 Change Plan 預覽的「資料表列數／大小」欄 |
 | `max_index_count` | warning | 6 | 執行後次要索引數超過門檻 |
 | `max_composite_index_columns` | warning | 5 | 新增的複合索引欄位數超過門檻 |
 | `prohibit_redundant_index` | warning | — | 新增索引與既有索引重複，或一方是另一方的最左前綴 |
@@ -54,7 +54,7 @@ Change Plan 中依賴本計畫 DDL 的 DML，預覽時無法以真實表 EXPLAIN
 
 ### 演算法判斷方式
 
-在 shadow 空表上依序以 `ALGORITHM=INSTANT` → `INPLACE, LOCK=NONE` → `INPLACE, LOCK=SHARED` → `COPY` 執行（忽略使用者自帶的 ALGORITHM/LOCK）。MySQL 對不支援的演算法立即以 1845/1846 拒絕，第一個成功的即為未指定演算法時 MySQL 會選的方式。是否重建表以 InnoDB `TABLE_ID` 是否改變判斷，**平台資料庫帳號需 `PROCESS` 權限**；缺權限時只標示「無法判斷是否重建」，COPY 判斷不受影響。
+在 shadow 空表上依序以 `ALGORITHM=INSTANT` → `INPLACE, LOCK=NONE` → `INPLACE, LOCK=SHARED` → `COPY` 執行（忽略使用者自帶的 ALGORITHM/LOCK）。MySQL 對不支援的演算法立即以 1845/1846 拒絕，第一個成功的即為未指定演算法時 MySQL 會選的方式。是否重建表以 InnoDB `TABLE_ID` 是否改變判斷，**平台資料庫帳號需 `PROCESS` 權限**；缺權限時只標示「無法判斷是否重建表」（訊息不提示權限，由 DBA 確認平台帳號已授權），COPY 判斷不受影響。
 
 - 表列數取自 metadata 物件快照，無快照時讀目標的 `information_schema.TABLES`。
 - shadow 空表的 INSTANT 次數為 0；若物件快照顯示目標表 `instant_row_versions` 已達 64，ADD/DROP COLUMN 視為重建。

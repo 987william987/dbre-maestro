@@ -303,17 +303,13 @@ export const zhCN = {
     full_table_scan: '表 "{{table}}" 会全表扫描（type={{type}}，约 {{rows}} 行）',
     high_row_count: '表 "{{table}}" 预估扫描 {{rows}} 行，超过阈值 {{threshold}}',
     ddl_table_rebuild: {
-      rows: {
-        known: '约 {{rows}} 行',
-        unknown: '未知',
-      },
-      copy: 'MySQL 将以 COPY 执行：重建整张表，执行期间阻塞写入（表{{rows}}）。建议改用 gh-ost / pt-osc 执行',
+      copy: 'MySQL 将以 COPY 执行：重建整张表，执行期间阻塞写入。建议改用 gh-ost / pt-osc 执行',
       inplace: {
-        message: 'MySQL 将以 INPLACE 执行（{{detail}}；不阻塞写入，但耗时与 IO 随表大小增加，表{{rows}}）{{advice}}',
+        message: 'MySQL 将以 INPLACE 执行（{{detail}}；不阻塞写入，但耗时与 IO 随表大小增加）{{advice}}',
         detail: {
           instant_limit: '此表 INSTANT 次数已达 {{versions}}/{{limit}}，MySQL 会改为重建整张表',
           rebuild: 'LOCK={{lock}}，重建整张表',
-          rebuild_unknown: 'LOCK={{lock}}，无法判断是否重建表（平台数据库账号需 PROCESS 权限）',
+          rebuild_unknown: 'LOCK={{lock}}，无法判断是否重建表',
           no_rebuild: 'LOCK={{lock}}，不重建表',
         },
         advice: {
