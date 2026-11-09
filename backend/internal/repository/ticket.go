@@ -424,37 +424,28 @@ func (r *TicketRepo) SaveWorkflowSnapshot(ctx context.Context, ticketID uint64, 
 	return nil
 }
 
-func (r *TicketRepo) GetWorkflowSnapshot(ctx context.Context, ticketID uint64) (*model.TicketWorkflowSnapshot, error) {
-	var row struct {
-		TicketID        uint64    `db:"ticket_id"`
-		RuleID          *uint64   `db:"workflow_rule_id"`
-		RuleName        string    `db:"workflow_rule_name"`
-		ApprovalEnabled bool      `db:"approval_enabled"`
-		ExecutionMode   string    `db:"execution_mode"`
-		ApprovalUserIDs string    `db:"approval_user_ids"`
-		ExecutorUserIDs string    `db:"executor_user_ids"`
-		AdminUserIDs    string    `db:"admin_user_ids"`
-		ErrorCode       string    `db:"error_code"`
-		ErrorMessage    string    `db:"error_message"`
-		ResolutionTrace string    `db:"resolution_trace"`
-		ResolvedAt      time.Time `db:"resolved_at"`
-		CreatedAt       time.Time `db:"created_at"`
-		UpdatedAt       time.Time `db:"updated_at"`
-	}
-	err := r.db.GetContext(ctx, &row,
-		`SELECT ticket_id, workflow_rule_id, workflow_rule_name, approval_enabled, execution_mode,
+type workflowSnapshotRow struct {
+	TicketID        uint64    `db:"ticket_id"`
+	RuleID          *uint64   `db:"workflow_rule_id"`
+	RuleName        string    `db:"workflow_rule_name"`
+	ApprovalEnabled bool      `db:"approval_enabled"`
+	ExecutionMode   string    `db:"execution_mode"`
+	ApprovalUserIDs string    `db:"approval_user_ids"`
+	ExecutorUserIDs string    `db:"executor_user_ids"`
+	AdminUserIDs    string    `db:"admin_user_ids"`
+	ErrorCode       string    `db:"error_code"`
+	ErrorMessage    string    `db:"error_message"`
+	ResolutionTrace string    `db:"resolution_trace"`
+	ResolvedAt      time.Time `db:"resolved_at"`
+	CreatedAt       time.Time `db:"created_at"`
+	UpdatedAt       time.Time `db:"updated_at"`
+}
+
+const workflowSnapshotColumns = `ticket_id, workflow_rule_id, workflow_rule_name, approval_enabled, execution_mode,
 		        approval_user_ids, executor_user_ids, admin_user_ids, error_code, error_message, resolution_trace,
-		        resolved_at, created_at, updated_at
-		 FROM ticket_workflow_snapshots
-		 WHERE ticket_id = ?`,
-		ticketID,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get ticket workflow snapshot: %w", err)
-	}
+		        resolved_at, created_at, updated_at`
+
+func (row workflowSnapshotRow) snapshot() (*model.TicketWorkflowSnapshot, error) {
 	snapshot := &model.TicketWorkflowSnapshot{
 		TicketID:        row.TicketID,
 		RuleID:          row.RuleID,
@@ -478,6 +469,48 @@ func (r *TicketRepo) GetWorkflowSnapshot(ctx context.Context, ticketID uint64) (
 		return nil, fmt.Errorf("decode workflow admin users: %w", err)
 	}
 	return snapshot, nil
+}
+
+func (r *TicketRepo) GetWorkflowSnapshot(ctx context.Context, ticketID uint64) (*model.TicketWorkflowSnapshot, error) {
+	var row workflowSnapshotRow
+	err := r.db.GetContext(ctx, &row,
+		`SELECT `+workflowSnapshotColumns+`
+		 FROM ticket_workflow_snapshots
+		 WHERE ticket_id = ?`,
+		ticketID,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get ticket workflow snapshot: %w", err)
+	}
+	return row.snapshot()
+}
+
+// GetWorkflowSnapshots reads the snapshots of many tickets in one query; tickets without one are absent
+// from the map.
+func (r *TicketRepo) GetWorkflowSnapshots(ctx context.Context, ticketIDs []uint64) (map[uint64]*model.TicketWorkflowSnapshot, error) {
+	snapshots := make(map[uint64]*model.TicketWorkflowSnapshot, len(ticketIDs))
+	if len(ticketIDs) == 0 {
+		return snapshots, nil
+	}
+	query, args, err := sqlx.In(`SELECT `+workflowSnapshotColumns+` FROM ticket_workflow_snapshots WHERE ticket_id IN (?)`, ticketIDs)
+	if err != nil {
+		return nil, fmt.Errorf("build ticket workflow snapshots query: %w", err)
+	}
+	var rows []workflowSnapshotRow
+	if err := r.db.SelectContext(ctx, &rows, r.db.Rebind(query), args...); err != nil {
+		return nil, fmt.Errorf("list ticket workflow snapshots: %w", err)
+	}
+	for _, row := range rows {
+		snapshot, err := row.snapshot()
+		if err != nil {
+			return nil, err
+		}
+		snapshots[row.TicketID] = snapshot
+	}
+	return snapshots, nil
 }
 
 func (r *TicketRepo) Delete(ctx context.Context, id uint64) error {
