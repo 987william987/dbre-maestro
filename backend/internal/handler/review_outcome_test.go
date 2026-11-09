@@ -77,3 +77,17 @@ func TestStaticValidationItemsCarryCodedIssues(t *testing.T) {
 		t.Fatalf("message = %v, want unchanged text", items[0].Message)
 	}
 }
+
+// Ordinary tickets showed the raw parser text with a statement number counted from every semicolon in the
+// SQL; the parser item must point at the editor line and the statement that actually failed.
+func TestSyntaxErrorReviewItemPointsAtFailingStatement(t *testing.T) {
+	sql := "UPDATE t SET a = 1 WHERE id = 1;\nINSERT INTO t VALUES (NOW ());\nUPDATE t SET a = 2 WHERE id = 2;"
+	_, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, sql)
+	items := buildSyntaxErrorReviewItems(err, sql)
+	if len(items) != 1 || items[0].Seq != 2 || items[0].Status != "error" || items[0].Message == nil {
+		t.Fatalf("items = %#v, want one error item for statement 2", items)
+	}
+	if !strings.Contains(*items[0].Message, "Line 2, column 27 (statement 2)") {
+		t.Fatalf("message = %q", *items[0].Message)
+	}
+}
