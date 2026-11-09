@@ -463,6 +463,49 @@ describe('TicketDetailPage role visibility', () => {
     expect(sqlBlock?.textContent).toContain('ORDER BY\n  id')
   })
 
+  // The generic formatter printed NOW() as NOW () (a stored function call in MySQL) and split
+  // ON DUPLICATE KEY UPDATE; SQL copied from the page then failed. Formatting may only change layout.
+  it('工單詳情以目標資料庫的方言排版，不改變 SQL 的意思', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    const submitted = "insert into t (a, b) values ('x', NOW()) on duplicate key update a = a"
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, sql_content: submitted, db_connection_type: 'mysql' }))
+
+    renderPage()
+
+    const sqlBlock = (await screen.findByText('SQL Content')).parentElement?.querySelector('pre')
+    expect(sqlBlock?.textContent).toContain('INSERT INTO')
+    expect(sqlBlock?.textContent).toContain("('x', NOW())")
+    expect(sqlBlock?.textContent).toContain('ON DUPLICATE KEY UPDATE')
+    expect(sqlBlock?.textContent).not.toContain('NOW ()')
+  })
+
+  it('連線類型未知時，排版若會改變函式呼叫就顯示原文', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    const submitted = "insert into t (a, b) values ('x', NOW())"
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, sql_content: submitted, db_connection_type: null }))
+
+    renderPage()
+
+    const sqlBlock = (await screen.findByText('SQL Content')).parentElement?.querySelector('pre')
+    expect(sqlBlock?.textContent).toBe(submitted)
+  })
+
   it('非 admin 使用者不顯示 workflow resolution debug trace', async () => {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',

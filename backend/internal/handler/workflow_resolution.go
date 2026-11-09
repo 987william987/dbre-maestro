@@ -264,24 +264,14 @@ func workflowBypassAllowed(ctx context.Context, settings *repository.SettingsRep
 	if settings == nil || users == nil || userID == 0 {
 		return false, nil
 	}
-	var userIDs []uint64
-	var groups []model.AuthGroup
-	var err error
-	switch kind {
-	case workflowBypassSelfReview:
-		userIDs, groups, err = settings.GetWorkflowSelfReviewBypass(ctx)
-	case workflowBypassSelfExecute:
-		userIDs, groups, err = settings.GetWorkflowSelfExecuteBypass(ctx)
-	default:
-		userIDs, groups, err = settings.GetWorkflowMultiStepBypass(ctx)
-	}
+	userIDs, groups, err := cachedWorkflowBypass(ctx, settings, kind)
 	if err != nil {
 		return false, err
 	}
 	if uint64InSlice(userID, userIDs) {
 		return true, nil
 	}
-	userGroups, err := users.GetAuthGroups(ctx, userID)
+	userGroups, err := cachedAuthGroups(ctx, users, userID)
 	if err != nil {
 		return false, err
 	}
