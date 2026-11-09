@@ -49,6 +49,7 @@ export type Ticket = {
   ticket_type: TicketType
   db_connection_id?: number | null
   db_connection_name?: string | null
+  db_connection_type?: string | null
   database_name?: string | null
   schema_name?: string | null
   status: TicketStatus
