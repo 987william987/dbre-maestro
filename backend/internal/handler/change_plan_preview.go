@@ -117,7 +117,7 @@ func (h *ChangePlanHandler) suggestPreviewInput(ctx context.Context, userID uint
 		}
 		parsed, err := sqlparse.ParseSQL(dialect, block.SQLContent)
 		if err != nil || len(parsed.Statements) == 0 {
-			return input, sources, blockPreviewError(422, "mixed_or_unknown_statement", "SQL contains an invalid or unknown statement", block.Position)
+			return input, sources, blockPreviewError(422, "mixed_or_unknown_statement", changePlanParseErrorMessage(err), block.Position)
 		}
 		statementCount += len(parsed.Statements)
 		if statementCount > changePlanMaxItems*100 {
@@ -233,7 +233,7 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 			}
 			parsed, err := sqlparse.ParseSQL(dialect, item.SQLContent)
 			if err != nil || len(parsed.Statements) == 0 {
-				return nil, previewError(422, "mixed_or_unknown_statement", "SQL contains an invalid or unknown statement")
+				return nil, previewError(422, "mixed_or_unknown_statement", changePlanParseErrorMessage(err))
 			}
 			if err := sqlpolicy.CheckTicketStatementKinds(item.TicketType, parsed.Statements); err != nil {
 				return nil, previewError(422, "mixed_or_unknown_statement", err.Error())
@@ -452,4 +452,14 @@ func withLiveTableStats(tables []ticketReviewTableMetadata, live *reviewTableMet
 		}
 	}
 	return tables
+}
+
+// changePlanParseErrorMessage shows the parser's location (line and column in the block editor) instead
+// of a generic message, which left users guessing what to fix.
+func changePlanParseErrorMessage(err error) string {
+	var syntaxErr *sqlparse.SyntaxError
+	if errors.As(err, &syntaxErr) && syntaxErr.Line > 0 {
+		return syntaxErr.Error()
+	}
+	return "SQL contains an invalid or unknown statement"
 }

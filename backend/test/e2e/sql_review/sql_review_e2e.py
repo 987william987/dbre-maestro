@@ -223,6 +223,9 @@ def group_a():
 # ---------- B：一般 DML 工單審查 ----------
 
 def group_b():
+    now_space = "INSERT INTO t_small (v) VALUES (1);\nINSERT INTO t_order (user_id, db_created_at)\nVALUES (1, NOW ());"
+    expect("B8 語法錯誤指出編輯器行號與原因（NOW 後多了空格）", *ticket_review("dml", now_space), "error",
+           ["Line 3, column 16 (statement 2)", 'Remove the space between NOW and "("'])
     expect("B1 UPDATE 無 WHERE", *ticket_review("dml", "UPDATE t_order SET amount = 1"), "error", ["WHERE"])
     expect("B2 全表掃描 + 掃描列數超門檻", *ticket_review("dml", "UPDATE t_order SET amount = 1 WHERE amount > 0"), "error",
            ["full table scan", "exceeds threshold"])
@@ -268,6 +271,9 @@ def group_c():
     rebuild = "ALTER TABLE t_order MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
     _, _, sts, _ = plan_preview(rebuild)
     check("C8 沒有快照：預覽的列數／大小與審查訊息一致", table_stats_problems(sts[0].get("tables"), sts[0].get("message")) if sts else ["preview failed"])
+
+    st, tx, _, _ = plan_preview("INSERT INTO t_small (v) VALUES (1);\nINSERT INTO t_order (user_id, db_created_at)\nVALUES (1, NOW ());")
+    expect("C9 Change Plan 語法錯誤指出區塊編輯器行號與原因", st, tx, "http_422", ["Line 3, column 16 (statement 2)", 'Remove the space between NOW and \\"(\\"'])
 
     st, tx, _, _ = plan_preview("UPDATE t_order SET amount = 1")
     expect("C6 DML 無 WHERE", st, tx, "failed", ["WHERE"])
