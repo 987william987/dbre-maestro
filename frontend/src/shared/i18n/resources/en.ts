@@ -307,17 +307,13 @@ export const en = {
     full_table_scan: 'table "{{table}}" uses full table scan (type={{type}}, ~{{rows}} rows)',
     high_row_count: 'table "{{table}}" estimated rows {{rows}} exceeds threshold {{threshold}}',
     ddl_table_rebuild: {
-      rows: {
-        known: '~{{rows}} rows',
-        unknown: 'unknown',
-      },
-      copy: 'MySQL will run this with COPY: the whole table is rebuilt and writes are blocked throughout (table rows: {{rows}}). Use gh-ost / pt-osc instead',
+      copy: 'MySQL will run this with COPY: the whole table is rebuilt and writes are blocked throughout. Use gh-ost / pt-osc instead',
       inplace: {
-        message: 'MySQL will run this with INPLACE ({{detail}}; writes are not blocked, but time and IO grow with table size; table rows: {{rows}}){{advice}}',
+        message: 'MySQL will run this with INPLACE ({{detail}}; writes are not blocked, but time and IO grow with table size){{advice}}',
         detail: {
           instant_limit: 'this table has reached {{versions}}/{{limit}} INSTANT changes, so MySQL rebuilds the whole table',
           rebuild: 'LOCK={{lock}}, rebuilds the whole table',
-          rebuild_unknown: 'LOCK={{lock}}, cannot tell whether the table is rebuilt (the platform database account needs the PROCESS privilege)',
+          rebuild_unknown: 'LOCK={{lock}}, cannot tell whether the table is rebuilt',
           no_rebuild: 'LOCK={{lock}}, no table rebuild',
         },
         advice: {

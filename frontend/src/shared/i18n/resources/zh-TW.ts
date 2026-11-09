@@ -303,17 +303,13 @@ export const zhTW = {
     full_table_scan: '資料表 "{{table}}" 會全表掃描（type={{type}}，約 {{rows}} 列）',
     high_row_count: '資料表 "{{table}}" 預估掃描 {{rows}} 列，超過門檻 {{threshold}}',
     ddl_table_rebuild: {
-      rows: {
-        known: '約 {{rows}} 列',
-        unknown: '未知',
-      },
-      copy: 'MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入（表{{rows}}）。建議改用 gh-ost / pt-osc 執行',
+      copy: 'MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入。建議改用 gh-ost / pt-osc 執行',
       inplace: {
-        message: 'MySQL 將以 INPLACE 執行（{{detail}}；不擋寫入，但耗時與 IO 隨表大小增加，表{{rows}}）{{advice}}',
+        message: 'MySQL 將以 INPLACE 執行（{{detail}}；不擋寫入，但耗時與 IO 隨表大小增加）{{advice}}',
         detail: {
           instant_limit: '此表 INSTANT 次數已達 {{versions}}/{{limit}}，MySQL 會改為重建整張表',
           rebuild: 'LOCK={{lock}}，重建整張表',
-          rebuild_unknown: 'LOCK={{lock}}，無法判斷是否重建表（平台資料庫帳號需 PROCESS 權限）',
+          rebuild_unknown: 'LOCK={{lock}}，無法判斷是否重建表',
           no_rebuild: 'LOCK={{lock}}，不重建表',
         },
         advice: {
