@@ -874,3 +874,29 @@ func TestChangePlanPreviewRejectsNonContiguousSQLBlocks(t *testing.T) {
 		t.Fatalf("response=%s, plan-level ordering error must not be attributed to one block", rec.Body.String())
 	}
 }
+
+// The preview used to answer "SQL contains an invalid or unknown statement" for any parse failure; it must
+// say where (line and column in that block's editor) and why, so the author can fix it.
+func TestChangePlanPreviewParseErrorShowsEditorLocation(t *testing.T) {
+	h := previewTestHandler(&fakeChangePlanStore{})
+	rec := httptest.NewRecorder()
+	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","sql_blocks":[{"position":1,"db_connection_id":2,"database_name":"app","sql_content":"CREATE TABLE t(id INT);\n\nINSERT INTO t VALUES\n  (1, NOW ());"}]}`))
+	var body struct {
+		Code          string `json:"code"`
+		Error         string `json:"error"`
+		Message       string `json:"message"`
+		BlockPosition uint   `json:"block_position"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	text := body.Error + body.Message
+	if rec.Code != http.StatusUnprocessableEntity || body.Code != "mixed_or_unknown_statement" || body.BlockPosition != 1 {
+		t.Fatalf("response=%d %s", rec.Code, rec.Body.String())
+	}
+	for _, want := range []string{"Line 4, column 11 (statement 2)", `Remove the space between NOW and "("`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("message %q does not contain %q", text, want)
+		}
+	}
+}

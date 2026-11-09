@@ -14,10 +14,7 @@ func parseMySQL(sql string) (*ParseResult, error) {
 	p := tidbparser.New()
 	stmts, _, err := p.Parse(sql, "", "")
 	if err != nil {
-		return nil, &SyntaxError{
-			StatementSeq: estimateStatementSeq(sql),
-			Message:      err.Error(),
-		}
+		return nil, newMySQLSyntaxError(sql, err)
 	}
 
 	result := &ParseResult{Statements: make([]ParsedStatement, 0, len(stmts))}
