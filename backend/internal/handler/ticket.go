@@ -80,6 +80,8 @@ type ticketCardSyncLock struct {
 type ticketResponse struct {
 	model.Ticket
 	DBConnectionName *string `json:"db_connection_name,omitempty"`
+	// DBConnectionType lets the UI format SQL with the target's dialect.
+	DBConnectionType *string `json:"db_connection_type,omitempty"`
 	SubmitterName    string  `json:"submitter_name"`
 	ReviewerName     *string `json:"reviewer_name,omitempty"`
 	ExecutorName     *string `json:"executor_name,omitempty"`
@@ -2290,6 +2292,7 @@ func (h *TicketHandler) buildTicketResponse(ctx context.Context, ticket *model.T
 		}
 		if conn != nil {
 			response.DBConnectionName = &conn.Name
+			response.DBConnectionType = &conn.DBType
 		}
 	}
 

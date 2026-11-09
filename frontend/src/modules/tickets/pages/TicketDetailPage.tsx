@@ -340,18 +340,27 @@ function formatTicketTypeLabel(ticketType: string) {
   }
 }
 
-function formatTicketSQLForDisplay(sql: string, ticketType: Ticket['ticket_type']) {
+// Formatting is only for reading, so it must never change what the SQL means.
+function formatTicketSQLForDisplay(sql: string, ticketType: Ticket['ticket_type'], dbType?: string | null) {
   if (ticketType === 'redis_command' || sql.trim() === '') {
     return sql
   }
   try {
-    return formatSQL(sql, {
-      language: 'sql',
-      keywordCase: 'upper',
-    }).trimEnd()
+    // The generic dialect treats NOW as a keyword and printed NOW() as NOW (), which MySQL reads as a stored
+    // function call; copies of it then failed. Use the target's dialect.
+    const language = dbType === 'postgres' ? 'postgresql' : dbType === 'mysql' ? 'mysql' : 'sql'
+    const formatted = formatSQL(sql, { language, keywordCase: 'upper' }).trimEnd()
+    return formattingKeepsSQL(sql, formatted) ? formatted : sql
   } catch {
     return sql
   }
+}
+
+// formattingKeepsSQL accepts only whitespace and letter-case changes, and no new space between a name and "(".
+function formattingKeepsSQL(original: string, formatted: string) {
+  const compact = (value: string) => value.replace(/\s+/g, '').toUpperCase()
+  const calls = (value: string) => (value.match(/[A-Za-z0-9_]\(/g) ?? []).length
+  return compact(original) === compact(formatted) && calls(formatted) >= calls(original)
 }
 
 function formatQueryAccessDuration(minutes?: number | null) {
@@ -1313,10 +1322,10 @@ export function TicketDetailPage() {
   const canRetryWorkflow = detail?.capabilities?.can_retry_workflow_resolution ?? false
   const exportDownloadURL = detail?.export_request?.download_url ?? null
   const statementResults = detail ? buildStatementResults(detail) : []
-  const displaySQLContent = ticket ? formatTicketSQLForDisplay(ticket.sql_content, ticket.ticket_type) : ''
+  const displaySQLContent = ticket ? formatTicketSQLForDisplay(ticket.sql_content, ticket.ticket_type, ticket.db_connection_type) : ''
   const displayStatementResults = statementResults.map((row) => ({
     ...row,
-    sql: formatTicketSQLForDisplay(row.sql, ticket?.ticket_type ?? 'dml'),
+    sql: formatTicketSQLForDisplay(row.sql, ticket?.ticket_type ?? 'dml', ticket?.db_connection_type),
   }))
   const showReviewMessageColumn = displayStatementResults.some((row) => Boolean(row.reviewMessage?.trim()))
   const showErrorMessageColumn = displayStatementResults.some((row) => Boolean(row.errorMessage?.trim()))
