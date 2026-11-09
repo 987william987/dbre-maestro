@@ -110,11 +110,48 @@ func (r *SettingsRepo) getWorkflowBypass(ctx context.Context, userKey, groupKey 
 	return userIDs, stringListToAuthGroups(groups), nil
 }
 
+type settingsSnapshotKey struct{}
+
+// withSettingsSnapshot loads all settings rows once; readSetting serves reads from it for this context.
+func (r *SettingsRepo) withSettingsSnapshot(ctx context.Context) (context.Context, error) {
+	rows := []struct {
+		Key   string `db:"key_name"`
+		Value string `db:"value"`
+	}{}
+	if err := r.db.SelectContext(ctx, &rows, `SELECT key_name, value FROM platform_settings`); err != nil {
+		return ctx, fmt.Errorf("load settings: %w", err)
+	}
+	snapshot := make(map[string]string, len(rows))
+	for _, row := range rows {
+		snapshot[row.Key] = row.Value
+	}
+	return context.WithValue(ctx, settingsSnapshotKey{}, snapshot), nil
+}
+
+// readSetting reads one setting's raw value, from the snapshot when the context carries one; a missing key
+// returns sql.ErrNoRows either way.
+func (r *SettingsRepo) readSetting(ctx context.Context, raw *string, key string) error {
+	if snapshot, ok := ctx.Value(settingsSnapshotKey{}).(map[string]string); ok {
+		value, found := snapshot[key]
+		if !found {
+			return sql.ErrNoRows
+		}
+		*raw = value
+		return nil
+	}
+	return r.db.GetContext(ctx, raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
+}
+
 func NewSettingsRepo(db *sqlx.DB, encKey []byte) *SettingsRepo {
 	return &SettingsRepo{db: db, encKey: encKey}
 }
 
 func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error) {
+	// Load every setting in one query; reading each key separately cost ~70 round trips per call.
+	ctx, err := r.withSettingsSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
 	settings := &model.PlatformSettings{
 		SQLEditorAppTimeoutSeconds:            30,
 		SQLEditorAdminAppTimeoutSeconds:       300,
@@ -1154,7 +1191,7 @@ func (r *SettingsRepo) containsUserID(ctx context.Context, key string, userID ui
 
 func (r *SettingsRepo) getUint64List(ctx context.Context, key string) ([]uint64, error) {
 	var raw string
-	err := r.db.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
+	err := r.readSetting(ctx, &raw, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return []uint64{}, nil
 	}
@@ -1173,7 +1210,7 @@ func (r *SettingsRepo) getUint64List(ctx context.Context, key string) ([]uint64,
 
 func (r *SettingsRepo) getStringList(ctx context.Context, key string) ([]string, error) {
 	var raw string
-	err := r.db.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
+	err := r.readSetting(ctx, &raw, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1192,7 +1229,7 @@ func (r *SettingsRepo) getStringList(ctx context.Context, key string) ([]string,
 
 func (r *SettingsRepo) getString(ctx context.Context, key string) (*string, error) {
 	var raw string
-	err := r.db.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
+	err := r.readSetting(ctx, &raw, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1208,7 +1245,7 @@ func (r *SettingsRepo) getString(ctx context.Context, key string) (*string, erro
 
 func (r *SettingsRepo) getBool(ctx context.Context, key string) (*bool, error) {
 	var raw string
-	err := r.db.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
+	err := r.readSetting(ctx, &raw, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1224,7 +1261,7 @@ func (r *SettingsRepo) getBool(ctx context.Context, key string) (*bool, error) {
 
 func (r *SettingsRepo) getInt(ctx context.Context, key string) (*int, error) {
 	var raw string
-	err := r.db.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
+	err := r.readSetting(ctx, &raw, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1239,11 +1276,15 @@ func (r *SettingsRepo) getInt(ctx context.Context, key string) (*int, error) {
 }
 
 func (r *SettingsRepo) hasValue(ctx context.Context, key string) (bool, error) {
-	var count int
-	if err := r.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM platform_settings WHERE key_name = ? AND value <> ''`, key); err != nil {
+	var raw string
+	err := r.readSetting(ctx, &raw, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
 		return false, fmt.Errorf("count setting %s: %w", key, err)
 	}
-	return count > 0, nil
+	return raw != "", nil
 }
 
 func (r *SettingsRepo) getEncryptedString(ctx context.Context, key string) (string, error) {
@@ -1251,7 +1292,7 @@ func (r *SettingsRepo) getEncryptedString(ctx context.Context, key string) (stri
 		return "", errors.New("settings encryption key is not configured")
 	}
 	var raw string
-	err := r.db.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
+	err := r.readSetting(ctx, &raw, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
