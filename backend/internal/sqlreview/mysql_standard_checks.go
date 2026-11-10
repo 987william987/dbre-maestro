@@ -158,7 +158,7 @@ func checkRequireStandardColumns(node tidbast.StmtNode) []Issue {
 	if len(missing) == 0 {
 		return nil
 	}
-	return []Issue{newIssue("require_standard_columns", "缺少必要欄位："+strings.Join(missing, ", ")+"（每張業務表須有 id、db_created_at、db_updated_at、is_deleted）", map[string]any{"columns": strings.Join(missing, ", ")})}
+	return []Issue{newIssue("require_standard_columns", "建議加上欄位："+strings.Join(missing, ", "), map[string]any{"columns": strings.Join(missing, ", ")})}
 }
 
 func checkBigintUnsignedPrimaryKey(node tidbast.StmtNode) []Issue {

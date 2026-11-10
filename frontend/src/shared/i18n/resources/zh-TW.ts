@@ -270,7 +270,7 @@ export const zhTW = {
     missing_statement_delimiter: '疑似缺少分號，單一語句內檢測到多個頂層指令: {{roots}}',
     prohibit_ddl_algorithm_lock: 'DDL 請勿指定 ALGORITHM / LOCK；請提交標準 DDL，執行方式由 DBA 依平台判斷選擇（指定 INPLACE 反而會讓可用 INSTANT 的變更改走較重的演算法）',
     alter_add_not_null_without_default: '新增欄位 {{column}} 為 NOT NULL 但沒有 DEFAULT；既有資料列會被填入隱含預設值（0、空字串，日期型別可能直接失敗），請明確給 DEFAULT',
-    require_standard_columns: '缺少必要欄位：{{columns}}（每張業務表須有 id、db_created_at、db_updated_at、is_deleted）',
+    require_standard_columns: '建議加上欄位：{{columns}}',
     require_bigint_unsigned_primary_key: {
       not_bigint: '主鍵欄位 {{column}} 不是 BIGINT UNSIGNED；主鍵請用 BIGINT UNSIGNED AUTO_INCREMENT 或業務遞增 ID，避免隨機 UUID 或字串',
       no_auto_increment: '主鍵欄位 {{column}} 未設定 AUTO_INCREMENT；若為業務自行產生的遞增 ID（如 Snowflake），請說明後送審',

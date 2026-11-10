@@ -197,7 +197,7 @@ def group_a():
     alter = "ALTER TABLE t_order "
     expect("A1 合規建表", *ticket_review("ddl", COMPLIANT), "pass")
     expect("A2 tb_lite_partner 類建表（靜態規則）", *ticket_review("ddl", PARTNER), "warn",
-           ["缺少必要欄位", "主鍵欄位 id 不是 BIGINT UNSIGNED", "欄位 creator 未宣告 NOT NULL", "欄位 invite_code 在欄位層級指定"])
+           ["建議加上欄位", "主鍵欄位 id 不是 BIGINT UNSIGNED", "欄位 creator 未宣告 NOT NULL", "欄位 invite_code 在欄位層級指定"])
     utf8 = COMPLIANT.replace("t_ok", "t_utf8").replace("utf8mb4 COLLATE=utf8mb4_0900_ai_ci", "utf8")
     expect("A3 utf8mb3 建表", *ticket_review("ddl", utf8), "error", ["使用 utf8"])
     expect("A4 ADD COLUMN → INSTANT", *ticket_review("ddl", alter + "ADD COLUMN c1 INT NOT NULL DEFAULT 0 COMMENT 'c1'"), "pass", ["執行方式：INSTANT"])
