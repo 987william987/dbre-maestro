@@ -270,7 +270,7 @@ export const zhCN = {
     missing_statement_delimiter: '疑似缺少分号，单条语句内检测到多个顶层指令: {{roots}}',
     prohibit_ddl_algorithm_lock: 'DDL 请勿指定 ALGORITHM / LOCK；请提交标准 DDL，执行方式由 DBA 依平台判断选择（指定 INPLACE 反而会让可用 INSTANT 的变更改走较重的算法）',
     alter_add_not_null_without_default: '新增字段 {{column}} 为 NOT NULL 但没有 DEFAULT；已有数据行会被填入隐含默认值（0、空字符串，日期类型可能直接失败），请明确给 DEFAULT',
-    require_standard_columns: '缺少必要字段：{{columns}}（每张业务表须有 id、db_created_at、db_updated_at、is_deleted）',
+    require_standard_columns: '建议加上字段：{{columns}}',
     require_bigint_unsigned_primary_key: {
       not_bigint: '主键字段 {{column}} 不是 BIGINT UNSIGNED；主键请用 BIGINT UNSIGNED AUTO_INCREMENT 或业务递增 ID，避免随机 UUID 或字符串',
       no_auto_increment: '主键字段 {{column}} 未设置 AUTO_INCREMENT；若为业务自行生成的递增 ID（如 Snowflake），请说明后送审',

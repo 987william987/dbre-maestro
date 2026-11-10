@@ -117,3 +117,11 @@ func TestMySQLStandardRulesAvoidFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+// The message names only the missing columns; repeating the full required list made it read twice.
+func TestRequireStandardColumnsMessageListsOnlyMissingColumns(t *testing.T) {
+	issues := standardIssues(t, "require_standard_columns", "CREATE TABLE t (id BIGINT UNSIGNED PRIMARY KEY) COMMENT 'x'")
+	if len(issues) != 1 || issues[0] != "建議加上欄位：db_created_at, db_updated_at, is_deleted" {
+		t.Fatalf("issues = %q", issues)
+	}
+}
