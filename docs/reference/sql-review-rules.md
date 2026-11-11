@@ -2,7 +2,7 @@
 
 一般工單與 Change Plan 共用同一套規則，架構見 [SQL 審查架構](../explanation/sql-review-architecture.md)。
 
-規則在「SQL 審查規則」頁（`/sql-review-rules/mysql`）調整：開關、嚴重程度（error 會擋住送審；warning 只提示、仍可送審）與門檻。規則內容對應 Lark《Acme 數據庫開發規範》：規範中的「禁止」均指「原則禁止」，因此新規則多數預設 warning，例外可說明理由後送審。
+規則在「SQL 審查規則」頁（`/sql-review-rules/mysql`）調整：開關、嚴重程度（error 會擋住送審；warning 只提示、仍可送審）與門檻。規則內容對應 Lark《數據庫開發規範》：規範中的「禁止」均指「原則禁止」，因此新規則多數預設 warning，例外可說明理由後送審。
 
 SELECT 寫法（`SELECT *`、深分頁、JOIN 張數等）屬應用程式碼審查，不在平台規則範圍。
 
