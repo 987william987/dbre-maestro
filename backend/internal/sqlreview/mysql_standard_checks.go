@@ -9,7 +9,7 @@ import (
 	tidbmysql "github.com/pingcap/tidb/pkg/parser/mysql"
 )
 
-// MySQL table/column standards from the Acme database development standard. In that standard every
+// MySQL table/column standards from the database development standard. In that standard every
 // "禁止" means "prohibited in principle": rules default to warning so a justified exception can still be
 // submitted, and DBAs can raise any rule to error on the rule settings page.
 //

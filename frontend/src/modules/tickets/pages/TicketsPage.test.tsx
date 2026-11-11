@@ -492,7 +492,7 @@ describe('TicketsPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Title'), { target: { value: 'Export' } })
     fireEvent.change(screen.getByPlaceholderText('Submitter'), { target: { value: 'alice' } })
     fireEvent.change(screen.getByPlaceholderText('DB Connection'), { target: { value: 'mainapp' } })
-    fireEvent.change(screen.getByPlaceholderText('Database'), { target: { value: 'acme_sys' } })
+    fireEvent.change(screen.getByPlaceholderText('Database'), { target: { value: 'app_db' } })
     selectOption('Type', 'SQL Export')
     selectOption('Status', 'Approved')
 
@@ -503,7 +503,7 @@ describe('TicketsPage', () => {
       title: 'Export',
       submitter: 'alice',
       dbConnection: 'mainapp',
-      database: 'acme_sys',
+      database: 'app_db',
       from: undefined,
       to: undefined,
       limit: 20,
