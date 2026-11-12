@@ -73,6 +73,8 @@ func (h *SessionManagementHandler) PreviewPrefix(w http.ResponseWriter, r *http.
 	}
 	result, err := sessionmanagement.ListSessions(r.Context(), resolved, password)
 	if err != nil {
+		// The response stays generic; the cause (network, auth, privilege) is only visible here.
+		slog.Warn("read database sessions failed", "connection_id", conn.ID, "host", resolved.Host, "port", resolved.Port, "err", err)
 		jsonErr(w, http.StatusBadGateway, "read database sessions failed")
 		return
 	}
