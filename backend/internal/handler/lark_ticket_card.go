@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -439,6 +440,7 @@ func buildLarkTicketDetailCard(
 	statusLabel string,
 	cardStage string,
 	handled bool,
+	queryAccessItems []model.QueryAccessTicketItem,
 ) *notification.Card {
 	if ticket == nil {
 		return nil
@@ -471,7 +473,10 @@ func buildLarkTicketDetailCard(
 	if ticket.RejectionReason != nil && strings.TrimSpace(*ticket.RejectionReason) != "" {
 		blocks = append(blocks, "**拒絕原因**\n"+escapeLarkCardText(*ticket.RejectionReason))
 	}
-	if strings.TrimSpace(ticket.SQLContent) != "" {
+	if ticket.TicketType == model.TicketTypeQueryAccess {
+		// A query-access ticket has no SQL (only a placeholder); reviewers need the requested rules.
+		blocks = append(blocks, larkQueryAccessRulesBlock(ticket, queryAccessItems))
+	} else if strings.TrimSpace(ticket.SQLContent) != "" {
 		blocks = append(blocks, "**SQL**\n```sql\n"+larkCardCodeBlock(ticket.SQLContent, 3000)+"\n```")
 	}
 	return &notification.Card{
@@ -570,4 +575,51 @@ func escapeLarkCardText(value string) string {
 	value = strings.ReplaceAll(value, "*", "\\*")
 	value = strings.ReplaceAll(value, "`", "\\`")
 	return value
+}
+
+// larkQueryAccessRulesBlock lists the requested query-access rules and duration for the detail card.
+func larkQueryAccessRulesBlock(ticket *model.Ticket, items []model.QueryAccessTicketItem) string {
+	lines := []string{"**申請規則**"}
+	if ticket.ApprovedDurationMinutes != nil && *ticket.ApprovedDurationMinutes > 0 {
+		lines[0] += "（存取期限：" + larkDurationLabel(*ticket.ApprovedDurationMinutes) + "）"
+	}
+	if len(items) == 0 {
+		return lines[0] + "\n（無法載入規則，請開啟工單查看）"
+	}
+	for index, item := range items {
+		effect := "允許"
+		if item.Effect == model.QueryAccessEffectDeny {
+			effect = "拒絕"
+		}
+		connection := strconv.FormatUint(item.ConnectionID, 10)
+		if item.DBConnectionName != nil && strings.TrimSpace(*item.DBConnectionName) != "" {
+			connection = *item.DBConnectionName
+		}
+		database := item.DatabasePattern
+		if database == "" {
+			database = item.DatabaseName
+		}
+		if database == "*" {
+			database = "全部資料庫"
+		}
+		table := item.TablePattern
+		if table == "" && item.TableName != nil {
+			table = *item.TableName
+		}
+		if table == "" || table == "*" {
+			table = "全部資料表"
+		}
+		lines = append(lines, fmt.Sprintf("%d. %s %s / %s / %s", index+1, effect, escapeLarkCardText(connection), escapeLarkCardText(database), escapeLarkCardText(table)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func larkDurationLabel(minutes int) string {
+	switch {
+	case minutes%(24*60) == 0:
+		return fmt.Sprintf("%d 天", minutes/(24*60))
+	case minutes%60 == 0:
+		return fmt.Sprintf("%d 小時", minutes/60)
+	}
+	return fmt.Sprintf("%d 分鐘", minutes)
 }
