@@ -12,10 +12,6 @@ export type ReviewIssue = {
 
 const REBUILD_KEY = 'reviewIssues.ddl_table_rebuild'
 
-function rebuildRows(rows: unknown) {
-  return typeof rows === 'number' ? i18n.t(`${REBUILD_KEY}.rows.known`, { rows }) : i18n.t(`${REBUILD_KEY}.rows.unknown`)
-}
-
 function translatedText(issue: ReviewIssue) {
   const code = issue.code
   if (!code) return issue.text
@@ -25,10 +21,7 @@ function translatedText(issue: ReviewIssue) {
     const detailKey = `${REBUILD_KEY}.inplace.detail.${String(params.detail)}`
     if (!i18n.exists(`${REBUILD_KEY}.inplace.message`) || !i18n.exists(detailKey)) return issue.text
     const advice = params.advice ? i18n.t(`${REBUILD_KEY}.inplace.advice.${String(params.advice)}`, params) : ''
-    return i18n.t(`${REBUILD_KEY}.inplace.message`, { detail: i18n.t(detailKey, params), rows: rebuildRows(params.rows), advice })
-  }
-  if (code === 'ddl_table_rebuild.copy') {
-    return i18n.exists(`${REBUILD_KEY}.copy`) ? i18n.t(`${REBUILD_KEY}.copy`, { rows: rebuildRows(params.rows) }) : issue.text
+    return i18n.t(`${REBUILD_KEY}.inplace.message`, { detail: i18n.t(detailKey, params), advice })
   }
   const key = `reviewIssues.${code}`
   return i18n.exists(key) ? i18n.t(key, params) : issue.text
