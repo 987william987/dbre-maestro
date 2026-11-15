@@ -229,10 +229,7 @@ func (h *TicketHandler) evaluateTableRebuild(
 	findings *ddlStandardFindings,
 ) {
 	rows := tableRowCount(ctx, readonlyDB, sourceTable, metadata)
-	rowsText := "未知"
-	if rows != nil {
-		rowsText = fmt.Sprintf("約 %d 列", *rows)
-	}
+	// The row count is shown in the review table's rows column, so the messages no longer repeat it.
 	threshold := rules.thresholdOr("ddl_table_rebuild", defaultRebuildRowThreshold)
 
 	rebuild, rebuildKnown := tableIDsChanged(before, after)
@@ -251,7 +248,7 @@ func (h *TicketHandler) evaluateTableRebuild(
 		findings.add(rules, "ddl_table_rebuild", model.ReviewIssue{
 			Code:   "ddl_table_rebuild.copy",
 			Params: map[string]any{"rows": rows},
-			Text:   fmt.Sprintf("MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入（表%s）。建議改用 gh-ost / pt-osc 執行", rowsText),
+			Text:   "MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入。建議改用 gh-ost / pt-osc 執行",
 		})
 	case probe.algorithm == "INPLACE" || instantLimitReached:
 		// params mirror the message parts so the UI can compose the same sentence in another language.
@@ -266,12 +263,12 @@ func (h *TicketHandler) evaluateTableRebuild(
 			detail = fmt.Sprintf("LOCK=%s，重建整張表", lockLabel(probe))
 		case !rebuildKnown:
 			params["detail"] = "rebuild_unknown"
-			detail = fmt.Sprintf("LOCK=%s，無法判斷是否重建表（平台資料庫帳號需 PROCESS 權限）", lockLabel(probe))
+			detail = fmt.Sprintf("LOCK=%s，無法判斷是否重建表", lockLabel(probe))
 		default:
 			params["detail"] = "no_rebuild"
 			detail = fmt.Sprintf("LOCK=%s，不重建表", lockLabel(probe))
 		}
-		message := fmt.Sprintf("MySQL 將以 INPLACE 執行（%s；不擋寫入，但耗時與 IO 隨表大小增加，表%s）", detail, rowsText)
+		message := fmt.Sprintf("MySQL 將以 INPLACE 執行（%s；不擋寫入，但耗時與 IO 隨表大小增加）", detail)
 		switch {
 		case rows == nil:
 			params["advice"] = "rows_unknown"

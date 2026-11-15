@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -48,6 +49,7 @@ func TestEvaluateTableRebuildReportsNonInstantAndRecommendsToolsByThreshold(t *t
 		{"inplace small rebuild", ddlAlgorithmProbe{algorithm: "INPLACE", lock: "NONE"}, rebuilt, 100, true, false, "重建整張表"},
 		{"inplace large", ddlAlgorithmProbe{algorithm: "INPLACE", lock: "NONE"}, same, 6_000_000, true, true, "超過 5000000 列門檻"},
 		{"copy small", ddlAlgorithmProbe{algorithm: "COPY"}, rebuilt, 100, true, true, "擋住寫入"},
+		{"inplace rebuild unknown", ddlAlgorithmProbe{algorithm: "INPLACE", lock: "NONE"}, &shadowTableState{idErr: errors.New("denied")}, 100, true, false, "無法判斷是否重建表"},
 	}
 	for _, tc := range cases {
 		rows := tc.rows
@@ -62,6 +64,10 @@ func TestEvaluateTableRebuildReportsNonInstantAndRecommendsToolsByThreshold(t *t
 		}
 		if !strings.Contains(text, tc.wantText) {
 			t.Fatalf("%s: %q missing %q", tc.name, text, tc.wantText)
+		}
+		// Kept short: the rows column already shows the row count, and the grant hint is for DBAs, not authors.
+		if strings.Contains(text, "約") || strings.Contains(text, "PROCESS") {
+			t.Fatalf("%s: message repeats row count or grant hint: %q", tc.name, text)
 		}
 	}
 }

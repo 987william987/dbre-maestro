@@ -163,12 +163,12 @@ def plan_preview(sql, title="preview"):
 
 
 def table_stats_problems(tables, message):
-    """e2e 連線沒有 metadata 快照：表格列數／大小要用規則讀到的同一個估計值，不能空白。"""
+    """e2e 連線沒有 metadata 快照：表格列數／大小要用規則讀到的估計值，不能空白；訊息不再重複列數。"""
     table = next((t for t in tables or [] if t.get("table_name") == "t_order"), None)
     if not table or table.get("row_count") is None or table.get("data_size_bytes") is None:
         return [f"table stats missing: {tables}"]
-    if f"約 {table['row_count']} 列" not in (message or ""):
-        return [f"row_count {table['row_count']} differs from message"]
+    if "約" in (message or ""):
+        return [f"message repeats the row count: {message}"]
     return []
 
 
@@ -197,7 +197,7 @@ def group_a():
     alter = "ALTER TABLE t_order "
     expect("A1 合規建表", *ticket_review("ddl", COMPLIANT), "pass")
     expect("A2 tb_lite_partner 類建表（靜態規則）", *ticket_review("ddl", PARTNER), "warn",
-           ["缺少必要欄位", "主鍵欄位 id 不是 BIGINT UNSIGNED", "欄位 creator 未宣告 NOT NULL", "欄位 invite_code 在欄位層級指定"])
+           ["建議加上欄位", "主鍵欄位 id 不是 BIGINT UNSIGNED", "欄位 creator 未宣告 NOT NULL", "欄位 invite_code 在欄位層級指定"])
     utf8 = COMPLIANT.replace("t_ok", "t_utf8").replace("utf8mb4 COLLATE=utf8mb4_0900_ai_ci", "utf8")
     expect("A3 utf8mb3 建表", *ticket_review("ddl", utf8), "error", ["使用 utf8"])
     expect("A4 ADD COLUMN → INSTANT", *ticket_review("ddl", alter + "ADD COLUMN c1 INT NOT NULL DEFAULT 0 COMMENT 'c1'"), "pass", ["執行方式：INSTANT"])
@@ -205,7 +205,7 @@ def group_a():
            ["MySQL 將以 COPY 執行", "gh-ost"])
     modify_name = alter + "MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
     expect("A6 NULL→NOT NULL → INPLACE 重建（未超門檻）", *ticket_review("ddl", modify_name), "warn",
-           ["INPLACE", "重建整張表", "列）"], ["gh-ost", "無法判斷"])
+           ["INPLACE", "重建整張表"], ["gh-ost", "無法判斷", "約"])
     expect("A7 冗餘索引", *ticket_review("ddl", alter + "ADD INDEX idx_a (a)"), "warn", ["不重建表", "idx_a (a) 與 idx_ab (a, b) 重複或冗餘"])
     expect("A8 自帶 ALGORITHM/LOCK", *ticket_review("ddl", alter + "ADD COLUMN c2 INT NOT NULL DEFAULT 0 COMMENT 'c2', ALGORITHM=INPLACE, LOCK=NONE"), "error",
            ["ALGORITHM / LOCK", "執行方式：INSTANT"])
@@ -266,11 +266,11 @@ def group_c():
 
     new_table = COMPLIANT.replace("t_ok", "t_new") + "; INSERT INTO t_new (v) VALUES (1); ALTER TABLE t_new ADD INDEX idx_v3 (v)"
     st, tx, _, _ = plan_preview(new_table)
-    expect("C5 本次新建表：INSERT 延後、ALTER 判斷為 0 列", st, tx, "passed", ["約 0 列"], ["無法取得表列數", "does not exist"])
+    expect("C5 本次新建表：INSERT 延後、ALTER 視為 0 列（不建議 gh-ost）", st, tx, "passed", [], ["無法取得表列數", "does not exist", "gh-ost"])
 
     rebuild = "ALTER TABLE t_order MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
     _, _, sts, _ = plan_preview(rebuild)
-    check("C8 沒有快照：預覽的列數／大小與審查訊息一致", table_stats_problems(sts[0].get("tables"), sts[0].get("message")) if sts else ["preview failed"])
+    check("C8 沒有快照：預覽仍顯示列數／大小", table_stats_problems(sts[0].get("tables"), sts[0].get("message")) if sts else ["preview failed"])
 
     st, tx, _, _ = plan_preview("INSERT INTO t_small (v) VALUES (1);\nINSERT INTO t_order (user_id, db_created_at)\nVALUES (1, NOW ());")
     expect("C9 Change Plan 語法錯誤指出區塊編輯器行號與原因", st, tx, "http_422", ["Line 3, column 16 (statement 2)", 'Remove the space between NOW and \\"(\\"'])
@@ -344,7 +344,7 @@ def group_d():
     check("D1 DDL 工單含 warning 可建立並保存審查結果", [] if s < 300 and "warn" in statuses else [f"HTTP {s} statuses={statuses}"], json.dumps(b, ensure_ascii=False)[:400])
     tables = next((r.get("tables") for r in reviews if r.get("tables")), None)
     message = "\n".join(r.get("message") or "" for r in reviews)
-    check("D1b 沒有快照：工單的列數／大小與審查訊息一致", table_stats_problems(tables, message), message)
+    check("D1b 沒有快照：工單仍顯示列數／大小", table_stats_problems(tables, message), message)
 
     s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
     check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])

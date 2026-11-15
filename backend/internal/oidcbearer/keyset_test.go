@@ -51,7 +51,7 @@ func TestKeySetIgnoresKeysNotMeantForRS256Signing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeIssuer(t)
 			f.use, f.alg = meta[0], meta[1]
-			v := New(f.url, []string{"acme-cli"})
+			v := New(f.url, []string{"example-cli"})
 			if _, err := v.Verify(context.Background(), f.token(t, nil)); err == nil {
 				t.Fatalf("token verified with a JWK marked %s", name)
 			}
@@ -59,7 +59,7 @@ func TestKeySetIgnoresKeysNotMeantForRS256Signing(t *testing.T) {
 	}
 	f := newFakeIssuer(t)
 	f.use, f.alg = "", "" // metadata absent: allowed
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	if _, err := v.Verify(context.Background(), f.token(t, nil)); err != nil {
 		t.Fatalf("token rejected with metadata-less JWK: %v", err)
 	}
@@ -68,14 +68,14 @@ func TestKeySetIgnoresKeysNotMeantForRS256Signing(t *testing.T) {
 func TestVerifyRefusesInsecureJWKSURLAndRedirects(t *testing.T) {
 	f := newFakeIssuer(t)
 	f.jwksURL = "http://example.invalid/jwks" // non-loopback http advertised by discovery
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	if _, err := v.Verify(context.Background(), f.token(t, nil)); err == nil {
 		t.Fatal("accepted a discovery document with an http jwks_uri")
 	}
 
 	f2 := newFakeIssuer(t)
 	f2.jwksURL = f2.srv.URL + "/jwks-elsewhere" // loopback, but redirects to http://example.invalid
-	v2 := New(f2.url, []string{"acme-cli"})
+	v2 := New(f2.url, []string{"example-cli"})
 	if _, err := v2.Verify(context.Background(), f2.token(t, nil)); err == nil {
 		t.Fatal("followed a JWKS redirect to a non-https host")
 	}

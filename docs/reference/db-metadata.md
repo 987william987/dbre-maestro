@@ -75,7 +75,7 @@ Query parameter：`db_connection_id`（選填）。與 Object API 套用相同�
 
 | 類型 | 判斷 |
 |---|---|
-| 時間型 RANGE（`TO_DAYS`、`UNIX_TIMESTAMP`、`TO_SECONDS`、`YEAR`、`RANGE COLUMNS` 的 date/datetime/timestamp 單欄，或整數欄位存秒／毫秒時間戳、Snowflake ID（`(unix_ms - db_metadata_snowflake_epoch_ms) << db_metadata_snowflake_shift`，預設對應 acme `SnowflakeIdUtil` 的 `1600000000000` 與 `22`，例如 history `t_order` 的 `RANGE(id)`）：至少兩個上界、都落在 1971–2200 年且同一時刻，例如皆為 UTC+8 午夜） | 最後上界距今少於 `db_metadata_partition_alert_days` 天為 critical；無 MAXVALUE 且已過期代表寫入會失敗（ERROR 1526） |
+| 時間型 RANGE（`TO_DAYS`、`UNIX_TIMESTAMP`、`TO_SECONDS`、`YEAR`、`RANGE COLUMNS` 的 date/datetime/timestamp 單欄，或整數欄位存秒／毫秒時間戳、Snowflake ID（`(unix_ms - db_metadata_snowflake_epoch_ms) << db_metadata_snowflake_shift`，預設對應常見 Snowflake ID 產生器的 `1600000000000` 與 `22`，例如 `t_order` 的 `RANGE(id)`）：至少兩個上界、都落在 1971–2200 年且同一時刻，例如皆為 UTC+8 午夜） | 最後上界距今少於 `db_metadata_partition_alert_days` 天為 critical；無 MAXVALUE 且已過期代表寫入會失敗（ERROR 1526） |
 | 自增主鍵 RANGE | `AUTO_INCREMENT` 距最後上界不足一個分區寬度為 critical |
 | 其他數字型 RANGE | 最後一個有上界的分區已有資料為 warning |
 | 任一 RANGE | MAXVALUE 分區已有資料為 critical |

@@ -53,7 +53,7 @@ func TestBuildLarkTicketCardActionsForTerminalNotificationOnlyView(t *testing.T)
 
 func TestBuildLarkTicketDetailCardKeepsCurrentStatusActions(t *testing.T) {
 	ticket := &model.Ticket{ID: 10, TicketNo: "TK-10", TicketType: model.TicketTypeDDL, Status: model.TicketStatusPendingReview}
-	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "待審核", larkTicketCardStageReview, false)
+	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "待審核", larkTicketCardStageReview, false, nil)
 	if card == nil {
 		t.Fatal("detail card = nil")
 	}
@@ -64,7 +64,7 @@ func TestBuildLarkTicketDetailCardKeepsCurrentStatusActions(t *testing.T) {
 
 func TestBuildLarkTicketDetailCardForTerminalStatusOnlyShowsView(t *testing.T) {
 	ticket := &model.Ticket{ID: 11, TicketNo: "TK-11", TicketType: model.TicketTypeDDL, Status: model.TicketStatusCompleted}
-	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "已完成", larkTicketCardStageResult, true)
+	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "已完成", larkTicketCardStageResult, true, nil)
 	if card == nil {
 		t.Fatal("detail card = nil")
 	}
@@ -81,7 +81,7 @@ func TestBuildLarkTicketDetailCardOmitsStatementStatusBlock(t *testing.T) {
 		Status:     model.TicketStatusCompleted,
 		SQLContent: "ALTER TABLE test_a ADD COLUMN note VARCHAR(255);",
 	}
-	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "已完成", larkTicketCardStageResult, true)
+	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "已完成", larkTicketCardStageResult, true, nil)
 	if card == nil {
 		t.Fatal("detail card = nil")
 	}
@@ -131,7 +131,7 @@ func TestLarkTicketCardContextMarksStaleReviewCardHandled(t *testing.T) {
 
 func TestBuildLarkTicketDetailCardKeepsOriginalReviewStageAfterTicketMovesForward(t *testing.T) {
 	ticket := &model.Ticket{ID: 13, TicketNo: "TK-13", TicketType: model.TicketTypeDDL, Status: model.TicketStatusPendingExecution}
-	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "待執行", larkTicketCardStageReview, false)
+	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "待執行", larkTicketCardStageReview, false, nil)
 	if card == nil {
 		t.Fatal("detail card = nil")
 	}
@@ -142,7 +142,7 @@ func TestBuildLarkTicketDetailCardKeepsOriginalReviewStageAfterTicketMovesForwar
 
 func TestBuildLarkTicketDetailCardHandledOnlyShowsHide(t *testing.T) {
 	ticket := &model.Ticket{ID: 14, TicketNo: "TK-14", TicketType: model.TicketTypeDDL, Status: model.TicketStatusPendingExecution}
-	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "待執行", larkTicketCardStageReview, true)
+	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "待執行", larkTicketCardStageReview, true, nil)
 	if card == nil {
 		t.Fatal("detail card = nil")
 	}
@@ -155,5 +155,28 @@ func TestAppendLarkTicketLinkFieldRendersFullURL(t *testing.T) {
 	fields := appendLarkTicketLinkField(nil, "https://dbre.example.test/tickets/TK-9")
 	if len(fields) != 1 || fields[0].Label != "工單連結" || fields[0].Value != "[https://dbre.example.test/tickets/TK-9](https://dbre.example.test/tickets/TK-9)" {
 		t.Fatalf("appendLarkTicketLinkField() = %#v", fields)
+	}
+}
+
+// Reviewers approve query-access tickets from Lark; the card used to show the "QUERY ACCESS REQUEST"
+// placeholder as SQL, so they could not see which tables were requested or for how long.
+func TestBuildLarkTicketDetailCardShowsQueryAccessRules(t *testing.T) {
+	minutes := 7 * 24 * 60
+	conn := "spot-share-prod"
+	table := "t_asset_flow"
+	ticket := &model.Ticket{ID: 12, TicketNo: "TK-12", TicketType: model.TicketTypeQueryAccess, Status: model.TicketStatusPendingReview, SQLContent: "QUERY ACCESS REQUEST", ApprovedDurationMinutes: &minutes}
+	items := []model.QueryAccessTicketItem{
+		{ID: 74, ConnectionID: 3, DBConnectionName: &conn, Effect: model.QueryAccessEffectAllow, DatabasePattern: "asset_db", TablePattern: "t_asset_flow", TableName: &table},
+		{ID: 75, ConnectionID: 3, DBConnectionName: &conn, Effect: model.QueryAccessEffectAllow, DatabasePattern: "asset_db", TablePattern: "*"},
+	}
+	card := buildLarkTicketDetailCard(t.Context(), nil, nil, "https://dbre.example.test", ticket, "待審核", larkTicketCardStageReview, false, items)
+	content := strings.Join(card.MarkdownBlocks, "\n")
+	for _, want := range []string{"申請規則", "存取期限：7 天", "1. 允許 spot-share-prod / asset_db / t_asset_flow", "2. 允許 spot-share-prod / asset_db / 全部資料表"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("card content %q missing %q", content, want)
+		}
+	}
+	if strings.Contains(content, "QUERY ACCESS REQUEST") || strings.Contains(content, "74") {
+		t.Fatalf("card must not show the SQL placeholder or rule row ids: %q", content)
 	}
 }

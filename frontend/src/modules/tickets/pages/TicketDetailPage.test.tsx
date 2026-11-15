@@ -506,6 +506,33 @@ describe('TicketDetailPage role visibility', () => {
     expect(sqlBlock?.textContent).toBe(submitted)
   })
 
+  // Rule rows used to show their database ids (74, 75 ...), which hints at how many rules exist overall.
+  it('查詢權限規則依顯示順序從 1 編號，不顯示資料庫 ID', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, ticket_type: 'query_access', sql_content: 'QUERY ACCESS REQUEST', approved_duration_minutes: 10080 }, {
+      query_access_items: [
+        { id: 74, ticket_id: 12, connection_id: 3, db_connection_name: 'spot-share', scope_mode: 'table', database_name: 'asset_db', table_name: 't_asset_flow', effect: 'allow', database_pattern: 'asset_db', table_pattern: 't_asset_flow', created_at: '2026-11-07T00:00:00Z' },
+        { id: 75, ticket_id: 12, connection_id: 3, db_connection_name: 'spot-share', scope_mode: 'table', database_name: 'asset_db', table_name: 't_user_asset', effect: 'allow', database_pattern: 'asset_db', table_pattern: 't_user_asset', created_at: '2026-11-07T00:00:00Z' },
+      ],
+    }))
+
+    renderPage()
+
+    const firstRow = (await screen.findByText('t_asset_flow')).closest('tr')
+    const secondRow = screen.getByText('t_user_asset').closest('tr')
+    expect(firstRow?.querySelector('td')?.textContent).toBe('1')
+    expect(secondRow?.querySelector('td')?.textContent).toBe('2')
+    expect(screen.queryByText('74')).not.toBeInTheDocument()
+  })
+
   it('非 admin 使用者不顯示 workflow resolution debug trace', async () => {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',

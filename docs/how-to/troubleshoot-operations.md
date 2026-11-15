@@ -221,7 +221,7 @@ MySQL DDL 審查與 change plan 預檢，會在 Meta DB（`DB_DSN` 指向的 MyS
 
 ### 識別與人工刪除
 
-shadow 庫名稱由 `generateShadowDatabaseName` 產生，格式為 `shadow_<來源資料庫名稱，最多 20 字元>_<13 位 UTC 毫秒時間戳>`，例如 `shadow_acme_cms_1760500000000`。正常的 shadow 庫最多只存在幾十秒。
+shadow 庫名稱由 `generateShadowDatabaseName` 產生，格式為 `shadow_<來源資料庫名稱，最多 20 字元>_<13 位 UTC 毫秒時間戳>`，例如 `shadow_app_db_1760500000000`。正常的 shadow 庫最多只存在幾十秒。
 
 1. 在 Meta DB 列出 shadow 庫與建立時間（`FROM_UNIXTIME` 以目前 session 的時區顯示）：
 
@@ -236,7 +236,7 @@ shadow 庫名稱由 `generateShadowDatabaseName` 產生，格式為 `shadow_<來
 2. 只刪除建立時間超過 1 小時的項目。逐一確認名稱，不要用萬用字元批次刪除，也不要刪除平台本身使用的資料庫（例如 `maestro`）：
 
    ```sql
-   DROP DATABASE `shadow_acme_cms_1760500000000`;
+   DROP DATABASE `shadow_app_db_1760500000000`;
    ```
 
 3. 再執行一次步驟 1，確認已經沒有超過 1 小時的 shadow 庫。

@@ -29,7 +29,7 @@ const (
 	DefaultDBMetadataPartitionSuggestCount = 3
 	MaxDBMetadataPartitionSuggestCount     = 24
 	// Snowflake IDs used as RANGE partition keys embed (unix_ms - epoch) << shift; the defaults match
-	// acme SnowflakeIdUtil (TWEPOCH 1600000000000, TIMESTAMP_LEFT_SHIFT 22).
+	// a common Snowflake ID generator (TWEPOCH 1600000000000, TIMESTAMP_LEFT_SHIFT 22).
 	DefaultDBMetadataSnowflakeEpochMs = 1600000000000
 	DefaultDBMetadataSnowflakeShift   = 22
 	MaxDBMetadataSnowflakeShift       = 62

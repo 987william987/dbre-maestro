@@ -161,7 +161,11 @@ func (h *TicketHandler) larkTicketDetailsResponse(ctx context.Context, action la
 		return nil, fmt.Errorf("permission denied")
 	}
 	handled := larkTicketCardContextHandled(ticket, action.CardStage, action.Handled)
-	card := buildLarkTicketDetailCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), action.CardStage, handled)
+	var queryAccessItems []model.QueryAccessTicketItem
+	if ticket.TicketType == model.TicketTypeQueryAccess {
+		queryAccessItems = h.mustListQueryAccessItems(actionCtx, ticket.ID)
+	}
+	card := buildLarkTicketDetailCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), action.CardStage, handled, queryAccessItems)
 	resp := larkCardToast("success", "工單詳情已載入。")
 	if card != nil {
 		resp["card"] = notification.BuildCardContent(*card)
