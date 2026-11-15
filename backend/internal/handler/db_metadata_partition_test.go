@@ -231,7 +231,7 @@ func TestAssessPartitionIDRangeIsNotEpoch(t *testing.T) {
 	}
 }
 
-var acmeSnowflake = partitionAssessOptions{AlertDays: 30, SuggestCount: 3, SnowflakeEpochMs: 1600000000000, SnowflakeShift: 22}
+var defaultSnowflake = partitionAssessOptions{AlertDays: 30, SuggestCount: 3, SnowflakeEpochMs: 1600000000000, SnowflakeShift: 22}
 
 // snowflakeBound mirrors the history schema.sql generator: (first_of_month_ms_taipei - 1600000000000) << 22.
 func snowflakeBound(year int, month time.Month) int64 {
@@ -244,7 +244,7 @@ func snowflakeBound(year int, month time.Month) int64 {
 // same 30-day alert and fix SQL as any time-based partition.
 func TestAssessPartitionSnowflakeHistoryOrder(t *testing.T) {
 	// The real bounds of p202811 / p202812 in production.
-	got := assessPartitionSnapshot(epochSnapshot("bigint", 1087217283891200000, 1098451307724800000), partitionTestNow, acmeSnowflake)
+	got := assessPartitionSnapshot(epochSnapshot("bigint", 1087217283891200000, 1098451307724800000), partitionTestNow, defaultSnowflake)
 	if got.Kind != partitionKindTime || got.Level != partitionLevelOK || got.Interval != "1mo" {
 		t.Fatalf("assessment = %+v, want ok monthly time", got)
 	}
@@ -252,7 +252,7 @@ func TestAssessPartitionSnowflakeHistoryOrder(t *testing.T) {
 		t.Fatalf("last bound = %v, want 2029-01-01 Taipei midnight", got.LastBoundAt)
 	}
 
-	near := assessPartitionSnapshot(epochSnapshot("bigint", snowflakeBound(2026, time.November), snowflakeBound(2026, time.December)), partitionTestNow, acmeSnowflake)
+	near := assessPartitionSnapshot(epochSnapshot("bigint", snowflakeBound(2026, time.November), snowflakeBound(2026, time.December)), partitionTestNow, defaultSnowflake)
 	if near.Level != partitionLevelCritical || near.Reasons[0] != partitionReasonBoundSoon {
 		t.Fatalf("assessment = %+v, want critical bound_soon", near)
 	}
@@ -268,7 +268,7 @@ func TestAssessPartitionSnowflakeRequiresConfigAndAlignedBounds(t *testing.T) {
 	if got := assessPartitionSnapshot(epochSnapshot("bigint", bounds...), partitionTestNow, partitionAssessOptions{AlertDays: 30, SuggestCount: 3}); got.Kind != partitionKindNumeric {
 		t.Fatalf("kind = %q without snowflake config, want numeric", got.Kind)
 	}
-	if got := assessPartitionSnapshot(epochSnapshot("bigint", 1000000, 2000000), partitionTestNow, acmeSnowflake); got.Kind != partitionKindNumeric {
+	if got := assessPartitionSnapshot(epochSnapshot("bigint", 1000000, 2000000), partitionTestNow, defaultSnowflake); got.Kind != partitionKindNumeric {
 		t.Fatalf("kind = %q for plain id ranges, want numeric", got.Kind)
 	}
 }

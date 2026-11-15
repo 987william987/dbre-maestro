@@ -76,7 +76,7 @@ func b64(v any) string {
 
 func (f *fakeIssuer) claims(override map[string]any) map[string]any {
 	claims := map[string]any{
-		"iss": f.url, "sub": "uuid-1", "aud": "acme-cli",
+		"iss": f.url, "sub": "uuid-1", "aud": "example-cli",
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
 		"email": "brian@example.com", "email_verified": true, "preferred_username": "brian",
 	}
@@ -115,7 +115,7 @@ func (f *fakeIssuer) hmacToken(secret string) string {
 
 func TestVerifyAcceptsTokenForAnAllowedAudience(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"other-cli", "acme-cli"})
+	v := New(f.url, []string{"other-cli", "example-cli"})
 
 	id, err := v.Verify(context.Background(), f.token(t, nil))
 	if err != nil {
@@ -135,7 +135,7 @@ func TestVerifyAcceptsTokenForAnAllowedAudience(t *testing.T) {
 
 func TestVerifyRejectsWrongAudience(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	if _, err := v.Verify(context.Background(), f.token(t, map[string]any{"aud": "grafana"})); err == nil {
 		t.Fatal("Verify() accepted a token for another audience")
 	}
@@ -143,7 +143,7 @@ func TestVerifyRejectsWrongAudience(t *testing.T) {
 
 func TestVerifyRejectsExpiredToken(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	if _, err := v.Verify(context.Background(), f.token(t, map[string]any{"exp": time.Now().Add(-time.Minute).Unix()})); err == nil {
 		t.Fatal("Verify() accepted an expired token")
 	}
@@ -151,7 +151,7 @@ func TestVerifyRejectsExpiredToken(t *testing.T) {
 
 func TestVerifyRejectsForeignIssuerWithoutNetwork(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New("https://idp.example.com/application/o/acme-cli/", []string{"acme-cli"})
+	v := New("https://idp.example.com/application/o/example-cli/", []string{"example-cli"})
 	_, err := v.Verify(context.Background(), f.token(t, nil))
 	if !errors.Is(err, ErrForeignIssuer) {
 		t.Fatalf("Verify() error = %v, want ErrForeignIssuer", err)
@@ -163,7 +163,7 @@ func TestVerifyRejectsForeignIssuerWithoutNetwork(t *testing.T) {
 
 func TestVerifyRejectsHMACToken(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	if _, err := v.Verify(context.Background(), f.hmacToken("session-secret")); err == nil {
 		t.Fatal("Verify() accepted an HS256 token")
 	}
@@ -171,7 +171,7 @@ func TestVerifyRejectsHMACToken(t *testing.T) {
 
 func TestVerifyRejectsTamperedToken(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	parts := strings.Split(f.token(t, nil), ".")
 	parts[1] = b64(f.claims(map[string]any{"email": "someone-else@example.com"}))
 	if _, err := v.Verify(context.Background(), strings.Join(parts, ".")); err == nil {
@@ -180,7 +180,7 @@ func TestVerifyRejectsTamperedToken(t *testing.T) {
 }
 
 func TestVerifyRejectsNonJWT(t *testing.T) {
-	v := New("https://idp.example.com/", []string{"acme-cli"})
+	v := New("https://idp.example.com/", []string{"example-cli"})
 	if _, err := v.Verify(context.Background(), "not-a-jwt"); err == nil {
 		t.Fatal("Verify() accepted a non-JWT string")
 	}
@@ -188,15 +188,15 @@ func TestVerifyRejectsNonJWT(t *testing.T) {
 
 func TestVerifyAcceptsAudienceArray(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
-	if _, err := v.Verify(context.Background(), f.token(t, map[string]any{"aud": []string{"grafana", "acme-cli"}})); err != nil {
+	v := New(f.url, []string{"example-cli"})
+	if _, err := v.Verify(context.Background(), f.token(t, map[string]any{"aud": []string{"grafana", "example-cli"}})); err != nil {
 		t.Fatalf("Verify() error = %v", err)
 	}
 }
 
 func TestVerifyRejectsCheapCasesWithoutNetwork(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	for name, tok := range map[string]string{
 		"wrong audience": f.token(t, map[string]any{"aud": "grafana"}),
 		"empty audience": f.token(t, map[string]any{"aud": ""}),
@@ -218,7 +218,7 @@ func TestVerifyRejectsCheapCasesWithoutNetwork(t *testing.T) {
 
 func TestVerifyRejectsNonRS256Header(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	es256 := b64(map[string]string{"alg": "ES256", "kid": "k1"}) + "." + b64(f.claims(nil)) + ".c2ln"
 	if _, err := v.Verify(context.Background(), es256); err == nil {
 		t.Fatal("Verify() accepted an ES256 header")
@@ -227,7 +227,7 @@ func TestVerifyRejectsNonRS256Header(t *testing.T) {
 
 func TestVerifyBoundsJWKSRefetchesOnForgedSignatures(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	if _, err := v.Verify(context.Background(), f.token(t, nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestVerifyBoundsJWKSRefetchesOnForgedSignatures(t *testing.T) {
 
 func TestVerifyFollowsKeyRolloverAfterCooldown(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	v.cooldown = 0
 	if _, err := v.Verify(context.Background(), f.token(t, nil)); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestVerifyFollowsKeyRolloverAfterCooldown(t *testing.T) {
 
 func TestVerifyDiscoveryFailureIsFlaggedAndSharedAcrossCallers(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	tok := f.token(t, nil)
 	f.srv.Close()
 	errs := make(chan error, 8)
@@ -289,7 +289,7 @@ func TestVerifyDiscoveryFailureIsFlaggedAndSharedAcrossCallers(t *testing.T) {
 
 func TestVerifyWaiterStopsWhenItsContextEnds(t *testing.T) {
 	f := newFakeIssuer(t)
-	v := New(f.url, []string{"acme-cli"})
+	v := New(f.url, []string{"example-cli"})
 	tok := f.token(t, nil)
 	f.srv.Close()
 	v.client = &http.Client{Transport: hangingTransport{}}

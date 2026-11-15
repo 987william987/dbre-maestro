@@ -1652,9 +1652,10 @@ export function TicketDetailPage() {
                       </tr>
                     </DataTableHead>
                     <DataTableBody>
-                      {queryAccessItems.map((item) => (
+                      {/* Number rules 1..n: the row id would reveal how many rules exist platform-wide. */}
+                      {queryAccessItems.map((item, index) => (
                         <DataTableRow key={item.id}>
-                          <DataTableCell className="align-top">{item.id}</DataTableCell>
+                          <DataTableCell className="align-top">{index + 1}</DataTableCell>
                           <DataTableCell className="align-top">
                             <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${
                               item.effect === 'deny'

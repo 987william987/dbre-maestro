@@ -1,4 +1,4 @@
--- Acme database development standard: every "禁止" is "prohibited in principle", so rules default to
+-- Database development standard: every "禁止" is "prohibited in principle", so rules default to
 -- warning (submittable with a justified exception); DBAs can raise any rule to error on the rule page.
 INSERT INTO sql_review_rules (rule_name, category, severity, enabled, threshold, description) VALUES
 ('prohibit_ddl_algorithm_lock', 'statement', 'error', 1, NULL, 'DDL must not specify ALGORITHM or LOCK; DBAs choose how to execute'),

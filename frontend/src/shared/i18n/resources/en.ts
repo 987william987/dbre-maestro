@@ -274,7 +274,7 @@ export const en = {
     missing_statement_delimiter: 'Possibly missing a semicolon: multiple top-level commands found in one statement: {{roots}}',
     prohibit_ddl_algorithm_lock: 'Do not specify ALGORITHM / LOCK in DDL; submit standard DDL and the DBA chooses how to run it (forcing INPLACE makes changes that could run INSTANT use a heavier algorithm)',
     alter_add_not_null_without_default: 'New column {{column}} is NOT NULL without a DEFAULT; existing rows get an implicit default (0, empty string, or a failure for date types), so set an explicit DEFAULT',
-    require_standard_columns: 'Missing required columns: {{columns}} (every business table needs id, db_created_at, db_updated_at, is_deleted)',
+    require_standard_columns: 'Consider adding columns: {{columns}}',
     require_bigint_unsigned_primary_key: {
       not_bigint: 'Primary key column {{column}} is not BIGINT UNSIGNED; use BIGINT UNSIGNED AUTO_INCREMENT or an increasing business ID, not random UUIDs or strings',
       no_auto_increment: 'Primary key column {{column}} is not AUTO_INCREMENT; if it is an application-generated increasing ID (such as Snowflake), explain it when submitting',
@@ -307,17 +307,13 @@ export const en = {
     full_table_scan: 'table "{{table}}" uses full table scan (type={{type}}, ~{{rows}} rows)',
     high_row_count: 'table "{{table}}" estimated rows {{rows}} exceeds threshold {{threshold}}',
     ddl_table_rebuild: {
-      rows: {
-        known: '~{{rows}} rows',
-        unknown: 'unknown',
-      },
-      copy: 'MySQL will run this with COPY: the whole table is rebuilt and writes are blocked throughout (table rows: {{rows}}). Use gh-ost / pt-osc instead',
+      copy: 'MySQL will run this with COPY: the whole table is rebuilt and writes are blocked throughout. Use gh-ost / pt-osc instead',
       inplace: {
-        message: 'MySQL will run this with INPLACE ({{detail}}; writes are not blocked, but time and IO grow with table size; table rows: {{rows}}){{advice}}',
+        message: 'MySQL will run this with INPLACE ({{detail}}; writes are not blocked, but time and IO grow with table size){{advice}}',
         detail: {
           instant_limit: 'this table has reached {{versions}}/{{limit}} INSTANT changes, so MySQL rebuilds the whole table',
           rebuild: 'LOCK={{lock}}, rebuilds the whole table',
-          rebuild_unknown: 'LOCK={{lock}}, cannot tell whether the table is rebuilt (the platform database account needs the PROCESS privilege)',
+          rebuild_unknown: 'LOCK={{lock}}, cannot tell whether the table is rebuilt',
           no_rebuild: 'LOCK={{lock}}, no table rebuild',
         },
         advice: {

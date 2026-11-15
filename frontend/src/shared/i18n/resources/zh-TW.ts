@@ -270,7 +270,7 @@ export const zhTW = {
     missing_statement_delimiter: '疑似缺少分號，單一語句內檢測到多個頂層指令: {{roots}}',
     prohibit_ddl_algorithm_lock: 'DDL 請勿指定 ALGORITHM / LOCK；請提交標準 DDL，執行方式由 DBA 依平台判斷選擇（指定 INPLACE 反而會讓可用 INSTANT 的變更改走較重的演算法）',
     alter_add_not_null_without_default: '新增欄位 {{column}} 為 NOT NULL 但沒有 DEFAULT；既有資料列會被填入隱含預設值（0、空字串，日期型別可能直接失敗），請明確給 DEFAULT',
-    require_standard_columns: '缺少必要欄位：{{columns}}（每張業務表須有 id、db_created_at、db_updated_at、is_deleted）',
+    require_standard_columns: '建議加上欄位：{{columns}}',
     require_bigint_unsigned_primary_key: {
       not_bigint: '主鍵欄位 {{column}} 不是 BIGINT UNSIGNED；主鍵請用 BIGINT UNSIGNED AUTO_INCREMENT 或業務遞增 ID，避免隨機 UUID 或字串',
       no_auto_increment: '主鍵欄位 {{column}} 未設定 AUTO_INCREMENT；若為業務自行產生的遞增 ID（如 Snowflake），請說明後送審',
@@ -303,17 +303,13 @@ export const zhTW = {
     full_table_scan: '資料表 "{{table}}" 會全表掃描（type={{type}}，約 {{rows}} 列）',
     high_row_count: '資料表 "{{table}}" 預估掃描 {{rows}} 列，超過門檻 {{threshold}}',
     ddl_table_rebuild: {
-      rows: {
-        known: '約 {{rows}} 列',
-        unknown: '未知',
-      },
-      copy: 'MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入（表{{rows}}）。建議改用 gh-ost / pt-osc 執行',
+      copy: 'MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入。建議改用 gh-ost / pt-osc 執行',
       inplace: {
-        message: 'MySQL 將以 INPLACE 執行（{{detail}}；不擋寫入，但耗時與 IO 隨表大小增加，表{{rows}}）{{advice}}',
+        message: 'MySQL 將以 INPLACE 執行（{{detail}}；不擋寫入，但耗時與 IO 隨表大小增加）{{advice}}',
         detail: {
           instant_limit: '此表 INSTANT 次數已達 {{versions}}/{{limit}}，MySQL 會改為重建整張表',
           rebuild: 'LOCK={{lock}}，重建整張表',
-          rebuild_unknown: 'LOCK={{lock}}，無法判斷是否重建表（平台資料庫帳號需 PROCESS 權限）',
+          rebuild_unknown: 'LOCK={{lock}}，無法判斷是否重建表',
           no_rebuild: 'LOCK={{lock}}，不重建表',
         },
         advice: {
