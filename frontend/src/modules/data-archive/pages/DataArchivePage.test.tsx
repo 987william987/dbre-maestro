@@ -25,7 +25,7 @@ function task(overrides: Partial<api.ArchiveTask> = {}): api.ArchiveTask {
   return { id: 5, name: 'spot_order cleanup', mode: 'purge', source_connection_id: 1, source_database: 'app', source_table: 'orders', where_clause: '`status`=5', tool_options: { limit: 5000, sleep_coef: 0.1 }, schedule_type: 'cron', cron_expression: '0 3 * * *', timezone: 'Asia/Taipei', is_active: true, next_run_at: '2026-10-22T19:00:00Z', created_by: 7, updated_by: 7, version: 3, created_at: '2026-10-21T00:00:00Z', updated_at: '2026-10-21T00:00:00Z', ...overrides }
 }
 function run(overrides: Partial<api.ArchiveRun> = {}): api.ArchiveRun {
-  return { id: 21, task_id: 5, trigger_type: 'manual', status: 'running', forced_kill: false, queued_at: '2026-10-21T00:00:00Z', started_at: '2026-10-21T00:00:01Z', ...overrides }
+  return { id: 21, run_no: 2, task_id: 5, trigger_type: 'manual', status: 'running', forced_kill: false, queued_at: '2026-10-21T00:00:00Z', started_at: '2026-10-21T00:00:01Z', ...overrides }
 }
 function preview(overrides: Partial<api.ArchivePreview> = {}): api.ArchivePreview {
   return { preview_token: 'tok-1', expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(), normalized_where: '`status`=5', options: { limit: 5000, sleep_coef: 0.1 }, explain: { key: 'PRIMARY', type: 'range', estimated_rows: 5000 }, estimate: { key: '', type: 'ALL', estimated_rows: 1250000 }, dry_run_statements: ['SELECT /*!40001 SQL_NO_CACHE */ `id` FROM `app`.`orders` FORCE INDEX(`PRIMARY`) WHERE (`status`=5) ORDER BY `id` LIMIT 5000'], warnings: [], source_version: '8.0.39', ...overrides }
@@ -201,7 +201,7 @@ describe('DataArchivePage', () => {
   it('runs, deletes and toggles a task with the current version', async () => {
     const current = task()
     mockedAPI.listArchiveTasks.mockResolvedValue({ items: [current], total: 1 })
-    mockedAPI.startArchiveRun.mockResolvedValue(run({ id: 30, status: 'queued' }))
+    mockedAPI.startArchiveRun.mockResolvedValue(run({ id: 30, run_no: 3, status: 'queued' }))
     mockedAPI.getArchiveTask.mockResolvedValue({ task: current, runs: [] })
     mockedAPI.deleteArchiveTask.mockResolvedValue({ deleted: true })
     mockedAPI.setArchiveTaskActive.mockResolvedValue({ ...current, is_active: false })
@@ -210,7 +210,8 @@ describe('DataArchivePage', () => {
     await screen.findByText('Run archive task')
     fireEvent.click(dialogButton('Run now'))
     await waitFor(() => expect(mockedAPI.startArchiveRun).toHaveBeenCalledWith(5))
-    expect(await screen.findByText('Run #30 of spot_order cleanup queued.')).toBeInTheDocument()
+    // Runs are numbered per task; the table-wide id (30) would reveal how many runs exist overall.
+    expect(await screen.findByText('Run #3 of spot_order cleanup queued.')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('switch', { name: 'Enable schedule for spot_order cleanup' }))
     await waitFor(() => expect(mockedAPI.setArchiveTaskActive).toHaveBeenCalledWith(current, false))
@@ -243,8 +244,8 @@ describe('DataArchivePage', () => {
     mockedAPI.stopArchiveRun.mockResolvedValue(run({ status: 'stop_requested' }))
     render(<DataArchivePage />)
     fireEvent.click(await screen.findByRole('button', { name: 'View runs of spot_order cleanup' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'View run #21' }))
-    expect(await screen.findByRole('heading', { name: 'Run #21' })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'View run #2' }))
+    expect(await screen.findByRole('heading', { name: 'Run #2' })).toBeInTheDocument()
     expect(screen.getByText('2,000')).toBeInTheDocument()
 
     const runCalls = mockedAPI.getArchiveRun.mock.calls.length
@@ -316,7 +317,7 @@ describe('DataArchivePage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View runs of spot_order cleanup' }))
     expect(await screen.findByText('Table structure changed and the task no longer fits it')).toBeInTheDocument()
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('button', { name: 'View run #21' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View run #2' }))
     expect(await screen.findByText('Skip reason')).toBeInTheDocument()
     expect(screen.getByText('source_index_missing: index idx_ct does not exist')).toBeInTheDocument()
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2))
