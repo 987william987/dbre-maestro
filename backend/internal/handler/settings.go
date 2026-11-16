@@ -493,6 +493,14 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_admin_app_timeout_seconds must be greater than 0")
 		return
 	}
+	if req.SQLEditorMaxConcurrentQueriesPerUser <= 0 {
+		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_max_concurrent_queries_per_user must be greater than 0")
+		return
+	}
+	if req.SQLEditorQueriesPerMinutePerUser <= 0 {
+		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_queries_per_minute_per_user must be greater than 0")
+		return
+	}
 	if req.SQLEditorMySQLMaxExecutionTimeMs <= 0 {
 		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_mysql_max_execution_time_ms must be greater than 0")
 		return
@@ -657,6 +665,8 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"sql_editor_admin_app_timeout_seconds":        req.SQLEditorAdminAppTimeoutSeconds,
 			"sql_editor_mysql_max_execution_time_ms":      req.SQLEditorMySQLMaxExecutionTimeMs,
 			"sql_editor_postgres_statement_timeout_ms":    req.SQLEditorPostgresStatementTimeoutMs,
+			"sql_editor_max_concurrent_queries_per_user":  req.SQLEditorMaxConcurrentQueriesPerUser,
+			"sql_editor_queries_per_minute_per_user":      req.SQLEditorQueriesPerMinutePerUser,
 			"sql_export_app_timeout_seconds":              req.SQLExportAppTimeoutSeconds,
 			"sql_export_mysql_max_execution_time_ms":      req.SQLExportMySQLMaxExecutionTimeMs,
 			"sql_export_postgres_statement_timeout_ms":    req.SQLExportPostgresStatementTimeoutMs,
