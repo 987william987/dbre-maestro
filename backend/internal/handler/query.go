@@ -90,6 +90,8 @@ type QueryHandler struct {
 	appBaseURL    string
 	jwtSecret     []byte
 	activeQueries *activeSQLQueryRegistry
+
+	queryLimiter *userQueryLimiter
 }
 
 type sqlEditorConstraintsResponse struct {
@@ -279,6 +281,8 @@ func NewQueryHandler(
 		appBaseURL:    strings.TrimRight(appBaseURL, "/"),
 		jwtSecret:     append([]byte(nil), jwtSecret...),
 		activeQueries: newActiveSQLQueryRegistry(),
+
+		queryLimiter: newUserQueryLimiter(),
 	}
 }
 
@@ -360,6 +364,15 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	userID := middleware.UserIDFromCtx(r.Context())
+	release, blockReason, blockMessage := h.queryLimiter.admit(userID, h.loadSQLEditorQueryLimits(r.Context()), time.Now())
+	if blockReason != "" {
+		h.auditBlockedQuery(r, userID, req.DBConnectionID, req.SQL, blockReason, nil)
+		jsonErr(w, http.StatusTooManyRequests, blockMessage)
+		return
+	}
+	defer release()
+
 	limit := defaultQueryLimit
 	if req.Limit > 0 && req.Limit <= maxQueryLimit {
 		limit = req.Limit
@@ -373,7 +386,6 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := middleware.UserIDFromCtx(r.Context())
 	hasAccess, err := h.userCanAccessConnection(r.Context(), userID, req.DBConnectionID)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "db scope check failed")

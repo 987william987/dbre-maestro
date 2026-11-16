@@ -109,6 +109,10 @@ SQL Editor 查詢受三層限制：
 
 這三個值都由 Settings 頁面控制，而且只作用於 SQL Editor `/api/query`。
 
+### 每人查詢限流
+
+`/api/query` 另外限制每位使用者同時執行數（`sql_editor_max_concurrent_queries_per_user`，預設 2）與每分鐘查詢數（`sql_editor_queries_per_minute_per_user`，預設 10），超過回 `429` 並記錄 `query_blocked` audit。詳見 [settings.md](settings.md#sql-editor-每人查詢限流)。
+
 ## Connection / Pool
 
 SQL Editor 走 `query` pool profile。預設值：

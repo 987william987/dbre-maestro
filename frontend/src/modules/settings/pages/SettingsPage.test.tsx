@@ -86,6 +86,8 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     sql_editor_admin_app_timeout_seconds: 300,
     sql_editor_mysql_max_execution_time_ms: 25000,
     sql_editor_postgres_statement_timeout_ms: 25000,
+    sql_editor_max_concurrent_queries_per_user: 2,
+    sql_editor_queries_per_minute_per_user: 10,
     sql_export_app_timeout_seconds: 120,
     sql_export_mysql_max_execution_time_ms: 90000,
     sql_export_postgres_statement_timeout_ms: 90000,
@@ -208,6 +210,8 @@ describe('SettingsPage', () => {
       sql_editor_admin_app_timeout_seconds: 300,
       sql_editor_mysql_max_execution_time_ms: 25000,
       sql_editor_postgres_statement_timeout_ms: 25000,
+      sql_editor_max_concurrent_queries_per_user: 2,
+      sql_editor_queries_per_minute_per_user: 10,
       sql_export_app_timeout_seconds: 120,
       sql_export_mysql_max_execution_time_ms: 90000,
       sql_export_postgres_statement_timeout_ms: 90000,
@@ -239,6 +243,24 @@ describe('SettingsPage', () => {
       ddl_native_lock_wait_timeout_seconds: 2,
       ddl_native_lock_wait_max_retries: 5,
       ddl_native_precheck_long_trx_seconds: 10,
+    })))
+  })
+
+  // The per-user query limits are what stop a bot from saturating a prod replica with
+  // short heavy queries; if the form dropped them, the backend would reject every save.
+  it('query execution 可調整 SQL Editor 每人併發與每分鐘查詢上限', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings()
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue(settings)
+    mockSettingsDependencies()
+    renderSettingsPageSection('query-execution')
+    fireEvent.change(await screen.findByLabelText('每人同時執行查詢上限'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('每人每分鐘查詢上限'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      sql_editor_max_concurrent_queries_per_user: 1,
+      sql_editor_queries_per_minute_per_user: 5,
     })))
   })
 
@@ -373,6 +395,8 @@ describe('SettingsPage', () => {
       sql_editor_admin_app_timeout_seconds: 300,
       sql_editor_mysql_max_execution_time_ms: 25000,
       sql_editor_postgres_statement_timeout_ms: 25000,
+      sql_editor_max_concurrent_queries_per_user: 2,
+      sql_editor_queries_per_minute_per_user: 10,
       sql_export_app_timeout_seconds: 120,
       sql_export_mysql_max_execution_time_ms: 90000,
       sql_export_postgres_statement_timeout_ms: 90000,

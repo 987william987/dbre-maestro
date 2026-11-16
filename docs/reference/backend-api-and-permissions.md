@@ -156,7 +156,7 @@ Change Plan 來源的 DDL／DML child ticket 在所有 execution 入口共用 St
 |---|---|---|
 | `GET /api/query/connections` | `requireSQLEditorQuery` | 回傳使用者可用 DB connections |
 | `GET /api/query/constraints` | `requireSQLEditorRead` | 回傳 limit / timeout 約束，供 SQL Editor 初始 UI 使用 |
-| `POST /api/query` | `requireSQLEditorQuery` | 單 statement 唯讀查詢 |
+| `POST /api/query` | `requireSQLEditorQuery` | 單 statement 唯讀查詢；受每人併發與每分鐘上限限制（Settings 可調，預設 2 / 10，各 replica in-memory 計數），超過回 `429` 並記錄 `query_blocked` audit（reason `query_concurrency_limit` / `query_rate_limit`） |
 | `POST /api/query/cancel` | `requireSQLEditorQuery` | 取消目前使用者以 `query_execution_id` 識別的查詢 |
 | `POST /api/query/admin/activate` | `requireSQLEditorAdmin` | 啟用當次管理員 console session，檢查 DB Scope 並記錄 audit |
 | `POST /api/query/admin/execute` | `requireSQLEditorAdmin` | 以 readwrite endpoint / credential 執行單一 SQL statement 或 Redis command |
