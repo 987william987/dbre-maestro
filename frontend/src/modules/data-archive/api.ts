@@ -47,6 +47,8 @@ export type ArchiveTask = {
   updated_at: string
 }
 export type ArchiveRun = {
+  // run_no numbers runs within their task (1, 2, ...); id is the table-wide key used in API paths.
+  run_no: number
   id: number
   task_id: number
   trigger_type: 'manual' | 'schedule'
