@@ -85,6 +85,8 @@ type PlatformSettings struct {
 	SQLEditorAdminAppTimeoutSeconds       int              `json:"sql_editor_admin_app_timeout_seconds"`
 	SQLEditorMySQLMaxExecutionTimeMs      int              `json:"sql_editor_mysql_max_execution_time_ms"`
 	SQLEditorPostgresStatementTimeoutMs   int              `json:"sql_editor_postgres_statement_timeout_ms"`
+	SQLEditorMaxConcurrentQueriesPerUser  int              `json:"sql_editor_max_concurrent_queries_per_user"`
+	SQLEditorQueriesPerMinutePerUser      int              `json:"sql_editor_queries_per_minute_per_user"`
 	SQLExportAppTimeoutSeconds            int              `json:"sql_export_app_timeout_seconds"`
 	SQLExportMySQLMaxExecutionTimeMs      int              `json:"sql_export_mysql_max_execution_time_ms"`
 	SQLExportPostgresStatementTimeoutMs   int              `json:"sql_export_postgres_statement_timeout_ms"`

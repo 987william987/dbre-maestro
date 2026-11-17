@@ -86,6 +86,17 @@ SQL Editor timeout 只作用於 SQL Editor `/api/query`：
 | MySQL max_execution_time (ms) | `sql_editor_mysql_max_execution_time_ms` | `25000` | MySQL session timeout |
 | PostgreSQL statement_timeout (ms) | `sql_editor_postgres_statement_timeout_ms` | `25000` | PostgreSQL session timeout |
 
+## SQL Editor 每人查詢限流
+
+只作用於 SQL Editor `/api/query`。timeout 只限制單條查詢；大量短而重的查詢連續送出仍會打滿 replica，所以另外限制每位使用者的總量：
+
+| 欄位 | 對應 key | 預設值 | 用途 |
+|---|---|---|---|
+| 每人同時執行查詢上限 | `sql_editor_max_concurrent_queries_per_user` | `2` | 同一使用者同時執行中的查詢數 |
+| 每人每分鐘查詢上限 | `sql_editor_queries_per_minute_per_user` | `10` | 同一使用者 60 秒滑動視窗內可開始的查詢數 |
+
+超過限制回 `429`，並記錄 `query_blocked` audit（reason `query_concurrency_limit` / `query_rate_limit`）。計數存在各 app replica 記憶體，多 replica 時實際上限為 N 倍；儲存後下一次請求即生效。
+
 SQL Export timeout 作用於 export download query：
 
 | 欄位 | 對應 key | 預設值 | 用途 |

@@ -58,6 +58,10 @@ function normalizeSettings(settings: PlatformSettings): PlatformSettings {
       typeof settings.sql_editor_mysql_max_execution_time_ms === 'number' ? settings.sql_editor_mysql_max_execution_time_ms : 25000,
     sql_editor_postgres_statement_timeout_ms:
       typeof settings.sql_editor_postgres_statement_timeout_ms === 'number' ? settings.sql_editor_postgres_statement_timeout_ms : 25000,
+    sql_editor_max_concurrent_queries_per_user:
+      typeof settings.sql_editor_max_concurrent_queries_per_user === 'number' ? settings.sql_editor_max_concurrent_queries_per_user : 2,
+    sql_editor_queries_per_minute_per_user:
+      typeof settings.sql_editor_queries_per_minute_per_user === 'number' ? settings.sql_editor_queries_per_minute_per_user : 10,
     sql_export_app_timeout_seconds:
       typeof settings.sql_export_app_timeout_seconds === 'number' ? settings.sql_export_app_timeout_seconds : 30,
     sql_export_mysql_max_execution_time_ms:

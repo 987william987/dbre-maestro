@@ -46,6 +46,8 @@ const (
 	settingSQLEditorAdminAppTimeoutSeconds = "sql_editor_admin_app_timeout_seconds"
 	settingSQLEditorMySQLMaxExecTimeMs     = "sql_editor_mysql_max_execution_time_ms"
 	settingSQLEditorPGStatementTimeoutMs   = "sql_editor_postgres_statement_timeout_ms"
+	settingSQLEditorMaxConcurrentPerUser   = "sql_editor_max_concurrent_queries_per_user"
+	settingSQLEditorQueriesPerMinute       = "sql_editor_queries_per_minute_per_user"
 	settingSQLExportAppTimeoutSeconds      = "sql_export_app_timeout_seconds"
 	settingSQLExportMySQLMaxExecTimeMs     = "sql_export_mysql_max_execution_time_ms"
 	settingSQLExportPGStatementTimeoutMs   = "sql_export_postgres_statement_timeout_ms"
@@ -158,6 +160,8 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 		RequireNonSensitiveExportReview:       true,
 		SQLEditorMySQLMaxExecutionTimeMs:      25000,
 		SQLEditorPostgresStatementTimeoutMs:   25000,
+		SQLEditorMaxConcurrentQueriesPerUser:  2,
+		SQLEditorQueriesPerMinutePerUser:      10,
 		SQLExportAppTimeoutSeconds:            30,
 		SQLExportMySQLMaxExecutionTimeMs:      25000,
 		SQLExportPostgresStatementTimeoutMs:   25000,
@@ -377,6 +381,20 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	}
 	if sqlEditorPGStatementTimeoutMs != nil {
 		settings.SQLEditorPostgresStatementTimeoutMs = *sqlEditorPGStatementTimeoutMs
+	}
+	sqlEditorMaxConcurrentPerUser, err := r.getInt(ctx, settingSQLEditorMaxConcurrentPerUser)
+	if err != nil {
+		return nil, err
+	}
+	if sqlEditorMaxConcurrentPerUser != nil {
+		settings.SQLEditorMaxConcurrentQueriesPerUser = *sqlEditorMaxConcurrentPerUser
+	}
+	sqlEditorQueriesPerMinute, err := r.getInt(ctx, settingSQLEditorQueriesPerMinute)
+	if err != nil {
+		return nil, err
+	}
+	if sqlEditorQueriesPerMinute != nil {
+		settings.SQLEditorQueriesPerMinutePerUser = *sqlEditorQueriesPerMinute
 	}
 	sqlExportAppTimeoutSeconds, err := r.getInt(ctx, settingSQLExportAppTimeoutSeconds)
 	if err != nil {
@@ -717,6 +735,12 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 		return err
 	}
 	if err := upsertInt(ctx, tx, settingSQLEditorPGStatementTimeoutMs, settings.SQLEditorPostgresStatementTimeoutMs); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingSQLEditorMaxConcurrentPerUser, settings.SQLEditorMaxConcurrentQueriesPerUser); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingSQLEditorQueriesPerMinute, settings.SQLEditorQueriesPerMinutePerUser); err != nil {
 		return err
 	}
 	if err := upsertInt(ctx, tx, settingSQLExportAppTimeoutSeconds, settings.SQLExportAppTimeoutSeconds); err != nil {

@@ -97,7 +97,7 @@ export function ArchiveTasksPanel({ canExecute, refreshKey, onEdit, onError, onN
     try {
       if (pending.action === 'run') {
         const started = await startArchiveRun(pending.task.id)
-        onNotice(t('dataArchivePage.notices.runQueued', { id: started.id, name: pending.task.name }))
+        onNotice(t('dataArchivePage.notices.runQueued', { id: started.run_no, name: pending.task.name }))
         await loadDetail(pending.task.id, true)
       } else if (pending.action === 'delete') {
         await deleteArchiveTask(pending.task)
@@ -106,7 +106,7 @@ export function ArchiveTasksPanel({ canExecute, refreshKey, onEdit, onError, onN
         await loadTasks(true)
       } else {
         await stopArchiveRun(pending.run.id)
-        onNotice(t('dataArchivePage.notices.stopRequested', { id: pending.run.id }))
+        onNotice(t('dataArchivePage.notices.stopRequested', { id: pending.run.run_no }))
         await loadRun(pending.run.id, true)
         if (detail) await loadDetail(detail.task.id, true)
       }
@@ -140,7 +140,7 @@ export function ArchiveTasksPanel({ canExecute, refreshKey, onEdit, onError, onN
     {run ? <div ref={runSection} className="scroll-mt-4"><RunDetail run={run.run} events={run.events} canExecute={canExecute} onStop={() => setPending({ action: 'stop', run: run.run })} /></div> : null}
     <ConfirmDialog open={pending !== null} tone={pending?.action === 'run' ? 'default' : 'danger'} loading={acting}
       title={pending ? t(`dataArchivePage.dialog.${pending.action}Title`) : ''}
-      description={pending ? (pending.action === 'stop' ? t('dataArchivePage.dialog.stopDescription', { id: pending.run.id }) : t(`dataArchivePage.dialog.${pending.action}Description`, { name: pending.task.name })) : ''}
+      description={pending ? (pending.action === 'stop' ? t('dataArchivePage.dialog.stopDescription', { id: pending.run.run_no }) : t(`dataArchivePage.dialog.${pending.action}Description`, { name: pending.task.name })) : ''}
       confirmLabel={pending ? t(`dataArchivePage.dialog.${pending.action}Confirm`) : ''} onCancel={() => setPending(null)} onConfirm={() => void confirmPending()} />
   </>
 }
@@ -151,13 +151,13 @@ function TaskRuns({ detail, canExecute, onView, onStop }: { detail: { task: Arch
     <header className="border-b border-border px-4 py-3"><h2 className="text-[15px] font-semibold text-ink">{detail.task.name}</h2><p className="break-all font-mono text-[12px] text-muted">{detail.task.where_clause}</p></header>
     <div className="overflow-x-auto"><table className="w-full min-w-[860px] text-left text-[12px]"><thead className="bg-panel-soft text-muted"><tr>{(['run', 'trigger', 'status', 'rows', 'started', 'completed', 'actions'] as const).map((label) => <th key={label} className="px-4 py-2.5 font-medium">{t(`dataArchivePage.runs.columns.${label}`)}</th>)}</tr></thead>
       <tbody>{detail.runs.map((run) => <tr key={run.id} className="border-t border-border align-top">
-        <td className="px-4 py-3 font-mono text-ink">#{run.id}</td>
+        <td className="px-4 py-3 font-mono text-ink">#{run.run_no}</td>
         <td className="px-4 py-3">{t(`dataArchivePage.runs.trigger.${run.trigger_type}`)}</td>
         <td className="px-4 py-3"><RunStatus status={run.status} />{run.skip_reason ? <p className="mt-1 text-muted">{skipReason(run.skip_reason)}</p> : null}{run.error_code ? <p className="mt-1 font-mono text-danger">{run.error_code}</p> : null}</td>
         <td className="px-4 py-3">{rowsSummary(run)}</td>
         <td className="px-4 py-3 whitespace-nowrap text-muted">{run.started_at ? formatDateTime(run.started_at, true) : '—'}</td>
         <td className="px-4 py-3 whitespace-nowrap text-muted">{run.completed_at ? formatDateTime(run.completed_at, true) : '—'}</td>
-        <td className="px-4 py-3"><div className="flex gap-1.5"><IconButton label={t('dataArchivePage.runs.view', { id: run.id })} onClick={() => onView(run.id)}><ChevronRight className="h-4 w-4" /></IconButton>{canExecute && (run.status === 'queued' || run.status === 'running') ? <IconButton label={t('dataArchivePage.runs.stop', { id: run.id })} onClick={() => onStop(run)}><CircleStop className="h-4 w-4" /></IconButton> : null}</div></td>
+        <td className="px-4 py-3"><div className="flex gap-1.5"><IconButton label={t('dataArchivePage.runs.view', { id: run.run_no })} onClick={() => onView(run.id)}><ChevronRight className="h-4 w-4" /></IconButton>{canExecute && (run.status === 'queued' || run.status === 'running') ? <IconButton label={t('dataArchivePage.runs.stop', { id: run.run_no })} onClick={() => onStop(run)}><CircleStop className="h-4 w-4" /></IconButton> : null}</div></td>
       </tr>)}</tbody></table>{detail.runs.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted">{t('dataArchivePage.runs.empty')}</p> : null}</div>
   </section>
 }
@@ -168,7 +168,7 @@ function RunDetail({ run, events, canExecute, onStop }: { run: ArchiveRun; event
   const latest = progress.length ? progress[progress.length - 1].rows_processed : undefined
   return <section className="overflow-hidden rounded-lg border border-border bg-panel">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-      <div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold text-ink">{t('dataArchivePage.runDetail.title', { id: run.id })}</h2><RunStatus status={run.status} />{isActive(run) ? <Loader2 className="h-4 w-4 animate-spin text-muted" /> : null}</div>
+      <div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold text-ink">{t('dataArchivePage.runDetail.title', { id: run.run_no })}</h2><RunStatus status={run.status} />{isActive(run) ? <Loader2 className="h-4 w-4 animate-spin text-muted" /> : null}</div>
       {canExecute && (run.status === 'queued' || run.status === 'running') ? <button type="button" onClick={onStop} className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/40 px-3 text-[12px] font-semibold text-danger"><CircleStop className="h-4 w-4" />{t('dataArchivePage.runDetail.stop')}</button> : null}
     </header>
     <dl className="grid gap-3 p-4 text-[12px] sm:grid-cols-3">

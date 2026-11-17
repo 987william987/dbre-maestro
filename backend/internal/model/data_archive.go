@@ -48,8 +48,11 @@ type DataArchiveTask struct {
 }
 
 type DataArchiveRun struct {
-	ID                 uint64          `db:"id" json:"id"`
-	TaskID             uint64          `db:"task_id" json:"task_id"`
+	ID     uint64 `db:"id" json:"id"`
+	TaskID uint64 `db:"task_id" json:"task_id"`
+	// RunNo numbers the runs of one task from 1; the table-wide id must not be shown (it reveals the
+	// total number of runs across all tasks). Filled by the reads that select it.
+	RunNo              uint64          `db:"run_no" json:"run_no"`
 	TriggerType        string          `db:"trigger_type" json:"trigger_type"`
 	TriggeredBy        *uint64         `db:"triggered_by" json:"triggered_by,omitempty"`
 	Status             string          `db:"status" json:"status"`

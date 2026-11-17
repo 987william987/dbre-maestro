@@ -240,6 +240,10 @@ type DataArchiveRunInput struct {
 
 // CreateRun enqueues a run. The source key is set immediately, so a second
 // run for the same source table is rejected instead of queued.
+// dataArchiveRunNoColumn numbers a run within its task (1, 2, ...) by insertion order. Runs are never
+// deleted on their own, so the number is stable.
+const dataArchiveRunNoColumn = `(SELECT COUNT(*) FROM data_archive_runs x WHERE x.task_id = r.task_id AND x.id <= r.id) AS run_no`
+
 func (r *DataArchiveRepo) CreateRun(ctx context.Context, in DataArchiveRunInput) (*model.DataArchiveRun, error) {
 	now := timeutil.NowUTC()
 	result, err := r.db.ExecContext(ctx, `INSERT INTO data_archive_runs (task_id, trigger_type, triggered_by, status, task_snapshot, active_source_key, queued_at, version)
@@ -275,7 +279,7 @@ VALUES (?, ?, ?, 'skipped', ?, NULLIF(?, ''), ?, ?, ?, 1)`, in.TaskID, in.Trigge
 
 func (r *DataArchiveRepo) GetRun(ctx context.Context, id uint64) (*model.DataArchiveRun, error) {
 	var run model.DataArchiveRun
-	err := r.db.GetContext(ctx, &run, `SELECT * FROM data_archive_runs WHERE id = ?`, id)
+	err := r.db.GetContext(ctx, &run, `SELECT r.*, `+dataArchiveRunNoColumn+` FROM data_archive_runs r WHERE r.id = ?`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -287,7 +291,7 @@ func (r *DataArchiveRepo) GetRun(ctx context.Context, id uint64) (*model.DataArc
 
 func (r *DataArchiveRepo) ListRunsForTask(ctx context.Context, taskID uint64, limit uint) ([]model.DataArchiveRun, error) {
 	runs := []model.DataArchiveRun{}
-	err := r.db.SelectContext(ctx, &runs, `SELECT * FROM data_archive_runs WHERE task_id = ? ORDER BY queued_at DESC, id DESC LIMIT ?`, taskID, limit)
+	err := r.db.SelectContext(ctx, &runs, `SELECT r.*, `+dataArchiveRunNoColumn+` FROM data_archive_runs r WHERE r.task_id = ? ORDER BY r.queued_at DESC, r.id DESC LIMIT ?`, taskID, limit)
 	return runs, err
 }
 
