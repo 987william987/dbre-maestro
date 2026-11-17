@@ -320,3 +320,27 @@ func TestDataArchiveITDueTasksClaimOnce(t *testing.T) {
 		}
 	}
 }
+
+// Run numbers are per task: showing the table-wide id made a task's first run read "#5" and revealed how
+// many runs exist across all tasks.
+func TestDataArchiveITRunNumbersArePerTask(t *testing.T) {
+	repo, ctx := dataArchiveITRepo(t), context.Background()
+	a, err := repo.CreateTask(ctx, moveTaskInput("a", "orders_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := repo.CreateTask(ctx, moveTaskInput("b", "orders_b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a1, _ := repo.CreateSkippedRun(ctx, runInput(a), "source_busy", "")
+	b1, _ := repo.CreateSkippedRun(ctx, runInput(b), "source_busy", "")
+	a2, _ := repo.CreateSkippedRun(ctx, runInput(a), "source_busy", "")
+	if a1.RunNo != 1 || b1.RunNo != 1 || a2.RunNo != 2 {
+		t.Fatalf("run numbers a1=%d b1=%d a2=%d, want 1 1 2", a1.RunNo, b1.RunNo, a2.RunNo)
+	}
+	runs, err := repo.ListRunsForTask(ctx, a.ID, 20)
+	if err != nil || len(runs) != 2 || runs[0].RunNo != 2 || runs[1].RunNo != 1 {
+		t.Fatalf("task a runs = %+v err=%v, want run_no 2 then 1", runs, err)
+	}
+}
