@@ -69,6 +69,7 @@ Backend Pod 至少需要：
 | `LARK_OAUTH_SCOPES` | Lark OAuth 授權 URL 顯式要求的 scopes；預設包含企業郵箱 scope |
 | `LARK_OAUTH_REQUIRE_ENTERPRISE_EMAIL` | Lark OAuth 是否要求 `enterprise_email`；建議維持 `true` |
 | `LARK_OAUTH_ENTERPRISE_EMAIL_DOMAINS` | 允許登入的企業信箱 domain，例如 `example.com` |
+| `SLOW_QUERY_SCHEMA` | 選用；慢查詢治理讀取的 aurora_monitor schema。未設定時依 `APP_ENV` 推算（`production` → `mainnet_dbms`、`testnet` → `testnet_dbms`），正式 / 測試部署不必設定；其他環境不啟用（API 回 503）。需搭配下方「Meta DB 帳號權限」的慢查詢授權 |
 
 Lark App ID / Secret、OAuth enable、OAuth site 與 OAuth redirect URL 建議透過平台 Settings 管理，不建議寫死在 image。
 
@@ -158,6 +159,15 @@ TO 'maestro_migration'@'%';
 ```
 
 `maestro_migration` 用於 `MIGRATION_DSN`，只負責 `maestro` schema migration，不需要 `WITH GRANT OPTION`，也不應作為 app runtime 帳號。
+
+啟用慢查詢治理前，DBA 需手動授權 app user 讀取慢查詢表並只更新治理欄位（Production 範例；Testnet 改用 `testnet_dbms` 與 `maestro_app_nonprod`）：
+
+```sql
+GRANT SELECT ON mainnet_dbms.slow_query_patterns TO 'maestro_app_prod'@'%';
+GRANT SELECT ON mainnet_dbms.slow_query_hourly TO 'maestro_app_prod'@'%';
+GRANT UPDATE (status, owner, ticket_url, note, mute_until, resolved_at, status_updated_at, status_updated_by)
+  ON mainnet_dbms.slow_query_patterns TO 'maestro_app_prod'@'%';
+```
 
 IRSA policy 至少需要允許該 secret：
 
