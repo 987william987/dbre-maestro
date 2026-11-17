@@ -35,7 +35,7 @@
 
 ## 設定
 
-- schema 預設依 `APP_ENV` 推算：`production` → `mainnet_dbms`、`testnet` → `testnet_dbms`，其他環境不啟用；環境變數 `SLOW_QUERY_SCHEMA`（選填）可覆蓋。必須符合 `^[A-Za-z0-9_]+$` 才會作為 schema 名拼進 SQL；空字串表示未啟用，所有 API 回 `503 {"error":"slow query governance is not configured"}`，前端顯示提示。
+- `SLOW_QUERY_SCHEMA`：prod `mainnet_dbms`、測試 `testnet_dbms`。與 `DB_DSN` 等 DB 存取設定一樣放在 AWS Secrets Manager 的 secret payload（`AWS_SM_ENABLE=true` 時），本機開發可用環境變數。必須符合 `^[A-Za-z0-9_]+$` 才會作為 schema 名拼進 SQL；空字串表示未啟用，所有 API 回 `503 {"error":"slow query governance is not configured"}`，前端顯示提示。
 - 透過 maestro 自己的 DB 連線（`metaDB`）跨 schema 查詢；DB 帳號需另外授權（見「DB 授權」）。
 
 ## 權限

@@ -43,9 +43,6 @@ type Config struct {
 	SlowQuerySchema string
 }
 
-// defaultSlowQuerySchemas maps APP_ENV to the aurora_monitor schema on the same MySQL server.
-var defaultSlowQuerySchemas = map[string]string{"production": "mainnet_dbms", "testnet": "testnet_dbms"}
-
 var slowQuerySchemaPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 type LarkOAuthConfig struct {
@@ -194,13 +191,8 @@ func Load() (*Config, error) {
 			return nil, errors.New("SSO_OIDC_BEARER_ISSUER_URL must be an https URL")
 		}
 	}
-	c.SlowQuerySchema = strings.TrimSpace(os.Getenv("SLOW_QUERY_SCHEMA"))
-	if c.SlowQuerySchema == "" {
-		// 未設定時依 APP_ENV 推算，正式 / 測試部署不必另外加設定；其他環境（本機開發）不啟用。
-		c.SlowQuerySchema = defaultSlowQuerySchemas[c.AppEnv]
-	}
-	if c.SlowQuerySchema != "" && !slowQuerySchemaPattern.MatchString(c.SlowQuerySchema) {
-		return nil, errors.New("SLOW_QUERY_SCHEMA must match ^[A-Za-z0-9_]+$")
+	if err := c.SetSlowQuerySchema(os.Getenv("SLOW_QUERY_SCHEMA")); err != nil {
+		return nil, err
 	}
 	if raw := os.Getenv("RUN_MIGRATIONS_ON_STARTUP"); raw != "" {
 		runMigrations, err := strconv.ParseBool(raw)
@@ -237,6 +229,17 @@ func Load() (*Config, error) {
 	}
 
 	return c, nil
+}
+
+// SetSlowQuerySchema validates the aurora_monitor schema name before it can be
+// concatenated into SQL. Used for both the env var and AWS Secrets Manager.
+func (c *Config) SetSlowQuerySchema(value string) error {
+	value = strings.TrimSpace(value)
+	if value != "" && !slowQuerySchemaPattern.MatchString(value) {
+		return errors.New("SLOW_QUERY_SCHEMA must match ^[A-Za-z0-9_]+$")
+	}
+	c.SlowQuerySchema = value
+	return nil
 }
 
 func (c *Config) SetEncryptionKey(value string) error {

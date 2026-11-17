@@ -15,7 +15,7 @@
 
 - `.env`：僅供本機 `make dev` / Docker Compose 讀取；檔案已被 Git ignore，不應提交
 - `docker-compose.yml`：把 `.env` 的值映射進 container
-- AWS Secrets Manager：EKS/devops 環境提供 `DB_DSN`、`MIGRATION_DSN`、`DBRE_ENCRYPTION_KEY`、`JWT_SECRET`
+- AWS Secrets Manager：EKS/devops 環境提供 `DB_DSN`、`MIGRATION_DSN`、`DBRE_ENCRYPTION_KEY`、`JWT_SECRET`，以及選填的 `SLOW_QUERY_SCHEMA`
 - `platform_settings`：平台運行中可調整的產品設定，例如 SQL Editor timeout 與 metadata scan
 
 ## 本機 Secret 與必選策略
@@ -59,7 +59,7 @@ Docker Compose 已將 `MFA_ENFORCEMENT` 映射到 app container；部署環境�
 | `DB_CONNECTION_HOST_ALLOWLIST` | 允許的 DB/Redis host pattern，逗號分隔 | 無；例如 `*.rds.amazonaws.com,*.cache.amazonaws.com` |
 | `DB_CONNECTION_CIDR_ALLOWLIST` | 允許的解析 IP CIDR，逗號分隔 | 無；例如 `10.0.0.0/16` |
 | `DB_CONNECTION_CIDR_DENYLIST` | 禁止的解析 IP CIDR，逗號分隔 | 無；建議至少包含 metadata / loopback 網段 |
-| `SLOW_QUERY_SCHEMA` | 覆蓋慢查詢治理讀取的 aurora_monitor schema；必須符合 `^[A-Za-z0-9_]+$`，否則啟動失敗；需另外授權，見「Meta DB 帳號權限」 | 依 `APP_ENV`：`production` → `mainnet_dbms`、`testnet` → `testnet_dbms`，其他環境不啟用（API 回 503） |
+| `SLOW_QUERY_SCHEMA` | 慢查詢治理讀取的 aurora_monitor schema（prod `mainnet_dbms`、測試 `testnet_dbms`）；部署環境放在 Secrets Manager payload；必須符合 `^[A-Za-z0-9_]+$`，否則啟動失敗；需另外授權，見「Meta DB 帳號權限」 | 空字串，慢查詢治理 API 回 503 |
 | `AWS_PROFILE` | DB metadata inventory 使用的 AWS profile | `default` |
 | `AWS_SDK_LOAD_CONFIG` | 啟用 shared config | Compose 預設 `1` |
 
@@ -80,11 +80,12 @@ Secret JSON 至少需要：
   "DB_DSN": "<app_user>:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "MIGRATION_DSN": "maestro_migration:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "DBRE_ENCRYPTION_KEY": "BASE64_32_BYTE_KEY",
-  "JWT_SECRET": "long-random-string"
+  "JWT_SECRET": "long-random-string",
+  "SLOW_QUERY_SCHEMA": "mainnet_dbms"
 }
 ```
 
-`MIGRATION_DSN` 可省略；省略時會 fallback 到 `DB_DSN`。正式環境建議提供獨立 migration DSN。
+`SLOW_QUERY_SCHEMA` 選填，啟用慢查詢治理時才需要。`MIGRATION_DSN` 可省略；省略時會 fallback 到 `DB_DSN`。正式環境建議提供獨立 migration DSN。
 
 DB pool 參數不是 secret，仍由 env / ConfigMap / values 管理。
 
@@ -116,7 +117,7 @@ TO '<app_user>'@'%';
 
 這組權限只適用於平台建立的 `shadow_%` 暫存 schema。`CREATE`／`DROP`／`REFERENCES`／`ALTER` 與 `INSERT` 支援 DDL shadow validation（包含 rename）；`SELECT`／`INSERT`／`UPDATE`／`DELETE` 則讓 Change Plan Hybrid Review 能對改寫後的 DML 執行 `EXPLAIN`。MySQL 即使不實際執行 DML，仍會在 `EXPLAIN` 階段檢查對應權限。
 
-啟用慢查詢治理（正式 / 測試環境預設啟用）前，DBA 需手動授權 app user 讀取 aurora_monitor 的表並只更新治理欄位（以 prod 為例；測試環境改用 `testnet_dbms` 與測試版帳號）：
+若設定 `SLOW_QUERY_SCHEMA` 啟用慢查詢治理，DBA 需手動授權 app user 讀取 aurora_monitor 的表並只更新治理欄位（以 prod 為例；測試環境改用 `testnet_dbms` 與測試版帳號）：
 
 ```sql
 GRANT SELECT ON mainnet_dbms.slow_query_patterns TO 'maestro_app_prod'@'%';

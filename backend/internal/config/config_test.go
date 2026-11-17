@@ -502,27 +502,3 @@ func TestLoadReadsLegacyShadowValidationPoolVariables(t *testing.T) {
 		}
 	})
 }
-
-// 正式 / 測試部署不另外設定 SLOW_QUERY_SCHEMA，靠 APP_ENV 推算；推錯 schema 會讀到另一個環境的慢查詢。
-func TestLoadDerivesSlowQuerySchemaFromAppEnv(t *testing.T) {
-	for appEnv, want := range map[string]string{"production": "mainnet_dbms", "testnet": "testnet_dbms", "development": ""} {
-		setRequiredEnv(t)
-		t.Setenv("APP_ENV", appEnv)
-		t.Setenv("SLOW_QUERY_SCHEMA", "")
-		cfg, err := Load()
-		if err != nil {
-			t.Fatalf("APP_ENV=%s: Load() error = %v", appEnv, err)
-		}
-		if cfg.SlowQuerySchema != want {
-			t.Fatalf("APP_ENV=%s: SlowQuerySchema = %q, want %q", appEnv, cfg.SlowQuerySchema, want)
-		}
-	}
-	// 明確設定時優先於推算
-	setRequiredEnv(t)
-	t.Setenv("APP_ENV", "production")
-	t.Setenv("SLOW_QUERY_SCHEMA", "custom_dbms")
-	cfg, err := Load()
-	if err != nil || cfg.SlowQuerySchema != "custom_dbms" {
-		t.Fatalf("override: cfg=%v err=%v", cfg, err)
-	}
-}

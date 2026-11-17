@@ -200,12 +200,12 @@ describe('SlowQueriesPage', () => {
     expect(within(dialog).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   })
 
-  it('explains slow query governance is not enabled when the API answers 503', async () => {
+  it('explains the missing SLOW_QUERY_SCHEMA when the API answers 503', async () => {
     // Without the schema the backend cannot query anything; an operator needs the exact setting to fix, not a generic error.
     const notConfigured = new ApiError(503, 'slow query governance is not configured', null)
     routeGet({ summary: notConfigured, patterns: notConfigured })
     renderPage()
-    expect(await screen.findByText(/not enabled in this environment/)).toBeInTheDocument()
+    expect(await screen.findByText(/SLOW_QUERY_SCHEMA \(e\.g\. mainnet_dbms/)).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
