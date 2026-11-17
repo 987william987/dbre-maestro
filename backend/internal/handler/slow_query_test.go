@@ -75,6 +75,7 @@ func newTestSlowQueryHandler(store *fakeSlowQueryStore, audits *[]repository.Aud
 
 func serveSlowQuery(h *SlowQueryHandler, method, target, body string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
+	r.Get("/status", h.Status)
 	r.Get("/summary", h.Summary)
 	r.Get("/trend", h.Trend)
 	r.Get("/daily-new", h.DailyNew)
@@ -91,8 +92,9 @@ func serveSlowQuery(h *SlowQueryHandler, method, target, body string) *httptest.
 	return rec
 }
 
-// 未設定 SLOW_QUERY_SCHEMA 時，所有 API 都要回 503 與固定訊息，前端靠它顯示「未啟用」提示。
-func TestSlowQueryEndpointsReturn503WhenDisabled(t *testing.T) {
+// 未設定 SLOW_QUERY_DSN 是部署選擇而非故障：資料 API 要回 404 與固定訊息，
+// 不可回 5xx（前端共用 apiClient 會跳全域「服務暫時無法使用」並可能觸發告警）。
+func TestSlowQueryEndpointsReturn404WhenDisabled(t *testing.T) {
 	h := newTestSlowQueryHandler(nil, nil)
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/summary"}, {http.MethodGet, "/trend"}, {http.MethodGet, "/daily-new"},
@@ -101,8 +103,21 @@ func TestSlowQueryEndpointsReturn503WhenDisabled(t *testing.T) {
 		{http.MethodPatch, "/patterns/" + testSlowQueryHash},
 	} {
 		rec := serveSlowQuery(h, tc.method, tc.path, `{"status":"known"}`)
-		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), slowQueryDisabledMessage) {
-			t.Fatalf("%s %s = %d %s, want 503 not configured", tc.method, tc.path, rec.Code, rec.Body.String())
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"error":"slow query governance is not enabled"`) {
+			t.Fatalf("%s %s = %d %s, want 404 not enabled", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// 前端先呼叫 /status 決定是否顯示「未啟用」提示，未設定與已設定都必須回 200。
+func TestSlowQueryStatusReportsEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		store *fakeSlowQueryStore
+		want  string
+	}{{nil, `{"enabled":false}`}, {&fakeSlowQueryStore{}, `{"enabled":true}`}} {
+		rec := serveSlowQuery(newTestSlowQueryHandler(tc.store, nil), http.MethodGet, "/status", "")
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != tc.want {
+			t.Fatalf("GET /status = %d %s, want 200 %s", rec.Code, rec.Body.String(), tc.want)
 		}
 	}
 }

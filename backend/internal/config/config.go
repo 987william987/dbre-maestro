@@ -7,13 +7,13 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dbre-maestro/maestro/internal/netguard"
 	"github.com/dbre-maestro/maestro/internal/pool"
+	"github.com/go-sql-driver/mysql"
 )
 
 type Config struct {
@@ -38,12 +38,10 @@ type Config struct {
 	PoolProfiles              map[pool.Profile]pool.ProfileConfig
 	ShadowReadonlyPoolEnabled bool
 	DBConnectionHostPolicy    netguard.Config
-	// SlowQuerySchema is the aurora_monitor schema (e.g. mainnet_dbms) read by
-	// slow query governance; empty disables the feature.
-	SlowQuerySchema string
+	// SlowQueryDSN connects to the aurora_monitor schema (e.g. mainnet_dbms)
+	// read by slow query governance; empty disables the feature.
+	SlowQueryDSN string
 }
-
-var slowQuerySchemaPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 type LarkOAuthConfig struct {
 	Enabled                bool
@@ -191,7 +189,7 @@ func Load() (*Config, error) {
 			return nil, errors.New("SSO_OIDC_BEARER_ISSUER_URL must be an https URL")
 		}
 	}
-	if err := c.SetSlowQuerySchema(os.Getenv("SLOW_QUERY_SCHEMA")); err != nil {
+	if err := c.SetSlowQueryDSN(os.Getenv("SLOW_QUERY_DSN")); err != nil {
 		return nil, err
 	}
 	if raw := os.Getenv("RUN_MIGRATIONS_ON_STARTUP"); raw != "" {
@@ -231,14 +229,26 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
-// SetSlowQuerySchema validates the aurora_monitor schema name before it can be
-// concatenated into SQL. Used for both the env var and AWS Secrets Manager.
-func (c *Config) SetSlowQuerySchema(value string) error {
+// SetSlowQueryDSN validates the aurora_monitor DSN and forces parseTime=true and
+// loc=UTC, because the slow query repo returns RFC3339 UTC timestamps. Used for
+// both the env var and AWS Secrets Manager; errors never include the DSN since
+// it carries a password.
+func (c *Config) SetSlowQueryDSN(value string) error {
 	value = strings.TrimSpace(value)
-	if value != "" && !slowQuerySchemaPattern.MatchString(value) {
-		return errors.New("SLOW_QUERY_SCHEMA must match ^[A-Za-z0-9_]+$")
+	if value == "" {
+		c.SlowQueryDSN = ""
+		return nil
 	}
-	c.SlowQuerySchema = value
+	parsed, err := mysql.ParseDSN(value)
+	if err != nil {
+		return errors.New("SLOW_QUERY_DSN is not a valid MySQL DSN")
+	}
+	if parsed.DBName == "" {
+		return errors.New("SLOW_QUERY_DSN must include a database name")
+	}
+	parsed.ParseTime = true
+	parsed.Loc = time.UTC
+	c.SlowQueryDSN = parsed.FormatDSN()
 	return nil
 }
 

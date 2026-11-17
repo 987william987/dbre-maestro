@@ -100,7 +100,7 @@ type applicationSecretPayload struct {
 	JWTSecret         string `json:"JWT_SECRET"`
 	LarkAppID         string `json:"LARK_APP_ID"`
 	LarkAppSecret     string `json:"LARK_APP_SECRET"`
-	SlowQuerySchema   string `json:"SLOW_QUERY_SCHEMA"`
+	SlowQueryDSN      string `json:"SLOW_QUERY_DSN"`
 }
 
 func applicationSecretsFromPayload(secret string) (applicationSecretPayload, error) {
@@ -150,8 +150,8 @@ func applyApplicationSecrets(cfg *config.Config, values applicationSecretPayload
 	if value := strings.TrimSpace(values.LarkAppSecret); value != "" {
 		cfg.LarkOAuth.AppSecret = value
 	}
-	if value := strings.TrimSpace(values.SlowQuerySchema); value != "" {
-		if err := cfg.SetSlowQuerySchema(value); err != nil {
+	if value := strings.TrimSpace(values.SlowQueryDSN); value != "" {
+		if err := cfg.SetSlowQueryDSN(value); err != nil {
 			return err
 		}
 	}

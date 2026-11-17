@@ -17,9 +17,9 @@ func newSlowQueryTestRepo(t *testing.T) (*SlowQueryRepo, sqlmock.Sqlmock) {
 		t.Fatalf("sqlmock.New: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
-	repo := NewSlowQueryRepo(sqlx.NewDb(db, "sqlmock"), "mainnet_dbms")
+	repo := NewSlowQueryRepo(sqlx.NewDb(db, "sqlmock"))
 	if repo == nil {
-		t.Fatal("NewSlowQueryRepo returned nil for a valid schema")
+		t.Fatal("NewSlowQueryRepo returned nil for a configured pool")
 	}
 	return repo, mock
 }
@@ -29,18 +29,10 @@ func slowQueryTestRange() SlowQueryRange {
 	return SlowQueryRange{From: to.Add(-24 * time.Hour), To: to, Now: to}
 }
 
-// schema 名稱會被拼進 SQL；不合法或空字串一定要讓 repo 不存在（功能停用），
-// 否則就是 SQL injection 入口。
-func TestNewSlowQueryRepoRejectsUnsafeSchema(t *testing.T) {
-	db, _, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock.New: %v", err)
-	}
-	defer db.Close()
-	for _, schema := range []string{"", "mainnet_dbms`.users --", "a.b", "x y"} {
-		if repo := NewSlowQueryRepo(sqlx.NewDb(db, "sqlmock"), schema); repo != nil {
-			t.Fatalf("NewSlowQueryRepo(%q) = non-nil, want nil", schema)
-		}
+// 未設定 SLOW_QUERY_DSN 時沒有 pool，repo 必須不存在，handler 才會把功能視為停用。
+func TestNewSlowQueryRepoNilWithoutPool(t *testing.T) {
+	if repo := NewSlowQueryRepo(nil); repo != nil {
+		t.Fatal("NewSlowQueryRepo(nil) = non-nil, want nil")
 	}
 }
 
@@ -140,8 +132,8 @@ func TestSlowQueryStatusUpdateSQL(t *testing.T) {
 	if !strings.Contains(query, "owner = ?") || args[3] != nil {
 		t.Fatalf("optimizing must set owner and clear mute_until: %s %v", query, args)
 	}
-	if !strings.HasPrefix(query, "UPDATE `mainnet_dbms`.slow_query_patterns SET") {
-		t.Fatalf("update must target the configured schema: %s", query)
+	if !strings.HasPrefix(query, "UPDATE slow_query_patterns SET") {
+		t.Fatalf("update must target slow_query_patterns on the SLOW_QUERY_DSN pool: %s", query)
 	}
 }
 

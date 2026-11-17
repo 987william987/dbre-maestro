@@ -68,6 +68,10 @@ function query(window: SlowQueryWindow, extra: Record<string, string | number | 
   return params.toString()
 }
 
+export function getSlowQueryStatus(signal?: AbortSignal) {
+  return apiClient.get<{ enabled: boolean }>(`${base}/status`, { signal })
+}
+
 export function getSlowQuerySummary(window: SlowQueryWindow, signal?: AbortSignal) {
   return apiClient.get<SlowQuerySummary>(`${base}/summary?${query(window)}`, { signal })
 }

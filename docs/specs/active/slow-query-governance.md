@@ -35,8 +35,9 @@
 
 ## 設定
 
-- `SLOW_QUERY_SCHEMA`：prod `mainnet_dbms`、測試 `testnet_dbms`。與 `DB_DSN` 等 DB 存取設定一樣放在 AWS Secrets Manager 的 secret payload（`AWS_SM_ENABLE=true` 時），本機開發可用環境變數。必須符合 `^[A-Za-z0-9_]+$` 才會作為 schema 名拼進 SQL；空字串表示未啟用，所有 API 回 `503 {"error":"slow query governance is not configured"}`，前端顯示提示。
-- 透過 maestro 自己的 DB 連線（`metaDB`）跨 schema 查詢；DB 帳號需另外授權（見「DB 授權」）。
+- `SLOW_QUERY_DSN`：連到 aurora_monitor schema 的完整 MySQL DSN，格式同 `DB_DSN`，database 為 prod `mainnet_dbms`、測試 `testnet_dbms`（例：`<app_user>:<password>@tcp(<host>:3306)/mainnet_dbms?parseTime=true&charset=utf8mb4&loc=UTC`）。與 `DB_DSN` 等 DB 存取設定一樣放在 AWS Secrets Manager 的 secret payload，本機開發可用環境變數；啟動時先讀環境變數，`AWS_SM_ENABLE=true` 時 payload 中非空的值會覆蓋。啟動時以 MySQL driver 解析，無法解析或缺 database name 即啟動失敗（錯誤訊息不含 DSN 與密碼），並一律強制 `parseTime=true`、`loc=UTC`。空字串表示未啟用。
+- 設定後另開一個小型連線池（max open 5、max idle 2），查詢不加 schema 前綴的 `slow_query_patterns`／`slow_query_hourly`；DSN 可重用已授權的 app user（見「DB 授權」）。
+- 未啟用時 `GET /status` 回 `200 {"enabled": false}`，其他 API 回 `404 {"error":"slow query governance is not enabled"}`。不使用 5xx，避免前端共用 apiClient 顯示全域「服務暫時無法使用」與觸發 5xx 告警。前端先呼叫 `/status`，未啟用時只顯示中性提示，不呼叫其他 API。
 
 ## 權限
 
@@ -48,6 +49,7 @@
 
 | 方法 | 路徑 | 權限 | 說明 |
 |---|---|---|---|
+| GET | `/status` | read | 是否已啟用，回傳 `{"enabled": true}` 或 `{"enabled": false}`，一律 200 |
 | GET | `/summary` | read | 各顯示狀態數量與總量 |
 | GET | `/trend` | read | 每小時總耗時 / 次數，依顯示狀態分組；可帶 `pattern`（hash 前綴）只看單一 pattern |
 | GET | `/daily-new` | read | 每天新出現 pattern 數 |

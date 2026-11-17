@@ -13,15 +13,12 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// SlowQueryRepo reads aurora_monitor's slow query tables in another schema of
-// the meta DB (docs/specs/active/slow-query-governance.md). maestro never
+// SlowQueryRepo reads aurora_monitor's slow query tables through the dedicated
+// SLOW_QUERY_DSN pool (docs/specs/active/slow-query-governance.md). maestro never
 // creates these tables; it only selects and updates governance columns.
 type SlowQueryRepo struct {
-	db     *sqlx.DB
-	schema string
+	db *sqlx.DB
 }
-
-var slowQuerySchemaPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 // SlowQueryHashPrefixPattern decides when a search term is a pattern_hash prefix.
 var SlowQueryHashPrefixPattern = regexp.MustCompile(`^[0-9a-f]{4,32}$`)
@@ -29,13 +26,13 @@ var SlowQueryHashPrefixPattern = regexp.MustCompile(`^[0-9a-f]{4,32}$`)
 // ErrSlowQueryPatternNotFound is returned when an update targets a missing pattern.
 var ErrSlowQueryPatternNotFound = errors.New("slow query pattern not found")
 
-// NewSlowQueryRepo returns nil when schema is empty or not a safe identifier,
-// so the schema name is only ever concatenated into SQL after validation.
-func NewSlowQueryRepo(db *sqlx.DB, schema string) *SlowQueryRepo {
-	if db == nil || !slowQuerySchemaPattern.MatchString(schema) {
+// NewSlowQueryRepo returns nil when db is nil (SLOW_QUERY_DSN not configured),
+// which disables slow query governance.
+func NewSlowQueryRepo(db *sqlx.DB) *SlowQueryRepo {
+	if db == nil {
 		return nil
 	}
-	return &SlowQueryRepo{db: db, schema: schema}
+	return &SlowQueryRepo{db: db}
 }
 
 // SlowQueryRange is a [From, To) window on bucket_hour; Now drives mute expiry.
@@ -81,10 +78,6 @@ const slowQueryDisplayStatusSQL = `CASE
 	WHEN p.status = 'known' AND p.mute_until IS NOT NULL AND p.mute_until < ? THEN 'mute_expired'
 	ELSE p.status END`
 
-func (r *SlowQueryRepo) table(name string) string {
-	return "`" + r.schema + "`." + name
-}
-
 func displayStatusArgs(rng SlowQueryRange) []any {
 	return []any{rng.From.UTC(), rng.Now.UTC()}
 }
@@ -99,8 +92,8 @@ func (r *SlowQueryRepo) Summary(ctx context.Context, rng SlowQueryRange) (*model
 	rangeWhere, rangeArgs := r.hourlyRangeWhere("h", rng)
 	query := `SELECT x.display_status, COUNT(*) AS cnt FROM (
 		SELECT ` + slowQueryDisplayStatusSQL + ` AS display_status, s.pattern_hash IS NOT NULL AS appeared
-		FROM ` + r.table("slow_query_patterns") + ` p
-		LEFT JOIN (SELECT DISTINCT h.pattern_hash FROM ` + r.table("slow_query_hourly") + ` h WHERE ` + rangeWhere + `) s
+		FROM slow_query_patterns p
+		LEFT JOIN (SELECT DISTINCT h.pattern_hash FROM slow_query_hourly h WHERE ` + rangeWhere + `) s
 			ON s.pattern_hash = p.pattern_hash
 	) x
 	WHERE x.appeared OR x.display_status IN ('optimizing', 'known', 'resolved', 'regressed')
@@ -127,7 +120,7 @@ func (r *SlowQueryRepo) Summary(ctx context.Context, rng SlowQueryRange) (*model
 		Sec float64 `db:"total_sec"`
 	}
 	err := r.db.GetContext(ctx, &totals, `SELECT COALESCE(SUM(h.cnt), 0) AS total_cnt, COALESCE(SUM(h.sum_duration_ms), 0) / 1000 AS total_sec
-		FROM `+r.table("slow_query_hourly")+` h WHERE `+rangeWhere, rangeArgs...)
+		FROM slow_query_hourly h WHERE `+rangeWhere, rangeArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -142,8 +135,8 @@ func (r *SlowQueryRepo) Trend(ctx context.Context, rng SlowQueryRange, hashPrefi
 	rangeWhere, rangeArgs := r.hourlyRangeWhere("h", rng)
 	query := `SELECT h.bucket_hour, ` + slowQueryDisplayStatusSQL + ` AS display_status,
 		SUM(h.cnt) AS cnt, SUM(h.sum_duration_ms) / 1000 AS total_sec
-		FROM ` + r.table("slow_query_hourly") + ` h
-		INNER JOIN ` + r.table("slow_query_patterns") + ` p ON p.pattern_hash = h.pattern_hash
+		FROM slow_query_hourly h
+		INNER JOIN slow_query_patterns p ON p.pattern_hash = h.pattern_hash
 		WHERE ` + rangeWhere
 	args := append(displayStatusArgs(rng), rangeArgs...)
 	if hashPrefix != "" {
@@ -166,7 +159,7 @@ func (r *SlowQueryRepo) Trend(ctx context.Context, rng SlowQueryRange, hashPrefi
 // DailyNew counts patterns first seen per UTC+8 day within the range.
 func (r *SlowQueryRepo) DailyNew(ctx context.Context, rng SlowQueryRange) ([]model.SlowQueryDailyNew, error) {
 	query := `SELECT DATE_FORMAT(p.first_seen + INTERVAL 8 HOUR, '%Y-%m-%d') AS day, COUNT(*) AS count
-		FROM ` + r.table("slow_query_patterns") + ` p
+		FROM slow_query_patterns p
 		WHERE p.first_seen >= ? AND p.first_seen < ?
 		GROUP BY day ORDER BY day`
 	var items []model.SlowQueryDailyNew
@@ -180,7 +173,7 @@ func (r *SlowQueryRepo) DailyNew(ctx context.Context, rng SlowQueryRange) ([]mod
 func (r *SlowQueryRepo) Clusters(ctx context.Context, rng SlowQueryRange) ([]string, error) {
 	rangeWhere, rangeArgs := r.hourlyRangeWhere("h", rng)
 	var items []string
-	err := r.db.SelectContext(ctx, &items, `SELECT DISTINCT h.cluster_identifier FROM `+r.table("slow_query_hourly")+` h
+	err := r.db.SelectContext(ctx, &items, `SELECT DISTINCT h.cluster_identifier FROM slow_query_hourly h
 		WHERE `+rangeWhere+` ORDER BY h.cluster_identifier`, rangeArgs...)
 	if err != nil {
 		return nil, err
@@ -223,7 +216,7 @@ func (r *SlowQueryRepo) patternBaseSQL(rng SlowQueryRange, cluster string, detai
 			MAX(h.max_duration_ms) / 1000 AS max_sec, COUNT(DISTINCT h.bucket_hour) AS active_hours,
 			GROUP_CONCAT(DISTINCT h.cluster_identifier ORDER BY h.cluster_identifier SEPARATOR ',') AS clusters,
 			GROUP_CONCAT(DISTINCT h.db_user ORDER BY h.db_user SEPARATOR ',') AS users
-		FROM ` + r.table("slow_query_hourly") + ` h WHERE ` + rangeWhere
+		FROM slow_query_hourly h WHERE ` + rangeWhere
 	statsArgs := rangeArgs
 	if cluster != "" {
 		stats += ` AND h.cluster_identifier = ?`
@@ -245,7 +238,7 @@ func (r *SlowQueryRepo) patternBaseSQL(rng SlowQueryRange, cluster string, detai
 		COALESCE(s.clusters, '') AS clusters, COALESCE(s.users, '') AS users,
 		s.pattern_hash IS NOT NULL AS appeared,
 		LEFT(COALESCE(p.query_pattern, ''), 300) AS query_preview` + detailCols + `
-		FROM ` + r.table("slow_query_patterns") + ` p
+		FROM slow_query_patterns p
 		LEFT JOIN (` + stats + `) s ON s.pattern_hash = p.pattern_hash`
 	return query, append(displayStatusArgs(rng), statsArgs...)
 }
@@ -327,7 +320,7 @@ func (r *SlowQueryRepo) GetPattern(ctx context.Context, rng SlowQueryRange, hash
 func (r *SlowQueryRepo) PatternTrend(ctx context.Context, rng SlowQueryRange, hash string) ([]model.SlowQueryPatternTrendPoint, error) {
 	rangeWhere, rangeArgs := r.hourlyRangeWhere("h", rng)
 	query := `SELECT h.bucket_hour, SUM(h.cnt) AS cnt, SUM(h.sum_duration_ms) / 1000 AS total_sec, MAX(h.max_duration_ms) / 1000 AS max_sec
-		FROM ` + r.table("slow_query_hourly") + ` h
+		FROM slow_query_hourly h
 		WHERE h.pattern_hash = ? AND ` + rangeWhere + `
 		GROUP BY h.bucket_hour ORDER BY h.bucket_hour`
 	var items []model.SlowQueryPatternTrendPoint
@@ -346,7 +339,7 @@ func (r *SlowQueryRepo) PatternTrend(ctx context.Context, rng SlowQueryRange, ha
 // Callers enforce the status rules (see slowQueryStatusUpdate in handler).
 func (r *SlowQueryRepo) UpdateStatus(ctx context.Context, hash string, u SlowQueryStatusUpdate) (string, error) {
 	var oldStatus string
-	err := r.db.GetContext(ctx, &oldStatus, `SELECT status FROM `+r.table("slow_query_patterns")+` WHERE pattern_hash = ?`, hash)
+	err := r.db.GetContext(ctx, &oldStatus, `SELECT status FROM slow_query_patterns WHERE pattern_hash = ?`, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrSlowQueryPatternNotFound
 	}
@@ -385,7 +378,7 @@ func (r *SlowQueryRepo) buildStatusUpdateSQL(hash string, u SlowQueryStatusUpdat
 		args = append(args, *u.Note)
 	}
 	args = append(args, hash)
-	return `UPDATE ` + r.table("slow_query_patterns") + ` SET ` + strings.Join(sets, ", ") + ` WHERE pattern_hash = ?`, args
+	return `UPDATE slow_query_patterns SET ` + strings.Join(sets, ", ") + ` WHERE pattern_hash = ?`, args
 }
 
 func (row slowQueryPatternRow) toModel(rng SlowQueryRange) model.SlowQueryPattern {
