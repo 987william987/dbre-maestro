@@ -65,6 +65,7 @@ type TicketHandler struct {
 	appEnv                  string
 	onlineDDL               TicketOnlineDDLService
 	executionPrecheckReview func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem
+	slowQuery               *SlowQueryHandler
 }
 
 type ticketRollbackJobLimiter struct {
@@ -334,6 +335,12 @@ func WithTicketHandlerShadowReadonlyPool(manager *pool.CredentialPoolManager, en
 
 func WithTicketHandlerOnlineDDL(service TicketOnlineDDLService) TicketHandlerOption {
 	return func(h *TicketHandler) { h.onlineDDL = service }
+}
+
+// WithTicketHandlerSlowQuery routes slow_query_status Lark card buttons, which
+// share the ticket card callback endpoint and long connection.
+func WithTicketHandlerSlowQuery(slowQuery *SlowQueryHandler) TicketHandlerOption {
+	return func(h *TicketHandler) { h.slowQuery = slowQuery }
 }
 
 func NewTicketHandler(

@@ -28,6 +28,9 @@ export function defaultRouteForPermissions(userPermissions: string[]) {
   if (userPermissions.includes('data_archive.read')) {
     return '/dba-tools/data-archive'
   }
+  if (userPermissions.includes('slow_query.read')) {
+    return '/dba-tools/slow-queries'
+  }
   if (userPermissions.includes('users.read') || userPermissions.includes('users.write')) {
     return '/users'
   }
