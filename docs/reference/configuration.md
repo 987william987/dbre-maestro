@@ -59,6 +59,7 @@ Docker Compose 已將 `MFA_ENFORCEMENT` 映射到 app container；部署環境�
 | `DB_CONNECTION_HOST_ALLOWLIST` | 允許的 DB/Redis host pattern，逗號分隔 | 無；例如 `*.rds.amazonaws.com,*.cache.amazonaws.com` |
 | `DB_CONNECTION_CIDR_ALLOWLIST` | 允許的解析 IP CIDR，逗號分隔 | 無；例如 `10.0.0.0/16` |
 | `DB_CONNECTION_CIDR_DENYLIST` | 禁止的解析 IP CIDR，逗號分隔 | 無；建議至少包含 metadata / loopback 網段 |
+| `SLOW_QUERY_SCHEMA` | 覆蓋慢查詢治理讀取的 aurora_monitor schema；必須符合 `^[A-Za-z0-9_]+$`，否則啟動失敗；需另外授權，見「Meta DB 帳號權限」 | 依 `APP_ENV`：`production` → `mainnet_dbms`、`testnet` → `testnet_dbms`，其他環境不啟用（API 回 503） |
 | `AWS_PROFILE` | DB metadata inventory 使用的 AWS profile | `default` |
 | `AWS_SDK_LOAD_CONFIG` | 啟用 shared config | Compose 預設 `1` |
 
@@ -114,6 +115,15 @@ TO '<app_user>'@'%';
 另需 `GRANT PROCESS ON *.* TO '<app_user>'@'%';`，供 DDL 審查讀取 shadow 表的 InnoDB `TABLE_ID` 判斷是否重建表；未授權時 `ddl_table_rebuild` 只能判斷演算法，無法判斷 INPLACE 是否重建。
 
 這組權限只適用於平台建立的 `shadow_%` 暫存 schema。`CREATE`／`DROP`／`REFERENCES`／`ALTER` 與 `INSERT` 支援 DDL shadow validation（包含 rename）；`SELECT`／`INSERT`／`UPDATE`／`DELETE` 則讓 Change Plan Hybrid Review 能對改寫後的 DML 執行 `EXPLAIN`。MySQL 即使不實際執行 DML，仍會在 `EXPLAIN` 階段檢查對應權限。
+
+啟用慢查詢治理（正式 / 測試環境預設啟用）前，DBA 需手動授權 app user 讀取 aurora_monitor 的表並只更新治理欄位（以 prod 為例；測試環境改用 `testnet_dbms` 與測試版帳號）：
+
+```sql
+GRANT SELECT ON mainnet_dbms.slow_query_patterns TO 'maestro_app_prod'@'%';
+GRANT SELECT ON mainnet_dbms.slow_query_hourly TO 'maestro_app_prod'@'%';
+GRANT UPDATE (status, owner, ticket_url, note, mute_until, resolved_at, status_updated_at, status_updated_by)
+  ON mainnet_dbms.slow_query_patterns TO 'maestro_app_prod'@'%';
+```
 
 Migration 帳號只負責 `maestro` schema migration，不負責管理其他帳號授權，也不需要 `WITH GRANT OPTION`：
 

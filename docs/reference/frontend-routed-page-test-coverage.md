@@ -51,6 +51,7 @@
 | `/dba-tools/sessions-management` | `SessionManagementPage` | X | `SessionManagementPage.test.tsx` | 達標；涵蓋 AWS/manual target、request abort、auto-refresh cleanup、filters、protected/read-only、identity payload、prefix preview/cancel、loop create/stop、Redis 邊界與 mutation failure |
 | `/dba-tools/table-schemas` | `TableSchemasPage` | X | `TableSchemasPage.test.tsx` | 達標；涵蓋 Export/Sync、permission、empty、partial failure、cancel、retry drift、stale response、target conflict 與 dependency cycle |
 | `/dba-tools/data-archive` | `DataArchivePage` | X | `DataArchivePage.test.tsx` | 達標；涵蓋列表／empty／停用與工具缺失警示、list 失敗、zh-TW 建立流程 payload、輸入表名確認、儲存失敗保留表單、定義變更與晚到 preview 回應作廢、token 過期、搬移只列 unique index、read-only、立即執行／刪除／排程開關、source_busy 拒絕、run polling 與 stop 後停止 polling |
+| `/dba-tools/slow-queries` | `SlowQueriesPage` | W | `SlowQueriesPage.test.tsx` | 達標；涵蓋 summary／清單、24h／7d 時間窗、狀態卡片篩選（`status=`）、搜尋 `q`、`?pattern=` 深連結開啟詳情與 URL 同步、zh-TW 治理表單 PATCH payload（known 預設靜音 +30 天）、儲存失敗保留表單、無 `slow_query.write` 唯讀、503 未設定 `SLOW_QUERY_SCHEMA` 提示與其他 API 錯誤 |
 | `/db-connections` | `DBConnectionsPage` | W | `DBConnectionsPage.test.tsx` | 達標 |
 | `/db-connections/:id/overview` | `DBConnectionDetailPage` | R | `DBConnectionDetailPage.test.tsx` | 達標 |
 | `/db-connections/:id/databases` | `DBConnectionDetailPage` | R | `DBConnectionDetailPage.test.tsx` | 達標 |

@@ -275,6 +275,7 @@ func main() {
 	tableSchemaSyncRepo := repository.NewTableSchemaSyncRepo(metaDB)
 	dataArchiveRepo := repository.NewDataArchiveRepo(metaDB)
 	auditRepo := repository.NewAuditRepo(metaDB)
+	slowQueryRepo := repository.NewSlowQueryRepo(metaDB, cfg.SlowQuerySchema)
 	queryAccessRepo := repository.NewQueryAccessRepo(metaDB)
 	recoveries, err := ticketRepo.RecoverExecutingTickets(context.Background())
 	if err != nil {
@@ -364,7 +365,8 @@ func main() {
 	requireAuth := middleware.RequireAuth(cfg.JWTSecret, bearerAuth)
 
 	frontendReloadH := handler.NewFrontendReloadHandler()
-	ticketH := handler.NewTicketHandler(ticketRepo, queryAccessRepo, exportRepo, auditRepo, settingsRepo, dbConnRepo, userRepo, authGroupRepo, maskingRuleRepo, whitelistRepo, maskingEngine, sqlReviewRuleRepo, shadowValidationDB, larkDispatcher, notifRepo, eventBroker, cfg.AppBaseURL, handler.WithTicketHandlerAppEnv(cfg.AppEnv), handler.WithTicketHandlerDBMetadata(dbMetadataRepo), handler.WithTicketHandlerRollbacks(ticketRollbackRepo), handler.WithTicketHandlerShadowReadonlyPool(pool.ShadowValidationPools(), cfg.ShadowReadonlyPoolEnabled))
+	slowQueryH := handler.NewSlowQueryHandler(slowQueryRepo, userRepo, auditRepo)
+	ticketH := handler.NewTicketHandler(ticketRepo, queryAccessRepo, exportRepo, auditRepo, settingsRepo, dbConnRepo, userRepo, authGroupRepo, maskingRuleRepo, whitelistRepo, maskingEngine, sqlReviewRuleRepo, shadowValidationDB, larkDispatcher, notifRepo, eventBroker, cfg.AppBaseURL, handler.WithTicketHandlerAppEnv(cfg.AppEnv), handler.WithTicketHandlerDBMetadata(dbMetadataRepo), handler.WithTicketHandlerRollbacks(ticketRollbackRepo), handler.WithTicketHandlerShadowReadonlyPool(pool.ShadowValidationPools(), cfg.ShadowReadonlyPoolEnabled), handler.WithTicketHandlerSlowQuery(slowQueryH))
 	changePlanH := handler.NewChangePlanHandler(changePlanRepo, userRepo, dbConnRepo, sqlReviewRuleRepo, auditRepo, ticketH, handler.WithChangePlanSettings(settingsRepo))
 	changePlanCoordinator := handler.NewChangePlanCoordinator(changePlanRepo, ticketRepo, userRepo, ticketH, changePlanH, auditRepo)
 	onlineDDLRunner := ticketH.ConfigureOnlineDDL(onlineDDLRepo, onlineddl.NewController())
@@ -596,6 +598,20 @@ func main() {
 			r.With(middleware.RequirePermission("data_archive.read")).Get("/runs/{id}", dataArchiveH.GetRun)
 			r.With(middleware.RequirePermission("data_archive.read")).Get("/runs/{id}/events", dataArchiveH.ListRunEvents)
 			r.With(middleware.RequirePermission("data_archive.execute")).Post("/runs/{id}/stop", dataArchiveH.StopRun)
+		})
+
+		r.Route("/dba-tools/slow-queries", func(r chi.Router) {
+			r.Use(requireAuth)
+			r.Use(middleware.RequireActiveUser(userRepo))
+			r.Use(middleware.InjectPermissions(userRepo))
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/summary", slowQueryH.Summary)
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/trend", slowQueryH.Trend)
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/daily-new", slowQueryH.DailyNew)
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/clusters", slowQueryH.Clusters)
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/patterns", slowQueryH.ListPatterns)
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/patterns/{hash}", slowQueryH.GetPattern)
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/patterns/{hash}/trend", slowQueryH.PatternTrend)
+			r.With(middleware.RequirePermission("slow_query.write")).Patch("/patterns/{hash}", slowQueryH.UpdatePattern)
 		})
 
 		r.Route("/db-connections", func(r chi.Router) {
