@@ -271,12 +271,13 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 
 ### Slow Query Governance
 
-規格見 [慢查詢治理規格](../specs/active/slow-query-governance.md)。資料來源是 aurora_monitor Lambda 寫入 `SLOW_QUERY_SCHEMA`（prod `mainnet_dbms`、測試 `testnet_dbms`）的 `slow_query_patterns`／`slow_query_hourly`，maestro 以 `metaDB` 跨 schema 讀取，只更新治理欄位。未設定 `SLOW_QUERY_SCHEMA` 時所有 API 回 `503 {"error":"slow query governance is not configured"}`。
+規格見 [慢查詢治理規格](../specs/active/slow-query-governance.md)。資料來源是 aurora_monitor Lambda 寫入 prod `mainnet_dbms`、測試 `testnet_dbms` 的 `slow_query_patterns`／`slow_query_hourly`，maestro 以 `SLOW_QUERY_DSN` 另開的連線池讀取，只更新治理欄位。未設定 `SLOW_QUERY_DSN` 時 `/status` 回 `200 {"enabled":false}`，其他 API 回 `404 {"error":"slow query governance is not enabled"}`（不使用 5xx）。
 
 共通查詢參數 `from`／`to`（RFC3339，預設最近 24 小時，上限 90 天，`from` 必須早於 `to`）；統計以 `bucket_hour >= from AND bucket_hour < to` 計算，時間一律以 UTC RFC3339 回傳。`{hash}` 必須是 32 碼小寫 hex，否則 400。
 
 | API | Gate | 備註 |
 |---|---|---|
+| `GET /api/dba-tools/slow-queries/status` | `slow_query.read` | 一律 200，回傳 `{"enabled":true}` 或 `{"enabled":false}`；前端先呼叫它，未啟用時不呼叫其他 API |
 | `GET /api/dba-tools/slow-queries/summary` | `slow_query.read` | 各 display_status 數量與範圍內 `total_cnt`／`total_sec`；`new`／`untriaged`／`mute_expired` 只算範圍內有出現的 pattern |
 | `GET /api/dba-tools/slow-queries/trend?pattern=` | `slow_query.read` | 每小時次數與總耗時，依 display_status 分組；`pattern` 為 4~32 碼小寫 hex 前綴，格式不合回 400 |
 | `GET /api/dba-tools/slow-queries/daily-new` | `slow_query.read` | 每天（UTC+8 日期）新出現的 pattern 數 |

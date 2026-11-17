@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
@@ -26,6 +25,7 @@ import { Pagination } from '@/shared/ui/Pagination'
 import { SearchInput } from '@/shared/ui/SearchInput'
 import {
   getSlowQueryDailyNew,
+  getSlowQueryStatus,
   getSlowQuerySummary,
   getSlowQueryTrend,
   listSlowQueryClusters,
@@ -61,10 +61,6 @@ function windowFor(range: Range): SlowQueryWindow {
   return { from: toRFC3339(new Date(to.getTime() - RANGE_HOURS[range] * 60 * 60 * 1000)), to: toRFC3339(to) }
 }
 
-function isNotConfigured(cause: unknown) {
-  return cause instanceof ApiError && cause.status === 503
-}
-
 function errorMessage(cause: unknown, fallback: string) {
   return cause instanceof Error && cause.message ? cause.message : fallback
 }
@@ -92,9 +88,23 @@ export function SlowQueriesPage() {
   const [patterns, setPatterns] = useState<{ total: number; items: SlowQueryPattern[] } | null>(null)
   const [listLoading, setListLoading] = useState(true)
   const [listError, setListError] = useState('')
-  const [notConfigured, setNotConfigured] = useState(false)
+  // null while /status is loading; the data APIs are only called once it reports enabled.
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [statusError, setStatusError] = useState('')
 
   useEffect(() => {
+    const controller = new AbortController()
+    getSlowQueryStatus(controller.signal)
+      .then((response) => setEnabled(response.enabled))
+      .catch((cause) => {
+        if (controller.signal.aborted) return
+        setStatusError(errorMessage(cause, i18n.t('slowQueriesPage.errors.overview')))
+      })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     setOverviewError('')
     Promise.all([
@@ -106,13 +116,13 @@ export function SlowQueriesPage() {
       .then(([summary, trend, dailyNew, clusters]) => setOverview({ summary, trend, dailyNew, clusters }))
       .catch((cause) => {
         if (controller.signal.aborted) return
-        if (isNotConfigured(cause)) setNotConfigured(true)
-        else setOverviewError(errorMessage(cause, i18n.t('slowQueriesPage.errors.overview')))
+        setOverviewError(errorMessage(cause, i18n.t('slowQueriesPage.errors.overview')))
       })
     return () => controller.abort()
-  }, [timeWindow, reloadKey])
+  }, [enabled, timeWindow, reloadKey])
 
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     setListLoading(true)
     setListError('')
@@ -120,12 +130,11 @@ export function SlowQueriesPage() {
       .then(setPatterns)
       .catch((cause) => {
         if (controller.signal.aborted) return
-        if (isNotConfigured(cause)) setNotConfigured(true)
-        else setListError(errorMessage(cause, i18n.t('slowQueriesPage.errors.list')))
+        setListError(errorMessage(cause, i18n.t('slowQueriesPage.errors.list')))
       })
       .finally(() => { if (!controller.signal.aborted) setListLoading(false) })
     return () => controller.abort()
-  }, [timeWindow, statuses, cluster, q, sort, offset, reloadKey])
+  }, [enabled, timeWindow, statuses, cluster, q, sort, offset, reloadKey])
 
   useEffect(() => {
     const next = search.trim()
@@ -163,7 +172,7 @@ export function SlowQueriesPage() {
     <PageIntro
       title={t('slowQueriesPage.title')}
       description={t('slowQueriesPage.description')}
-      actions={notConfigured ? null : (
+      actions={!enabled ? null : (
         <>
           <div className="inline-flex h-9 items-center rounded-lg border border-border bg-panel-soft p-0.5" role="group" aria-label={t('slowQueriesPage.range.label')}>
             {RANGES.map((item) => (
@@ -180,8 +189,14 @@ export function SlowQueriesPage() {
     />
   )
 
-  if (notConfigured) {
-    return <div className="space-y-4 p-3 sm:p-4 lg:p-6">{header}<InlineAlert tone="warning">{t('slowQueriesPage.notConfigured')}</InlineAlert></div>
+  if (statusError) {
+    return <div className="space-y-4 p-3 sm:p-4 lg:p-6">{header}<InlineAlert>{statusError}</InlineAlert></div>
+  }
+  if (enabled === null) {
+    return <div className="space-y-4 p-3 sm:p-4 lg:p-6">{header}<LoadingBlock message={t('slowQueriesPage.loading')} className="min-h-[160px] rounded-xl border-border bg-panel" /></div>
+  }
+  if (!enabled) {
+    return <div className="space-y-4 p-3 sm:p-4 lg:p-6">{header}<InlineAlert tone="info">{t('slowQueriesPage.notEnabled')}</InlineAlert></div>
   }
 
   const summary = overview?.summary

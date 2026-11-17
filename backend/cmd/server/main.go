@@ -275,7 +275,19 @@ func main() {
 	tableSchemaSyncRepo := repository.NewTableSchemaSyncRepo(metaDB)
 	dataArchiveRepo := repository.NewDataArchiveRepo(metaDB)
 	auditRepo := repository.NewAuditRepo(metaDB)
-	slowQueryRepo := repository.NewSlowQueryRepo(metaDB, cfg.SlowQuerySchema)
+	var slowQueryDB *sqlx.DB
+	if cfg.SlowQueryDSN != "" {
+		slowQueryDB, err = db.Open(cfg.SlowQueryDSN)
+		if err != nil {
+			slog.Error("slow query db open failed", "err", err)
+			os.Exit(1)
+		}
+		slowQueryDB.SetMaxOpenConns(5)
+		slowQueryDB.SetMaxIdleConns(2)
+		defer slowQueryDB.Close()
+		slog.Info("slow query governance enabled")
+	}
+	slowQueryRepo := repository.NewSlowQueryRepo(slowQueryDB)
 	queryAccessRepo := repository.NewQueryAccessRepo(metaDB)
 	recoveries, err := ticketRepo.RecoverExecutingTickets(context.Background())
 	if err != nil {
@@ -604,6 +616,7 @@ func main() {
 			r.Use(requireAuth)
 			r.Use(middleware.RequireActiveUser(userRepo))
 			r.Use(middleware.InjectPermissions(userRepo))
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/status", slowQueryH.Status)
 			r.With(middleware.RequirePermission("slow_query.read")).Get("/summary", slowQueryH.Summary)
 			r.With(middleware.RequirePermission("slow_query.read")).Get("/trend", slowQueryH.Trend)
 			r.With(middleware.RequirePermission("slow_query.read")).Get("/daily-new", slowQueryH.DailyNew)

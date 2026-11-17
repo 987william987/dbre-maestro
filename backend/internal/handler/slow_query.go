@@ -22,7 +22,7 @@ import (
 const (
 	larkSlowQueryActionStatus = "slow_query_status"
 
-	slowQueryDisabledMessage = "slow query governance is not configured"
+	slowQueryDisabledMessage = "slow query governance is not enabled"
 	slowQueryMaxRange        = 90 * 24 * time.Hour
 	slowQueryDefaultRange    = 24 * time.Hour
 	slowQueryKnownMute       = 30 * 24 * time.Hour
@@ -45,7 +45,7 @@ type slowQueryStore interface {
 // SlowQueryHandler serves /api/dba-tools/slow-queries and the Lark
 // slow_query_status card button. See docs/specs/active/slow-query-governance.md.
 type SlowQueryHandler struct {
-	store          slowQueryStore // nil when SLOW_QUERY_SCHEMA is not configured
+	store          slowQueryStore // nil when SLOW_QUERY_DSN is not configured
 	getLarkUser    func(context.Context, string, string) (*model.User, error)
 	getPermissions func(context.Context, uint64) ([]string, error)
 	logAudit       func(context.Context, repository.AuditEntry) error
@@ -65,12 +65,20 @@ func NewSlowQueryHandler(store *repository.SlowQueryRepo, users *repository.User
 	return h
 }
 
+// ready answers 404 (not 5xx) when the feature is disabled: it is a deployment
+// choice, not an outage, so it must not trigger the frontend's global
+// "service unavailable" toast or 5xx alerts.
 func (h *SlowQueryHandler) ready(w http.ResponseWriter) bool {
 	if h == nil || h.store == nil {
-		jsonErr(w, http.StatusServiceUnavailable, slowQueryDisabledMessage)
+		jsonErr(w, http.StatusNotFound, slowQueryDisabledMessage)
 		return false
 	}
 	return true
+}
+
+// GET /dba-tools/slow-queries/status
+func (h *SlowQueryHandler) Status(w http.ResponseWriter, r *http.Request) {
+	jsonOK(w, map[string]bool{"enabled": h != nil && h.store != nil})
 }
 
 // parseSlowQueryRange reads from/to (RFC3339). Defaults: to=now, from=to-24h;
@@ -454,7 +462,7 @@ var slowQueryLarkStatusLabels = map[string]string{
 // returns a toast-only response so the card content stays unchanged.
 func (h *SlowQueryHandler) HandleLarkStatusAction(ctx context.Context, action larkCardActionRequest) (map[string]any, error) {
 	if h == nil || h.store == nil {
-		return larkCardToast("error", "慢查詢治理未啟用。"), errors.New("slow query governance is not configured")
+		return larkCardToast("error", "慢查詢治理未啟用。"), errors.New(slowQueryDisabledMessage)
 	}
 	label, validStatus := slowQueryLarkStatusLabels[action.Status]
 	if !validStatus || !slowQueryHashPattern.MatchString(action.PatternHash) {

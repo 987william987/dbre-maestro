@@ -43,7 +43,7 @@ function detail(overrides: Partial<SlowQueryPatternDetail> = {}): SlowQueryPatte
   }
 }
 
-type Overrides = Partial<Record<'summary' | 'patterns' | 'detail', unknown>>
+type Overrides = Partial<Record<'status' | 'summary' | 'patterns' | 'detail', unknown>>
 
 function routeGet(overrides: Overrides = {}) {
   mockedGet.mockImplementation(async (path: string) => {
@@ -53,6 +53,7 @@ function routeGet(overrides: Overrides = {}) {
       if (value instanceof Error) throw value
       return value
     }
+    if (pathname === '/status') return pick('status', { enabled: true })
     if (pathname === '/summary') return pick('summary', { counts: { new: 3, untriaged: 8, optimizing: 1, known: 2, mute_expired: 0, resolved: 5, regressed: 0 }, total_cnt: 1429, total_sec: 1505.55 })
     if (pathname === '/trend') return { items: [{ bucket_hour: '2026-11-17T01:00:00Z', display_status: 'untriaged', cnt: 30, total_sec: 18.46 }] }
     if (pathname === '/daily-new') return { items: [{ day: '2026-11-16', count: 10 }] }
@@ -200,13 +201,15 @@ describe('SlowQueriesPage', () => {
     expect(within(dialog).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   })
 
-  it('explains the missing SLOW_QUERY_SCHEMA when the API answers 503', async () => {
-    // Without the schema the backend cannot query anything; an operator needs the exact setting to fix, not a generic error.
-    const notConfigured = new ApiError(503, 'slow query governance is not configured', null)
-    routeGet({ summary: notConfigured, patterns: notConfigured })
-    renderPage()
-    expect(await screen.findByText(/SLOW_QUERY_SCHEMA \(e\.g\. mainnet_dbms/)).toBeInTheDocument()
+  it('shows a neutral notice and calls no data API when governance is not enabled', async () => {
+    // A disabled feature is a deployment choice, not an outage: the page must not hit the data APIs
+    // (no error toasts or alerts) and must not expose internal setting names to end users.
+    routeGet({ status: { enabled: false } })
+    renderPage(`/dba-tools/slow-queries?pattern=${HASH}`)
+    expect(await screen.findByText('Slow query governance is not enabled. Please contact an administrator.')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mockedGet.mock.calls.map(([path]) => path)).toEqual(['/dba-tools/slow-queries/status'])
   })
 
   it('shows other API failures inline', async () => {
