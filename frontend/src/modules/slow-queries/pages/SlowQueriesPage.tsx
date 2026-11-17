@@ -48,7 +48,8 @@ type Overview = { summary: SlowQuerySummary; trend: SlowQueryTrendPoint[]; daily
 
 const RANGES: Range[] = ['24h', '7d', '30d']
 const RANGE_HOURS: Record<Range, number> = { '24h': 24, '7d': 24 * 7, '30d': 24 * 30 }
-const PAGE_SIZE = 50
+// 與稽核紀錄、Sessions 等列表頁一致
+const PAGE_SIZE = 20
 const SEARCH_DEBOUNCE_MS = 300
 const METRIC_COLUMNS = [['cnt', 'cnt'], ['total_sec', 'totalSec'], ['avg_sec', 'avgSec'], ['max_sec', 'maxSec']] as const
 
