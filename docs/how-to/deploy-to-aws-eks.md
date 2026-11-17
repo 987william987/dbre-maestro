@@ -69,7 +69,7 @@ Backend Pod 至少需要：
 | `LARK_OAUTH_SCOPES` | Lark OAuth 授權 URL 顯式要求的 scopes；預設包含企業郵箱 scope |
 | `LARK_OAUTH_REQUIRE_ENTERPRISE_EMAIL` | Lark OAuth 是否要求 `enterprise_email`；建議維持 `true` |
 | `LARK_OAUTH_ENTERPRISE_EMAIL_DOMAINS` | 允許登入的企業信箱 domain，例如 `example.com` |
-| `SLOW_QUERY_SCHEMA` | 選用；慢查詢治理讀取的 aurora_monitor schema。未設定時依 `APP_ENV` 推算（`production` → `mainnet_dbms`、`testnet` → `testnet_dbms`），正式 / 測試部署不必設定；其他環境不啟用（API 回 503）。需搭配下方「Meta DB 帳號權限」的慢查詢授權 |
+| `SLOW_QUERY_SCHEMA` | 選用；慢查詢治理讀取的 aurora_monitor schema（Production `mainnet_dbms`、Testnet `testnet_dbms`），`AWS_SM_ENABLE=true` 時由 secret payload 提供；未設定時慢查詢治理 API 回 503。需搭配下方「Meta DB 帳號權限」的慢查詢授權 |
 
 Lark App ID / Secret、OAuth enable、OAuth site 與 OAuth redirect URL 建議透過平台 Settings 管理，不建議寫死在 image。
 
@@ -103,9 +103,12 @@ Secrets Manager payload 至少需要：
   "DB_DSN": "<app_user>:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "MIGRATION_DSN": "maestro_migration:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "DBRE_ENCRYPTION_KEY": "BASE64_32_BYTE_KEY",
-  "JWT_SECRET": "long-random-string"
+  "JWT_SECRET": "long-random-string",
+  "SLOW_QUERY_SCHEMA": "mainnet_dbms"
 }
 ```
+
+`SLOW_QUERY_SCHEMA` 選填，啟用慢查詢治理時才需要（Testnet 為 `testnet_dbms`）。
 
 產生 `DBRE_ENCRYPTION_KEY`：
 

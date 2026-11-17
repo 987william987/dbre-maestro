@@ -131,3 +131,25 @@ func TestResolveApplicationSecretsDoesNotFallbackWhenSecretReadFails(t *testing.
 		t.Fatalf("error should not mention fallback DSN: %v", err)
 	}
 }
+
+// 慢查詢治理的 schema 與其他 DB 存取設定一樣放在 Secrets Manager；沒讀進來治理頁就整個停用。
+// schema 名會拼進 SQL，格式不合必須在啟動時擋下。
+func TestResolveApplicationSecretsAppliesSlowQuerySchema(t *testing.T) {
+	base := `"DB_DSN": "maestro_app:secret@tcp(db.example.com:3306)/maestro?parseTime=true",
+		"DBRE_ENCRYPTION_KEY": "` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `",
+		"JWT_SECRET": "jwt-secret"`
+
+	cfg := awsSMConfig()
+	if err := ResolveApplicationSecrets(context.Background(), cfg, fakeSecretGetter{secret: `{` + base + `, "SLOW_QUERY_SCHEMA": "testnet_dbms"}`}); err != nil {
+		t.Fatalf("ResolveApplicationSecrets() error = %v", err)
+	}
+	if cfg.SlowQuerySchema != "testnet_dbms" {
+		t.Fatalf("SlowQuerySchema = %q, want testnet_dbms", cfg.SlowQuerySchema)
+	}
+
+	cfg = awsSMConfig()
+	err := ResolveApplicationSecrets(context.Background(), cfg, fakeSecretGetter{secret: `{` + base + `, "SLOW_QUERY_SCHEMA": "x; DROP TABLE users"}`})
+	if err == nil || !strings.Contains(err.Error(), "SLOW_QUERY_SCHEMA") {
+		t.Fatalf("error = %v, want invalid SLOW_QUERY_SCHEMA", err)
+	}
+}
