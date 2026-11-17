@@ -15,7 +15,7 @@
 
 - `.env`：僅供本機 `make dev` / Docker Compose 讀取；檔案已被 Git ignore，不應提交
 - `docker-compose.yml`：把 `.env` 的值映射進 container
-- AWS Secrets Manager：EKS/devops 環境提供 `DB_DSN`、`MIGRATION_DSN`、`DBRE_ENCRYPTION_KEY`、`JWT_SECRET`
+- AWS Secrets Manager：EKS/devops 環境提供 `DB_DSN`、`MIGRATION_DSN`、`DBRE_ENCRYPTION_KEY`、`JWT_SECRET`，以及選填的 `SLOW_QUERY_DSN`
 - `platform_settings`：平台運行中可調整的產品設定，例如 SQL Editor timeout 與 metadata scan
 
 ## 本機 Secret 與必選策略
@@ -59,6 +59,7 @@ Docker Compose 已將 `MFA_ENFORCEMENT` 映射到 app container；部署環境�
 | `DB_CONNECTION_HOST_ALLOWLIST` | 允許的 DB/Redis host pattern，逗號分隔 | 無；例如 `*.rds.amazonaws.com,*.cache.amazonaws.com` |
 | `DB_CONNECTION_CIDR_ALLOWLIST` | 允許的解析 IP CIDR，逗號分隔 | 無；例如 `10.0.0.0/16` |
 | `DB_CONNECTION_CIDR_DENYLIST` | 禁止的解析 IP CIDR，逗號分隔 | 無；建議至少包含 metadata / loopback 網段 |
+| `SLOW_QUERY_DSN` | 慢查詢治理連到 aurora_monitor schema 的 MySQL DSN（格式同 `DB_DSN`，database 為 prod `mainnet_dbms`、測試 `testnet_dbms`）；部署環境放在 Secrets Manager payload；無法解析或缺 database name 時啟動失敗，程式一律強制 `parseTime=true`、`loc=UTC`；需另外授權，見「Meta DB 帳號權限」 | 空字串，慢查詢治理停用：`/status` 回 `{"enabled":false}`，其他慢查詢 API 回 404 |
 | `AWS_PROFILE` | DB metadata inventory 使用的 AWS profile | `default` |
 | `AWS_SDK_LOAD_CONFIG` | 啟用 shared config | Compose 預設 `1` |
 
@@ -79,11 +80,12 @@ Secret JSON 至少需要：
   "DB_DSN": "<app_user>:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "MIGRATION_DSN": "maestro_migration:<password>@tcp(<host>:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
   "DBRE_ENCRYPTION_KEY": "BASE64_32_BYTE_KEY",
-  "JWT_SECRET": "long-random-string"
+  "JWT_SECRET": "long-random-string",
+  "SLOW_QUERY_DSN": "<app_user>:<password>@tcp(<host>:3306)/mainnet_dbms?parseTime=true&charset=utf8mb4&loc=UTC"
 }
 ```
 
-`MIGRATION_DSN` 可省略；省略時會 fallback 到 `DB_DSN`。正式環境建議提供獨立 migration DSN。
+`SLOW_QUERY_DSN` 選填，啟用慢查詢治理時才需要（測試環境 database 改為 `testnet_dbms`）。它和其他 secret 一樣先讀環境變數；`AWS_SM_ENABLE=true` 時，payload 中非空的 `SLOW_QUERY_DSN` 會覆蓋環境變數，省略或空字串則保留環境變數的值。`MIGRATION_DSN` 可省略；省略時會 fallback 到 `DB_DSN`。正式環境建議提供獨立 migration DSN。
 
 DB pool 參數不是 secret，仍由 env / ConfigMap / values 管理。
 
@@ -114,6 +116,15 @@ TO '<app_user>'@'%';
 另需 `GRANT PROCESS ON *.* TO '<app_user>'@'%';`，供 DDL 審查讀取 shadow 表的 InnoDB `TABLE_ID` 判斷是否重建表；未授權時 `ddl_table_rebuild` 只能判斷演算法，無法判斷 INPLACE 是否重建。
 
 這組權限只適用於平台建立的 `shadow_%` 暫存 schema。`CREATE`／`DROP`／`REFERENCES`／`ALTER` 與 `INSERT` 支援 DDL shadow validation（包含 rename）；`SELECT`／`INSERT`／`UPDATE`／`DELETE` 則讓 Change Plan Hybrid Review 能對改寫後的 DML 執行 `EXPLAIN`。MySQL 即使不實際執行 DML，仍會在 `EXPLAIN` 階段檢查對應權限。
+
+若設定 `SLOW_QUERY_DSN` 啟用慢查詢治理（DSN 可重用 app user），DBA 需手動授權 app user 讀取 aurora_monitor 的表並只更新治理欄位（以 prod 為例；測試環境改用 `testnet_dbms` 與測試版帳號）：
+
+```sql
+GRANT SELECT ON mainnet_dbms.slow_query_patterns TO 'maestro_app_prod'@'%';
+GRANT SELECT ON mainnet_dbms.slow_query_hourly TO 'maestro_app_prod'@'%';
+GRANT UPDATE (status, owner, ticket_url, note, mute_until, resolved_at, status_updated_at, status_updated_by)
+  ON mainnet_dbms.slow_query_patterns TO 'maestro_app_prod'@'%';
+```
 
 Migration 帳號只負責 `maestro` schema migration，不負責管理其他帳號授權，也不需要 `WITH GRANT OPTION`：
 

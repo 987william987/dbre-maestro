@@ -1,0 +1,84 @@
+package model
+
+import "time"
+
+// Slow query governance statuses stored in <schema>.slow_query_patterns.status.
+// See docs/specs/active/slow-query-governance.md.
+const (
+	SlowQueryStatusNew        = "new"
+	SlowQueryStatusOptimizing = "optimizing"
+	SlowQueryStatusKnown      = "known"
+	SlowQueryStatusResolved   = "resolved"
+	SlowQueryStatusRegressed  = "regressed"
+
+	// Display-only statuses derived from status + time range.
+	SlowQueryDisplayUntriaged   = "untriaged"
+	SlowQueryDisplayMuteExpired = "mute_expired"
+)
+
+// SlowQueryDisplayStatuses lists every display_status in UI order.
+var SlowQueryDisplayStatuses = []string{
+	SlowQueryStatusNew,
+	SlowQueryDisplayUntriaged,
+	SlowQueryStatusOptimizing,
+	SlowQueryStatusKnown,
+	SlowQueryDisplayMuteExpired,
+	SlowQueryStatusResolved,
+	SlowQueryStatusRegressed,
+}
+
+type SlowQuerySummary struct {
+	Counts   map[string]int64 `json:"counts"`
+	TotalCnt int64            `json:"total_cnt"`
+	TotalSec float64          `json:"total_sec"`
+}
+
+type SlowQueryTrendPoint struct {
+	BucketHour    time.Time `json:"bucket_hour" db:"bucket_hour"`
+	DisplayStatus string    `json:"display_status" db:"display_status"`
+	Cnt           int64     `json:"cnt" db:"cnt"`
+	TotalSec      float64   `json:"total_sec" db:"total_sec"`
+}
+
+type SlowQueryDailyNew struct {
+	Day   string `json:"day" db:"day"`
+	Count int64  `json:"count" db:"count"`
+}
+
+type SlowQueryPattern struct {
+	PatternHash    string     `json:"pattern_hash"`
+	Engine         string     `json:"engine"`
+	Status         string     `json:"status"`
+	DisplayStatus  string     `json:"display_status"`
+	Owner          string     `json:"owner"`
+	TicketURL      string     `json:"ticket_url"`
+	Note           string     `json:"note"`
+	MuteUntil      *time.Time `json:"mute_until"`
+	ResolvedAt     *time.Time `json:"resolved_at"`
+	FirstSeen      time.Time  `json:"first_seen"`
+	LastSeen       time.Time  `json:"last_seen"`
+	Clusters       []string   `json:"clusters"`
+	Users          []string   `json:"users"`
+	Cnt            int64      `json:"cnt"`
+	TotalSec       float64    `json:"total_sec"`
+	AvgSec         float64    `json:"avg_sec"`
+	MaxSec         float64    `json:"max_sec"`
+	ActiveHours    int64      `json:"active_hours"`
+	PersistencePct int64      `json:"persistence_pct"`
+	QueryPreview   string     `json:"query_preview"`
+}
+
+type SlowQueryPatternDetail struct {
+	SlowQueryPattern
+	QueryPattern    string     `json:"query_pattern"`
+	SampleQuery     string     `json:"sample_query"`
+	StatusUpdatedAt *time.Time `json:"status_updated_at"`
+	StatusUpdatedBy string     `json:"status_updated_by"`
+}
+
+type SlowQueryPatternTrendPoint struct {
+	BucketHour time.Time `json:"bucket_hour" db:"bucket_hour"`
+	Cnt        int64     `json:"cnt" db:"cnt"`
+	TotalSec   float64   `json:"total_sec" db:"total_sec"`
+	MaxSec     float64   `json:"max_sec" db:"max_sec"`
+}

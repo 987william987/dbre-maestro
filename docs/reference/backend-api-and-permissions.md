@@ -65,6 +65,8 @@
 | `table_schemas.sync` | 在後續階段預覽、建立、取消與重試 scoped MySQL table schema sync job |
 | `data_archive.read` | 查看資料歸檔 readiness；後續階段可查看 scoped 歸檔任務、run 與日誌 |
 | `data_archive.execute` | 後續階段建立、修改、執行與停止 scoped pt-archiver 歸檔任務 |
+| `slow_query.read` | 查看慢查詢治理（aurora_monitor 收集的 slow query pattern、趨勢與治理狀態） |
+| `slow_query.write` | 修改慢查詢 pattern 的治理狀態、owner、工單連結、備註與靜音期限；也是 Lark 卡片慢查詢按鈕的必要權限 |
 
 ## Admin / All Permissions 工程規範
 
@@ -266,6 +268,26 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | `POST /api/dba-tools/data-archive/tasks/{id}/runs` | `data_archive.execute`；重驗功能旗標、工具、連線、MySQL 8.0 與表結構（hash 變動時重檢條件與 dest 相容性並更新 hash）後建立 queued run；同一張 source 已有非終態 run 回 409 `source_busy` |
 | `GET /api/dba-tools/data-archive/runs/{id}`、`/runs/{id}/events` | `data_archive.read`；可見範圍跟隨所屬任務 |
 | `POST /api/dba-tools/data-archive/runs/{id}/stop` | `data_archive.execute`；queued run 直接結束為 `stopped`，running run 改為 `stop_requested`；非 active 回 409 `run_not_active` |
+
+### Slow Query Governance
+
+規格見 [慢查詢治理規格](../specs/active/slow-query-governance.md)。資料來源是 aurora_monitor Lambda 寫入 prod `mainnet_dbms`、測試 `testnet_dbms` 的 `slow_query_patterns`／`slow_query_hourly`，maestro 以 `SLOW_QUERY_DSN` 另開的連線池讀取，只更新治理欄位。未設定 `SLOW_QUERY_DSN` 時 `/status` 回 `200 {"enabled":false}`，其他 API 回 `404 {"error":"slow query governance is not enabled"}`（不使用 5xx）。
+
+共通查詢參數 `from`／`to`（RFC3339，預設最近 24 小時，上限 90 天，`from` 必須早於 `to`）；統計以 `bucket_hour >= from AND bucket_hour < to` 計算，時間一律以 UTC RFC3339 回傳。`{hash}` 必須是 32 碼小寫 hex，否則 400。
+
+| API | Gate | 備註 |
+|---|---|---|
+| `GET /api/dba-tools/slow-queries/status` | `slow_query.read` | 一律 200，回傳 `{"enabled":true}` 或 `{"enabled":false}`；前端先呼叫它，未啟用時不呼叫其他 API |
+| `GET /api/dba-tools/slow-queries/summary` | `slow_query.read` | 各 display_status 數量與範圍內 `total_cnt`／`total_sec`；`new`／`untriaged`／`mute_expired` 只算範圍內有出現的 pattern |
+| `GET /api/dba-tools/slow-queries/trend?pattern=` | `slow_query.read` | 每小時次數與總耗時，依 display_status 分組；`pattern` 為 4~32 碼小寫 hex 前綴，格式不合回 400 |
+| `GET /api/dba-tools/slow-queries/daily-new` | `slow_query.read` | 每天（UTC+8 日期）新出現的 pattern 數 |
+| `GET /api/dba-tools/slow-queries/clusters` | `slow_query.read` | 範圍內有慢查詢的 cluster，回傳 `{"items":["..."]}` |
+| `GET /api/dba-tools/slow-queries/patterns` | `slow_query.read` | 參數 `status`（逗號分隔 display_status）、`cluster`、`q`（4~32 碼小寫 hex 視為 hash 前綴，否則模糊搜尋 SQL）、`sort`（`total_sec`／`cnt`／`avg_sec`／`max_sec`／`last_seen`，皆遞減）、`limit`（預設 50，上限 200）、`offset`；未知 status／sort 回 400。optimizing／regressed 在範圍內沒出現也會列出（統計為 0），但帶 `cluster` 時只列該 cluster 範圍內有出現的 pattern |
+| `GET /api/dba-tools/slow-queries/patterns/{hash}` | `slow_query.read` | 清單欄位加完整 `query_pattern`、`sample_query`、`status_updated_at`、`status_updated_by`；不存在回 404 |
+| `GET /api/dba-tools/slow-queries/patterns/{hash}/trend` | `slow_query.read` | 單一 pattern 每小時次數、總耗時與最大耗時 |
+| `PATCH /api/dba-tools/slow-queries/patterns/{hash}` | `slow_query.write` | `status` 必填且只接受 `new`／`optimizing`／`known`／`resolved`（`regressed` 只由 Lambda 設定）；`known` 未帶 `mute_until` 時預設 30 天後，其他狀態清除 `mute_until`；`resolved` 設 `resolved_at`；`owner`／`ticket_url`／`note` 未帶則不變（長度上限 64／512／1024，`ticket_url` 須為空或 http(s) URL）；寫入 `status_updated_at`／`status_updated_by` 與 `slow_query_status_update` audit（含新舊 status），回傳更新後詳情 |
+
+Lark 卡片按鈕 `{"action":"slow_query_status","pattern_hash":"<32 碼>","status":"optimizing|known|resolved"}` 與工單卡片共用 `POST /api/lark/cards/callback` 與長連線：以 operator 對應 maestro 使用者並要求 `slow_query.write`（全權限群組自動具備），規則同 PATCH，另外 `optimizing` 會把 `owner` 設為操作者（認領）、`known` 靜音 30 天；只回 toast，不更新卡片內容。
 
 ### Scheduled SQL Reports
 
