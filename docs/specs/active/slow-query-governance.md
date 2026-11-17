@@ -166,5 +166,5 @@ GRANT UPDATE (status, owner, ticket_url, note, mute_until, resolved_at, status_u
 ## 前端
 
 - 路由 `/dba-tools/slow-queries`（`RoleRoute` 需 `slow_query.read`），導覽放在 DBA Tools 群組；支援 `?pattern=<hash>` 直接開啟該 pattern 詳情（Lark 卡片連結用）。
-- 版面：時間範圍（24h / 7d / 30d）→ 狀態數量卡片（點擊即篩選）→ 兩張圖（每小時總耗時依狀態堆疊、每天新出現 pattern 數）→ 篩選列（狀態、cluster、搜尋）→ pattern 清單 → 詳情（完整 SQL 可複製、範例 SQL、統計、單一 pattern 趨勢圖、治理表單；沒有 `slow_query.write` 時表單唯讀）。
+- 版面：時間範圍（24h / 7d / 30d）→ 狀態數量卡片（點擊即篩選）→ 兩張圖（每小時總耗時依狀態堆疊、每天新出現 pattern 數）→ 篩選列（狀態、cluster、搜尋）→ pattern 清單（每頁 20 筆，與其他列表頁一致）→ 詳情（完整 SQL 可複製、範例 SQL、統計、單一 pattern 趨勢圖、治理表單；沒有 `slow_query.write` 時表單唯讀）。
 - 三種語系（en / zh-TW / zh-CN）。

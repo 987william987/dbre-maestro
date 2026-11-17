@@ -114,7 +114,7 @@ describe('SlowQueriesPage', () => {
     const hours = (Date.parse(request.searchParams.get('to')!) - Date.parse(request.searchParams.get('from')!)) / 3_600_000
     expect(hours).toBe(24)
     expect(request.searchParams.get('sort')).toBe('total_sec')
-    expect(request.searchParams.get('limit')).toBe('50')
+    expect(request.searchParams.get('limit')).toBe('20')
   })
 
   it('filters the list when a status card is clicked and toggles back off', async () => {
