@@ -140,11 +140,13 @@
 
 ## Lark 卡片按鈕
 
-Lambda 卡片每個 pattern 下一列按鈕（JSON 2.0 `column_set` flow + `button`，`behaviors: [{"type":"callback","value":{...}}]`）：
+Lambda 卡片每個 pattern 一個 JSON 2.0 `overflow`（「⋯」選單，建議）。三個選項共用 `behaviors: [{"type":"callback","value":{...}}]`，value 不帶 status；選到的狀態由 Lark 放在 `event.action.option`（`optimizing` / `known` / `resolved`，`event.action.tag` 為 `overflow`）：
 
 ```json
-{"action": "slow_query_status", "pattern_hash": "<32 碼>", "status": "optimizing" | "known" | "resolved"}
+{"action": "slow_query_status", "pattern_hash": "<32 碼>"}
 ```
+
+舊卡片的按鈕（`button`，value 自帶 `"status": "optimizing" | "known" | "resolved"`）仍照常接受。狀態取值：value 的 `status` 非空就用它，否則用 `option`；不屬於三者或 hash 不是 32 碼小寫 hex 一律 toast error、不改資料。HTTP callback 與長連線兩條入口都會解析 `option`。
 
 maestro 的 `HandleLarkCardAction` 在解析工單 action **之前**辨識 `action == "slow_query_status"`：
 

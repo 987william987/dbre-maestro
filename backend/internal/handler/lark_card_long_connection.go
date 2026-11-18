@@ -157,8 +157,10 @@ func larkCardActionRequestFromTrigger(event *callback.CardActionTriggerEvent) la
 		return larkCardActionRequest{}
 	}
 	action := map[string]any{}
+	option := ""
 	if event.Event.Action != nil {
 		action = event.Event.Action.Value
+		option = strings.TrimSpace(event.Event.Action.Option)
 	}
 	operatorOpenID := ""
 	if event.Event.Operator != nil {
@@ -176,6 +178,7 @@ func larkCardActionRequestFromTrigger(event *callback.CardActionTriggerEvent) la
 		Handled:     boolFromAny(action["handled"]),
 		PatternHash: stringFromAny(action["pattern_hash"]),
 		Status:      stringFromAny(action["status"]),
+		Option:      option,
 	}
 }
 

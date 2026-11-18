@@ -287,7 +287,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | `GET /api/dba-tools/slow-queries/patterns/{hash}/trend` | `slow_query.read` | 單一 pattern 每小時次數、總耗時與最大耗時 |
 | `PATCH /api/dba-tools/slow-queries/patterns/{hash}` | `slow_query.write` | `status` 必填且只接受 `new`／`optimizing`／`known`／`resolved`（`regressed` 只由 Lambda 設定）；`known` 未帶 `mute_until` 時預設 30 天後，其他狀態清除 `mute_until`；`resolved` 設 `resolved_at`；`owner`／`ticket_url`／`note` 未帶則不變（長度上限 64／512／1024，`ticket_url` 須為空或 http(s) URL）；寫入 `status_updated_at`／`status_updated_by` 與 `slow_query_status_update` audit（含新舊 status），回傳更新後詳情 |
 
-Lark 卡片按鈕 `{"action":"slow_query_status","pattern_hash":"<32 碼>","status":"optimizing|known|resolved"}` 與工單卡片共用 `POST /api/lark/cards/callback` 與長連線：以 operator 對應 maestro 使用者並要求 `slow_query.write`（全權限群組自動具備），規則同 PATCH，另外 `optimizing` 會把 `owner` 設為操作者（認領）、`known` 靜音 30 天；只回 toast，不更新卡片內容。
+Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash":"<32 碼>"}`，狀態取自 `action.option`）或舊版按鈕（value 另帶 `"status":"optimizing|known|resolved"`，優先於 option）與工單卡片共用 `POST /api/lark/cards/callback` 與長連線：以 operator 對應 maestro 使用者並要求 `slow_query.write`（全權限群組自動具備），規則同 PATCH，另外 `optimizing` 會把 `owner` 設為操作者（認領）、`known` 靜音 30 天；只回 toast，不更新卡片內容。
 
 ### Scheduled SQL Reports
 
