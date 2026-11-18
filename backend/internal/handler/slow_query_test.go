@@ -15,6 +15,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/go-chi/chi/v5"
+	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 )
 
 const testSlowQueryHash = "44c48623c8fc2a41bf642668cf010878"
@@ -286,6 +287,9 @@ func TestLarkSlowQueryStatusRejectsWithoutUpdate(t *testing.T) {
 		{"no permission", active, []string{"slow_query.read"}, slowQueryLarkAction("known"), "沒有權限。"},
 		{"regressed", active, writer, slowQueryLarkAction("regressed"), "無效的慢查詢操作。"},
 		{"bad hash", active, writer, larkCardActionRequest{Action: larkSlowQueryActionStatus, PatternHash: "zz", Status: "known"}, "無效的慢查詢操作。"},
+		// overflow 選單：value 不帶 status，選項不合法或缺漏都不能落到任何狀態。
+		{"overflow bad option", active, writer, larkCardActionRequest{Action: larkSlowQueryActionStatus, PatternHash: testSlowQueryHash, Option: "regressed"}, "無效的慢查詢操作。"},
+		{"overflow missing option", active, writer, larkCardActionRequest{Action: larkSlowQueryActionStatus, PatternHash: testSlowQueryHash}, "無效的慢查詢操作。"},
 	}
 	for _, tc := range cases {
 		store := &fakeSlowQueryStore{}
@@ -357,5 +361,56 @@ func TestParseLarkCardActionReadsSlowQueryFields(t *testing.T) {
 	got := parseLarkCardAction(payload)
 	if got.Action != larkSlowQueryActionStatus || got.PatternHash != testSlowQueryHash || got.Status != "resolved" || got.OpenID != "ou_x" || got.Ticket != "" {
 		t.Fatalf("parsed = %+v", got)
+	}
+}
+
+// Lambda 改用 overflow 選單後，value 由三個選項共用、不帶 status，選到的狀態只在
+// action.option。兩條入口（HTTP callback 與長連線）都必須讀到 option，並且套用為
+// 狀態更新；否則使用者點選單會一律收到「無效的慢查詢操作」。
+func TestLarkSlowQueryOverflowOptionAppliedFromBothTransports(t *testing.T) {
+	var payload map[string]any
+	raw := `{"event":{"operator":{"open_id":"ou_x"},"action":{"tag":"overflow","option":"known","value":{"action":"slow_query_status","pattern_hash":"` + testSlowQueryHash + `"}}}}`
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatal(err)
+	}
+	fromHTTP := parseLarkCardAction(payload)
+	fromWS := larkCardActionRequestFromTrigger(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
+		Operator: &callback.Operator{OpenID: "ou_x"},
+		Action: &callback.CallBackAction{Tag: "overflow", Option: "known", Value: map[string]any{
+			"action": "slow_query_status", "pattern_hash": testSlowQueryHash,
+		}},
+	}})
+	for name, action := range map[string]larkCardActionRequest{"http": fromHTTP, "long_connection": fromWS} {
+		if action.Status != "" || action.Option != "known" || larkCardActionMissingTarget(action) {
+			t.Fatalf("%s parsed = %+v", name, action)
+		}
+		store := &fakeSlowQueryStore{oldStatus: "new"}
+		user := &model.User{ID: 9, Username: "william", IsActive: true}
+		tickets := &TicketHandler{slowQuery: newLarkSlowQueryHandler(store, user, []string{"slow_query.write"}, nil)}
+		resp, err := tickets.HandleLarkCardAction(context.Background(), action)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if tone, content := toastOf(t, resp); tone != "success" || content != "已將 pattern 44c48623c8fc 標記為已知可忽略（靜音 30 天）" {
+			t.Fatalf("%s toast = %s %q", name, tone, content)
+		}
+		if len(store.updates) != 1 || store.updates[0].Status != "known" {
+			t.Fatalf("%s updates = %+v", name, store.updates)
+		}
+	}
+}
+
+// 舊卡片按鈕的 value 自帶 status，必須優先於 option，維持原行為。
+func TestLarkSlowQueryButtonStatusWinsOverOption(t *testing.T) {
+	store := &fakeSlowQueryStore{}
+	user := &model.User{ID: 9, Username: "william", IsActive: true}
+	h := newLarkSlowQueryHandler(store, user, []string{"slow_query.write"}, nil)
+	action := slowQueryLarkAction("resolved")
+	action.Option = "optimizing"
+	if _, err := h.HandleLarkStatusAction(context.Background(), action); err != nil {
+		t.Fatalf("button: %v", err)
+	}
+	if len(store.updates) != 1 || store.updates[0].Status != "resolved" || store.updates[0].Owner != nil {
+		t.Fatalf("updates = %+v", store.updates)
 	}
 }

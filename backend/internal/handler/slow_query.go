@@ -458,15 +458,21 @@ var slowQueryLarkStatusLabels = map[string]string{
 	model.SlowQueryStatusResolved:   "已修復",
 }
 
-// HandleLarkStatusAction handles the slow_query_status card button. It always
-// returns a toast-only response so the card content stays unchanged.
+// HandleLarkStatusAction handles the slow_query_status card action. Buttons
+// carry the status in value; overflow menus share one value and send the chosen
+// option instead. It always returns a toast-only response so the card content
+// stays unchanged.
 func (h *SlowQueryHandler) HandleLarkStatusAction(ctx context.Context, action larkCardActionRequest) (map[string]any, error) {
 	if h == nil || h.store == nil {
 		return larkCardToast("error", "慢查詢治理未啟用。"), errors.New(slowQueryDisabledMessage)
 	}
-	label, validStatus := slowQueryLarkStatusLabels[action.Status]
+	status := action.Status
+	if status == "" {
+		status = action.Option
+	}
+	label, validStatus := slowQueryLarkStatusLabels[status]
 	if !validStatus || !slowQueryHashPattern.MatchString(action.PatternHash) {
-		return larkCardToast("error", "無效的慢查詢操作。"), fmt.Errorf("invalid slow query action status=%q hash=%q", action.Status, action.PatternHash)
+		return larkCardToast("error", "無效的慢查詢操作。"), fmt.Errorf("invalid slow query action status=%q hash=%q", status, action.PatternHash)
 	}
 	user, err := h.getLarkUser(ctx, action.OpenID, action.UnionID)
 	if err != nil {
@@ -486,8 +492,8 @@ func (h *SlowQueryHandler) HandleLarkStatusAction(ctx context.Context, action la
 		return larkCardToast("error", "沒有權限。"), errors.New("lark operator lacks slow_query.write")
 	}
 
-	req := slowQueryPatchRequest{Status: action.Status}
-	if action.Status == model.SlowQueryStatusOptimizing {
+	req := slowQueryPatchRequest{Status: status}
+	if status == model.SlowQueryStatusOptimizing {
 		owner := user.Username
 		req.Owner = &owner
 	}
