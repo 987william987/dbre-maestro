@@ -25,9 +25,11 @@ type larkCardActionRequest struct {
 	UnionID   string
 	CardStage string
 	Handled   bool
-	// PatternHash and Status are only used by slow_query_status buttons.
+	// PatternHash, Status and Option are only used by slow_query_status actions.
+	// Buttons carry status in value; overflow menus send the chosen option instead.
 	PatternHash string
 	Status      string
+	Option      string
 }
 
 // larkCardActionMissingTarget reports whether a card action lacks the target it
@@ -278,6 +280,7 @@ func parseLarkCardAction(payload map[string]any) larkCardActionRequest {
 		Handled:     boolAt(value, "handled") || boolAt(action, "handled") || boolAt(payload, "handled"),
 		PatternHash: stringAt(value, "pattern_hash"),
 		Status:      stringAt(value, "status"),
+		Option:      stringAt(action, "option"),
 		OpenID: larkFirstNonEmptyString(
 			stringAt(operator, "open_id"),
 			stringAt(operator, "open_id_v2"),
