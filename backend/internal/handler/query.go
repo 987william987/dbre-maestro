@@ -423,6 +423,10 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusForbidden, missingErr.Error())
 			return
 		}
+		if message, ok := querySyntaxErrorMessage(err); ok {
+			jsonErr(w, http.StatusUnprocessableEntity, message)
+			return
+		}
 		slog.Error("query access check failed", "user_id", userID, "connection_id", conn.ID, "err", err)
 		jsonErr(w, http.StatusUnprocessableEntity, "Query access is temporarily unavailable. Please try again later.")
 		return
@@ -2008,4 +2012,15 @@ func redisResultToQueryResult(val interface{}) *masking.QueryResult {
 	default:
 		return &masking.QueryResult{Columns: []string{"result"}, Rows: [][]any{{queryResultCellValue(v)}}}
 	}
+}
+
+// querySyntaxErrorMessage reports a SQL syntax error found while checking query access. Before, any check
+// failure read "Query access is temporarily unavailable", so a typo (or a template placeholder such as
+// <BTC_CONTRACT_ID>) looked like an outage and users kept retrying.
+func querySyntaxErrorMessage(err error) (string, bool) {
+	var syntaxErr *sqlparse.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		return sqlParseErrorMessage(syntaxErr), true
+	}
+	return "", false
 }
