@@ -25,6 +25,20 @@ type larkCardActionRequest struct {
 	UnionID   string
 	CardStage string
 	Handled   bool
+	// PatternHash, Status and Option are only used by slow_query_status actions.
+	// Buttons carry status in value; overflow menus send the chosen option instead.
+	PatternHash string
+	Status      string
+	Option      string
+}
+
+// larkCardActionMissingTarget reports whether a card action lacks the target it
+// needs: ticket actions need a ticket, slow query actions carry their own target.
+func larkCardActionMissingTarget(action larkCardActionRequest) bool {
+	if action.Action == "" {
+		return true
+	}
+	return action.Action != larkSlowQueryActionStatus && action.Ticket == ""
 }
 
 func (h *TicketHandler) LarkCardCallback(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +66,7 @@ func (h *TicketHandler) LarkCardCallback(w http.ResponseWriter, r *http.Request)
 	}
 
 	actionReq := parseLarkCardAction(payload)
-	if actionReq.Action == "" || actionReq.Ticket == "" {
+	if larkCardActionMissingTarget(actionReq) {
 		jsonErr(w, http.StatusBadRequest, "invalid lark card action")
 		return
 	}
@@ -65,6 +79,9 @@ func (h *TicketHandler) LarkCardCallback(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *TicketHandler) HandleLarkCardAction(ctx context.Context, actionReq larkCardActionRequest) (map[string]any, error) {
+	if actionReq.Action == larkSlowQueryActionStatus {
+		return h.slowQuery.HandleLarkStatusAction(ctx, actionReq)
+	}
 	user, err := h.users.GetByLarkOperator(ctx, actionReq.OpenID, actionReq.UnionID)
 	if err != nil {
 		return larkCardToast("error", "resolve lark operator failed"), err
@@ -260,7 +277,10 @@ func parseLarkCardAction(payload map[string]any) larkCardActionRequest {
 			stringAt(action, "card_stage"),
 			stringAt(payload, "card_stage"),
 		),
-		Handled: boolAt(value, "handled") || boolAt(action, "handled") || boolAt(payload, "handled"),
+		Handled:     boolAt(value, "handled") || boolAt(action, "handled") || boolAt(payload, "handled"),
+		PatternHash: stringAt(value, "pattern_hash"),
+		Status:      stringAt(value, "status"),
+		Option:      stringAt(action, "option"),
 		OpenID: larkFirstNonEmptyString(
 			stringAt(operator, "open_id"),
 			stringAt(operator, "open_id_v2"),

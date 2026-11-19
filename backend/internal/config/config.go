@@ -13,6 +13,7 @@ import (
 
 	"github.com/dbre-maestro/maestro/internal/netguard"
 	"github.com/dbre-maestro/maestro/internal/pool"
+	"github.com/go-sql-driver/mysql"
 )
 
 type Config struct {
@@ -37,6 +38,9 @@ type Config struct {
 	PoolProfiles              map[pool.Profile]pool.ProfileConfig
 	ShadowReadonlyPoolEnabled bool
 	DBConnectionHostPolicy    netguard.Config
+	// SlowQueryDSN connects to the aurora_monitor schema (e.g. mainnet_dbms)
+	// read by slow query governance; empty disables the feature.
+	SlowQueryDSN string
 }
 
 type LarkOAuthConfig struct {
@@ -185,6 +189,9 @@ func Load() (*Config, error) {
 			return nil, errors.New("SSO_OIDC_BEARER_ISSUER_URL must be an https URL")
 		}
 	}
+	if err := c.SetSlowQueryDSN(os.Getenv("SLOW_QUERY_DSN")); err != nil {
+		return nil, err
+	}
 	if raw := os.Getenv("RUN_MIGRATIONS_ON_STARTUP"); raw != "" {
 		runMigrations, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -220,6 +227,29 @@ func Load() (*Config, error) {
 	}
 
 	return c, nil
+}
+
+// SetSlowQueryDSN validates the aurora_monitor DSN and forces parseTime=true and
+// loc=UTC, because the slow query repo returns RFC3339 UTC timestamps. Used for
+// both the env var and AWS Secrets Manager; errors never include the DSN since
+// it carries a password.
+func (c *Config) SetSlowQueryDSN(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		c.SlowQueryDSN = ""
+		return nil
+	}
+	parsed, err := mysql.ParseDSN(value)
+	if err != nil {
+		return errors.New("SLOW_QUERY_DSN is not a valid MySQL DSN")
+	}
+	if parsed.DBName == "" {
+		return errors.New("SLOW_QUERY_DSN must include a database name")
+	}
+	parsed.ParseTime = true
+	parsed.Loc = time.UTC
+	c.SlowQueryDSN = parsed.FormatDSN()
+	return nil
 }
 
 func (c *Config) SetEncryptionKey(value string) error {

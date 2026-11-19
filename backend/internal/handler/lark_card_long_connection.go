@@ -70,7 +70,7 @@ func (m *LarkCardCallbackManager) Reload(ctx context.Context) error {
 	dispatcher := dispatcher.NewEventDispatcher("", "")
 	dispatcher.OnP2CardActionTrigger(func(ctx context.Context, event *callback.CardActionTriggerEvent) (*callback.CardActionTriggerResponse, error) {
 		actionReq := larkCardActionRequestFromTrigger(event)
-		if actionReq.Action == "" || actionReq.Ticket == "" {
+		if larkCardActionMissingTarget(actionReq) {
 			return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "error", Content: "Invalid ticket action."}}, nil
 		}
 		resp, err := m.tickets.HandleLarkCardAction(ctx, actionReq)
@@ -157,8 +157,10 @@ func larkCardActionRequestFromTrigger(event *callback.CardActionTriggerEvent) la
 		return larkCardActionRequest{}
 	}
 	action := map[string]any{}
+	option := ""
 	if event.Event.Action != nil {
 		action = event.Event.Action.Value
+		option = strings.TrimSpace(event.Event.Action.Option)
 	}
 	operatorOpenID := ""
 	if event.Event.Operator != nil {
@@ -170,10 +172,13 @@ func larkCardActionRequestFromTrigger(event *callback.CardActionTriggerEvent) la
 			stringFromAny(action["ticket_no"]),
 			stringFromAny(action["ticket_id"]),
 		),
-		OpenID:    operatorOpenID,
-		UnionID:   larkCardActionUnionIDFromRaw(event),
-		CardStage: stringFromAny(action["card_stage"]),
-		Handled:   boolFromAny(action["handled"]),
+		OpenID:      operatorOpenID,
+		UnionID:     larkCardActionUnionIDFromRaw(event),
+		CardStage:   stringFromAny(action["card_stage"]),
+		Handled:     boolFromAny(action["handled"]),
+		PatternHash: stringFromAny(action["pattern_hash"]),
+		Status:      stringFromAny(action["status"]),
+		Option:      option,
 	}
 }
 

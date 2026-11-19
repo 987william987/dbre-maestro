@@ -8,6 +8,7 @@ import (
 
 	"github.com/dbre-maestro/maestro/internal/netguard"
 	"github.com/dbre-maestro/maestro/internal/pool"
+	"github.com/go-sql-driver/mysql"
 )
 
 func setRequiredEnv(t *testing.T) {
@@ -122,6 +123,42 @@ func TestLoadRejectsInvalidMFAEnforcement(t *testing.T) {
 	_, err := Load()
 	if err == nil {
 		t.Fatal("Load() error = nil, want invalid MFA_ENFORCEMENT error")
+	}
+}
+
+// SLOW_QUERY_DSN 啟用慢查詢治理；repo 以 RFC3339 UTC 回傳時間，所以不論設定值為何，
+// 都要強制 parseTime=true、loc=UTC，否則時間欄位會掃描失敗或時區錯位。
+func TestLoadNormalizesSlowQueryDSN(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("SLOW_QUERY_DSN", " maestro_app:s3cr3t@tcp(db.example.com:3306)/mainnet_dbms?charset=utf8mb4&loc=Asia%2FTaipei ")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	parsed, err := mysql.ParseDSN(cfg.SlowQueryDSN)
+	if err != nil {
+		t.Fatalf("normalized DSN does not parse: %v", err)
+	}
+	if parsed.DBName != "mainnet_dbms" || !parsed.ParseTime || parsed.Loc != time.UTC || parsed.Passwd != "s3cr3t" {
+		t.Fatalf("normalized DSN = db %q parseTime %v loc %v", parsed.DBName, parsed.ParseTime, parsed.Loc)
+	}
+}
+
+// DSN 帶密碼：格式錯誤或缺 database name 必須在啟動時擋下，且錯誤訊息不能洩漏 DSN 或密碼。
+func TestLoadRejectsInvalidSlowQueryDSNWithoutLeakingSecret(t *testing.T) {
+	setRequiredEnv(t)
+	for _, dsn := range []string{
+		"maestro_app:s3cr3t@tcp(db.example.com:3306",
+		"maestro_app:s3cr3t@tcp(db.example.com:3306)/",
+	} {
+		t.Setenv("SLOW_QUERY_DSN", dsn)
+		_, err := Load()
+		if err == nil {
+			t.Fatalf("Load() error = nil for %q, want invalid SLOW_QUERY_DSN error", dsn)
+		}
+		if !strings.Contains(err.Error(), "SLOW_QUERY_DSN") || strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "db.example.com") {
+			t.Fatalf("error = %q, want SLOW_QUERY_DSN error without DSN content", err)
+		}
 	}
 }
 

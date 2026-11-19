@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AlertTriangle, Archive, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
+import { Activity, AlertTriangle, Archive, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -96,6 +96,13 @@ const NAV_ITEMS: NavItem[] = [
     to: '/dba-tools/data-archive',
   },
   {
+    key: 'slow-queries',
+    labelKey: 'navigation.slowQueries',
+    icon: Snail,
+    allowed: (permissions) => permissions.includes('slow_query.read'),
+    to: '/dba-tools/slow-queries',
+  },
+  {
     key: 'users',
     labelKey: 'navigation.users',
     icon: Users,
@@ -175,7 +182,7 @@ const NAV_GROUPS = [
   },
   {
     key: 'dbaTools',
-    items: ['/dba-tools/binlog-export', '/dba-tools/sessions-management', '/dba-tools/table-schemas', '/dba-tools/data-archive'],
+    items: ['/dba-tools/binlog-export', '/dba-tools/sessions-management', '/dba-tools/table-schemas', '/dba-tools/data-archive', '/dba-tools/slow-queries'],
   },
   {
     key: 'governance',
@@ -192,6 +199,7 @@ const READ_ONLY_HEADER_NOTICE_ROUTES = [
   { match: (pathname: string) => pathname === '/dba-tools/sessions-management', read: ['db_sessions.read'], write: ['db_sessions.kill', 'db_sessions.loop_kill'] },
   { match: (pathname: string) => pathname === '/dba-tools/table-schemas', read: ['table_schemas.read'], write: ['table_schemas.sync'] },
   { match: (pathname: string) => pathname === '/dba-tools/data-archive', read: ['data_archive.read'], write: ['data_archive.execute'] },
+  { match: (pathname: string) => pathname === '/dba-tools/slow-queries', read: ['slow_query.read'], write: ['slow_query.write'] },
   { match: (pathname: string) => pathname.startsWith('/users'), read: ['users.read'], write: ['users.write'] },
   { match: (pathname: string) => pathname === '/db-connections' || pathname.startsWith('/db-connections/'), read: ['db_connections.read', 'db_connections.overview', 'db_connections.databases', 'db_connections.accounts'], write: ['db_connections.write'] },
   { match: (pathname: string) => pathname === '/masking-rules', read: ['masking_rules.read'], write: ['masking_rules.write'] },
