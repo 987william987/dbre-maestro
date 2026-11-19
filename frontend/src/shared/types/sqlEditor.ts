@@ -7,6 +7,8 @@ export type QueryResult = {
   duration_ms: number
   affected_rows?: number
   command?: string
+  // Admin console: every result set a statement returned (e.g. a procedure with several SELECTs), when more than one.
+  result_sets?: Array<{ columns: string[]; rows: Array<Array<string | null>>; row_count: number }>
   sensitive_override_active?: boolean
   query_context_token?: string
 }
