@@ -29,12 +29,26 @@ func jsonErr(w http.ResponseWriter, status int, msg string) {
 func readOnlySQLErrorMessage(err error) string {
 	var syntaxErr *sqlparse.SyntaxError
 	if errors.As(err, &syntaxErr) {
-		if syntaxErr.StatementSeq > 0 {
-			return fmt.Sprintf("SQL statement %d could not be parsed. It may use syntax that is not supported by the platform parser.", syntaxErr.StatementSeq)
-		}
-		return "SQL could not be parsed. It may use syntax that is not supported by the platform parser."
+		return sqlParseErrorMessage(syntaxErr)
 	}
 	return "only read-only SQL is allowed: " + err.Error()
+}
+
+// sqlParseErrorMessage says where the SQL failed to parse (line and column in the editor) without echoing
+// the SQL text. The parser may also reject valid SQL it does not support, so that possibility is kept.
+func sqlParseErrorMessage(syntaxErr *sqlparse.SyntaxError) string {
+	message := "SQL could not be parsed"
+	if syntaxErr.StatementSeq > 0 {
+		message = fmt.Sprintf("SQL statement %d could not be parsed", syntaxErr.StatementSeq)
+	}
+	if syntaxErr.Line > 0 {
+		message += fmt.Sprintf(" at line %d, column %d", syntaxErr.Line, syntaxErr.Column)
+	}
+	message += ". Check the SQL there; if it is valid, the platform parser may not support this syntax."
+	if syntaxErr.Hint != "" {
+		message += " " + syntaxErr.Hint + "."
+	}
+	return message
 }
 
 func bindJSON(r *http.Request, v any) error {
