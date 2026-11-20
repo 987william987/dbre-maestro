@@ -17,6 +17,7 @@ import type {
   OnlineDDLParameters,
   OnlineDDLRun,
   DDLPrecheckResult,
+  DDLStatsWarmupResult,
 } from '@/shared/types/ticket'
 
 export type TicketListItem = Pick<Ticket,
@@ -403,6 +404,10 @@ export async function retryTicketStatementLockWait(ticketRef: string | number, e
 // Without executionID it covers every pending statement (full-ticket execution).
 export async function precheckTicketDDL(ticketRef: string | number, executionID?: number) {
   return apiClient.post<DDLPrecheckResult>(`/tickets/${ticketRef}/ddl-precheck`, executionID ? { execution_id: executionID } : {})
+}
+
+export async function warmUpTicketDDLStats(ticketRef: string | number, executionID?: number) {
+  return apiClient.post<DDLStatsWarmupResult>(`/tickets/${ticketRef}/ddl-stats-warmup`, executionID ? { execution_id: executionID } : {})
 }
 
 export async function stopTicketStatement(ticketRef: string | number, executionID: number) {
