@@ -101,22 +101,23 @@ type TicketScope struct {
 }
 
 type TicketExecution struct {
-	ID                 uint64     `db:"id"                  json:"id"`
-	TicketID           uint64     `db:"ticket_id"           json:"ticket_id"`
-	Seq                int        `db:"seq"                 json:"seq"`
-	SQLStmt            string     `db:"sql_stmt"            json:"sql_stmt"`
-	Status             string     `db:"status"              json:"status"`
-	RowsAffected       *int64     `db:"rows_affected"       json:"rows_affected,omitempty"`
-	ErrorMsg           *string    `db:"error_msg"           json:"error_msg,omitempty"`
-	StartedAt          *time.Time `db:"started_at"          json:"started_at,omitempty"`
-	CompletedAt        *time.Time `db:"completed_at"        json:"completed_at,omitempty"`
-	DurationMs         *int64     `db:"duration_ms"         json:"duration_ms,omitempty"`
-	SentToDBAt         *time.Time `db:"sent_to_db_at"       json:"sent_to_db_at,omitempty"`
-	DBProcessType      *string    `db:"db_process_type"     json:"db_process_type,omitempty"`
-	DBProcessID        *uint64    `db:"db_process_id"       json:"db_process_id,omitempty"`
-	InterruptionReason *string    `db:"interruption_reason" json:"interruption_reason,omitempty"`
-	OutcomeConfidence  *string    `db:"outcome_confidence"  json:"outcome_confidence,omitempty"`
-	LockWaitRetryCount int        `db:"lock_wait_retry_count" json:"lock_wait_retry_count"`
+	ID                 uint64               `db:"id"                  json:"id"`
+	TicketID           uint64               `db:"ticket_id"           json:"ticket_id"`
+	Seq                int                  `db:"seq"                 json:"seq"`
+	SQLStmt            string               `db:"sql_stmt"            json:"sql_stmt"`
+	Status             string               `db:"status"              json:"status"`
+	RowsAffected       *int64               `db:"rows_affected"       json:"rows_affected,omitempty"`
+	ErrorMsg           *string              `db:"error_msg"           json:"error_msg,omitempty"`
+	StartedAt          *time.Time           `db:"started_at"          json:"started_at,omitempty"`
+	CompletedAt        *time.Time           `db:"completed_at"        json:"completed_at,omitempty"`
+	DurationMs         *int64               `db:"duration_ms"         json:"duration_ms,omitempty"`
+	StatsWarmup        ExecutionStatsWarmup `db:"stats_warmup" json:"stats_warmup,omitempty"`
+	SentToDBAt         *time.Time           `db:"sent_to_db_at"       json:"sent_to_db_at,omitempty"`
+	DBProcessType      *string              `db:"db_process_type"     json:"db_process_type,omitempty"`
+	DBProcessID        *uint64              `db:"db_process_id"       json:"db_process_id,omitempty"`
+	InterruptionReason *string              `db:"interruption_reason" json:"interruption_reason,omitempty"`
+	OutcomeConfidence  *string              `db:"outcome_confidence"  json:"outcome_confidence,omitempty"`
+	LockWaitRetryCount int                  `db:"lock_wait_retry_count" json:"lock_wait_retry_count"`
 }
 
 type TicketReviewResult struct {
@@ -253,6 +254,31 @@ func (tables TicketReviewTables) Value() (driver.Value, error) {
 		return nil, err
 	}
 	return string(data), nil
+}
+
+// ExecutionStatsWarmup is the stored ANALYZE warm-up detail of an execution, passed through to the API as
+// is; NULL (no warm-up) scans to nil, which json.RawMessage cannot do.
+type ExecutionStatsWarmup json.RawMessage
+
+func (warmup ExecutionStatsWarmup) MarshalJSON() ([]byte, error) {
+	if len(warmup) == 0 {
+		return []byte("null"), nil
+	}
+	return warmup, nil
+}
+
+func (warmup *ExecutionStatsWarmup) Scan(value any) error {
+	switch typed := value.(type) {
+	case nil:
+		*warmup = nil
+	case []byte:
+		*warmup = append(ExecutionStatsWarmup(nil), typed...)
+	case string:
+		*warmup = ExecutionStatsWarmup(typed)
+	default:
+		return fmt.Errorf("scan execution stats warmup: unsupported type %T", value)
+	}
+	return nil
 }
 
 func (tables *TicketReviewTables) Scan(value any) error {

@@ -103,6 +103,7 @@ export type TicketExecution = {
   started_at?: string | null
   completed_at?: string | null
   duration_ms?: number | null
+  stats_warmup?: DDLStatsWarmupResult | null
   sent_to_db_at?: string | null
   db_process_type?: string | null
   db_process_id?: number | null
@@ -139,6 +140,19 @@ export type DDLPrecheckResult = {
     info: string
   }>
   unavailable: Array<{ check: 'metadata_locks' | 'long_transactions'; reason: string; detail?: string }>
+}
+
+export type DDLStatsWarmupResult = {
+  // Total warm-up time; only recorded for the warm-up that runs right before execution.
+  warmup_ms?: number
+  tables: Array<{
+    database: string
+    table: string
+    rounds_ms: number[]
+    estimated_block_ms: number
+    stop_reason: 'max_rounds' | 'no_gain' | 'time_budget' | 'error'
+    error?: string
+  }>
 }
 
 export type OnlineDDLMode = 'gh-ost' | 'pt-osc'
