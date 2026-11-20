@@ -310,9 +310,9 @@ export const en = {
     full_table_scan: 'table "{{table}}" uses full table scan (type={{type}}, ~{{rows}} rows)',
     high_row_count: 'table "{{table}}" estimated rows {{rows}} exceeds threshold {{threshold}}',
     ddl_table_rebuild: {
-      copy: 'MySQL will run this with COPY: the whole table is rebuilt and writes are blocked throughout. Use gh-ost / pt-osc instead',
+      copy: 'Expected native algorithm: COPY, writes are blocked throughout; use gh-ost / pt-osc instead',
       inplace: {
-        message: 'MySQL will run this with INPLACE ({{detail}}; writes are not blocked, but time and IO grow with table size){{advice}}',
+        message: 'Expected native algorithm: INPLACE ({{detail}}){{advice}}',
         detail: {
           instant_limit: 'this table has reached {{versions}}/{{limit}} INSTANT changes, so MySQL rebuilds the whole table',
           rebuild: 'LOCK={{lock}}, rebuilds the whole table',
@@ -326,7 +326,7 @@ export const en = {
       },
     },
     ddl_algorithm: {
-      instant: 'Execution: INSTANT (metadata only, no table rebuild)',
+      instant: 'Expected native algorithm: INSTANT',
       version_mismatch: 'Note: the execution method was decided on platform MySQL {{shadow}} while the target runs {{target}}; results may differ between versions',
     },
     max_index_count: 'The table will have {{count}} indexes (excluding the primary key), above the recommended {{limit}}; every index slows down writes',
