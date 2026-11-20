@@ -202,7 +202,7 @@ def group_a():
     expect("A3 utf8mb3 建表", *ticket_review("ddl", utf8), "error", ["使用 utf8"])
     expect("A4 ADD COLUMN → INSTANT", *ticket_review("ddl", alter + "ADD COLUMN c1 INT NOT NULL DEFAULT 0 COMMENT 'c1'"), "pass", ["執行方式：INSTANT"])
     expect("A5 INT→BIGINT → COPY", *ticket_review("ddl", alter + "MODIFY amount BIGINT NOT NULL DEFAULT 0 COMMENT 'amount'"), "warn",
-           ["MySQL 將以 COPY 執行", "gh-ost"])
+           ["原生預計執行方式：COPY", "gh-ost"])
     modify_name = alter + "MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
     expect("A6 NULL→NOT NULL → INPLACE 重建（未超門檻）", *ticket_review("ddl", modify_name), "warn",
            ["INPLACE", "重建整張表"], ["gh-ost", "無法判斷", "約"])
@@ -254,7 +254,7 @@ def group_c():
     st, tx, sts, _ = plan_preview(copy_ddl + "; UPDATE t_order SET amount = 1 WHERE amount > 0")
     dml = next(s for s in sts if s["kind"] == "update")
     expect("C3 依賴本次 DDL 的 DML：掃描列數規則延到執行前", st, tx + f"\nconfidence={dml.get('scan_rows_confidence')}", "passed",
-           ["MySQL 將以 COPY 執行", "confidence=untrusted"], ["full table scan", "exceeds threshold"])
+           ["原生預計執行方式：COPY", "confidence=untrusted"], ["full table scan", "exceeds threshold"])
 
     independent = "UPDATE t_order SET amount = 1 WHERE user_id BETWEEN 1 AND 5"
     st, tx, sts, _ = plan_preview("ALTER TABLE t_small ADD COLUMN w INT NOT NULL DEFAULT 0 COMMENT 'w'; " + independent)

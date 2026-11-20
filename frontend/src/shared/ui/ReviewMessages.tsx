@@ -21,6 +21,20 @@ function reviewMessageTone(message: string) {
   return 'text-muted'
 }
 
+// scrollWidth is rounded to whole pixels, so text only a fraction of a pixel wider than the line (common
+// with CJK text) is cut off with an ellipsis yet reports no overflow; compare the fractional text width too.
+function isLineTruncated(line: Element) {
+  if (line.scrollWidth > line.clientWidth) {
+    return true
+  }
+  const range = document.createRange()
+  if (typeof range.getBoundingClientRect !== 'function') {
+    return false
+  }
+  range.selectNodeContents(line)
+  return range.getBoundingClientRect().width > line.getBoundingClientRect().width
+}
+
 // The block keeps one fixed width in both states so expanding never reflows the table
 // column. The toggle only appears when something is actually hidden: lines beyond the
 // collapsed limit, or a line cut off by the width.
@@ -44,7 +58,7 @@ export function ReviewMessages({ value, issues, empty = '—' }: ReviewMessagesP
       return
     }
     function measure() {
-      setLineTruncated(Array.from(list?.children ?? []).some((line) => line.scrollWidth > line.clientWidth))
+      setLineTruncated(Array.from(list?.children ?? []).some(isLineTruncated))
     }
     measure()
     if (typeof ResizeObserver === 'undefined') {

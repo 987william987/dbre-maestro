@@ -365,13 +365,13 @@ func hybridPreviewTestHandler(store changePlanStore) (*ChangePlanHandler, *fakeM
 // statement (and therefore the child ticket's review results), not be computed and then dropped.
 func TestChangePlanPreviewIncludesShadowDDLFindings(t *testing.T) {
 	h, factory := hybridPreviewTestHandler(&fakeChangePlanStore{})
-	factory.findings = ddlStandardFindings{status: "warn", issues: model.ReviewIssues{{Level: "warn", Code: "ddl_table_rebuild.copy", Text: "MySQL 將以 COPY 執行"}}}
+	factory.findings = ddlStandardFindings{status: "warn", issues: model.ReviewIssues{{Level: "warn", Code: "ddl_table_rebuild.copy", Text: "原生預計執行方式：COPY"}}}
 	rec := httptest.NewRecorder()
 	h.Preview(rec, changePlanTestRequest(http.MethodPost, `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"ALTER TABLE t MODIFY amount BIGINT"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("response=%d %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"status":"warn"`) || !strings.Contains(rec.Body.String(), `MySQL 將以 COPY 執行`) || !strings.Contains(rec.Body.String(), `"full_review_status":"passed"`) {
+	if !strings.Contains(rec.Body.String(), `"status":"warn"`) || !strings.Contains(rec.Body.String(), `原生預計執行方式：COPY`) || !strings.Contains(rec.Body.String(), `"full_review_status":"passed"`) {
 		t.Fatalf("shadow DDL finding missing from preview: %s", rec.Body.String())
 	}
 
@@ -567,7 +567,7 @@ func TestChangePlanPreviewRoutesDMLByDependency(t *testing.T) {
 func TestChangePlanWithWarningCanBeCreated(t *testing.T) {
 	store := &fakeChangePlanStore{}
 	h, factory := hybridPreviewTestHandler(store)
-	factory.findings = ddlStandardFindings{status: "warn", issues: model.ReviewIssues{{Level: "warn", Code: "ddl_table_rebuild.copy", Text: "MySQL 將以 COPY 執行"}}}
+	factory.findings = ddlStandardFindings{status: "warn", issues: model.ReviewIssues{{Level: "warn", Code: "ddl_table_rebuild.copy", Text: "原生預計執行方式：COPY"}}}
 	body := `{"title":"release","default_db_connection_id":2,"default_database_name":"app","sql_content":"ALTER TABLE t MODIFY amount BIGINT"}`
 	previewRecorder := httptest.NewRecorder()
 	h.Preview(previewRecorder, changePlanTestRequest(http.MethodPost, body))

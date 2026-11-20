@@ -306,9 +306,9 @@ export const zhCN = {
     full_table_scan: '表 "{{table}}" 会全表扫描（type={{type}}，约 {{rows}} 行）',
     high_row_count: '表 "{{table}}" 预估扫描 {{rows}} 行，超过阈值 {{threshold}}',
     ddl_table_rebuild: {
-      copy: 'MySQL 将以 COPY 执行：重建整张表，执行期间阻塞写入。建议改用 gh-ost / pt-osc 执行',
+      copy: '原生预计执行方式：COPY，执行期间阻塞写入，建议改用 gh-ost / pt-osc 执行',
       inplace: {
-        message: 'MySQL 将以 INPLACE 执行（{{detail}}；不阻塞写入，但耗时与 IO 随表大小增加）{{advice}}',
+        message: '原生预计执行方式：INPLACE（{{detail}}）{{advice}}',
         detail: {
           instant_limit: '此表 INSTANT 次数已达 {{versions}}/{{limit}}，MySQL 会改为重建整张表',
           rebuild: 'LOCK={{lock}}，重建整张表',
@@ -322,7 +322,7 @@ export const zhCN = {
       },
     },
     ddl_algorithm: {
-      instant: '执行方式：INSTANT（只改 metadata，不重建表）',
+      instant: '原生预计执行方式：INSTANT',
       version_mismatch: '注意：执行方式以平台 MySQL {{shadow}} 判断，目标为 {{target}}，版本不同时结果可能有差异',
     },
     max_index_count: '表的索引数量（不含主键）将达 {{count}} 个，超过建议上限 {{limit}}；每个索引都会拖慢写入',
