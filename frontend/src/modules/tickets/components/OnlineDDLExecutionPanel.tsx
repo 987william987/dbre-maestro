@@ -118,7 +118,7 @@ export function OnlineDDLExecutionPanel(props: Props) {
   const eligible = props.onlineDDLEligible !== false
   const modeDisabled = mode !== 'native' && (!eligible || props.modes[mode]?.enabled !== true || props.modes[mode]?.unavailable === true)
   return (
-    <div className="flex min-w-[250px] items-center gap-2">
+    <div className="flex items-center gap-2">
       <DropdownSelect
         ariaLabel={t('onlineDDLPanel.executionMode', { seq: props.execution.seq })}
         value={mode}
@@ -133,7 +133,7 @@ export function OnlineDDLExecutionPanel(props: Props) {
           }] : []),
         ]}
         menuPortal
-        className="flex-1"
+        className="w-[120px] shrink-0"
         triggerClassName="h-8"
       />
       {mode !== 'native' ? (

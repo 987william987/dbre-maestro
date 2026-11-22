@@ -4014,6 +4014,10 @@ func (h *TicketHandler) executeTicketStatementSQL(ctx context.Context, ticket *m
 		if _, err := pinnedConn.ExecContext(ctx, fmt.Sprintf("SET SESSION lock_wait_timeout = %d", h.ddlNativeLockWaitTimeoutSeconds(ctx))); err != nil {
 			return nil, nil, false, fmt.Errorf("set lock_wait_timeout: %w", err)
 		}
+		// After lock_wait_timeout is set, so a warm-up ANALYZE that cannot get its lock fails fast too.
+		if resolvedConn.DBType == "mysql" {
+			h.warmUpBeforeNativeDDL(ctx, pinnedConn, ticket, execRow, executorID)
+		}
 	}
 	return h.execRegisteredTicketStatement(ctx, pinnedConn, execRow, activeSQLQuery{
 		UserID:         executorID,

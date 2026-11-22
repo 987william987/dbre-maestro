@@ -1525,6 +1525,7 @@ func (r *TicketRepo) MarkExecutionRunningIfPending(ctx context.Context, id uint6
 		     completed_at = NULL,
 		     error_msg = NULL,
 		     duration_ms = NULL,
+		     stats_warmup = NULL,
 		     sent_to_db_at = NULL,
 		     db_process_type = NULL,
 		     db_process_id = NULL,
@@ -1643,6 +1644,13 @@ func (r *TicketRepo) MarkExecutionInterrupted(ctx context.Context, id uint64, me
 }
 
 // ListExecutions returns all execution rows for a ticket, ordered by seq.
+// MarkExecutionStatsWarmup records the ANALYZE warm-up (total time and rounds) separately from
+// duration_ms, which only covers the statement itself.
+func (r *TicketRepo) MarkExecutionStatsWarmup(ctx context.Context, id uint64, warmup []byte) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE ticket_executions SET stats_warmup = ? WHERE id = ?`, warmup, id)
+	return err
+}
+
 func (r *TicketRepo) ListExecutions(ctx context.Context, ticketID uint64) ([]model.TicketExecution, error) {
 	var execs []model.TicketExecution
 	err := r.db.SelectContext(ctx, &execs,

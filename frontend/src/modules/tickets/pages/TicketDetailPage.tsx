@@ -9,12 +9,14 @@ import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
-import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace, DDLPrecheckResult } from '@/shared/types/ticket'
+import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace, DDLPrecheckResult, DDLStatsWarmupResult } from '@/shared/types/ticket'
 import type { TicketStatus } from '@/shared/types/ticket'
 import type { CurrentUser } from '@/shared/types/auth'
 import type { AuditLog } from '@/shared/types/audit'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DDLPrecheckSummary } from '@/modules/tickets/components/DDLPrecheckSummary'
+import { DDLStatsWarmupPanel } from '@/modules/tickets/components/DDLStatsWarmupPanel'
+import { ExecutionWarmupInfo } from '@/modules/tickets/components/ExecutionWarmupInfo'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
@@ -712,6 +714,9 @@ type StatementResultRow = {
   rowsAffected: number | null
   executionStatus: string | null
   duration: string | null
+  // ANALYZE warm-up before an ADD/DROP COLUMN; not part of the statement's own duration.
+  warmup: DDLStatsWarmupResult | null
+  durationMs: number | null
   errorMessage: string | null
   sentToDBAt: string | null
   dbProcessType: string | null
@@ -858,6 +863,8 @@ function buildStatementResults(detail: TicketDetail) {
       rowsAffected: existing?.rowsAffected ?? null,
       executionStatus: existing?.executionStatus ?? null,
       duration: existing?.duration ?? null,
+      warmup: existing?.warmup ?? null,
+      durationMs: existing?.durationMs ?? null,
       errorMessage: existing?.errorMessage ?? null,
       sentToDBAt: existing?.sentToDBAt ?? null,
       dbProcessType: existing?.dbProcessType ?? null,
@@ -889,6 +896,8 @@ function buildStatementResults(detail: TicketDetail) {
         : typeof execution.duration_ms === 'number'
           ? `${(execution.duration_ms / 1000).toFixed(3)}s`
           : formatExecutionDuration(execution.started_at, execution.completed_at),
+      warmup: execution.stats_warmup ?? null,
+      durationMs: execution.duration_ms ?? null,
       errorMessage: execution.interruption_reason === 'lock_wait_timeout'
         ? formatLockWaitTimeoutMessage(execution.duration_ms, detail.capabilities?.lock_wait_timeout_seconds)
         : formatExecutionOutcomeMessage(execution.outcome_confidence, execution.interruption_reason, execution.error_msg),
@@ -1435,8 +1444,8 @@ export function TicketDetailPage() {
       })
   }
 
-  // Runs a native DDL statement after the pre-flight check: a clean check executes immediately, anything
-  // else (holders, long transactions, or a check that could not run) asks the executor to confirm.
+  // Runs a native DDL statement after the pre-flight check. The executor always confirms, so an ADD/DROP
+  // COLUMN can be warmed up and its blocking time estimated first; warnings use the danger styling.
   async function runNativeDDLWithPrecheck(executionID: number, action: () => Promise<Ticket | void>) {
     if (!ticket) return
     setActingExecutionID(executionID)
@@ -1446,10 +1455,6 @@ export function TicketDetailPage() {
       result = await precheckTicketDDL(ticket.ticket_no, executionID)
     } catch (requestError) {
       precheckError = requestError instanceof ApiError ? requestError.message : t('tickets.ddlPrecheck.requestFailed')
-    }
-    if (result?.status === 'clear') {
-      await runStatementAction(executionID, action)
-      return
     }
     setActingExecutionID(null)
     setStatementPrecheck({ executionID, action, result, error: precheckError })
@@ -1819,7 +1824,12 @@ export function TicketDetailPage() {
                                 <RollbackStatusCell rollback={row.rollback} />
                               </DataTableCell>
                             ) : null}
-                            <DataTableCell className="break-words align-middle leading-6">{row.duration ?? '—'}</DataTableCell>
+                            <DataTableCell className="break-words align-middle leading-6">
+                              <span className="inline-flex items-center whitespace-nowrap">
+                                {row.duration ?? '—'}
+                                {row.warmup ? <ExecutionWarmupInfo warmup={row.warmup} durationMs={row.durationMs} /> : null}
+                              </span>
+                            </DataTableCell>
                             {showErrorMessageColumn ? (
                               <DataTableCell className="break-words align-middle leading-6 text-muted">{row.errorMessage || '—'}</DataTableCell>
                             ) : null}
@@ -2178,10 +2188,15 @@ export function TicketDetailPage() {
 
       <ConfirmDialog
         open={statementPrecheck !== null}
-        title={t('tickets.ddlPrecheck.confirmTitle')}
-        description={<DDLPrecheckSummary loading={false} result={statementPrecheck?.result ?? null} requestError={statementPrecheck?.error ?? ''} />}
-        confirmLabel={t('tickets.ddlPrecheck.proceed')}
-        tone="danger"
+        title={statementPrecheck?.result?.status === 'clear' ? t('tickets.ddlPrecheck.confirmTitleClear') : t('tickets.ddlPrecheck.confirmTitle')}
+        description={
+          <div className="space-y-3">
+            <DDLPrecheckSummary loading={false} result={statementPrecheck?.result ?? null} requestError={statementPrecheck?.error ?? ''} />
+            {ticket && statementPrecheck ? <DDLStatsWarmupPanel ticketNo={ticket.ticket_no} executionID={statementPrecheck.executionID} /> : null}
+          </div>
+        }
+        confirmLabel={statementPrecheck?.result?.status === 'clear' ? t('tickets.ddlPrecheck.proceedClear') : t('tickets.ddlPrecheck.proceed')}
+        tone={statementPrecheck?.result?.status === 'clear' ? 'default' : 'danger'}
         panelClassName="max-w-2xl"
         onCancel={() => setStatementPrecheck(null)}
         onConfirm={() => {
@@ -2217,6 +2232,7 @@ export function TicketDetailPage() {
                     {ticket?.ticket_type === 'ddl' ? (
                       <DDLPrecheckSummary loading={executePrecheck.loading} result={executePrecheck.result} requestError={executePrecheck.error} />
                     ) : null}
+                    {ticket?.ticket_type === 'ddl' ? <DDLStatsWarmupPanel ticketNo={ticket.ticket_no} /> : null}
                     {ticket?.ticket_type === 'dml' ? (
                       <div className="space-y-2">
                         <p className="text-[12px] font-semibold text-faint">{t('tickets.detailActions.confirm.dmlMode')}</p>

@@ -125,13 +125,13 @@ describe('ChangePlanCreatePage', () => {
   it('shows review notes for passed statements such as the DDL execution method', async () => {
     vi.mocked(previewChangePlan).mockResolvedValue({
       ...preview,
-      stages: [{ ...preview.stages[0], items: [{ ...preview.stages[0].items[0], statements: [{ ...preview.stages[0].items[0].statements[0], status: 'pass' as const, message: '執行方式：INSTANT（只改 metadata，不重建表）' }] }] }],
+      stages: [{ ...preview.stages[0], items: [{ ...preview.stages[0].items[0], statements: [{ ...preview.stages[0].items[0].statements[0], status: 'pass' as const, message: '原生預計執行方式：INSTANT' }] }] }],
     })
     render(<MemoryRouter><ChangePlanCreatePage /></MemoryRouter>)
     await fillTwoBlocks()
     fireEvent.click(screen.getByRole('button', { name: 'SQL Review' }))
 
-    expect(await screen.findByText('執行方式：INSTANT（只改 metadata，不重建表）')).toBeInTheDocument()
+    expect(await screen.findByText('原生預計執行方式：INSTANT')).toBeInTheDocument()
   })
 
   it('submits the exact read-only stage preview without a redundant review step', async () => {

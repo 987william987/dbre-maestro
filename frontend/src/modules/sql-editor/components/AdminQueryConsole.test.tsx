@@ -167,6 +167,25 @@ describe('AdminQueryConsole', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:test')
   })
 
+  // A procedure can return several result sets (like the mysql client prints them); showing only the first hid data.
+  it('一條語句回傳多個結果集時逐一顯示', async () => {
+    mockedExecuteAdminQuery.mockResolvedValue({
+      columns: ['a'], rows: [['1']], row_count: 1, duration_ms: 2, command: 'QUERY',
+      result_sets: [
+        { columns: ['a'], rows: [['1']], row_count: 1 },
+        { columns: ['b', 'c'], rows: [['2', '3']], row_count: 1 },
+      ],
+    })
+    render(<AdminQueryConsole connection={connection} database="maestro" schema="" endpoint="primary.local:3306" credentialRole="readwrite" onExit={vi.fn()} />)
+
+    fireEvent.change(screen.getByLabelText('Administrator command'), { target: { value: 'CALL two_sets()' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Execute' }))
+    expect(await screen.findByText('b')).toBeInTheDocument()
+    expect(screen.getByText('c')).toBeInTheDocument()
+    expect(screen.getByText('3')).toBeInTheDocument()
+    expect(screen.getAllByText('a')).toHaveLength(1)
+  })
+
   it('MySQL USE 成功後會保存 session database，讓後續 SHOW TABLES 使用同一個庫', async () => {
     mockedExecuteAdminQuery
       .mockResolvedValueOnce({ columns: [], rows: [], row_count: 0, duration_ms: 1, command: 'USE', affected_rows: 0 })

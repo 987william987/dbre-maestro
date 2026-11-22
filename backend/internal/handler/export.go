@@ -247,6 +247,10 @@ func (h *ExportHandler) Create(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusForbidden, missingErr.Error())
 			return
 		}
+		if message, ok := querySyntaxErrorMessage(err); ok {
+			jsonErr(w, http.StatusUnprocessableEntity, message)
+			return
+		}
 		slog.Error("query access check failed for export", "user_id", userID, "connection_id", conn.ID, "err", err)
 		jsonErr(w, http.StatusUnprocessableEntity, "Query access is temporarily unavailable. Please try again later.")
 		return

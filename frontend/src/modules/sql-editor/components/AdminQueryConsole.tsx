@@ -247,6 +247,12 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
                 <pre className="mb-3 whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-slate-200"><span className="text-amber-400">SQL&gt; </span>{entry.sql}</pre>
                 {entry.error ? (
                   <pre className="whitespace-pre-wrap font-mono text-[12px] text-red-300">ERROR: {entry.error}</pre>
+                ) : entry.result?.result_sets && entry.result.result_sets.length > 1 ? (
+                  <div className="space-y-4">
+                    {entry.result.result_sets.map((set, setIndex) => (
+                      <AdminResult key={setIndex} entry={{ ...entry, result: { ...entry.result!, ...set, result_sets: undefined } }} />
+                    ))}
+                  </div>
                 ) : <AdminResult entry={entry} />}
                 {entry.result ? <p className="mt-2 font-mono text-[11px] text-slate-500">{t('sqlEditorPage.admin.resultMeta', { count: entry.result.row_count, duration: entry.result.duration_ms })}</p> : null}
               </section>

@@ -248,7 +248,7 @@ func (h *TicketHandler) evaluateTableRebuild(
 		findings.add(rules, "ddl_table_rebuild", model.ReviewIssue{
 			Code:   "ddl_table_rebuild.copy",
 			Params: map[string]any{"rows": rows},
-			Text:   "MySQL 將以 COPY 執行：重建整張表，執行期間擋住寫入。建議改用 gh-ost / pt-osc 執行",
+			Text:   "原生預計執行方式：COPY，執行期間擋住寫入，建議改用 gh-ost / pt-osc 執行",
 		})
 	case probe.algorithm == "INPLACE" || instantLimitReached:
 		// params mirror the message parts so the UI can compose the same sentence in another language.
@@ -268,7 +268,7 @@ func (h *TicketHandler) evaluateTableRebuild(
 			params["detail"] = "no_rebuild"
 			detail = fmt.Sprintf("LOCK=%s，不重建表", lockLabel(probe))
 		}
-		message := fmt.Sprintf("MySQL 將以 INPLACE 執行（%s；不擋寫入，但耗時與 IO 隨表大小增加）", detail)
+		message := fmt.Sprintf("原生預計執行方式：INPLACE（%s）", detail)
 		switch {
 		case rows == nil:
 			params["advice"] = "rows_unknown"
@@ -279,7 +279,7 @@ func (h *TicketHandler) evaluateTableRebuild(
 		}
 		findings.add(rules, "ddl_table_rebuild", model.ReviewIssue{Code: "ddl_table_rebuild.inplace", Params: params, Text: message})
 	default:
-		findings.note(model.ReviewIssue{Code: "ddl_algorithm.instant", Text: "執行方式：INSTANT（只改 metadata，不重建表）"})
+		findings.note(model.ReviewIssue{Code: "ddl_algorithm.instant", Text: "原生預計執行方式：INSTANT"})
 	}
 	if note := mysqlVersionMismatchNote(ctx, readonlyDB, session); note.Text != "" {
 		findings.note(note)
