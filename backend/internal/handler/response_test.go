@@ -18,9 +18,8 @@ func TestReadOnlySQLErrorMessageDistinguishesUnsupportedParserSyntax(t *testing.
 	}
 
 	got := readOnlySQLErrorMessage(err)
-	want := "SQL statement 1 could not be parsed. It may use syntax that is not supported by the platform parser."
-	if got != want {
-		t.Fatalf("readOnlySQLErrorMessage() = %q, want %q", got, want)
+	if !strings.HasPrefix(got, "SQL statement 1 could not be parsed at line 1, column ") || !strings.Contains(got, "platform parser may not support this syntax") {
+		t.Fatalf("readOnlySQLErrorMessage() = %q, want the position and the unsupported-syntax possibility", got)
 	}
 	if strings.Contains(got, "BTCUSDC") || strings.Contains(got, "only read-only SQL") {
 		t.Fatalf("parser compatibility error should not expose SQL or report a read-only violation: %q", got)

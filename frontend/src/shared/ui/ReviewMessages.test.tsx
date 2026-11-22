@@ -28,6 +28,23 @@ describe('ReviewMessages', () => {
       if (scrollSpy) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', scrollSpy)
     }
   })
+
+  // scrollWidth rounds to whole pixels: a CJK line 0.3px wider than the column showed an ellipsis with no
+  // way to read the rest.
+  it('文字只超出欄寬不到 1px 而被截斷時也提供展開', () => {
+    const rangeRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+    const elementRect = HTMLElement.prototype.getBoundingClientRect
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => ({ width: 400.3 }) as DOMRect })
+    HTMLElement.prototype.getBoundingClientRect = () => ({ width: 400 }) as DOMRect
+    try {
+      render(<ReviewMessages value={'[warn] 原生預計執行方式：INPLACE（LOCK=NONE，重建整張表）'} />)
+      expect(screen.getByRole('button', { name: 'Show full review messages' })).toBeInTheDocument()
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = elementRect
+      if (rangeRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', rangeRect)
+      else delete (Range.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect
+    }
+  })
 })
 
 describe('ReviewMessages issues', () => {

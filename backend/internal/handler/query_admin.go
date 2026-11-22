@@ -15,6 +15,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/pool"
 	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/dbre-maestro/maestro/internal/sqlreview"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -262,46 +263,7 @@ func (h *QueryHandler) runAdminStatement(ctx context.Context, conn *model.DBConn
 		defer killAdminStatementAfterTimeout(ctx, h.activeQueries, queryExecutionID, active, cancelActiveSQLQuery)
 	}
 
-	if adminStatementReturnsRows(statement) {
-		rows, err := pinned.QueryContext(execCtx, statement)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		columns, err := rows.Columns()
-		if err != nil {
-			return nil, err
-		}
-		columnTypes, _ := rows.ColumnTypes()
-		databaseTypes := make([]string, len(columns))
-		for i := range columns {
-			if i < len(columnTypes) {
-				databaseTypes[i] = columnTypes[i].DatabaseTypeName()
-			}
-		}
-		items := make([][]any, 0)
-		for rows.Next() {
-			values := make([]any, len(columns))
-			pointers := make([]any, len(columns))
-			for i := range values {
-				pointers[i] = &values[i]
-			}
-			if err := rows.Scan(pointers...); err != nil {
-				return nil, err
-			}
-			for i, value := range values {
-				values[i] = queryResultCellValueForDatabaseType(value, databaseTypes[i])
-			}
-			items = append(items, values)
-		}
-		return map[string]any{"columns": columns, "rows": items, "row_count": len(items), "affected_rows": int64(0), "command": "QUERY"}, rows.Err()
-	}
-	result, err := pinned.ExecContext(execCtx, statement)
-	if err != nil {
-		return nil, err
-	}
-	affected, _ := result.RowsAffected()
-	return map[string]any{"columns": []string{}, "rows": [][]any{}, "row_count": 0, "affected_rows": affected, "command": strings.ToUpper(strings.Fields(statement)[0])}, nil
+	return executeAdminStatement(execCtx, pinned, conn.DBType, statement)
 }
 
 // setAdminSessionTimeout applies the admin app timeout on the database side too, so when the
@@ -379,27 +341,6 @@ func postgresDatabaseFromConnect(statement string) (string, bool, error) {
 	return database, true, nil
 }
 
-func adminStatementReturnsRows(statement string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(statement))
-	fields := strings.Fields(upper)
-	if len(fields) == 0 {
-		return false
-	}
-	switch fields[0] {
-	case "SELECT", "SHOW", "EXPLAIN", "DESC", "DESCRIBE", "WITH":
-		return true
-	case "INSERT", "UPDATE", "DELETE":
-		for _, field := range fields[1:] {
-			if field == "RETURNING" {
-				return true
-			}
-		}
-		return false
-	default:
-		return false
-	}
-}
-
 func (h *QueryHandler) logAdminAudit(r *http.Request, conn *model.DBConnection, action string, success bool, statement string, duration, affected int64) {
 	userID := middleware.UserIDFromCtx(r.Context())
 	details := map[string]any{"success": success, "credential_role": "readwrite", "endpoint": fmt.Sprintf("%s:%d", conn.EffectiveReadwriteHost(), conn.EffectiveReadwritePort())}
@@ -417,4 +358,154 @@ func adminAuditStatement(statement string) string {
 		return "[REDACTED SENSITIVE ADMIN STATEMENT]"
 	}
 	return truncate(statement, 500)
+}
+
+// executeAdminStatement runs one statement the way the mysql / psql clients do: whatever the server sends
+// back decides the display. Result sets are shown as tables (every one a procedure returns); a statement
+// that returns no result set reports the rows it affected. Guessing from the leading keyword dropped the
+// rows of statements such as CALL.
+func executeAdminStatement(ctx context.Context, pinned *sql.Conn, dbType, statement string) (map[string]any, error) {
+	command := strings.ToUpper(strings.Fields(statement)[0])
+	var sets []adminResultSet
+	var affected int64
+	var err error
+	if dbType == "postgres" || dbType == "postgresql" {
+		sets, affected, err = executePostgresAdminStatement(ctx, pinned, statement)
+	} else {
+		sets, affected, err = executeMySQLAdminStatement(ctx, pinned, statement)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(sets) == 0 {
+		return map[string]any{"columns": []string{}, "rows": [][]any{}, "row_count": 0, "affected_rows": affected, "command": command}, nil
+	}
+	result := map[string]any{"columns": sets[0].Columns, "rows": sets[0].Rows, "row_count": len(sets[0].Rows), "affected_rows": int64(0), "command": "QUERY"}
+	if len(sets) > 1 {
+		result["result_sets"] = sets
+	}
+	return result, nil
+}
+
+type adminResultSet struct {
+	Columns  []string `json:"columns"`
+	Rows     [][]any  `json:"rows"`
+	RowCount int      `json:"row_count"`
+}
+
+// executeMySQLAdminStatement reads every result set the server returns. With none, ROW_COUNT() on the same
+// connection gives the affected rows the mysql client would print.
+func executeMySQLAdminStatement(ctx context.Context, pinned *sql.Conn, statement string) ([]adminResultSet, int64, error) {
+	rows, err := pinned.QueryContext(ctx, statement)
+	if err != nil {
+		return nil, 0, err
+	}
+	var sets []adminResultSet
+	for {
+		columns, err := rows.Columns()
+		if err != nil {
+			rows.Close()
+			return nil, 0, err
+		}
+		if len(columns) > 0 {
+			set, err := readAdminResultSet(rows, columns)
+			if err != nil {
+				rows.Close()
+				return nil, 0, err
+			}
+			sets = append(sets, set)
+		}
+		if !rows.NextResultSet() {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	if len(sets) > 0 {
+		return sets, 0, nil
+	}
+	var affected int64
+	if err := pinned.QueryRowContext(ctx, "SELECT ROW_COUNT()").Scan(&affected); err != nil {
+		return nil, 0, err
+	}
+	if affected < 0 {
+		affected = 0
+	}
+	return nil, affected, nil
+}
+
+func readAdminResultSet(rows *sql.Rows, columns []string) (adminResultSet, error) {
+	columnTypes, _ := rows.ColumnTypes()
+	databaseTypes := make([]string, len(columns))
+	for i := range columns {
+		if i < len(columnTypes) {
+			databaseTypes[i] = columnTypes[i].DatabaseTypeName()
+		}
+	}
+	items := make([][]any, 0)
+	for rows.Next() {
+		values := make([]any, len(columns))
+		pointers := make([]any, len(columns))
+		for i := range values {
+			pointers[i] = &values[i]
+		}
+		if err := rows.Scan(pointers...); err != nil {
+			return adminResultSet{}, err
+		}
+		for i, value := range values {
+			values[i] = queryResultCellValueForDatabaseType(value, databaseTypes[i])
+		}
+		items = append(items, values)
+	}
+	return adminResultSet{Columns: columns, Rows: items, RowCount: len(items)}, rows.Err()
+}
+
+// executePostgresAdminStatement uses the pgx connection directly: database/sql hides the command tag, which
+// is where PostgreSQL reports affected rows. The simple protocol returns values as text, as psql shows them.
+func executePostgresAdminStatement(ctx context.Context, pinned *sql.Conn, statement string) ([]adminResultSet, int64, error) {
+	var sets []adminResultSet
+	var affected int64
+	err := pinned.Raw(func(driverConn any) error {
+		conn, ok := driverConn.(*stdlib.Conn)
+		if !ok {
+			return fmt.Errorf("unexpected postgres driver connection %T", driverConn)
+		}
+		rows, err := conn.Conn().Query(ctx, statement, pgx.QueryExecModeSimpleProtocol)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		fields := rows.FieldDescriptions()
+		items := make([][]any, 0)
+		for rows.Next() {
+			raw := rows.RawValues()
+			values := make([]any, len(raw))
+			for i, value := range raw {
+				if value != nil {
+					values[i] = string(value)
+				}
+			}
+			items = append(items, values)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(fields) > 0 {
+			columns := make([]string, len(fields))
+			for i, field := range fields {
+				columns[i] = field.Name
+			}
+			sets = append(sets, adminResultSet{Columns: columns, Rows: items, RowCount: len(items)})
+			return nil
+		}
+		affected = rows.CommandTag().RowsAffected()
+		return nil
+	})
+	return sets, affected, err
 }

@@ -19,6 +19,7 @@ vi.mock('@/modules/tickets/api', () => ({
   stopTicketStatement: vi.fn(),
   retryTicketStatementLockWait: vi.fn(),
   precheckTicketDDL: vi.fn(),
+  warmUpTicketDDLStats: vi.fn(),
   downloadTicketExport: vi.fn(),
   revokeTicket: vi.fn(),
   getOnlineDDLReadiness: vi.fn(),
@@ -1229,9 +1230,15 @@ describe('TicketDetailPage role visibility', () => {
       expect(screen.getByText('1.003s')).toBeInTheDocument()
       expect(screen.getByText('Timed out waiting for the metadata lock; the statement made no change and can be retried.')).toBeInTheDocument()
     }
+    vi.mocked(retryTicketStatementLockWait).mockClear()
     fireEvent.click(retryButton!)
-    await waitFor(() => expect(retryTicketStatementLockWait).toHaveBeenCalledWith('T-012', 21))
+    // A clean check still opens the confirmation, so the executor can warm up an ADD/DROP COLUMN first.
+    expect(await screen.findByText('Pre-flight check')).toBeInTheDocument()
     expect(precheckTicketDDL).toHaveBeenCalledWith('T-012', 21)
+    expect(screen.getByRole('button', { name: 'Warm up and estimate' })).toBeInTheDocument()
+    expect(retryTicketStatementLockWait).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Execute' }))
+    await waitFor(() => expect(retryTicketStatementLockWait).toHaveBeenCalledWith('T-012', 21))
   })
 
   function mockDDLExecutor() {
@@ -1298,6 +1305,26 @@ describe('TicketDetailPage role visibility', () => {
     expect(await screen.findByText(/the long transaction check needs PROCESS/)).toBeInTheDocument()
     expect(screen.getByText(/you need the PROCESS privilege/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Execute anyway' })).toBeInTheDocument()
+  })
+
+  // The DDL's own duration is how long the table was blocked; mixing in the ANALYZE warm-up would hide that.
+  it('耗時欄只顯示執行時間，預熱每輪與實際執行時間在圖示中查看', async () => {
+    mockDDLExecutor()
+    const detail = failedLockWaitDetail()
+    detail.executions = [{ ...detail.executions[0], status: 'completed', error_msg: null, interruption_reason: null, outcome_confidence: 'confirmed', duration_ms: 712,
+      stats_warmup: { warmup_ms: 4300, tables: [{ database: 'hist', table: 't_order', rounds_ms: [3500, 790], estimated_block_ms: 790, stop_reason: 'max_rounds' }] } }]
+    mockedGetTicket.mockResolvedValue(detail)
+
+    renderPage()
+
+    expect(await screen.findByText('0.712s')).toBeInTheDocument()
+    expect(screen.queryByText('4.300s')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show warm-up and execution time' }))
+    const popover = screen.getByRole('tooltip')
+    expect(popover).toHaveTextContent('Warm-up round 13.500s')
+    expect(popover).toHaveTextContent('Warm-up round 20.790s')
+    expect(popover).toHaveTextContent('Warm-up total4.300s')
+    expect(popover).toHaveTextContent('Execution0.712s')
   })
 
   it('DDL 整張執行的確認框顯示執行前檢查結果', async () => {
