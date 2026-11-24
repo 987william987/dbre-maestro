@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,15 +20,21 @@ const (
 	// slower check as unavailable; move to a background check plus a card update if that happens often.
 	larkCardDDLPrecheckTimeout = 2 * time.Second
 	larkCardDDLPrecheckListMax = 5
+	// A "仍要執行" older than this checks again instead of executing on a stale result.
+	larkCardDDLPrecheckMaxAge = 10 * time.Minute
 )
 
-// larkCardDDLPrecheck runs the web's native-DDL pre-flight check before a card Execute of a DDL ticket.
-// A clear check lets the execution go on (stop=false). Anything else answers with a card that shows the
-// result and asks the executor to execute anyway or cancel, as the web confirm dialog does.
+// larkCardDDLPrecheck runs the web's native-DDL pre-flight check before a card Execute of a MySQL DDL ticket.
+// A clear check, or a "仍要執行" on a recent warning, lets the execution go on (stop=false). Anything else
+// answers with a card that shows the result and asks the executor to execute anyway or cancel.
 func (h *TicketHandler) larkCardDDLPrecheck(ctx context.Context, action larkCardActionRequest, userID uint64, username string) (map[string]any, bool) {
 	ticket, err := h.resolveTicketByRef(ctx, action.Ticket)
 	if err != nil || ticket == nil || ticket.TicketType != model.TicketTypeDDL || ticket.DBConnectionID == nil {
 		return nil, false // Execute reports these cases itself.
+	}
+	now := time.Now()
+	if action.Action == larkTicketActionExecuteConfirmed && larkCardPrecheckIsRecent(action.PrecheckAt, now) {
+		return nil, false
 	}
 	permissions, err := h.users.GetEffectivePermissionKeys(ctx, userID)
 	if err != nil {
@@ -40,16 +48,35 @@ func (h *TicketHandler) larkCardDDLPrecheck(ctx context.Context, action larkCard
 		return nil, false
 	}
 	result, threshold, checkErr := h.computeDDLPrecheck(actionCtx, ticket, 0, larkCardDDLPrecheckTimeout)
-	if checkErr == nil && result.Status == ddlPrecheckStatusClear {
+	if !larkCardPrecheckNeedsConfirm(result, checkErr) {
 		return nil, false
 	}
 	if checkErr == nil {
 		h.auditDDLPrecheckWarning(actionCtx, ticket, userID, username, "", result, threshold, 0)
 	}
-	card := buildLarkDDLPrecheckCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), result, checkErr)
+	card := buildLarkDDLPrecheckCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), result, checkErr, now)
 	resp := larkCardToast("warning", "執行前檢查有警告，請確認後再執行。")
 	resp["card"] = notification.BuildCardContent(*card)
 	return resp, true
+}
+
+// larkCardPrecheckNeedsConfirm: a clear check executes; PostgreSQL and other non-MySQL DDL has no
+// pre-flight check, so it executes without a warning card; everything else asks the executor.
+func larkCardPrecheckNeedsConfirm(result ddlPrecheckResult, checkErr error) bool {
+	if errors.Is(checkErr, errDDLPrecheckUnsupportedDB) {
+		return false
+	}
+	return checkErr != nil || result.Status != ddlPrecheckStatusClear
+}
+
+// larkCardPrecheckIsRecent: the time only decides whether to check again, never whether the user may execute.
+func larkCardPrecheckIsRecent(precheckAt string, now time.Time) bool {
+	seconds, err := strconv.ParseInt(precheckAt, 10, 64)
+	if err != nil {
+		return false
+	}
+	age := now.Sub(time.Unix(seconds, 0))
+	return age >= 0 && age <= larkCardDDLPrecheckMaxAge
 }
 
 func buildLarkDDLPrecheckCard(
@@ -61,17 +88,20 @@ func buildLarkDDLPrecheckCard(
 	statusLabel string,
 	result ddlPrecheckResult,
 	checkErr error,
+	checkedAt time.Time,
 ) *notification.Card {
 	value := larkTicketCardActionValue(ticket, larkTicketCardStageExecution, false)
+	confirmValue := cloneLarkCardActionValue(value)
+	confirmValue["precheck_at"] = strconv.FormatInt(checkedAt.Unix(), 10)
 	return &notification.Card{
 		Title:          "執行前檢查有警告",
 		Template:       "red",
 		Fields:         buildLarkTicketSummaryFields(ctx, dbConns, users, appBaseURL, ticket, statusLabel),
 		MarkdownBlocks: []string{larkDDLPrecheckSummary(result, checkErr)},
 		Actions: []notification.CardAction{
-			{Action: larkTicketActionExecuteConfirmed, Text: "仍要執行", Type: "danger", Value: value},
+			{Action: larkTicketActionExecuteConfirmed, Text: "仍要執行", Type: "danger", Value: confirmValue},
 			// Cancel shows the normal summary card with Execute again.
-			{Action: larkTicketActionHideDetails, Text: "取消", Type: "default", Value: cloneLarkCardActionValue(value)},
+			{Action: larkTicketActionHideDetails, Text: "取消", Type: "default", Value: value},
 		},
 	}
 }

@@ -25,6 +25,8 @@ type larkCardActionRequest struct {
 	UnionID   string
 	CardStage string
 	Handled   bool
+	// PrecheckAt is the unix time of the pre-flight check a "仍要執行" button was rendered for.
+	PrecheckAt string
 	// PatternHash, Status and Option are only used by slow_query_status actions.
 	// Buttons carry status in value; overflow menus send the chosen option instead.
 	PatternHash string
@@ -111,7 +113,7 @@ func (h *TicketHandler) HandleLarkCardAction(ctx context.Context, actionReq lark
 	if err := h.validateLarkTicketActionStage(ctx, actionReq); err != nil {
 		return larkCardToast("error", err.Error()), err
 	}
-	if actionReq.Action == larkTicketActionExecute {
+	if actionReq.Action == larkTicketActionExecute || actionReq.Action == larkTicketActionExecuteConfirmed {
 		if resp, stop := h.larkCardDDLPrecheck(ctx, actionReq, user.ID, user.Username); stop {
 			return resp, nil
 		}
@@ -275,8 +277,9 @@ func parseLarkCardAction(payload map[string]any) larkCardActionRequest {
 		stringAt(payload, "ticket_no"),
 	)
 	return larkCardActionRequest{
-		Action: larkFirstNonEmptyString(stringAt(value, "action"), stringAt(action, "action"), stringAt(payload, "action")),
-		Ticket: ticket,
+		Action:     larkFirstNonEmptyString(stringAt(value, "action"), stringAt(action, "action"), stringAt(payload, "action")),
+		Ticket:     ticket,
+		PrecheckAt: stringAt(value, "precheck_at"),
 		CardStage: larkFirstNonEmptyString(
 			stringAt(value, "card_stage"),
 			stringAt(action, "card_stage"),
