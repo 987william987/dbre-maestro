@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/shared/ui/ToastContext'
@@ -821,6 +821,11 @@ describe('SQLEditorPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sensitive Access' }))
 
     expect(screen.getByText('Set Sensitive Access Duration')).toBeInTheDocument()
+    // The description was hard-coded English; it must follow the UI language like the rest of the dialog.
+    expect(screen.getByText(/Maximum 4320 minutes \(3 days\)/)).toBeInTheDocument()
+    await act(async () => { await i18n.changeLanguage('zh-TW') })
+    expect(screen.getByText(/最長 4320 分鐘（3 天）/)).toBeInTheDocument()
+    await act(async () => { await i18n.changeLanguage(DEFAULT_LOCALE) })
     expect(screen.getByText('Quick Select')).toBeInTheDocument()
     expect(screen.getByText('Access Preview')).toBeInTheDocument()
     expect(screen.getByText('10 minutes')).toBeInTheDocument()
