@@ -111,6 +111,11 @@ func (h *TicketHandler) HandleLarkCardAction(ctx context.Context, actionReq lark
 	if err := h.validateLarkTicketActionStage(ctx, actionReq); err != nil {
 		return larkCardToast("error", err.Error()), err
 	}
+	if actionReq.Action == larkTicketActionExecute {
+		if resp, stop := h.larkCardDDLPrecheck(ctx, actionReq, user.ID, user.Username); stop {
+			return resp, nil
+		}
+	}
 	updated, err := h.executeLarkTicketAction(ctx, actionReq, user.ID, user.Username)
 	if err != nil {
 		return larkCardToast("error", err.Error()), err
@@ -210,7 +215,7 @@ func validateLarkTicketActionStageForTicket(ticket *model.Ticket, action larkCar
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageReview || ticket.Status != model.TicketStatusPendingReview {
 			return fmt.Errorf("ticket is no longer pending review")
 		}
-	case larkTicketActionExecute:
+	case larkTicketActionExecute, larkTicketActionExecuteConfirmed:
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageExecution || ticket.Status != model.TicketStatusPendingExecution {
 			return fmt.Errorf("ticket is no longer pending execution")
 		}
@@ -315,6 +320,9 @@ func (h *TicketHandler) executeLarkTicketAction(ctx context.Context, action lark
 		handlerFunc = h.Reject
 	case larkTicketActionExecute:
 		body = fmt.Sprintf(`{"comment":%q}`, username+" 經由 Lark app 觸發執行")
+		handlerFunc = h.Execute
+	case larkTicketActionExecuteConfirmed:
+		body = fmt.Sprintf(`{"comment":%q}`, username+" 經由 Lark app 觸發執行（執行前檢查有警告，仍要執行）")
 		handlerFunc = h.Execute
 	default:
 		return nil, fmt.Errorf("unsupported lark ticket action")
