@@ -176,6 +176,7 @@ func larkCardActionRequestFromTrigger(event *callback.CardActionTriggerEvent) la
 		UnionID:     larkCardActionUnionIDFromRaw(event),
 		CardStage:   stringFromAny(action["card_stage"]),
 		Handled:     boolFromAny(action["handled"]),
+		PrecheckAt:  stringFromAny(action["precheck_at"]),
 		PatternHash: stringFromAny(action["pattern_hash"]),
 		Status:      stringFromAny(action["status"]),
 		Option:      option,
