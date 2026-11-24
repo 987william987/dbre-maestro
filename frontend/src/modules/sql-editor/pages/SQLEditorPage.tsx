@@ -3794,8 +3794,7 @@ export function SQLEditorPage() {
         description={sensitiveAccessDurationDialog ? (
           <div className="space-y-4">
             <p className="text-[13px] leading-6 text-muted">
-              Enter the temporary access duration in minutes. Maximum {MAX_SENSITIVE_ACCESS_DURATION_MINUTES} minutes
-              (3 days). You will review the request details in the next step.
+              {t('sqlEditorPage.dialogs.durationDescription', { max: MAX_SENSITIVE_ACCESS_DURATION_MINUTES })}
             </p>
             <div className="space-y-2">
               <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.dialogs.quickSelect')}</p>
