@@ -88,7 +88,9 @@ type SlowQueryPatternTrendPoint struct {
 
 // Slow query governance jobs (docs/specs/active/20261126-slow-query-governance-migration-spec.md).
 const (
-	SlowQueryJobRollup = "rollup"
+	SlowQueryJobRollup       = "rollup"
+	SlowQueryJobDailyDigest  = "daily_digest"
+	SlowQueryJobWeeklyDigest = "weekly_digest"
 
 	SlowQueryJobRunRunning = "running"
 	SlowQueryJobRunSuccess = "success"
@@ -97,7 +99,36 @@ const (
 
 // SlowQueryJobSettings are the slow query job toggles stored in platform_settings.
 type SlowQueryJobSettings struct {
-	RollupEnabled bool `json:"rollup_enabled"`
+	RollupEnabled        bool     `json:"rollup_enabled"`
+	DailyDigestEnabled   bool     `json:"daily_digest_enabled"`
+	WeeklyDigestEnabled  bool     `json:"weekly_digest_enabled"`
+	DailyChatID          string   `json:"daily_chat_id"`
+	WeeklyChatID         string   `json:"weekly_chat_id"`
+	ExcludedUsers        []string `json:"excluded_users"`
+	ExcludedClusters     []string `json:"excluded_clusters"`
+	GrafanaDatasourceUID string   `json:"grafana_datasource_uid"`
+}
+
+// SlowQueryDigestStat is one pattern's numbers for a digest window, ported from
+// aurora_monitor's PatternStat ("Window" is the 24h / 7d window of the digest).
+type SlowQueryDigestStat struct {
+	PatternHash   string     `db:"pattern_hash"`
+	Engine        string     `db:"engine"`
+	Status        string     `db:"status"`
+	Owner         string     `db:"owner"`
+	TicketURL     string     `db:"ticket_url"`
+	Note          string     `db:"note"`
+	MuteUntil     *time.Time `db:"mute_until"`
+	FirstSeen     time.Time  `db:"first_seen"`
+	LastSeen      time.Time  `db:"last_seen"`
+	QueryPattern  string     `db:"query_pattern"`
+	Clusters      string     `db:"clusters"`
+	Users         string     `db:"users"`
+	WindowCnt     int64      `db:"cnt_window"`
+	WindowSumMs   float64    `db:"sum_ms_window"`
+	WindowMaxMs   float64    `db:"max_ms_window"`
+	PrevWindowCnt int64      `db:"cnt_prev_window"`
+	ActiveHours7d int        `db:"hours_7d"`
 }
 
 // SlowQueryJobRun is one execution recorded in slow_query_job_runs.
@@ -120,4 +151,19 @@ type SlowQueryRollupResult struct {
 	PatternsAffected int64     `json:"patterns_affected"`
 	HourlyAffected   int64     `json:"hourly_affected"`
 	Regressed        []string  `json:"regressed"`
+}
+
+// SlowQueryDigestResult describes one daily / weekly digest run (stored as result_json).
+type SlowQueryDigestResult struct {
+	From        time.Time `json:"from"`
+	To          time.Time `json:"to"`
+	ChatID      string    `json:"chat_id,omitempty"`
+	MessageID   string    `json:"message_id,omitempty"`
+	TotalCount  int64     `json:"total_count"`
+	Regressed   int       `json:"regressed"`
+	New         int       `json:"new"`
+	Untriaged   int       `json:"untriaged"`
+	MuteExpired int       `json:"mute_expired"`
+	Optimizing  int       `json:"optimizing"`
+	Known       int       `json:"known"`
 }

@@ -35,6 +35,9 @@ type Message struct {
 	Body     string
 	TicketNo string // optional, included in body when set
 	Card     *Card
+	// RawCard is a complete interactive card (e.g. Lark card JSON 2.0) sent as-is,
+	// for cards the Card builder cannot express (slow query digests).
+	RawCard json.RawMessage
 }
 
 type Card struct {
@@ -206,6 +209,8 @@ func normalizeReceiveIDType(value string) string {
 	switch strings.TrimSpace(value) {
 	case "union_id":
 		return "union_id"
+	case "chat_id":
+		return "chat_id"
 	default:
 		return "open_id"
 	}
@@ -353,7 +358,10 @@ func (c *Client) postAppMessage(ctx context.Context, receiveIDType, receiveID st
 
 	msgType := "text"
 	content, err := json.Marshal(larkContent{Text: c.buildText(msg)})
-	if msg.Card != nil {
+	if len(msg.RawCard) > 0 {
+		msgType = "interactive"
+		content, err = msg.RawCard, nil
+	} else if msg.Card != nil {
 		msgType = "interactive"
 		content, err = json.Marshal(BuildCardContent(*msg.Card))
 	}
@@ -422,7 +430,7 @@ func (c *Client) postAppMessage(ctx context.Context, receiveIDType, receiveID st
 		}
 	}
 	messageID := strings.TrimSpace(parsed.Data.MessageID)
-	if msg.Card != nil && messageID == "" {
+	if msgType == "interactive" && messageID == "" {
 		return resp.StatusCode, "", errors.New("lark interactive message response missing message_id")
 	}
 	return resp.StatusCode, messageID, nil

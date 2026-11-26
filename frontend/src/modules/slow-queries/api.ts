@@ -117,7 +117,33 @@ export function updateSlowQueryPattern(hash: string, body: SlowQueryPatternUpdat
 }
 
 // Slow query governance jobs (docs/specs/active/20261126-slow-query-governance-migration-spec.md).
-export type SlowQueryJobSettings = { enabled: boolean; rollup_enabled: boolean }
+export type SlowQueryJobSettings = {
+  enabled: boolean
+  rollup_enabled: boolean
+  daily_digest_enabled: boolean
+  weekly_digest_enabled: boolean
+  daily_chat_id: string
+  weekly_chat_id: string
+  excluded_users: string[]
+  excluded_clusters: string[]
+  grafana_datasource_uid: string
+}
+export type SlowQueryJobSettingsInput = Omit<SlowQueryJobSettings, 'enabled'>
+export type SlowQueryRollupResult = { from: string; to: string; patterns_affected: number; hourly_affected: number; regressed: string[] | null }
+export type SlowQueryDigestResult = {
+  from: string
+  to: string
+  chat_id?: string
+  message_id?: string
+  total_count: number
+  regressed: number
+  new: number
+  untriaged: number
+  mute_expired: number
+  optimizing: number
+  known: number
+}
+export type SlowQueryDigestKind = 'daily' | 'weekly'
 export type SlowQueryJobRun = {
   id: number
   job: string
@@ -126,7 +152,7 @@ export type SlowQueryJobRun = {
   triggered_by: string
   started_at: string
   finished_at: string | null
-  result: { from: string; to: string; patterns_affected: number; hourly_affected: number; regressed: string[] | null } | null
+  result: (Partial<SlowQueryRollupResult> & Partial<SlowQueryDigestResult>) | null
   error_message: string | null
 }
 
@@ -134,7 +160,7 @@ export function getSlowQueryJobSettings(signal?: AbortSignal) {
   return apiClient.get<SlowQueryJobSettings>('/settings/slow-query', { signal })
 }
 
-export function updateSlowQueryJobSettings(settings: Pick<SlowQueryJobSettings, 'rollup_enabled'>) {
+export function updateSlowQueryJobSettings(settings: SlowQueryJobSettingsInput) {
   return apiClient.put<SlowQueryJobSettings>('/settings/slow-query', settings)
 }
 
@@ -145,4 +171,12 @@ export async function listSlowQueryJobRuns(signal?: AbortSignal) {
 
 export function triggerSlowQueryRollup() {
   return apiClient.post<{ run_id: number }>(`${base}/jobs/rollup`)
+}
+
+export function previewSlowQueryDigest(kind: SlowQueryDigestKind) {
+  return apiClient.get<{ card: { body?: { elements?: unknown[] } }; result: SlowQueryDigestResult }>(`${base}/jobs/digest/${kind}/preview`)
+}
+
+export function sendSlowQueryDigest(kind: SlowQueryDigestKind, force = false) {
+  return apiClient.post<{ run_id: number }>(`${base}/jobs/digest/${kind}/send`, { force })
 }
