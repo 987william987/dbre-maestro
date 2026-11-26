@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Slow query governance statuses stored in <schema>.slow_query_patterns.status.
 // See docs/specs/active/slow-query-governance.md.
@@ -81,4 +84,40 @@ type SlowQueryPatternTrendPoint struct {
 	Cnt        int64     `json:"cnt" db:"cnt"`
 	TotalSec   float64   `json:"total_sec" db:"total_sec"`
 	MaxSec     float64   `json:"max_sec" db:"max_sec"`
+}
+
+// Slow query governance jobs (docs/specs/active/20261126-slow-query-governance-migration-spec.md).
+const (
+	SlowQueryJobRollup = "rollup"
+
+	SlowQueryJobRunRunning = "running"
+	SlowQueryJobRunSuccess = "success"
+	SlowQueryJobRunFailed  = "failed"
+)
+
+// SlowQueryJobSettings are the slow query job toggles stored in platform_settings.
+type SlowQueryJobSettings struct {
+	RollupEnabled bool `json:"rollup_enabled"`
+}
+
+// SlowQueryJobRun is one execution recorded in slow_query_job_runs.
+type SlowQueryJobRun struct {
+	ID           uint64          `db:"id" json:"id"`
+	Job          string          `db:"job" json:"job"`
+	PeriodKey    string          `db:"period_key" json:"period_key"`
+	Status       string          `db:"status" json:"status"`
+	TriggeredBy  string          `db:"triggered_by" json:"triggered_by"`
+	StartedAt    time.Time       `db:"started_at" json:"started_at"`
+	FinishedAt   *time.Time      `db:"finished_at" json:"finished_at"`
+	Result       json.RawMessage `db:"result_json" json:"result"`
+	ErrorMessage *string         `db:"error_message" json:"error_message"`
+}
+
+// SlowQueryRollupResult describes one rollup run (stored as result_json).
+type SlowQueryRollupResult struct {
+	From             time.Time `json:"from"`
+	To               time.Time `json:"to"`
+	PatternsAffected int64     `json:"patterns_affected"`
+	HourlyAffected   int64     `json:"hourly_affected"`
+	Regressed        []string  `json:"regressed"`
 }

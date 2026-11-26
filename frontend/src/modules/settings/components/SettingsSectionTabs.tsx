@@ -6,6 +6,7 @@ export const SETTINGS_SECTIONS = [
   { key: 'scans', labelKey: 'settingsPage.tabs.scans', to: '/settings/scans' },
   { key: 'query-execution', labelKey: 'settingsPage.tabs.queryExecution', to: '/settings/query-execution' },
   { key: 'integrations', labelKey: 'settingsPage.tabs.integrations', to: '/settings/integrations' },
+  { key: 'slow-query', labelKey: 'settingsPage.tabs.slowQuery', to: '/settings/slow-query' },
 ] as const
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['key']

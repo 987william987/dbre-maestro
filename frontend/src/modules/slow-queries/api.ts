@@ -115,3 +115,34 @@ export async function getSlowQueryPatternTrend(hash: string, window: SlowQueryWi
 export function updateSlowQueryPattern(hash: string, body: SlowQueryPatternUpdate) {
   return apiClient.patch<SlowQueryPatternDetail>(`${base}/patterns/${encodeURIComponent(hash)}`, body)
 }
+
+// Slow query governance jobs (docs/specs/active/20261126-slow-query-governance-migration-spec.md).
+export type SlowQueryJobSettings = { enabled: boolean; rollup_enabled: boolean }
+export type SlowQueryJobRun = {
+  id: number
+  job: string
+  period_key: string
+  status: 'running' | 'success' | 'failed'
+  triggered_by: string
+  started_at: string
+  finished_at: string | null
+  result: { from: string; to: string; patterns_affected: number; hourly_affected: number; regressed: string[] | null } | null
+  error_message: string | null
+}
+
+export function getSlowQueryJobSettings(signal?: AbortSignal) {
+  return apiClient.get<SlowQueryJobSettings>('/settings/slow-query', { signal })
+}
+
+export function updateSlowQueryJobSettings(settings: Pick<SlowQueryJobSettings, 'rollup_enabled'>) {
+  return apiClient.put<SlowQueryJobSettings>('/settings/slow-query', settings)
+}
+
+export async function listSlowQueryJobRuns(signal?: AbortSignal) {
+  const response = await apiClient.get<{ items: SlowQueryJobRun[] | null }>(`${base}/jobs/runs`, { signal })
+  return response.items ?? []
+}
+
+export function triggerSlowQueryRollup() {
+  return apiClient.post<{ run_id: number }>(`${base}/jobs/rollup`)
+}
