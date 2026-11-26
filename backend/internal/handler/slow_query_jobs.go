@@ -23,8 +23,11 @@ const (
 	// The collector's CloudWatch subscription can arrive late or be redelivered,
 	// so every rollup recomputes the last few whole hours plus the current one.
 	slowQueryRollupLookbackHours = 3
-	// Scheduled rollups run once per hour from minute 10, like the Lambda did.
-	slowQueryRollupMinute = 10
+	// Scheduled rollups run every 10 minutes so the governance page is at most
+	// ~10 minutes behind slow_queries (the Lambda ran hourly at :10).
+	slowQueryRollupInterval = 10 * time.Minute
+	// Rollup runs (144 a day) are kept for a week; digest runs are kept.
+	slowQueryRollupRunRetention = 7 * 24 * time.Hour
 	// Manual rollups cover at most 30 days and are recomputed one day at a time
 	// so a single INSERT ... SELECT never scans too much of slow_queries.
 	slowQueryManualRollupMaxRange = 30 * 24 * time.Hour
@@ -46,7 +49,8 @@ type slowQueryJobRunStore interface {
 	Start(ctx context.Context, job, periodKey, triggeredBy string, startedAt time.Time) (uint64, bool, error)
 	RestartFailed(ctx context.Context, job, periodKey, triggeredBy string, startedAt, failedBefore time.Time) (uint64, bool, error)
 	Finish(ctx context.Context, id uint64, status string, result any, errMsg string, finishedAt time.Time) error
-	ListRecent(ctx context.Context, limit int) ([]model.SlowQueryJobRun, error)
+	ListRecent(ctx context.Context, jobs []string, limit int) ([]model.SlowQueryJobRun, error)
+	DeleteBefore(ctx context.Context, job string, before time.Time) (int64, error)
 }
 
 type slowQueryJobSettingsStore interface {
@@ -103,21 +107,21 @@ func (j *SlowQueryJobs) RunDue(ctx context.Context) {
 }
 
 func (j *SlowQueryJobs) runDueRollup(ctx context.Context, now time.Time) {
-	if now.Minute() < slowQueryRollupMinute {
-		return
-	}
-	periodKey := now.Truncate(time.Hour).Format("2006-01-02T15")
+	periodKey := now.Truncate(slowQueryRollupInterval).Format("2006-01-02T15:04")
 	runID, started, err := j.runs.Start(ctx, model.SlowQueryJobRollup, periodKey, slowQueryJobSchedulerActor, now)
 	if err != nil {
 		slog.Warn("slow query jobs: record rollup start failed", "period", periodKey, "err", err)
 		return
 	}
 	if !started {
-		// Already ran (or is running) this hour. A failed hour is not retried:
-		// the next hour's lookback covers it.
+		// Already ran (or is running) in this slot. A failed slot is not retried:
+		// the next slot recomputes the same hours.
 		return
 	}
 	j.executeRollup(ctx, runID, slowQueryJobSchedulerActor, nil)
+	if _, err := j.runs.DeleteBefore(ctx, model.SlowQueryJobRollup, now.Add(-slowQueryRollupRunRetention)); err != nil {
+		slog.Warn("slow query jobs: prune old rollup runs failed", "err", err)
+	}
 }
 
 type slowQueryRollupWindow struct {
@@ -267,7 +271,8 @@ func manualRollupWindow(req slowQueryRollupRequest) (*slowQueryRollupWindow, err
 	return &slowQueryRollupWindow{from: from, to: to}, nil
 }
 
-// GET /dba-tools/slow-queries/jobs/runs?limit=
+// GET /dba-tools/slow-queries/jobs/runs?job=rollup,daily_digest&limit=
+// job is optional (comma separated); without it every job is listed.
 func (j *SlowQueryJobs) ListRuns(w http.ResponseWriter, r *http.Request) {
 	if !j.ready(w) {
 		return
@@ -281,7 +286,19 @@ func (j *SlowQueryJobs) ListRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	runs, err := j.runs.ListRecent(r.Context(), limit)
+	var jobs []string
+	if v := r.URL.Query().Get("job"); v != "" {
+		for _, job := range strings.Split(v, ",") {
+			switch job {
+			case model.SlowQueryJobRollup, model.SlowQueryJobDailyDigest, model.SlowQueryJobWeeklyDigest:
+				jobs = append(jobs, job)
+			default:
+				jsonErr(w, http.StatusBadRequest, "unknown job "+job)
+				return
+			}
+		}
+	}
+	runs, err := j.runs.ListRecent(r.Context(), jobs, limit)
 	if err != nil {
 		slog.Warn("slow query jobs: list runs failed", "err", err)
 		jsonErr(w, http.StatusInternalServerError, "list slow query job runs failed")

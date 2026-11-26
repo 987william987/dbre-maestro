@@ -91,14 +91,29 @@ func (r *SlowQueryJobRunRepo) Finish(ctx context.Context, id uint64, status stri
 	return nil
 }
 
-// ListRecent returns the latest runs, newest first.
-func (r *SlowQueryJobRunRepo) ListRecent(ctx context.Context, limit int) ([]model.SlowQueryJobRun, error) {
+// ListRecent returns the latest runs of the given jobs (all jobs when empty), newest first.
+func (r *SlowQueryJobRunRepo) ListRecent(ctx context.Context, jobs []string, limit int) ([]model.SlowQueryJobRun, error) {
+	query, args := `SELECT id, job, period_key, status, triggered_by, started_at, finished_at, result_json, error_message
+		 FROM slow_query_job_runs`, []any{}
+	if len(jobs) > 0 {
+		q, a, err := sqlx.In(` WHERE job IN (?)`, jobs)
+		if err != nil {
+			return nil, fmt.Errorf("list slow query job runs: %w", err)
+		}
+		query, args = query+q, a
+	}
 	runs := []model.SlowQueryJobRun{}
-	if err := r.db.SelectContext(ctx, &runs,
-		`SELECT id, job, period_key, status, triggered_by, started_at, finished_at, result_json, error_message
-		 FROM slow_query_job_runs ORDER BY started_at DESC, id DESC LIMIT ?`, limit,
-	); err != nil {
+	if err := r.db.SelectContext(ctx, &runs, query+` ORDER BY started_at DESC, id DESC LIMIT ?`, append(args, limit)...); err != nil {
 		return nil, fmt.Errorf("list slow query job runs: %w", err)
 	}
 	return runs, nil
+}
+
+// DeleteBefore removes runs of job that started before the given time.
+func (r *SlowQueryJobRunRepo) DeleteBefore(ctx context.Context, job string, before time.Time) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM slow_query_job_runs WHERE job = ? AND started_at < ?`, job, before.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("delete old slow query job runs: %w", err)
+	}
+	return res.RowsAffected()
 }

@@ -152,7 +152,8 @@ export type SlowQueryJobRun = {
   triggered_by: string
   started_at: string
   finished_at: string | null
-  result: (Partial<SlowQueryRollupResult> & Partial<SlowQueryDigestResult>) | null
+  // rollup runs store SlowQueryRollupResult, digest runs SlowQueryDigestResult
+  result: SlowQueryRollupResult | SlowQueryDigestResult | null
   error_message: string | null
 }
 
@@ -164,8 +165,9 @@ export function updateSlowQueryJobSettings(settings: SlowQueryJobSettingsInput) 
   return apiClient.put<SlowQueryJobSettings>('/settings/slow-query', settings)
 }
 
-export async function listSlowQueryJobRuns(signal?: AbortSignal) {
-  const response = await apiClient.get<{ items: SlowQueryJobRun[] | null }>(`${base}/jobs/runs`, { signal })
+export async function listSlowQueryJobRuns(jobs: string[], limit: number, signal?: AbortSignal) {
+  const params = new URLSearchParams({ job: jobs.join(','), limit: String(limit) })
+  const response = await apiClient.get<{ items: SlowQueryJobRun[] | null }>(`${base}/jobs/runs?${params}`, { signal })
   return response.items ?? []
 }
 

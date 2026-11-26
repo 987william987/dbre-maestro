@@ -27,7 +27,7 @@ import {
   triggerSlowQueryRollup,
   updateSlowQueryJobSettings,
 } from '@/modules/slow-queries/api'
-import type { SlowQueryJobSettings } from '@/modules/slow-queries/api'
+import type { SlowQueryJobRun, SlowQueryJobSettings } from '@/modules/slow-queries/api'
 import { ApiError } from '@/shared/api/client'
 
 const mockedGet = vi.mocked(getSlowQueryJobSettings)
@@ -65,20 +65,24 @@ describe('SlowQuerySettingsPage', () => {
     permissions.current = ['settings.read', 'settings.write', 'slow_query.read', 'slow_query.write']
     await i18n.changeLanguage('zh-TW')
     mockedGet.mockResolvedValue(baseSettings)
-    mockedRuns.mockResolvedValue([
-      {
-        id: 3, job: 'rollup', period_key: '2026-11-26T09', status: 'failed', triggered_by: 'scheduler',
-        started_at: '2026-11-26T09:10:00Z', finished_at: '2026-11-26T09:10:01Z', result: null,
-        error_message: 'INSERT command denied',
-      },
-    ])
+    mockedRuns.mockImplementation(async (jobs): Promise<SlowQueryJobRun[]> => (jobs.includes('rollup')
+      ? [{
+          id: 3, job: 'rollup', period_key: '2026-11-26T09:10', status: 'failed', triggered_by: 'scheduler',
+          started_at: '2026-11-26T09:10:00Z', finished_at: '2026-11-26T09:10:01Z', result: null,
+          error_message: 'INSERT command denied',
+        }]
+      : [{
+          id: 1, job: 'daily_digest', period_key: '2026-11-26', status: 'success', triggered_by: 'scheduler',
+          started_at: '2026-11-26T02:00:00Z', finished_at: '2026-11-26T02:00:02Z', error_message: null,
+          result: { from: '', to: '', chat_id: 'oc_daily', total_count: 53, regressed: 0, new: 5, untriaged: 8, mute_expired: 0, optimizing: 0, known: 3 },
+        }]))
   })
 
   // 排程開關存在 maestro：打開後要送出 rollup_enabled，否則搬遷時無法接手 Lambda 的彙總。
   it('saves the hourly rollup toggle', async () => {
     mockedUpdate.mockResolvedValue({ ...baseSettings, rollup_enabled: true })
     renderPage()
-    const toggle = await screen.findByRole('switch', { name: '啟用每小時彙總' })
+    const toggle = await screen.findByRole('switch', { name: '啟用彙總（每 10 分鐘）' })
     fireEvent.click(toggle)
     fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
     const { enabled: _enabled, ...input } = baseSettings
@@ -140,7 +144,16 @@ describe('SlowQuerySettingsPage', () => {
     expect(screen.getByText('失敗')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '立即重算最近 3 小時' }))
     await waitFor(() => expect(mockedTrigger).toHaveBeenCalledTimes(1))
-    expect(mockedRuns).toHaveBeenCalledTimes(2)
+    expect(mockedRuns).toHaveBeenCalledTimes(4)
+  })
+
+  // 彙總每 10 分鐘一筆紀錄：摘要和彙總要分開查、分開列，每日／每週摘要的紀錄才不會被擠掉。
+  it('lists digest runs separately from rollup runs', async () => {
+    renderPage()
+    expect(await screen.findByText(/發送至 oc_daily：總筆數 53/)).toBeInTheDocument()
+    expect(screen.getByText('摘要發送紀錄（最近 10 次）')).toBeInTheDocument()
+    expect(mockedRuns).toHaveBeenCalledWith(['daily_digest', 'weekly_digest'], 10, expect.anything())
+    expect(mockedRuns).toHaveBeenCalledWith(['rollup'], 20, expect.anything())
   })
 
   // 未設定 DSN 時只能存設定，排程不會執行，所以不顯示執行紀錄。
@@ -159,7 +172,7 @@ describe('SlowQuerySettingsPage', () => {
     expect(await screen.findByText('INSERT command denied')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '立即重算最近 3 小時' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '儲存設定' })).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: '啟用每小時彙總' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: '啟用彙總（每 10 分鐘）' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '預覽每日摘要' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '立即發送每日摘要' })).not.toBeInTheDocument()
   })

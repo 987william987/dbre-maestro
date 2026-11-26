@@ -49,10 +49,17 @@ type fakeJobRun struct {
 	finishedAt                                  time.Time
 }
 
+type pruneCall struct {
+	job    string
+	before time.Time
+}
+
 type fakeSlowQueryJobRunStore struct {
-	mu   sync.Mutex
-	runs []*fakeJobRun
-	done chan struct{}
+	mu         sync.Mutex
+	runs       []*fakeJobRun
+	done       chan struct{}
+	pruned     []pruneCall
+	listedJobs []string
 }
 
 func (f *fakeSlowQueryJobRunStore) Start(_ context.Context, job, periodKey, triggeredBy string, _ time.Time) (uint64, bool, error) {
@@ -87,8 +94,13 @@ func (f *fakeSlowQueryJobRunStore) Finish(_ context.Context, id uint64, status s
 	}
 	return nil
 }
-func (f *fakeSlowQueryJobRunStore) ListRecent(context.Context, int) ([]model.SlowQueryJobRun, error) {
+func (f *fakeSlowQueryJobRunStore) ListRecent(_ context.Context, jobs []string, _ int) ([]model.SlowQueryJobRun, error) {
+	f.listedJobs = jobs
 	return []model.SlowQueryJobRun{}, nil
+}
+func (f *fakeSlowQueryJobRunStore) DeleteBefore(_ context.Context, job string, before time.Time) (int64, error) {
+	f.pruned = append(f.pruned, pruneCall{job, before})
+	return 1, nil
 }
 
 type fakeSlowQueryJobSettings struct{ settings model.SlowQueryJobSettings }
@@ -122,29 +134,53 @@ func newTestSlowQueryJobs(store *fakeSlowQueryJobStore, runs *fakeSlowQueryJobRu
 
 var jobTestNow = time.Date(2026, 11, 26, 9, 10, 30, 0, time.UTC)
 
-// 排程每小時只能跑一次：maestro 重啟或每分鐘輪詢都不能讓同一小時重算兩次，也不能在 :10 之前搶跑。
-func TestSlowQueryRollupRunsOncePerHourFromMinuteTen(t *testing.T) {
+// 排程每 10 分鐘跑一次，治理頁最多落後約 10 分鐘；每分鐘輪詢或重啟都不能讓同一個 10 分鐘重算兩次。
+func TestSlowQueryRollupRunsOncePerTenMinutes(t *testing.T) {
 	store := &fakeSlowQueryJobStore{dbNow: jobTestNow}
 	runs := &fakeSlowQueryJobRunStore{}
-
-	newTestSlowQueryJobs(store, runs, true, jobTestNow.Add(-2*time.Minute), nil).RunDue(context.Background())
-	if len(store.rollups) != 0 {
-		t.Fatalf("rollup ran before minute 10: %v", store.rollups)
-	}
 
 	j := newTestSlowQueryJobs(store, runs, true, jobTestNow, nil)
 	j.RunDue(context.Background())
 	j.RunDue(context.Background())
-	if len(runs.runs) != 1 || runs.runs[0].periodKey != "2026-11-26T09" || runs.runs[0].triggeredBy != "scheduler" {
-		t.Fatalf("runs = %+v, want one scheduler run for 2026-11-26T09", runs.runs)
+	j.now = func() time.Time { return jobTestNow.Add(8 * time.Minute) } // 09:18，仍在 09:10 這一格
+	j.RunDue(context.Background())
+	if len(runs.runs) != 1 || runs.runs[0].periodKey != "2026-11-26T09:10" || runs.runs[0].triggeredBy != "scheduler" {
+		t.Fatalf("runs = %+v, want one scheduler run for 2026-11-26T09:10", runs.runs)
+	}
+	j.now = func() time.Time { return jobTestNow.Add(10 * time.Minute) } // 09:20，下一格
+	j.RunDue(context.Background())
+	if len(runs.runs) != 2 || runs.runs[1].periodKey != "2026-11-26T09:20" {
+		t.Fatalf("runs = %+v, want a second run for 2026-11-26T09:20", runs.runs)
+	}
+	// 彙總紀錄每天 144 筆，只留 7 天；摘要紀錄不刪。
+	if len(runs.pruned) != 2 || runs.pruned[0] != (pruneCall{model.SlowQueryJobRollup, jobTestNow.Add(-7 * 24 * time.Hour)}) {
+		t.Fatalf("pruned = %+v, want rollup runs older than 7 days", runs.pruned)
 	}
 	if runs.runs[0].status != model.SlowQueryJobRunSuccess {
 		t.Fatalf("status = %q, want success", runs.runs[0].status)
 	}
 	// 預設區間 = 往回 3 個整點小時 + 目前這一小時（CloudWatch 可能延遲或重送）
 	want := rollupCall{time.Date(2026, 11, 26, 6, 0, 0, 0, time.UTC), time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)}
-	if len(store.rollups) != 1 || store.rollups[0] != want {
-		t.Fatalf("rollups = %v, want [%v]", store.rollups, want)
+	if len(store.rollups) != 2 || store.rollups[0] != want {
+		t.Fatalf("rollups = %v, first want %v", store.rollups, want)
+	}
+}
+
+// 執行紀錄可依工作篩選（Settings 頁摘要、彙總分開列）；未知的工作名稱直接 400，不默默回全部。
+func TestListRunsFiltersByJob(t *testing.T) {
+	runs := &fakeSlowQueryJobRunStore{}
+	j := newTestSlowQueryJobs(&fakeSlowQueryJobStore{}, runs, false, jobTestNow, nil)
+
+	rec := httptest.NewRecorder()
+	j.ListRuns(rec, httptest.NewRequest(http.MethodGet, "/jobs/runs?job=daily_digest,weekly_digest&limit=10", nil))
+	if rec.Code != http.StatusOK || len(runs.listedJobs) != 2 || runs.listedJobs[1] != model.SlowQueryJobWeeklyDigest {
+		t.Fatalf("status=%d jobs=%v", rec.Code, runs.listedJobs)
+	}
+
+	rec = httptest.NewRecorder()
+	j.ListRuns(rec, httptest.NewRequest(http.MethodGet, "/jobs/runs?job=partition", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for an unknown job", rec.Code)
 	}
 }
 
