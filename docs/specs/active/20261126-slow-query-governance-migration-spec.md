@@ -50,11 +50,11 @@ maestro 啟動時開一個背景 goroutine（沿用 `runScheduler` / `runSchedul
 
 | 工作 | 時間 | 內容 |
 |---|---|---|
-| `rollup` | 每小時 `:10` | 彙總 + 復發判定 |
+| `rollup` | 每 10 分鐘（2026-11-27 起；原為每小時 `:10`） | 彙總 + 復發判定；治理頁最多落後約 10 分鐘 |
 | `daily_digest` | 每天 10:00 | 先跑一次 `rollup`，再發每日摘要 |
 | `weekly_digest` | 每週一 09:00 | 先跑一次 `rollup`，再發每週摘要 |
 
-- 執行紀錄寫在 maestro 自己的 DB（新 migration）：`slow_query_job_runs(job, period_key, started_at, finished_at, status, message_id, error)`，`(job, period_key)` 唯一。`period_key` 為該次對應的時段（例：`daily` 用 `2026-11-26`、`weekly` 用 ISO 週 `2026-W48`、`rollup` 用整點）。
+- 執行紀錄寫在 maestro 自己的 DB（新 migration）：`slow_query_job_runs(job, period_key, started_at, finished_at, status, message_id, error)`，`(job, period_key)` 唯一。`period_key` 為該次對應的時段（例：`daily` 用 `2026-11-26`、`weekly` 用 ISO 週 `2026-W48`、`rollup` 用 10 分鐘的格，如 `2026-11-27T09:10`）。
 - **不重複發**：發卡片前先寫入 `(job, period_key)`，已存在且成功就跳過；maestro 在 10:00 前後重啟不會重發。
 - **漏跑補做**：啟動時檢查今天的 `daily_digest`、本週的 `weekly_digest`，若已過排定時間且沒有成功紀錄，且距排定時間不超過 6 小時，就補發一次；超過就不補（隔太久的摘要沒有意義），只記錄。發送失敗（例如 chat id 未填、Lark 錯誤）記為 failed，窗口內每 15 分鐘重試一次。`rollup` 本身重算最近 3 個整點小時，停機不超過 3 小時會自動補齊；更久的可由手動 API 指定區間重算。
 - 每個工作在 Settings 頁單獨開關（見「設定」），搬遷期間用來與 Lambda 並行、切換。
@@ -141,7 +141,8 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 | `slow_query_grafana_datasource_uid` | string | Grafana 連結的資料來源 | `bfwb7l90dhr0gd` / `bfx3j9mj33v9ce` |
 
 - 開關預設關閉；chat id 為空時對應的摘要不發送並在執行紀錄記錯誤。
-- 排程時間固定（每小時 `:10`、每天 10:00、每週一 09:00，Asia/Taipei），不做成設定。
+- 排程時間固定（彙總每 10 分鐘、每天 10:00、每週一 09:00，Asia/Taipei），不做成設定。
+- 彙總每天 144 筆執行紀錄，只保留 7 天（每次排程彙總後刪除 7 天前的彙總紀錄）；摘要紀錄不刪。Settings 頁摘要與彙總的執行紀錄分開顯示。
 - Settings 頁顯示各工作最近一次執行結果（來自 `slow_query_job_runs`），並提供「預覽」「立即發送」按鈕（呼叫下方手動 API）。
 - `SLOW_QUERY_DSN` 仍走 Secrets Manager（含帳密），未設定時整個區塊顯示未啟用。
 

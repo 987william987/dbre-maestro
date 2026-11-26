@@ -16,6 +16,7 @@ import type {
   SlowQueryJobRun,
   SlowQueryJobSettings,
   SlowQueryJobSettingsInput,
+  SlowQueryRollupResult,
 } from '@/modules/slow-queries/api'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
@@ -33,6 +34,10 @@ const RUN_STATUS_CLASS: Record<SlowQueryJobRun['status'], string> = {
 }
 
 const DIGEST_KINDS: SlowQueryDigestKind[] = ['daily', 'weekly']
+const DIGEST_JOBS = ['daily_digest', 'weekly_digest']
+const ROLLUP_JOBS = ['rollup']
+const DIGEST_RUNS_LIMIT = 10
+const ROLLUP_RUNS_LIMIT = 20
 
 const INPUT_CLASS = 'h-10 min-w-0 w-full rounded-lg border border-border bg-panel px-3 text-[13px] text-ink outline-none transition focus:border-border-strong disabled:opacity-60'
 
@@ -95,7 +100,8 @@ export function SlowQuerySettingsPage() {
 
   const [settings, setSettings] = useState<SlowQueryJobSettings | null>(null)
   const [form, setForm] = useState<Form | null>(null)
-  const [runs, setRuns] = useState<SlowQueryJobRun[]>([])
+  const [digestRuns, setDigestRuns] = useState<SlowQueryJobRun[]>([])
+  const [rollupRuns, setRollupRuns] = useState<SlowQueryJobRun[]>([])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [triggering, setTriggering] = useState(false)
@@ -106,7 +112,12 @@ export function SlowQuerySettingsPage() {
   const loadRuns = useCallback(async (signal?: AbortSignal) => {
     if (!canReadRuns) return
     try {
-      setRuns(await listSlowQueryJobRuns(signal))
+      const [digests, rollups] = await Promise.all([
+        listSlowQueryJobRuns(DIGEST_JOBS, DIGEST_RUNS_LIMIT, signal),
+        listSlowQueryJobRuns(ROLLUP_JOBS, ROLLUP_RUNS_LIMIT, signal),
+      ])
+      setDigestRuns(digests)
+      setRollupRuns(rollups)
     } catch {
       if (!signal?.aborted) setError(t('settingsPage.slowQuery.errors.runs'))
     }
@@ -320,6 +331,10 @@ export function SlowQuerySettingsPage() {
                   </pre>
                 </div>
               ) : null}
+              <div className="border-t border-border/80">
+                <p className="px-4 pt-3 text-[12px] font-semibold text-ink">{t('settingsPage.slowQuery.digestRunsTitle')}</p>
+                <RunsTable runs={digestRuns} />
+              </div>
             </section>
           ) : null}
 
@@ -351,51 +366,7 @@ export function SlowQuerySettingsPage() {
                   ) : null}
                 </div>
               </div>
-              {runs.length === 0 ? (
-                <p className="px-4 py-6 text-center text-[12px] text-muted">{t('settingsPage.slowQuery.noRuns')}</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[12px]">
-                    <thead className="border-b border-border/80 text-muted">
-                      <tr>
-                        <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.startedAt')}</th>
-                        <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.job')}</th>
-                        <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.status')}</th>
-                        <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.triggeredBy')}</th>
-                        <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.result')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {runs.map((run) => (
-                        <tr key={run.id} className="border-b border-border/60 last:border-0">
-                          <td className="whitespace-nowrap px-4 py-2 text-ink">{formatDateTime(run.started_at, true)}</td>
-                          <td className="px-4 py-2 text-ink">{t(`settingsPage.slowQuery.jobs.${run.job}`, { defaultValue: run.job })}</td>
-                          <td className="px-4 py-2">
-                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${RUN_STATUS_CLASS[run.status] ?? ''}`}>
-                              {t(`settingsPage.slowQuery.status.${run.status}`, { defaultValue: run.status })}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2 text-ink">{run.triggered_by}</td>
-                          <td className="px-4 py-2 text-muted">
-                            {run.error_message
-                              ? <span className="text-rose-700">{run.error_message}</span>
-                              : run.result
-                                ? run.job === 'rollup'
-                                  ? t('settingsPage.slowQuery.rollupResult', {
-                                      from: formatDateTime(run.result.from ?? ''),
-                                      to: formatDateTime(run.result.to ?? ''),
-                                      hourly: run.result.hourly_affected ?? 0,
-                                      regressed: Array.isArray(run.result.regressed) ? run.result.regressed.length : 0,
-                                    })
-                                  : t('settingsPage.slowQuery.digestResult', digestResultValues(run.result))
-                                : null}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              <RunsTable runs={rollupRuns} />
             </section>
           ) : null}
         </>
@@ -409,6 +380,57 @@ export function SlowQuerySettingsPage() {
         onConfirm={() => resendKind && void handleSend(resendKind, true)}
         onCancel={() => setResendKind(null)}
       />
+    </div>
+  )
+}
+
+function RunsTable({ runs }: { runs: SlowQueryJobRun[] }) {
+  const { t } = useTranslation()
+  const rollupResultText = (result: SlowQueryRollupResult) => t('settingsPage.slowQuery.rollupResult', {
+    from: formatDateTime(result.from),
+    to: formatDateTime(result.to),
+    hourly: result.hourly_affected ?? 0,
+    regressed: result.regressed?.length ?? 0,
+  })
+  if (runs.length === 0) {
+    return <p className="px-4 py-6 text-center text-[12px] text-muted">{t('settingsPage.slowQuery.noRuns')}</p>
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-[12px]">
+        <thead className="border-b border-border/80 text-muted">
+          <tr>
+            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.startedAt')}</th>
+            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.job')}</th>
+            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.status')}</th>
+            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.triggeredBy')}</th>
+            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.result')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((run) => (
+            <tr key={run.id} className="border-b border-border/60 last:border-0">
+              <td className="whitespace-nowrap px-4 py-2 text-ink">{formatDateTime(run.started_at, true)}</td>
+              <td className="px-4 py-2 text-ink">{t(`settingsPage.slowQuery.jobs.${run.job}`, { defaultValue: run.job })}</td>
+              <td className="px-4 py-2">
+                <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${RUN_STATUS_CLASS[run.status] ?? ''}`}>
+                  {t(`settingsPage.slowQuery.status.${run.status}`, { defaultValue: run.status })}
+                </span>
+              </td>
+              <td className="px-4 py-2 text-ink">{run.triggered_by}</td>
+              <td className="px-4 py-2 text-muted">
+                {run.error_message
+                  ? <span className="text-rose-700">{run.error_message}</span>
+                  : run.result
+                    ? run.job === 'rollup'
+                      ? rollupResultText(run.result as SlowQueryRollupResult)
+                      : t('settingsPage.slowQuery.digestResult', digestResultValues(run.result as SlowQueryDigestResult))
+                    : null}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }

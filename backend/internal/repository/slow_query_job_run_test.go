@@ -27,7 +27,7 @@ func TestListRecentJobRunsAllowsNullResult(t *testing.T) {
 			AddRow(13, "weekly_digest", "2026-W48", "success", "william", started, started, []byte(`{"new":13}`), nil),
 	)
 
-	runs, err := repo.ListRecent(context.Background(), 20)
+	runs, err := repo.ListRecent(context.Background(), nil, 20)
 	if err != nil {
 		t.Fatalf("ListRecent: %v", err)
 	}
@@ -36,5 +36,40 @@ func TestListRecentJobRunsAllowsNullResult(t *testing.T) {
 	_ = json.Unmarshal(raw, &got)
 	if len(got) != 2 || got[0]["result"] != nil || got[1]["result"].(map[string]any)["new"] != float64(13) {
 		t.Fatalf("runs = %s", raw)
+	}
+}
+
+// Settings 頁把摘要和彙總分開列，篩選一定要下到 SQL，否則每 10 分鐘的彙總紀錄會把摘要擠出 LIMIT。
+func TestListRecentJobRunsFiltersByJob(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewSlowQueryJobRunRepo(sqlx.NewDb(db, "mysql"))
+	mock.ExpectQuery(regexp.QuoteMeta("FROM slow_query_job_runs WHERE job IN (?, ?) ORDER BY started_at DESC, id DESC LIMIT ?")).
+		WithArgs("daily_digest", "weekly_digest", 10).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	if _, err := repo.ListRecent(context.Background(), []string{"daily_digest", "weekly_digest"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteJobRunsBefore(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := NewSlowQueryJobRunRepo(sqlx.NewDb(db, "mysql"))
+	before := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM slow_query_job_runs WHERE job = ? AND started_at < ?")).
+		WithArgs("rollup", before).WillReturnResult(sqlmock.NewResult(0, 3))
+	n, err := repo.DeleteBefore(context.Background(), "rollup", before)
+	if err != nil || n != 3 {
+		t.Fatalf("DeleteBefore = %d, %v", n, err)
 	}
 }
