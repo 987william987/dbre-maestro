@@ -272,7 +272,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 
 ### Slow Query Governance
 
-規格見 [慢查詢治理規格](../specs/active/slow-query-governance.md)。資料來源是 aurora_monitor Lambda 寫入 prod `mainnet_dbms`、測試 `testnet_dbms` 的 `slow_query_patterns`／`slow_query_hourly`，maestro 以 `SLOW_QUERY_DSN` 另開的連線池讀取，只更新治理欄位。未設定 `SLOW_QUERY_DSN` 時 `/status` 回 `200 {"enabled":false}`，其他 API 回 `404 {"error":"slow query governance is not enabled"}`（不使用 5xx）。
+規格見 [慢查詢治理規格](../specs/active/slow-query-governance.md)。資料來源是 aurora_monitor Lambda 寫入 prod `mainnet_dbms`、測試 `testnet_dbms` 的 `slow_queries` 明細；`slow_query_patterns`／`slow_query_hourly` 彙總由 maestro 排程（開啟 `rollup_enabled` 後）或搬遷期間的 Lambda 重算。maestro 以 `SLOW_QUERY_DSN` 另開的連線池存取，該帳號需要 `slow_queries` 的 SELECT 與兩張彙總表的 SELECT／INSERT／UPDATE。未設定 `SLOW_QUERY_DSN` 時 `/status` 回 `200 {"enabled":false}`，其他 API 回 `404 {"error":"slow query governance is not enabled"}`（不使用 5xx）。
 
 共通查詢參數 `from`／`to`（RFC3339，預設最近 24 小時，上限 90 天，`from` 必須早於 `to`）；統計以 `bucket_hour >= from AND bucket_hour < to` 計算，時間一律以 UTC RFC3339 回傳。`{hash}` 必須是 32 碼小寫 hex，否則 400。
 
@@ -286,7 +286,9 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | `GET /api/dba-tools/slow-queries/patterns` | `slow_query.read` | 參數 `status`（逗號分隔 display_status）、`cluster`、`q`（4~32 碼小寫 hex 視為 hash 前綴，否則模糊搜尋 SQL）、`sort`（`total_sec`／`cnt`／`avg_sec`／`max_sec`／`last_seen`，皆遞減）、`limit`（預設 50，上限 200）、`offset`；未知 status／sort 回 400。optimizing／regressed 在範圍內沒出現也會列出（統計為 0），但帶 `cluster` 時只列該 cluster 範圍內有出現的 pattern |
 | `GET /api/dba-tools/slow-queries/patterns/{hash}` | `slow_query.read` | 清單欄位加完整 `query_pattern`、`sample_query`、`status_updated_at`、`status_updated_by`；不存在回 404 |
 | `GET /api/dba-tools/slow-queries/patterns/{hash}/trend` | `slow_query.read` | 單一 pattern 每小時次數、總耗時與最大耗時 |
-| `PATCH /api/dba-tools/slow-queries/patterns/{hash}` | `slow_query.write` | `status` 必填且只接受 `new`／`optimizing`／`known`／`resolved`（`regressed` 只由 Lambda 設定）；`known` 未帶 `mute_until` 時預設 30 天後，其他狀態清除 `mute_until`；`resolved` 設 `resolved_at`；`owner`／`ticket_url`／`note` 未帶則不變（長度上限 64／512／1024，`ticket_url` 須為空或 http(s) URL）；寫入 `status_updated_at`／`status_updated_by` 與 `slow_query_status_update` audit（含新舊 status），回傳更新後詳情 |
+| `PATCH /api/dba-tools/slow-queries/patterns/{hash}` | `slow_query.write` | `status` 必填且只接受 `new`／`optimizing`／`known`／`resolved`（`regressed` 只由排程的復發判定設定）；`known` 未帶 `mute_until` 時預設 30 天後，其他狀態清除 `mute_until`；`resolved` 設 `resolved_at`；`owner`／`ticket_url`／`note` 未帶則不變（長度上限 64／512／1024，`ticket_url` 須為空或 http(s) URL）；寫入 `status_updated_at`／`status_updated_by` 與 `slow_query_status_update` audit（含新舊 status），回傳更新後詳情 |
+| `GET /api/dba-tools/slow-queries/jobs/runs?limit=` | `slow_query.read` | 慢查詢治理排程的最近執行紀錄（`slow_query_job_runs`，新到舊，`limit` 預設 20、上限 100）：`job`、`period_key`、`status`（`running`／`success`／`failed`）、`triggered_by`、起訖時間、`result`（彙總區間、影響列數、轉為復發的 pattern）、`error_message` |
+| `POST /api/dba-tools/slow-queries/jobs/rollup` | `slow_query.write` | 手動重算彙總並做復發判定，回 `202 {"run_id":n}` 後在背景執行（逾時 30 分鐘），結果看 `/jobs/runs`。body 可省略（重算 DB 時鐘往回 3 個整點小時到目前小時）；帶 `from`／`to`（RFC3339，須同時提供，`from` 取整點，區間上限 30 天）則依天分段重算。轉為復發的 pattern 寫 `slow_query_status_update` audit（`source: rollup`） |
 
 Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash":"<32 碼>"}`，狀態取自 `action.option`）或舊版按鈕（value 另帶 `"status":"optimizing|known|resolved"`，優先於 option）與工單卡片共用 `POST /api/lark/cards/callback` 與長連線：以 operator 對應 maestro 使用者並要求 `slow_query.write`（全權限群組自動具備），規則同 PATCH，另外 `optimizing` 會把 `owner` 設為操作者（認領）、`known` 靜音 30 天；只回 toast，不更新卡片內容。
 
@@ -399,6 +401,8 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `GET /api/settings/approval-resolution` | `requireSettingsRead` |
 | `GET /api/settings/workflow-rules` | `requireSettingsRead` |
 | `PUT /api/settings/workflow-rules` | `requireSettingsWrite` |
+| `GET /api/settings/slow-query` | `requireSettingsRead` | 慢查詢治理排程開關（`platform_settings`，獨立於 `GET /api/settings`）：`enabled`（是否設定 `SLOW_QUERY_DSN`）、`rollup_enabled`（每小時 :10 彙總 + 復發判定，預設 false）；見 [搬遷規格](../specs/active/20261126-slow-query-governance-migration-spec.md) |
+| `PUT /api/settings/slow-query` | `requireSettingsWrite` | 更新排程開關，寫 `slow_query_job_settings_update` audit（新舊值）；下一次排程輪詢即生效 |
 | `POST /api/settings/workflow-rules/preview` | `requireSettingsRead` |
 | `POST /api/settings/workflow-rules/effective-preview` | `requireSettingsRead` |
 | `POST /api/settings/workflow-rules/simulate` | `requireSettingsRead` |

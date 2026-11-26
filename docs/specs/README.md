@@ -12,6 +12,15 @@
 
 ## 仍有效
 
+### [20261126 慢查詢治理搬遷到 maestro](active/20261126-slow-query-governance-migration-spec.md)
+
+判定：
+
+- Lambda 只保留收集（slow log → 解析 → pattern_hash → `slow_queries`）；每小時彙總、復發判定、每日 / 每週摘要搬到 maestro
+- 分區維護不在範圍內，Lambda 的分區維護隨每日排程一併刪除，之後另做 maestro 獨立功能，上線前由 DBA 手動處理
+- 設定（工作開關、每日 / 每週群組、排除清單）放 Settings 頁，不用環境變數
+- 設計中，尚未實作
+
 ### [DDL Online Execution 規格](active/20261005-online-ddl-execution-spec.md)
 
 判定：
