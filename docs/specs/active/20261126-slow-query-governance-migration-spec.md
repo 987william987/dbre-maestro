@@ -56,7 +56,7 @@ maestro 啟動時開一個背景 goroutine（沿用 `runScheduler` / `runSchedul
 
 - 執行紀錄寫在 maestro 自己的 DB（新 migration）：`slow_query_job_runs(job, period_key, started_at, finished_at, status, message_id, error)`，`(job, period_key)` 唯一。`period_key` 為該次對應的時段（例：`daily` 用 `2026-11-26`、`weekly` 用 ISO 週 `2026-W48`、`rollup` 用整點）。
 - **不重複發**：發卡片前先寫入 `(job, period_key)`，已存在且成功就跳過；maestro 在 10:00 前後重啟不會重發。
-- **漏跑補做**：啟動時檢查今天的 `daily_digest`、本週的 `weekly_digest`，若已過排定時間且沒有成功紀錄，且距排定時間不超過 6 小時，就補發一次；超過就不補（隔太久的摘要沒有意義），只記錄。`rollup` 本身重算最近 3 個整點小時，停機不超過 3 小時會自動補齊；更久的可由手動 API 指定區間重算。
+- **漏跑補做**：啟動時檢查今天的 `daily_digest`、本週的 `weekly_digest`，若已過排定時間且沒有成功紀錄，且距排定時間不超過 6 小時，就補發一次；超過就不補（隔太久的摘要沒有意義），只記錄。發送失敗（例如 chat id 未填、Lark 錯誤）記為 failed，窗口內每 15 分鐘重試一次。`rollup` 本身重算最近 3 個整點小時，停機不超過 3 小時會自動補齊；更久的可由手動 API 指定區間重算。
 - 每個工作在 Settings 頁單獨開關（見「設定」），搬遷期間用來與 Lambda 並行、切換。
 
 ### 每小時彙總（從 `slow_query_rollup.py` 移植）
@@ -102,7 +102,7 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 
 **統計**：沿用 Lambda 的 `STATS_SQL`（以 pattern 為單位，從 `slow_query_hourly` 算「本區間」次數 / 總耗時 / 最大耗時、前一個同長度區間次數、近 7 天出現時數），區間每日 24 小時、每週 7 天；處理中與復發的 pattern 即使區間內沒出現也列出。排除的 user / cluster 只作用在彙總列。
 
-**分類**：沿用 maestro 既有的 `slowQueryDisplayStatusSQL`（new 且首次出現在區間內 → 新出現、其餘 new → 待分類、known 且靜音到期 → 靜音到期），與 Lambda `classify_digest` 規則相同；另加 Lambda 的條件：新出現 / 待分類 / 靜音到期只列區間內有出現的，resolved 且未再出現不列。各區塊依區間總耗時排序。
+**分類**：直接移植 Lambda `classify_digest`（`classifySlowQueryDigest`；new 且首次出現在區間內 → 新出現、其餘 new → 待分類、known 且靜音到期 → 靜音到期，規則與治理頁的 `slowQueryDisplayStatusSQL` 相同）；新出現 / 待分類 / 靜音到期只列區間內有出現的，resolved 且未再出現不列。各區塊依區間總耗時排序。
 
 **卡片版面**：與目前 v2.3 相同（Lark card JSON 2.0）：
 - 摘要列：總筆數、總耗時
@@ -121,8 +121,8 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 | 方法 | 路徑 | 說明 |
 |---|---|---|
 | POST | `/rollup` | body `{from, to}`（RFC3339，上限 30 天，依天切段）重算區間；不帶則跑預設區間 |
-| POST | `/digest/{daily\|weekly}/preview` | 回傳卡片 JSON，不發送（比對 / 調版面用） |
-| POST | `/digest/{daily\|weekly}/send` | 立即發送，帶 `force=true` 才會略過「本期已發」檢查 |
+| GET | `/digest/{daily\|weekly}/preview` | 回傳卡片 JSON，不發送、不重算（比對 / 調版面用；權限 `slow_query.read`） |
+| POST | `/digest/{daily\|weekly}/send` | 立即發送（背景執行，回 `202` + `run_id`），算作本期摘要；本期已發回 409，帶 `force=true` 才會另發一次 |
 | GET | `/runs` | 最近的執行紀錄 |
 
 ### 設定（Settings 頁「慢查詢治理」區塊，存 `platform_settings`）
