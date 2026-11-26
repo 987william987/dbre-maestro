@@ -132,6 +132,18 @@ func (d *Dispatcher) UpdateMessage(ctx context.Context, messageID string, card C
 	return client.UpdateMessage(ctx, messageID, card)
 }
 
+// SendToChat sends msg to a Lark group (chat_id) with the configured Lark app.
+func (d *Dispatcher) SendToChat(ctx context.Context, chatID string, msg Message) SendResult {
+	client, mode, err := d.resolveClient(ctx)
+	if err != nil {
+		return SendResult{Err: err}
+	}
+	if client == nil || mode != ModeApp {
+		return SendResult{SkippedReason: "lark_app_not_configured"}
+	}
+	return client.SendToRecipientType(ctx, "chat_id", chatID, msg)
+}
+
 func (d *Dispatcher) SendFileToUsers(ctx context.Context, userIDs []uint64, filename string, data []byte) SendResult {
 	client, mode, err := d.resolveClient(ctx)
 	if err != nil {

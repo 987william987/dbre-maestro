@@ -21,6 +21,7 @@ const DBMetadataObjectsPage = lazy(() => import('@/modules/db-metadata/pages/DBM
 const MaskingDSLGuidePage = lazy(() => import('@/modules/masking-rules/pages/MaskingDSLGuidePage').then((module) => ({ default: module.MaskingDSLGuidePage })))
 const MaskingRulesPage = lazy(() => import('@/modules/masking-rules/pages/MaskingRulesPage').then((module) => ({ default: module.MaskingRulesPage })))
 const SettingsPage = lazy(() => import('@/modules/settings/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })))
+const SlowQuerySettingsPage = lazy(() => import('@/modules/settings/pages/SlowQuerySettingsPage').then((module) => ({ default: module.SlowQuerySettingsPage })))
 const ScheduledSQLReportsPage = lazy(() => import('@/modules/scheduled-sql-reports/pages/ScheduledSQLReportsPage').then((module) => ({ default: module.ScheduledSQLReportsPage })))
 const BinlogExportPage = lazy(() => import('@/modules/binlog-export/pages/BinlogExportPage').then((module) => ({ default: module.BinlogExportPage })))
 const SessionManagementPage = lazy(() => import('@/modules/session-management/pages/SessionManagementPage').then((module) => ({ default: module.SessionManagementPage })))
@@ -131,6 +132,7 @@ export default function App() {
                 <Route path="/settings/scans" element={<SettingsPage section="scans" />} />
                 <Route path="/settings/query-execution" element={<SettingsPage section="query-execution" />} />
                 <Route path="/settings/integrations" element={<SettingsPage section="integrations" />} />
+                <Route path="/settings/slow-query" element={<SlowQuerySettingsPage />} />
               </Route>
             </Route>
           </Route>

@@ -171,6 +171,7 @@ const NAV_ITEMS: NavItem[] = [
       { to: '/settings/scans', labelKey: 'navigation.scans', icon: Settings2 },
       { to: '/settings/query-execution', labelKey: 'navigation.queryExecution', icon: Settings2 },
       { to: '/settings/integrations', labelKey: 'navigation.integrations', icon: Settings2 },
+      { to: '/settings/slow-query', labelKey: 'navigation.slowQuerySettings', icon: Settings2 },
     ],
   },
 ]

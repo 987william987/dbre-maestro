@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -208,5 +209,37 @@ func jsonResponse(status int, body string) *http.Response {
 		Header:     make(http.Header),
 		Body:       io.NopCloser(strings.NewReader(body)),
 		Request:    &http.Request{URL: &url.URL{}},
+	}
+}
+
+// Slow query digests are built outside this package (card JSON 2.0); the raw
+// card must reach the group chat unchanged, or the digest layout breaks.
+func TestSendToChatPostsRawCardUnchanged(t *testing.T) {
+	rawCard := `{"schema":"2.0","body":{"elements":[{"tag":"markdown","content":"<font color='grey'>x</font>"}]}}`
+	client := NewClient(Config{Mode: ModeApp, AppID: "cli_test", AppSecret: "secret_test"})
+	client.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/tenant_access_token/internal") {
+			return jsonResponse(http.StatusOK, `{"code":0,"tenant_access_token":"tenant-token","expire":7200}`), nil
+		}
+		if got := req.URL.Query().Get("receive_id_type"); got != "chat_id" {
+			t.Fatalf("receive_id_type = %q, want chat_id", got)
+		}
+		var payload struct {
+			ReceiveID string `json:"receive_id"`
+			MsgType   string `json:"msg_type"`
+			Content   string `json:"content"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if payload.ReceiveID != "oc_daily" || payload.MsgType != "interactive" || payload.Content != rawCard {
+			t.Fatalf("payload = %+v", payload)
+		}
+		return jsonResponse(http.StatusOK, `{"code":0,"msg":"success","data":{"message_id":"om_digest"}}`), nil
+	})}
+
+	result := client.SendToRecipientType(context.Background(), "chat_id", "oc_daily", Message{RawCard: json.RawMessage(rawCard)})
+	if result.Err != nil || result.MessageID != "om_digest" {
+		t.Fatalf("result = %+v", result)
 	}
 }

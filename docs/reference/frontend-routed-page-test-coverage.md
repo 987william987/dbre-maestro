@@ -66,6 +66,7 @@
 | `/settings/scans` | `SettingsPage` | W | `SettingsPage.test.tsx` | 達標 |
 | `/settings/query-execution` | `SettingsPage` | W | `SettingsPage.test.tsx` | 達標 |
 | `/settings/integrations` | `SettingsPage` | W | `SettingsPage.test.tsx` | 達標 |
+| `/settings/slow-query` | `SlowQuerySettingsPage` | W | `SlowQuerySettingsPage.test.tsx` | 達標 |
 
 ## Redirect 與 Guard 覆蓋
 
