@@ -10,6 +10,8 @@ vi.mock('@/modules/slow-queries/api', () => ({
   updateSlowQueryJobSettings: vi.fn(),
   listSlowQueryJobRuns: vi.fn(),
   triggerSlowQueryRollup: vi.fn(),
+  previewSlowQueryDigest: vi.fn(),
+  sendSlowQueryDigest: vi.fn(),
 }))
 
 const permissions = { current: ['settings.read', 'settings.write', 'slow_query.read', 'slow_query.write'] }
@@ -17,12 +19,35 @@ vi.mock('@/shared/auth/AuthContext', () => ({
   useAuth: () => ({ user: { permissions: permissions.current } }),
 }))
 
-import { getSlowQueryJobSettings, listSlowQueryJobRuns, triggerSlowQueryRollup, updateSlowQueryJobSettings } from '@/modules/slow-queries/api'
+import {
+  getSlowQueryJobSettings,
+  listSlowQueryJobRuns,
+  previewSlowQueryDigest,
+  sendSlowQueryDigest,
+  triggerSlowQueryRollup,
+  updateSlowQueryJobSettings,
+} from '@/modules/slow-queries/api'
+import type { SlowQueryJobSettings } from '@/modules/slow-queries/api'
+import { ApiError } from '@/shared/api/client'
 
 const mockedGet = vi.mocked(getSlowQueryJobSettings)
 const mockedUpdate = vi.mocked(updateSlowQueryJobSettings)
 const mockedRuns = vi.mocked(listSlowQueryJobRuns)
 const mockedTrigger = vi.mocked(triggerSlowQueryRollup)
+const mockedPreview = vi.mocked(previewSlowQueryDigest)
+const mockedSend = vi.mocked(sendSlowQueryDigest)
+
+const baseSettings: SlowQueryJobSettings = {
+  enabled: true,
+  rollup_enabled: false,
+  daily_digest_enabled: false,
+  weekly_digest_enabled: false,
+  daily_chat_id: '',
+  weekly_chat_id: 'oc_weekly',
+  excluded_users: ['dbadmin'],
+  excluded_clusters: [],
+  grafana_datasource_uid: '',
+}
 
 function renderPage() {
   render(
@@ -39,7 +64,7 @@ describe('SlowQuerySettingsPage', () => {
     vi.clearAllMocks()
     permissions.current = ['settings.read', 'settings.write', 'slow_query.read', 'slow_query.write']
     await i18n.changeLanguage('zh-TW')
-    mockedGet.mockResolvedValue({ enabled: true, rollup_enabled: false })
+    mockedGet.mockResolvedValue(baseSettings)
     mockedRuns.mockResolvedValue([
       {
         id: 3, job: 'rollup', period_key: '2026-11-26T09', status: 'failed', triggered_by: 'scheduler',
@@ -51,12 +76,60 @@ describe('SlowQuerySettingsPage', () => {
 
   // 排程開關存在 maestro：打開後要送出 rollup_enabled，否則搬遷時無法接手 Lambda 的彙總。
   it('saves the hourly rollup toggle', async () => {
-    mockedUpdate.mockResolvedValue({ enabled: true, rollup_enabled: true })
+    mockedUpdate.mockResolvedValue({ ...baseSettings, rollup_enabled: true })
     renderPage()
     const toggle = await screen.findByRole('switch', { name: '啟用每小時彙總' })
     fireEvent.click(toggle)
     fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
-    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith({ rollup_enabled: true }))
+    const { enabled: _enabled, ...input } = baseSettings
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith({ ...input, rollup_enabled: true }))
+  })
+
+  // PUT 會整包取代設定：存每日摘要時必須帶上其他欄位，排除清單要轉成陣列，否則 Lambda 搬來的設定會被清掉。
+  it('saves digest settings with the full payload', async () => {
+    mockedUpdate.mockResolvedValue(baseSettings)
+    renderPage()
+    fireEvent.click(await screen.findByRole('switch', { name: '啟用每日摘要' }))
+    fireEvent.change(screen.getByLabelText('每日摘要群 chat_id'), { target: { value: ' oc_daily ' } })
+    fireEvent.change(screen.getByLabelText('排除的 DB 帳號'), { target: { value: 'dbadmin, db_backup_prod,db_readonly_prod' } })
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith({
+      rollup_enabled: false,
+      daily_digest_enabled: true,
+      weekly_digest_enabled: false,
+      daily_chat_id: 'oc_daily',
+      weekly_chat_id: 'oc_weekly',
+      excluded_users: ['dbadmin', 'db_backup_prod', 'db_readonly_prod'],
+      excluded_clusters: [],
+      grafana_datasource_uid: '',
+    }))
+  })
+
+  // 預覽讓 DBA 在打開排程前先看卡片內容（含收合面板裡的 SQL），且不會發送。
+  it('previews a digest as plain text', async () => {
+    mockedPreview.mockResolvedValue({
+      card: { body: { elements: [
+        { tag: 'markdown', content: '**近 7 天**　**總筆數** 42' },
+        { tag: 'collapsible_panel', elements: [{ tag: 'markdown', content: 'select * from t' }] },
+      ] } },
+      result: { from: '', to: '', chat_id: 'oc_weekly', total_count: 42, regressed: 1, new: 0, untriaged: 0, mute_expired: 0, optimizing: 0, known: 0 },
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '預覽每週摘要' }))
+    expect(await screen.findByText(/select \* from t/)).toBeInTheDocument()
+    expect(screen.getByText(/發送至 oc_weekly：總筆數 42，復發 1/)).toBeInTheDocument()
+    expect(mockedPreview).toHaveBeenCalledWith('weekly')
+    expect(mockedSend).not.toHaveBeenCalled()
+  })
+
+  // 本期已發（409）時不能默默重發，確認後才帶 force，避免群裡收到重複卡片。
+  it('asks before resending a digest that was already sent this period', async () => {
+    mockedSend.mockRejectedValueOnce(new ApiError(409, 'already sent', null)).mockResolvedValueOnce({ run_id: 9 })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '立即發送每日摘要' }))
+    fireEvent.click(await screen.findByRole('button', { name: '重發' }))
+    await waitFor(() => expect(mockedSend).toHaveBeenLastCalledWith('daily', true))
+    expect(mockedSend).toHaveBeenNthCalledWith(1, 'daily', false)
   })
 
   // 失敗的執行要直接看到錯誤訊息（例如 DSN 帳號缺 INSERT 權限），才知道排程沒有生效。
@@ -72,7 +145,7 @@ describe('SlowQuerySettingsPage', () => {
 
   // 未設定 DSN 時只能存設定，排程不會執行，所以不顯示執行紀錄。
   it('hides runs when SLOW_QUERY_DSN is not configured', async () => {
-    mockedGet.mockResolvedValue({ enabled: false, rollup_enabled: false })
+    mockedGet.mockResolvedValue({ ...baseSettings, enabled: false })
     renderPage()
     expect(await screen.findByText(/未設定 SLOW_QUERY_DSN/)).toBeInTheDocument()
     expect(mockedRuns).not.toHaveBeenCalled()
@@ -81,11 +154,13 @@ describe('SlowQuerySettingsPage', () => {
   // 只有 settings.read + slow_query.read 時可看紀錄，但不能改設定或手動重算。
   it('is read-only without settings.write and slow_query.write', async () => {
     permissions.current = ['settings.read', 'slow_query.read']
-    mockedGet.mockResolvedValue({ enabled: true, rollup_enabled: true })
+    mockedGet.mockResolvedValue({ ...baseSettings, rollup_enabled: true })
     renderPage()
     expect(await screen.findByText('INSERT command denied')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '立即重算最近 3 小時' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '儲存設定' })).not.toBeInTheDocument()
     expect(screen.getByRole('switch', { name: '啟用每小時彙總' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '預覽每日摘要' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '立即發送每日摘要' })).not.toBeInTheDocument()
   })
 })

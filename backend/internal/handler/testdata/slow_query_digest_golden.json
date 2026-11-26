@@ -1,0 +1,1403 @@
+{
+ "daily": {
+  "schema": "2.0",
+  "config": {
+   "update_multi": true,
+   "width_mode": "fill"
+  },
+  "header": {
+   "template": "red",
+   "title": {
+    "tag": "plain_text",
+    "content": "📋 慢查詢每日摘要"
+   }
+  },
+  "body": {
+   "elements": [
+    {
+     "tag": "markdown",
+     "content": "**近 24 小時**　**總筆數** 4321　**總耗時** 98.77s"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**🔁 復發（1）**"
+    },
+    {
+     "tag": "markdown",
+     "content": "**1. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 12 次 · 平均 2.88s · 最大 9.00s · 7 天出現 20/168 小時</font>\n<font color='grey'>app · 負責人 rex.niu · [單號](https://gitlab.example/mr/1)</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa010000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=aa010000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_aa01\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：aa010000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**🆕 新出現（1）**"
+    },
+    {
+     "tag": "markdown",
+     "content": "**1. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>24h 5 次 · 平均 0.24s · 最大 0.40s · 7 天出現 2/168 小時</font>\n<font color='grey'>app · 首次出現 11-25 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa020000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=aa020000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_aa02\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：aa020000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**🟡 待分類（依 24h 總耗時）（13）**"
+    },
+    {
+     "tag": "markdown",
+     "content": "**1. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 7 次 · 平均 1.26s · 最大 3.10s · 7 天出現 90/168 小時（持續存在）</font>\n<font color='grey'>app · 首次出現 11-22</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa030000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=aa030000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=aa030000000000000000000000000000)\n<font color='grey'>pattern_hash：aa030000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**2. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 12 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb110000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb110000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb11\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb110000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**3. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 11 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb100000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb100000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb10\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb100000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**4. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 10 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb090000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb090000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb09\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb090000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**5. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 9 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb080000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb080000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb08\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb080000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**6. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 8 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb070000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb070000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb07\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb070000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**7. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 7 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb060000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb060000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb06\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb060000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**8. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 6 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb050000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb050000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb05\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb050000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**9. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 5 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb040000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb040000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb04\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb040000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**10. 🟡 待分類**　aws-tyo-a-prod\n<font color='grey'>24h 4 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb030000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb030000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb03\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb030000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "<font color='grey'>其餘 3 個請見</font>[慢查詢大盤](https://grafana.example.com/d/aws-aurora-slow-query-cw)"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**⏰ 靜音到期（已知但仍在出現，請重新確認）（1）**"
+    },
+    {
+     "tag": "markdown",
+     "content": "**1. ⏰ 靜音到期**　aws-tyo-a-prod\n<font color='grey'>24h 4 次 · 平均 0.12s · 最大 0.20s · 7 天出現 30/168 小時</font>\n<font color='grey'>app · 原因 batch job</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa040000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=aa040000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_aa04\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：aa040000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**已在追蹤**　<font color='grey'>不需處理</font>"
+    },
+    {
+     "tag": "markdown",
+     "content": "🔧 **處理中**　aws-tyo-a-prod · - · - · 24h 3 次（前 24h 0 次）　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa080000000000000000000000000000)\n🔧 **處理中**　aws-tyo-a-prod · fly · TICKET-9 · 24h 0 次，較前 24h -100%　<font color='grey'>7 天未出現，可考慮標 resolved</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa070000000000000000000000000000)\n✅ **已知可忽略** 2 個，24h 共 9 次（不列出）"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "<font color='grey'>🛠 maestro · 📈 grafana　|　</font>[狀態標記說明](https://gitlab.example.com/devops/dba_scripts_tool/-/blob/main/lambdas/aurora_monitor/DB_MONITOR_GOVERNANCE_DESIGN.md) · [慢查詢大盤](https://grafana.example.com/d/aws-aurora-slow-query-cw)"
+    }
+   ]
+  }
+ },
+ "weekly": {
+  "schema": "2.0",
+  "config": {
+   "update_multi": true,
+   "width_mode": "fill"
+  },
+  "header": {
+   "template": "red",
+   "title": {
+    "tag": "plain_text",
+    "content": "📅 慢查詢每週摘要"
+   }
+  },
+  "body": {
+   "elements": [
+    {
+     "tag": "markdown",
+     "content": "**近 7 天**　**總筆數** 4321　**總耗時** 98.77s"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**🔁 復發（1）**"
+    },
+    {
+     "tag": "markdown",
+     "content": "**1. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>7d 12 次 · 平均 2.88s · 最大 9.00s · 7 天出現 20/168 小時</font>\n<font color='grey'>app · 負責人 rex.niu · [單號](https://gitlab.example/mr/1)</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa010000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=aa010000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_aa01\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：aa010000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**🆕 新出現（14）**"
+    },
+    {
+     "tag": "markdown",
+     "content": "**1. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 7 次 · 平均 1.26s · 最大 3.10s · 7 天出現 90/168 小時（持續存在）</font>\n<font color='grey'>app · 首次出現 11-22 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa030000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=aa030000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=aa030000000000000000000000000000)\n<font color='grey'>pattern_hash：aa030000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**2. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 5 次 · 平均 0.24s · 最大 0.40s · 7 天出現 2/168 小時</font>\n<font color='grey'>app · 首次出現 11-25 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa020000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=aa020000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_aa02\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：aa020000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**3. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 12 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb110000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb110000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb11\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb110000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**4. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 11 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb100000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb100000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb10\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb100000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**5. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 10 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb090000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb090000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb09\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb090000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**6. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 9 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb080000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb080000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb08\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb080000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**7. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 8 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb070000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb070000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb07\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb070000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**8. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 7 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb060000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb060000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb06\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb060000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**9. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 6 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb050000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb050000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb05\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb050000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**10. 🆕 新出現**　aws-tyo-a-prod\n<font color='grey'>7d 5 次 · 平均 0.10s · 最大 0.05s · 7 天出現 3/168 小時</font>\n<font color='grey'>app · 首次出現 11-23 22:53</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=bb040000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=bb040000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_bb04\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：bb040000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "<font color='grey'>其餘 4 個請見</font>[慢查詢大盤](https://grafana.example.com/d/aws-aurora-slow-query-cw)"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**⏰ 靜音到期（已知但仍在出現，請重新確認）（1）**"
+    },
+    {
+     "tag": "markdown",
+     "content": "**1. ⏰ 靜音到期**　aws-tyo-a-prod\n<font color='grey'>7d 4 次 · 平均 0.12s · 最大 0.20s · 7 天出現 30/168 小時</font>\n<font color='grey'>app · 原因 batch job</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa040000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=aa040000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect *\nfrom t_aa04\nwhere id = ?\norder by id\n```\n<font color='grey'>pattern_hash：aa040000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**已在追蹤**　<font color='grey'>不需處理</font>"
+    },
+    {
+     "tag": "markdown",
+     "content": "🔧 **處理中**　aws-tyo-a-prod · - · - · 7d 3 次（前 7d 0 次）　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa080000000000000000000000000000)\n🔧 **處理中**　aws-tyo-a-prod · fly · TICKET-9 · 7d 0 次，較前 7d -100%　<font color='grey'>7 天未出現，可考慮標 resolved</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=aa070000000000000000000000000000)\n✅ **已知可忽略** 2 個，7d 共 9 次（不列出）"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "<font color='grey'>🛠 maestro · 📈 grafana　|　</font>[狀態標記說明](https://gitlab.example.com/devops/dba_scripts_tool/-/blob/main/lambdas/aurora_monitor/DB_MONITOR_GOVERNANCE_DESIGN.md) · [慢查詢大盤](https://grafana.example.com/d/aws-aurora-slow-query-cw)"
+    }
+   ]
+  }
+ },
+ "empty": {
+  "schema": "2.0",
+  "config": {
+   "update_multi": true,
+   "width_mode": "fill"
+  },
+  "header": {
+   "template": "blue",
+   "title": {
+    "tag": "plain_text",
+    "content": "📋 慢查詢每日摘要"
+   }
+  },
+  "body": {
+   "elements": [
+    {
+     "tag": "markdown",
+     "content": "**近 24 小時**　**總筆數** 0　**總耗時** 0.00s"
+    },
+    {
+     "tag": "markdown",
+     "content": "沒有需要注意的慢查詢 pattern。"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "<font color='grey'>🛠 maestro · 📈 grafana　|　</font>[狀態標記說明](https://gitlab.example.com/devops/dba_scripts_tool/-/blob/main/lambdas/aurora_monitor/DB_MONITOR_GOVERNANCE_DESIGN.md) · [慢查詢大盤](https://grafana.example.com/d/aws-aurora-slow-query-cw)"
+    }
+   ]
+  }
+ },
+ "truncated": {
+  "schema": "2.0",
+  "config": {
+   "update_multi": true,
+   "width_mode": "fill"
+  },
+  "header": {
+   "template": "red",
+   "title": {
+    "tag": "plain_text",
+    "content": "📋 慢查詢每日摘要"
+   }
+  },
+  "body": {
+   "elements": [
+    {
+     "tag": "markdown",
+     "content": "**近 24 小時**　**總筆數** 40　**總耗時** 4.00s"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "**🔁 復發（40）**"
+    },
+    {
+     "tag": "markdown",
+     "content": "**1. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc000000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc000000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc000000000000000000000000000000)\n<font color='grey'>pattern_hash：cc000000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**2. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc010000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc010000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc010000000000000000000000000000)\n<font color='grey'>pattern_hash：cc010000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**3. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc020000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc020000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc020000000000000000000000000000)\n<font color='grey'>pattern_hash：cc020000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**4. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc030000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc030000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc030000000000000000000000000000)\n<font color='grey'>pattern_hash：cc030000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**5. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc040000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc040000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc040000000000000000000000000000)\n<font color='grey'>pattern_hash：cc040000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**6. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc050000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc050000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc050000000000000000000000000000)\n<font color='grey'>pattern_hash：cc050000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**7. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc060000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc060000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc060000000000000000000000000000)\n<font color='grey'>pattern_hash：cc060000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**8. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc070000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc070000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc070000000000000000000000000000)\n<font color='grey'>pattern_hash：cc070000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**9. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc080000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc080000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc080000000000000000000000000000)\n<font color='grey'>pattern_hash：cc080000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "**10. 🔁 復發**　aws-tyo-a-prod\n<font color='grey'>24h 1 次 · 平均 0.10s · 最大 0.05s · 7 天出現 1/168 小時</font>\n<font color='grey'>app · 負責人 - · -</font>　[🛠](https://maestro.example/dba-tools/slow-queries?pattern=cc090000000000000000000000000000)　[📈](https://grafana.example.com/d/aws-aurora-slow-query-cw?var-pattern=cc090000000000000000000000000000&from=now-7d&to=now&var-datasource=ds1)"
+    },
+    {
+     "tag": "collapsible_panel",
+     "expanded": false,
+     "header": {
+      "title": {
+       "tag": "markdown",
+       "content": "<font color='grey'>SQL</font>"
+      },
+      "vertical_align": "center",
+      "icon": {
+       "tag": "standard_icon",
+       "token": "down-small-ccm_outlined",
+       "size": "16px 16px"
+      },
+      "icon_position": "left",
+      "icon_expanded_angle": -180
+     },
+     "border": {
+      "color": "grey",
+      "corner_radius": "5px"
+     },
+     "vertical_spacing": "8px",
+     "padding": "2px 8px 2px 8px",
+     "elements": [
+      {
+       "tag": "markdown",
+       "content": "```sql\nselect col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7, col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15, col_16, col_17, col_18, col_19, col_20, col_21, col_22, col_23, col_24, col_25, col_26, col_27, col_28, col_29, col_30, col_31, col_32, col_33, col_34, col_35, col_36, col_37, col_38, col_39, col_40, col_41, col_42, col_43, col_44, col_45, col_46, col_47, col_48, col_49, col_50, col_51, col_52, col_53, col_54, col_55, col_56, col_57, col_58, col_59, col_60, col_61, col_62, col_63, col_64, col_65, col_66, col_67, col_68, col_69, col_70, col_71, col_72, col_73, col_74, col_75, col_76, col_77, col_78, col_79, col_80, col_81, col_82, col_83, col_84, col_85, col_86, col_87, col_88, col_89, col_90, col_91, col_92, col_93, col_94, col_95, col_96, col_97, col_98, col_99, col_100, col_101, col_102, col_103, col_104, col_105, col_106, col_107, col_108, col_109, col_110, col_111, col_112, col_113, col_114, col_115, col_116, col_117, col_118, col_119, col_120, col_121, co...\n```\n<font color='grey'>SQL 超過 1000 字已截斷，全文請見</font>[大盤](https://maestro.example/dba-tools/slow-queries?pattern=cc090000000000000000000000000000)\n<font color='grey'>pattern_hash：cc090000000000000000000000000000</font>"
+      }
+     ]
+    },
+    {
+     "tag": "markdown",
+     "content": "<font color='grey'>其餘 30 個請見</font>[慢查詢大盤](https://grafana.example.com/d/aws-aurora-slow-query-cw)"
+    },
+    {
+     "tag": "hr"
+    },
+    {
+     "tag": "markdown",
+     "content": "<font color='grey'>🛠 maestro · 📈 grafana　|　</font>[狀態標記說明](https://gitlab.example.com/devops/dba_scripts_tool/-/blob/main/lambdas/aurora_monitor/DB_MONITOR_GOVERNANCE_DESIGN.md) · [慢查詢大盤](https://grafana.example.com/d/aws-aurora-slow-query-cw)"
+    }
+   ]
+  }
+ },
+ "sql_preview": "select a\nfrom t1\nleft join t2 on t1.id = t2.id\njoin t3 on 1\nwhere a = ?\norder by a"
+}
