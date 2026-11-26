@@ -133,15 +133,15 @@ type SlowQueryDigestStat struct {
 
 // SlowQueryJobRun is one execution recorded in slow_query_job_runs.
 type SlowQueryJobRun struct {
-	ID           uint64          `db:"id" json:"id"`
-	Job          string          `db:"job" json:"job"`
-	PeriodKey    string          `db:"period_key" json:"period_key"`
-	Status       string          `db:"status" json:"status"`
-	TriggeredBy  string          `db:"triggered_by" json:"triggered_by"`
-	StartedAt    time.Time       `db:"started_at" json:"started_at"`
-	FinishedAt   *time.Time      `db:"finished_at" json:"finished_at"`
-	Result       json.RawMessage `db:"result_json" json:"result"`
-	ErrorMessage *string         `db:"error_message" json:"error_message"`
+	ID           uint64           `db:"id" json:"id"`
+	Job          string           `db:"job" json:"job"`
+	PeriodKey    string           `db:"period_key" json:"period_key"`
+	Status       string           `db:"status" json:"status"`
+	TriggeredBy  string           `db:"triggered_by" json:"triggered_by"`
+	StartedAt    time.Time        `db:"started_at" json:"started_at"`
+	FinishedAt   *time.Time       `db:"finished_at" json:"finished_at"`
+	Result       *json.RawMessage `db:"result_json" json:"result"` // NULL while running
+	ErrorMessage *string          `db:"error_message" json:"error_message"`
 }
 
 // SlowQueryRollupResult describes one rollup run (stored as result_json).
