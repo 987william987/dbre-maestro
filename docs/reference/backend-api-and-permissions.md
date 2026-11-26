@@ -289,6 +289,8 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 | `PATCH /api/dba-tools/slow-queries/patterns/{hash}` | `slow_query.write` | `status` 必填且只接受 `new`／`optimizing`／`known`／`resolved`（`regressed` 只由排程的復發判定設定）；`known` 未帶 `mute_until` 時預設 30 天後，其他狀態清除 `mute_until`；`resolved` 設 `resolved_at`；`owner`／`ticket_url`／`note` 未帶則不變（長度上限 64／512／1024，`ticket_url` 須為空或 http(s) URL）；寫入 `status_updated_at`／`status_updated_by` 與 `slow_query_status_update` audit（含新舊 status），回傳更新後詳情 |
 | `GET /api/dba-tools/slow-queries/jobs/runs?limit=` | `slow_query.read` | 慢查詢治理排程的最近執行紀錄（`slow_query_job_runs`，新到舊，`limit` 預設 20、上限 100）：`job`、`period_key`、`status`（`running`／`success`／`failed`）、`triggered_by`、起訖時間、`result`（彙總區間、影響列數、轉為復發的 pattern）、`error_message` |
 | `POST /api/dba-tools/slow-queries/jobs/rollup` | `slow_query.write` | 手動重算彙總並做復發判定，回 `202 {"run_id":n}` 後在背景執行（逾時 30 分鐘），結果看 `/jobs/runs`。body 可省略（重算 DB 時鐘往回 3 個整點小時到目前小時）；帶 `from`／`to`（RFC3339，須同時提供，`from` 取整點，區間上限 30 天）則依天分段重算。轉為復發的 pattern 寫 `slow_query_status_update` audit（`source: rollup`） |
+| `GET /api/dba-tools/slow-queries/jobs/digest/{daily\|weekly}/preview` | `slow_query.read` | 依目前彙總表產生每日（近 24 小時）／每週（近 7 天）摘要卡片，不發送、不重算：回 `card`（Lark card JSON 2.0）與 `result`（區間、總筆數、各區塊 pattern 數、目標 chat id）。卡片版面與 aurora_monitor Lambda v2.3 相同 |
+| `POST /api/dba-tools/slow-queries/jobs/digest/{daily\|weekly}/send` | `slow_query.write` | 先重算最近 3 小時再發摘要到 Settings 設定的群，回 `202 {"run_id":n}` 後在背景執行，結果看 `/jobs/runs`。不帶 body 時算作本期（每日：台北日期；每週：ISO 週）摘要，本期已成功或正在發送回 409，本期失敗則重發；body `{"force":true}` 另記一筆 `manual:` 執行、不影響排程 |
 
 Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash":"<32 碼>"}`，狀態取自 `action.option`）或舊版按鈕（value 另帶 `"status":"optimizing|known|resolved"`，優先於 option）與工單卡片共用 `POST /api/lark/cards/callback` 與長連線：以 operator 對應 maestro 使用者並要求 `slow_query.write`（全權限群組自動具備），規則同 PATCH，另外 `optimizing` 會把 `owner` 設為操作者（認領）、`known` 靜音 30 天；只回 toast，不更新卡片內容。
 
@@ -401,8 +403,8 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `GET /api/settings/approval-resolution` | `requireSettingsRead` |
 | `GET /api/settings/workflow-rules` | `requireSettingsRead` |
 | `PUT /api/settings/workflow-rules` | `requireSettingsWrite` |
-| `GET /api/settings/slow-query` | `requireSettingsRead` | 慢查詢治理排程開關（`platform_settings`，獨立於 `GET /api/settings`）：`enabled`（是否設定 `SLOW_QUERY_DSN`）、`rollup_enabled`（每小時 :10 彙總 + 復發判定，預設 false）；見 [搬遷規格](../specs/active/20261126-slow-query-governance-migration-spec.md) |
-| `PUT /api/settings/slow-query` | `requireSettingsWrite` | 更新排程開關，寫 `slow_query_job_settings_update` audit（新舊值）；下一次排程輪詢即生效 |
+| `GET /api/settings/slow-query` | `requireSettingsRead` | 慢查詢治理排程開關（`platform_settings`，獨立於 `GET /api/settings`）：`enabled`（是否設定 `SLOW_QUERY_DSN`）、`rollup_enabled`（每小時 :10 彙總 + 復發判定）、`daily_digest_enabled`／`weekly_digest_enabled`（每天 10:00／週一 09:00 台北發摘要）、`daily_chat_id`／`weekly_chat_id`、`excluded_users`／`excluded_clusters`（不計入摘要）、`grafana_datasource_uid`（卡片 Grafana 連結），開關預設 false；見 [搬遷規格](../specs/active/20261126-slow-query-governance-migration-spec.md) |
+| `PUT /api/settings/slow-query` | `requireSettingsWrite` | 整包更新上述設定（未帶的欄位會被清空），寫 `slow_query_job_settings_update` audit（新舊值）；下一次排程輪詢即生效 |
 | `POST /api/settings/workflow-rules/preview` | `requireSettingsRead` |
 | `POST /api/settings/workflow-rules/effective-preview` | `requireSettingsRead` |
 | `POST /api/settings/workflow-rules/simulate` | `requireSettingsRead` |

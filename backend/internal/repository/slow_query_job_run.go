@@ -44,6 +44,30 @@ func (r *SlowQueryJobRunRepo) Start(ctx context.Context, job, periodKey, trigger
 	return uint64(id), true, nil
 }
 
+// RestartFailed reruns a failed (job, periodKey) whose last attempt finished
+// at or before failedBefore, so a scheduled digest can be retried within its
+// send window. started is false when the run is not failed (or failed too recently).
+func (r *SlowQueryJobRunRepo) RestartFailed(ctx context.Context, job, periodKey, triggeredBy string, startedAt, failedBefore time.Time) (uint64, bool, error) {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE slow_query_job_runs
+		 SET status = ?, triggered_by = ?, started_at = ?, finished_at = NULL, result_json = NULL, error_message = NULL
+		 WHERE job = ? AND period_key = ? AND status = ? AND finished_at <= ?`,
+		model.SlowQueryJobRunRunning, triggeredBy, startedAt.UTC(),
+		job, periodKey, model.SlowQueryJobRunFailed, failedBefore.UTC(),
+	)
+	if err != nil {
+		return 0, false, fmt.Errorf("restart slow query job run: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return 0, false, err
+	}
+	var id uint64
+	if err := r.db.GetContext(ctx, &id, `SELECT id FROM slow_query_job_runs WHERE job = ? AND period_key = ?`, job, periodKey); err != nil {
+		return 0, false, fmt.Errorf("restart slow query job run: %w", err)
+	}
+	return id, true, nil
+}
+
 // Finish stores the outcome of a run; result is encoded as JSON when not nil.
 func (r *SlowQueryJobRunRepo) Finish(ctx context.Context, id uint64, status string, result any, errMsg string, finishedAt time.Time) error {
 	var resultJSON any

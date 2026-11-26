@@ -23,6 +23,7 @@ type fakeSlowQueryJobStore struct {
 	rollups   []rollupCall
 	rollupErr error
 	regressed []string
+	stats     []model.SlowQueryDigestStat
 }
 
 func (f *fakeSlowQueryJobStore) DBNow(context.Context) (time.Time, error) { return f.dbNow, nil }
@@ -35,10 +36,17 @@ func (f *fakeSlowQueryJobStore) Rollup(_ context.Context, from, to time.Time) (i
 func (f *fakeSlowQueryJobStore) MarkRegressed(context.Context) ([]string, error) {
 	return f.regressed, nil
 }
+func (f *fakeSlowQueryJobStore) DigestStats(context.Context, time.Time, time.Duration, []string, []string) ([]model.SlowQueryDigestStat, error) {
+	return f.stats, nil
+}
+func (f *fakeSlowQueryJobStore) DigestTotals(context.Context, time.Time, []string, []string) (int64, float64, error) {
+	return 42, 12.5, nil
+}
 
 type fakeJobRun struct {
 	job, periodKey, triggeredBy, status, errMsg string
-	result                                     any
+	result                                      any
+	finishedAt                                  time.Time
 }
 
 type fakeSlowQueryJobRunStore struct {
@@ -58,10 +66,21 @@ func (f *fakeSlowQueryJobRunStore) Start(_ context.Context, job, periodKey, trig
 	f.runs = append(f.runs, &fakeJobRun{job: job, periodKey: periodKey, triggeredBy: triggeredBy, status: model.SlowQueryJobRunRunning})
 	return uint64(len(f.runs)), true, nil
 }
-func (f *fakeSlowQueryJobRunStore) Finish(_ context.Context, id uint64, status string, result any, errMsg string, _ time.Time) error {
+func (f *fakeSlowQueryJobRunStore) RestartFailed(_ context.Context, job, periodKey, triggeredBy string, _, failedBefore time.Time) (uint64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.runs {
+		if r.job == job && r.periodKey == periodKey && r.status == model.SlowQueryJobRunFailed && !r.finishedAt.After(failedBefore) {
+			r.status, r.triggeredBy, r.errMsg = model.SlowQueryJobRunRunning, triggeredBy, ""
+			return uint64(i + 1), true, nil
+		}
+	}
+	return 0, false, nil
+}
+func (f *fakeSlowQueryJobRunStore) Finish(_ context.Context, id uint64, status string, result any, errMsg string, finishedAt time.Time) error {
 	f.mu.Lock()
 	r := f.runs[id-1]
-	r.status, r.result, r.errMsg = status, result, errMsg
+	r.status, r.result, r.errMsg, r.finishedAt = status, result, errMsg, finishedAt
 	f.mu.Unlock()
 	if f.done != nil {
 		f.done <- struct{}{}

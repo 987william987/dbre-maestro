@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/notification"
 	"github.com/dbre-maestro/maestro/internal/repository"
 )
 
@@ -36,10 +38,13 @@ type slowQueryJobStore interface {
 	DBNow(context.Context) (time.Time, error)
 	Rollup(context.Context, time.Time, time.Time) (int64, int64, error)
 	MarkRegressed(context.Context) ([]string, error)
+	DigestStats(ctx context.Context, now time.Time, window time.Duration, excludedUsers, excludedClusters []string) ([]model.SlowQueryDigestStat, error)
+	DigestTotals(ctx context.Context, since time.Time, excludedUsers, excludedClusters []string) (int64, float64, error)
 }
 
 type slowQueryJobRunStore interface {
 	Start(ctx context.Context, job, periodKey, triggeredBy string, startedAt time.Time) (uint64, bool, error)
+	RestartFailed(ctx context.Context, job, periodKey, triggeredBy string, startedAt, failedBefore time.Time) (uint64, bool, error)
 	Finish(ctx context.Context, id uint64, status string, result any, errMsg string, finishedAt time.Time) error
 	ListRecent(ctx context.Context, limit int) ([]model.SlowQueryJobRun, error)
 }
@@ -56,15 +61,21 @@ type SlowQueryJobs struct {
 	runs     slowQueryJobRunStore
 	settings slowQueryJobSettingsStore
 	logAudit func(context.Context, repository.AuditEntry) error
-	now      func() time.Time
+	sender   slowQueryDigestSender // nil when Lark is not wired
+	// appBaseURL links each digest pattern to its maestro page.
+	appBaseURL string
+	now        func() time.Time
 	// The scheduler and manual triggers must not recompute the same rows at once.
 	rollupMu sync.Mutex
 }
 
-func NewSlowQueryJobs(store *repository.SlowQueryRepo, runs *repository.SlowQueryJobRunRepo, settings *repository.SettingsRepo, audit *repository.AuditRepo) *SlowQueryJobs {
-	j := &SlowQueryJobs{runs: runs, settings: settings, logAudit: audit.Log, now: time.Now}
+func NewSlowQueryJobs(store *repository.SlowQueryRepo, runs *repository.SlowQueryJobRunRepo, settings *repository.SettingsRepo, audit *repository.AuditRepo, sender *notification.Dispatcher, appBaseURL string) *SlowQueryJobs {
+	j := &SlowQueryJobs{runs: runs, settings: settings, logAudit: audit.Log, appBaseURL: strings.TrimRight(appBaseURL, "/"), now: time.Now}
 	if store != nil {
 		j.store = store
+	}
+	if sender != nil {
+		j.sender = sender
 	}
 	return j
 }
@@ -73,7 +84,8 @@ func (j *SlowQueryJobs) enabled() bool {
 	return j != nil && j.store != nil
 }
 
-// RunDue is called every minute by the scheduler goroutine.
+// RunDue is called every minute by the scheduler goroutine: the hourly rollup
+// first, then any daily / weekly digest that is due.
 func (j *SlowQueryJobs) RunDue(ctx context.Context) {
 	if !j.enabled() {
 		return
@@ -83,10 +95,14 @@ func (j *SlowQueryJobs) RunDue(ctx context.Context) {
 		slog.Warn("slow query jobs: read settings failed", "err", err)
 		return
 	}
-	if !settings.RollupEnabled {
-		return
-	}
 	now := j.now().UTC()
+	if settings.RollupEnabled {
+		j.runDueRollup(ctx, now)
+	}
+	j.runDueDigests(ctx, settings, now)
+}
+
+func (j *SlowQueryJobs) runDueRollup(ctx context.Context, now time.Time) {
 	if now.Minute() < slowQueryRollupMinute {
 		return
 	}
