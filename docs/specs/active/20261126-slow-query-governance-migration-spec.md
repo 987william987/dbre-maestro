@@ -21,7 +21,7 @@ status: active
 
 ### 不在本規格範圍
 
-- **分區維護**（依 `data_retention_policies` 預建 / 刪除分區）：之後另做成 maestro 的獨立功能。**過渡期 Lambda 每日排程保留、只做分區維護**；停掉會讓 30 天保留期失效、新資料全進 `pmax`（寫入不會失敗，但分區裁剪與保留期失效），等 maestro 的分區功能上線再移除。
+- **分區維護**（依 `data_retention_policies` 預建 / 刪除 `slow_queries`、`slow_query_hourly`、`long_transaction_events` 的分區）：之後另做成 maestro 的獨立功能。Lambda 的分區維護隨每日排程在 M3 **一併刪除**，不留過渡。2026-11-26 兩環境的分區預建狀況：`slow_queries`（日分區、保留 30 天）只到 **2026-12-04**，之後新資料全進 `pmax`、過期分區不再刪除；`slow_query_hourly` 與 `long_transaction_events`（月分區）到 2027-03-01。maestro 分區功能需在 12-04 前上線；若趕不上，M3 前把 `slow_queries` 的 `premake_partitions` 暫調為 40 並手動執行一次 Lambda 分區維護，預建到 2027-01 初作為緩衝。
 - 多副本：maestro 目前單副本，排程不做 leader 選舉。
 - 單一依賴：maestro 停機期間彙總與卡片暫停，恢復後補做（見「排程」），不另做備援。
 - 長事務告警（另一支 Lambda）。
@@ -40,7 +40,7 @@ status: active
 | 每小時卡片 | `slow_query_governance.run_hourly` | **不搬**（已關閉） |
 | 每日摘要 | `lark_hourly_report.run_daily_digest`，每天 10:00，發「DBA 巡檢與通知」群 | maestro |
 | 每週摘要 | `lark_weekly_report`，每週一 09:00 | maestro |
-| 分區維護 | 每日摘要前執行 | 過渡期留在 Lambda（見上） |
+| 分區維護 | 每日摘要前執行 | **刪除**，之後由 maestro 獨立功能取代（見上） |
 
 ## 設計
 
@@ -152,9 +152,9 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 | M0 | Lambda 刪除補 hash（`fill_missing_hashes` 與相關設定） | 兩環境空 hash 仍為 0；每小時排程正常 |
 | M1 | maestro 實作排程、彙總、復發判定、執行紀錄；nonprod 開 `rollup`，與 Lambda 並行（同 SQL、冪等，同時寫入結果相同） | 連續 24 小時 `/runs` 皆成功；用 `/rollup` 重算最近 3 天，`slow_query_hourly` 與重算前逐列相同 |
 | M2 | maestro 實作摘要；nonprod 用 `/digest/daily/preview` 與當天 Lambda 每日摘要比對 | 各區塊 pattern 與數字一致 |
-| M3 | nonprod 切換：開 `daily_digest`、`weekly_digest`；Lambda 每日排程 input 改為 `{"envir": "<env>", "mode": "partition", "dry_run": false}`（只做分區維護；`partition` 模式預設 dry run，必須明確帶 `dry_run: false`）、停用每週與每小時排程 | 連續 3 天每日摘要、1 次每週摘要由 maestro 發出 |
+| M3 | nonprod 切換：開 `daily_digest`、`weekly_digest`；停用 Lambda 的每小時、每日（含分區維護）、每週排程 | 連續 3 天每日摘要、1 次每週摘要由 maestro 發出；分區預建期限已處理（見「不在本規格範圍」） |
 | M4 | prod 授權後依 M1～M3 切換 | 同上 |
-| M5 | Lambda 刪除彙總、摘要、每小時 / 每週報告程式與排程；`aurora_monitor` 只留 consumer、subscription sync、分區維護（過渡） | Lambda 只剩收集相關程式；README 更新 |
+| M5 | Lambda 刪除彙總、摘要、每小時 / 每週報告、分區維護的程式與排程；`aurora_monitor` 只留 consumer 與 subscription sync | Lambda 只剩收集相關程式；README 更新 |
 
 ## 驗收
 
@@ -166,5 +166,5 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 ## 未決事項
 
 - 每週摘要發到哪個群：目前發原本的慢查詢群（Lambda `*_WEEKLY_LARK_CHAT_ID`），本規格預設改發巡檢群（`SLOW_QUERY_WEEKLY_CHAT_ID` 未設定時用每日摘要群），待確認。
-- 分區維護的 maestro 獨立功能（另立規格）；上線後移除 Lambda 的每日排程。
+- 分區維護的 maestro 獨立功能（另立規格），需在 2026-12-04 前上線，或先依上方緩衝做法延長預建。
 - `notified_at` 欄位不再有人寫入，是否在之後的 schema 整理中移除。
