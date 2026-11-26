@@ -378,6 +378,7 @@ func main() {
 
 	frontendReloadH := handler.NewFrontendReloadHandler()
 	slowQueryH := handler.NewSlowQueryHandler(slowQueryRepo, userRepo, auditRepo)
+	slowQueryJobs := handler.NewSlowQueryJobs(slowQueryRepo, repository.NewSlowQueryJobRunRepo(metaDB), settingsRepo, auditRepo, larkDispatcher, cfg.AppBaseURL)
 	ticketH := handler.NewTicketHandler(ticketRepo, queryAccessRepo, exportRepo, auditRepo, settingsRepo, dbConnRepo, userRepo, authGroupRepo, maskingRuleRepo, whitelistRepo, maskingEngine, sqlReviewRuleRepo, shadowValidationDB, larkDispatcher, notifRepo, eventBroker, cfg.AppBaseURL, handler.WithTicketHandlerAppEnv(cfg.AppEnv), handler.WithTicketHandlerDBMetadata(dbMetadataRepo), handler.WithTicketHandlerRollbacks(ticketRollbackRepo), handler.WithTicketHandlerShadowReadonlyPool(pool.ShadowValidationPools(), cfg.ShadowReadonlyPoolEnabled), handler.WithTicketHandlerSlowQuery(slowQueryH))
 	changePlanH := handler.NewChangePlanHandler(changePlanRepo, userRepo, dbConnRepo, sqlReviewRuleRepo, auditRepo, ticketH, handler.WithChangePlanSettings(settingsRepo))
 	changePlanCoordinator := handler.NewChangePlanCoordinator(changePlanRepo, ticketRepo, userRepo, ticketH, changePlanH, auditRepo)
@@ -440,6 +441,7 @@ func main() {
 	// Background scheduler: poll every 30s for due scheduled tickets
 	go runScheduler(ticketRepo, dbConnRepo, ticketH)
 	go runScheduledSQLReportScheduler(scheduledReportH)
+	go runSlowQueryJobScheduler(slowQueryJobs)
 	go inventoryJob.Start(context.Background())
 	go objectJob.Start(context.Background())
 	go accountJob.Start(context.Background())
@@ -625,6 +627,10 @@ func main() {
 			r.With(middleware.RequirePermission("slow_query.read")).Get("/patterns/{hash}", slowQueryH.GetPattern)
 			r.With(middleware.RequirePermission("slow_query.read")).Get("/patterns/{hash}/trend", slowQueryH.PatternTrend)
 			r.With(middleware.RequirePermission("slow_query.write")).Patch("/patterns/{hash}", slowQueryH.UpdatePattern)
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/jobs/runs", slowQueryJobs.ListRuns)
+			r.With(middleware.RequirePermission("slow_query.write")).Post("/jobs/rollup", slowQueryJobs.TriggerRollup)
+			r.With(middleware.RequirePermission("slow_query.read")).Get("/jobs/digest/{kind}/preview", slowQueryJobs.PreviewDigest)
+			r.With(middleware.RequirePermission("slow_query.write")).Post("/jobs/digest/{kind}/send", slowQueryJobs.SendDigest)
 		})
 
 		r.Route("/db-connections", func(r chi.Router) {
@@ -684,6 +690,8 @@ func main() {
 			r.Use(middleware.RequireActiveUser(userRepo))
 			r.Use(middleware.InjectPermissions(userRepo))
 			r.With(requireSettingsRead).Get("/", settingsH.Get)
+			r.With(requireSettingsRead).Get("/slow-query", slowQueryJobs.GetSettings)
+			r.With(requireSettingsWrite).Put("/slow-query", slowQueryJobs.UpdateSettings)
 			r.With(requireSettingsRead).Get("/db-connections", settingsH.ListDBConnections)
 			r.With(requireSettingsRead).Get("/users", settingsH.ListUsers)
 			r.With(requireSettingsRead).Get("/approval-resolution", settingsH.ApprovalResolution)
@@ -1001,6 +1009,18 @@ func runScheduledSQLReportScheduler(reportH *handler.ScheduledSQLReportHandler) 
 }
 
 const scheduledSQLReportSchedulerPollInterval = time.Minute
+
+// runSlowQueryJobScheduler drives the slow query governance jobs; RunDue decides
+// what is due from the settings and slow_query_job_runs. maestro runs a single
+// replica, so there is no leader election
+// (docs/specs/active/20261126-slow-query-governance-migration-spec.md).
+func runSlowQueryJobScheduler(jobs *handler.SlowQueryJobs) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for range ticker.C {
+		jobs.RunDue(context.Background())
+	}
+}
 
 func requireUsersRead(next http.Handler) http.Handler {
 	return middleware.RequirePermission("users.read", "users.write")(next)

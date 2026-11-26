@@ -123,19 +123,43 @@ func (h *TicketHandler) DDLPrecheck(w http.ResponseWriter, r *http.Request) {
 		h.forbidTicketAccess(w, r, ticket, "ddl_precheck", "not_executor")
 		return
 	}
-	if err := h.ensureTicketExecutionRows(r.Context(), ticket); err != nil {
-		jsonErr(w, http.StatusInternalServerError, "prepare statement executions failed")
+	result, threshold, err := h.computeDDLPrecheck(r.Context(), ticket, request.ExecutionID, ddlPrecheckTimeout)
+	switch {
+	case errors.Is(err, errDDLPrecheckExecutionNotFound):
+		jsonErr(w, http.StatusNotFound, err.Error())
+		return
+	case errors.Is(err, errDDLPrecheckUnsupportedDB):
+		jsonErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	case err != nil:
+		jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	executions, err := h.tickets.ListExecutions(r.Context(), ticket.ID)
+	if result.Status != ddlPrecheckStatusClear {
+		h.auditDDLPrecheckWarning(r.Context(), ticket, userID, middleware.UsernameFromCtx(r.Context()), clientIP(r), result, threshold, request.ExecutionID)
+	}
+	jsonOK(w, result)
+}
+
+var (
+	errDDLPrecheckExecutionNotFound = errors.New("statement execution not found")
+	errDDLPrecheckUnsupportedDB     = errors.New("only mysql ddl tickets support precheck")
+)
+
+// computeDDLPrecheck checks one statement (executionID != 0) or every pending statement of a DDL ticket.
+// The web dialog and the Lark card share it; the caller checks the executor permission first.
+func (h *TicketHandler) computeDDLPrecheck(ctx context.Context, ticket *model.Ticket, executionID uint64, timeout time.Duration) (ddlPrecheckResult, int, error) {
+	if err := h.ensureTicketExecutionRows(ctx, ticket); err != nil {
+		return ddlPrecheckResult{}, 0, errors.New("prepare statement executions failed")
+	}
+	executions, err := h.tickets.ListExecutions(ctx, ticket.ID)
 	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load statement executions failed")
-		return
+		return ddlPrecheckResult{}, 0, errors.New("load statement executions failed")
 	}
 	statements := make([]string, 0, len(executions))
 	for _, execution := range executions {
-		if request.ExecutionID != 0 {
-			if execution.ID == request.ExecutionID {
+		if executionID != 0 {
+			if execution.ID == executionID {
 				statements = append(statements, execution.SQLStmt)
 			}
 			continue
@@ -144,9 +168,8 @@ func (h *TicketHandler) DDLPrecheck(w http.ResponseWriter, r *http.Request) {
 			statements = append(statements, execution.SQLStmt)
 		}
 	}
-	if request.ExecutionID != 0 && len(statements) == 0 {
-		jsonErr(w, http.StatusNotFound, "statement execution not found")
-		return
+	if executionID != 0 && len(statements) == 0 {
+		return ddlPrecheckResult{}, 0, errDDLPrecheckExecutionNotFound
 	}
 
 	databaseName := ""
@@ -154,14 +177,13 @@ func (h *TicketHandler) DDLPrecheck(w http.ResponseWriter, r *http.Request) {
 		databaseName = strings.TrimSpace(*ticket.DatabaseName)
 	}
 	tables, unresolved := ddlPrecheckTargetTables(statements, databaseName)
-	threshold := h.ddlNativePrecheckLongTrxSeconds(r.Context())
+	threshold := h.ddlNativePrecheckLongTrxSeconds(ctx)
 
-	ctx, cancel := context.WithTimeout(r.Context(), ddlPrecheckTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var result ddlPrecheckResult
 	db, cleanup, resolvedConn, err := h.openTicketSQLDBWithConnection(ctx, *ticket.DBConnectionID, model.DBCredentialRoleReadwrite, ticket.DatabaseName)
 	if err != nil {
-		result = ddlPrecheckResult{
+		result := ddlPrecheckResult{
 			CheckedTables:                   tables,
 			LongTransactionThresholdSeconds: threshold,
 			Unavailable: []ddlPrecheckUnavailable{
@@ -170,37 +192,36 @@ func (h *TicketHandler) DDLPrecheck(w http.ResponseWriter, r *http.Request) {
 			},
 		}
 		finalizeDDLPrecheckResult(&result)
-	} else {
-		defer cleanup()
-		if resolvedConn.DBType != "mysql" && resolvedConn.DBType != "mariadb" {
-			jsonErr(w, http.StatusUnprocessableEntity, "only mysql ddl tickets support precheck")
-			return
-		}
-		result = runDDLPrecheck(ctx, db, resolvedConn.DBType, tables, unresolved, threshold)
+		return result, threshold, nil
 	}
+	defer cleanup()
+	if resolvedConn.DBType != "mysql" && resolvedConn.DBType != "mariadb" {
+		return ddlPrecheckResult{}, threshold, errDDLPrecheckUnsupportedDB
+	}
+	return runDDLPrecheck(ctx, db, resolvedConn.DBType, tables, unresolved, threshold), threshold, nil
+}
 
-	if result.Status != ddlPrecheckStatusClear {
-		details := map[string]any{
-			"status":              result.Status,
-			"lock_holder_count":   len(result.LockHolders),
-			"long_trx_count":      len(result.LongTransactions),
-			"long_trx_threshold":  threshold,
-			"unavailable_reasons": result.Unavailable,
-		}
-		if request.ExecutionID != 0 {
-			details["execution_id"] = request.ExecutionID
-		}
-		h.audit.Log(r.Context(), repository.AuditEntry{
-			ActorID:      &userID,
-			ActorName:    middleware.UsernameFromCtx(r.Context()),
-			ActionType:   "ticket_ddl_precheck_warning",
-			ResourceType: "ticket",
-			ResourceID:   &ticket.ID,
-			Details:      h.ticketAuditDetails(r.Context(), ticket, details),
-			IPAddress:    clientIP(r),
-		})
+// auditDDLPrecheckWarning records that an executor saw a non-clear pre-flight check.
+func (h *TicketHandler) auditDDLPrecheckWarning(ctx context.Context, ticket *model.Ticket, userID uint64, username, ip string, result ddlPrecheckResult, threshold int, executionID uint64) {
+	details := map[string]any{
+		"status":              result.Status,
+		"lock_holder_count":   len(result.LockHolders),
+		"long_trx_count":      len(result.LongTransactions),
+		"long_trx_threshold":  threshold,
+		"unavailable_reasons": result.Unavailable,
 	}
-	jsonOK(w, result)
+	if executionID != 0 {
+		details["execution_id"] = executionID
+	}
+	h.audit.Log(ctx, repository.AuditEntry{
+		ActorID:      &userID,
+		ActorName:    username,
+		ActionType:   "ticket_ddl_precheck_warning",
+		ResourceType: "ticket",
+		ResourceID:   &ticket.ID,
+		Details:      h.ticketAuditDetails(ctx, ticket, details),
+		IPAddress:    ip,
+	})
 }
 
 func (h *TicketHandler) ddlNativePrecheckLongTrxSeconds(ctx context.Context) int {

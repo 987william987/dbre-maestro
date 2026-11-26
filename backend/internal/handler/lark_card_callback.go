@@ -25,6 +25,8 @@ type larkCardActionRequest struct {
 	UnionID   string
 	CardStage string
 	Handled   bool
+	// PrecheckAt is the unix time of the pre-flight check a "仍要執行" button was rendered for.
+	PrecheckAt string
 	// PatternHash, Status and Option are only used by slow_query_status actions.
 	// Buttons carry status in value; overflow menus send the chosen option instead.
 	PatternHash string
@@ -110,6 +112,11 @@ func (h *TicketHandler) HandleLarkCardAction(ctx context.Context, actionReq lark
 
 	if err := h.validateLarkTicketActionStage(ctx, actionReq); err != nil {
 		return larkCardToast("error", err.Error()), err
+	}
+	if actionReq.Action == larkTicketActionExecute || actionReq.Action == larkTicketActionExecuteConfirmed {
+		if resp, stop := h.larkCardDDLPrecheck(ctx, actionReq, user.ID, user.Username); stop {
+			return resp, nil
+		}
 	}
 	updated, err := h.executeLarkTicketAction(ctx, actionReq, user.ID, user.Username)
 	if err != nil {
@@ -210,7 +217,7 @@ func validateLarkTicketActionStageForTicket(ticket *model.Ticket, action larkCar
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageReview || ticket.Status != model.TicketStatusPendingReview {
 			return fmt.Errorf("ticket is no longer pending review")
 		}
-	case larkTicketActionExecute:
+	case larkTicketActionExecute, larkTicketActionExecuteConfirmed:
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageExecution || ticket.Status != model.TicketStatusPendingExecution {
 			return fmt.Errorf("ticket is no longer pending execution")
 		}
@@ -270,8 +277,9 @@ func parseLarkCardAction(payload map[string]any) larkCardActionRequest {
 		stringAt(payload, "ticket_no"),
 	)
 	return larkCardActionRequest{
-		Action: larkFirstNonEmptyString(stringAt(value, "action"), stringAt(action, "action"), stringAt(payload, "action")),
-		Ticket: ticket,
+		Action:     larkFirstNonEmptyString(stringAt(value, "action"), stringAt(action, "action"), stringAt(payload, "action")),
+		Ticket:     ticket,
+		PrecheckAt: stringAt(value, "precheck_at"),
 		CardStage: larkFirstNonEmptyString(
 			stringAt(value, "card_stage"),
 			stringAt(action, "card_stage"),
@@ -315,6 +323,9 @@ func (h *TicketHandler) executeLarkTicketAction(ctx context.Context, action lark
 		handlerFunc = h.Reject
 	case larkTicketActionExecute:
 		body = fmt.Sprintf(`{"comment":%q}`, username+" 經由 Lark app 觸發執行")
+		handlerFunc = h.Execute
+	case larkTicketActionExecuteConfirmed:
+		body = fmt.Sprintf(`{"comment":%q}`, username+" 經由 Lark app 觸發執行（執行前檢查有警告，仍要執行）")
 		handlerFunc = h.Execute
 	default:
 		return nil, fmt.Errorf("unsupported lark ticket action")
