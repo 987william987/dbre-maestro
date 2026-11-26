@@ -21,7 +21,7 @@ status: active
 
 ### 不在本規格範圍
 
-- **分區維護**（依 `data_retention_policies` 預建 / 刪除 `slow_queries`、`slow_query_hourly`、`long_transaction_events` 的分區）：之後另做成 maestro 的獨立功能。Lambda 的分區維護隨每日排程在 M3 **一併刪除**，不留過渡。2026-11-26 兩環境的分區預建狀況：`slow_queries`（日分區、保留 30 天）只到 **2026-12-04**，之後新資料全進 `pmax`、過期分區不再刪除；`slow_query_hourly` 與 `long_transaction_events`（月分區）到 2027-03-01。maestro 分區功能需在 12-04 前上線；若趕不上，M3 前把 `slow_queries` 的 `premake_partitions` 暫調為 40 並手動執行一次 Lambda 分區維護，預建到 2027-01 初作為緩衝。
+- **分區維護**（依 `data_retention_policies` 預建 / 刪除 `slow_queries`、`slow_query_hourly`、`long_transaction_events` 的分區）：之後另做成 maestro 的獨立功能。Lambda 的分區維護隨每日排程在 M3 **一併刪除**；在 maestro 功能上線前由 DBA 手動處理。2026-11-26 兩環境的預建狀況：`slow_queries`（日分區、保留 30 天）到 **2026-12-04**，`slow_query_hourly`、`long_transaction_events`（月分區）到 2027-03-01。
 - 多副本：maestro 目前單副本，排程不做 leader 選舉。
 - 單一依賴：maestro 停機期間彙總與卡片暫停，恢復後補做（見「排程」），不另做備援。
 - 長事務告警（另一支 Lambda）。
@@ -39,7 +39,7 @@ status: active
 | 標記已推播（`notified_at`） | 同上 | **不搬**：只給每小時卡片用，每小時卡片已於 2026-11-26 關閉（`SLOW_QUERY_HOURLY_CARD=false`）；欄位保留不動 |
 | 每小時卡片 | `slow_query_governance.run_hourly` | **不搬**（已關閉） |
 | 每日摘要 | `lark_hourly_report.run_daily_digest`，每天 10:00，發「DBA 巡檢與通知」群 | maestro |
-| 每週摘要 | `lark_weekly_report`，每週一 09:00 | maestro |
+| 每週摘要 | `lark_weekly_report`，每週一 09:00，prod 發「数据库优化」群 | maestro（群組改由 Settings 頁設定） |
 | 分區維護 | 每日摘要前執行 | **刪除**，之後由 maestro 獨立功能取代（見上） |
 
 ## 設計
@@ -57,7 +57,7 @@ maestro 啟動時開一個背景 goroutine（沿用 `runScheduler` / `runSchedul
 - 執行紀錄寫在 maestro 自己的 DB（新 migration）：`slow_query_job_runs(job, period_key, started_at, finished_at, status, message_id, error)`，`(job, period_key)` 唯一。`period_key` 為該次對應的時段（例：`daily` 用 `2026-11-26`、`weekly` 用 ISO 週 `2026-W48`、`rollup` 用整點）。
 - **不重複發**：發卡片前先寫入 `(job, period_key)`，已存在且成功就跳過；maestro 在 10:00 前後重啟不會重發。
 - **漏跑補做**：啟動時檢查今天的 `daily_digest`、本週的 `weekly_digest`，若已過排定時間且沒有成功紀錄，且距排定時間不超過 6 小時，就補發一次；超過就不補（隔太久的摘要沒有意義），只記錄。`rollup` 本身重算最近 3 個整點小時，停機不超過 3 小時會自動補齊；更久的可由手動 API 指定區間重算。
-- 每個工作可用環境變數單獨開關（見「設定」），搬遷期間用來與 Lambda 並行、切換。
+- 每個工作在 Settings 頁單獨開關（見「設定」），搬遷期間用來與 Lambda 並行、切換。
 
 ### 每小時彙總（從 `slow_query_rollup.py` 移植）
 
@@ -125,19 +125,25 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 | POST | `/digest/{daily\|weekly}/send` | 立即發送，帶 `force=true` 才會略過「本期已發」檢查 |
 | GET | `/runs` | 最近的執行紀錄 |
 
-### 設定
+### 設定（Settings 頁「慢查詢治理」區塊，存 `platform_settings`）
 
-| 變數 | 說明 |
-|---|---|
-| `SLOW_QUERY_DSN` | 沿用（已存在）。未設定時排程不啟動 |
-| `SLOW_QUERY_JOBS` | 啟用的工作，逗號分隔：`rollup,daily_digest,weekly_digest`；預設空（全部關閉），搬遷時逐項打開 |
-| `SLOW_QUERY_DAILY_CHAT_ID` | 每日摘要群（「DBA 巡檢與通知 - prod / nonprod」） |
-| `SLOW_QUERY_WEEKLY_CHAT_ID` | 每週摘要群；未設定時用 `SLOW_QUERY_DAILY_CHAT_ID` |
-| `SLOW_QUERY_EXCLUDED_USERS` | 排除的 db_user，沿用 Lambda `REPORT_EXCLUDED_USERS` 的值 |
-| `SLOW_QUERY_EXCLUDED_CLUSTERS` | 排除的 cluster（各環境排除自己的 metadata DB 叢集），沿用 Lambda `*_REPORT_EXCLUDED_CLUSTERS` |
-| `SLOW_QUERY_GRAFANA_DATASOURCE` | Grafana 連結的資料來源 uid（prod `bfwb7l90dhr0gd`、nonprod `bfx3j9mj33v9ce`） |
+沿用 `SettingsRepo` 的鍵值設定與 Settings 頁，修改權限與既有平台設定相同，變更寫入稽核紀錄；排程每次執行時讀最新設定，改完不需重啟。
 
-皆非機密，走一般環境變數（`SLOW_QUERY_DSN` 仍走 Secrets Manager）。
+| key | 型別 | 說明 | 初始值（prod / nonprod） |
+|---|---|---|---|
+| `slow_query_job_rollup_enabled` | bool | 每小時彙總 + 復發判定 | 搬遷時打開 |
+| `slow_query_job_daily_digest_enabled` | bool | 每日摘要 | 搬遷時打開 |
+| `slow_query_job_weekly_digest_enabled` | bool | 每週摘要 | 搬遷時打開 |
+| `slow_query_daily_chat_id` | string | 每日摘要群 | 「DBA 巡檢與通知 - prod」`oc_e5d820e6d32817629642b5ffcb32162a` / 「DBA 巡檢與通知 - nonprod」`oc_688e5b8cf1aa1a4f9bd7cd4bed6f3aab` |
+| `slow_query_weekly_chat_id` | string | 每週摘要群（不 fallback 到每日群） | 「数据库优化」`oc_ca81fb80c9ae240bc7946ba108e78ab8` / nonprod 慢查詢群 `oc_305f78a70bf484181fd9041f10f807a5`（皆為目前 Lambda 週報的群） |
+| `slow_query_excluded_users` | string list | 不計入摘要的 db_user | 沿用 Lambda `REPORT_EXCLUDED_USERS` |
+| `slow_query_excluded_clusters` | string list | 不計入摘要的 cluster（各環境排除自己的 metadata DB 叢集） | 沿用 Lambda `*_REPORT_EXCLUDED_CLUSTERS` |
+| `slow_query_grafana_datasource_uid` | string | Grafana 連結的資料來源 | `bfwb7l90dhr0gd` / `bfx3j9mj33v9ce` |
+
+- 開關預設關閉；chat id 為空時對應的摘要不發送並在執行紀錄記錯誤。
+- 排程時間固定（每小時 `:10`、每天 10:00、每週一 09:00，Asia/Taipei），不做成設定。
+- Settings 頁顯示各工作最近一次執行結果（來自 `slow_query_job_runs`），並提供「預覽」「立即發送」按鈕（呼叫下方手動 API）。
+- `SLOW_QUERY_DSN` 仍走 Secrets Manager（含帳密），未設定時整個區塊顯示未啟用。
 
 ### DB 授權
 
@@ -150,9 +156,9 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 | 步驟 | 內容 | 完成條件 |
 |---|---|---|
 | M0 | Lambda 刪除補 hash（`fill_missing_hashes` 與相關設定） | 兩環境空 hash 仍為 0；每小時排程正常 |
-| M1 | maestro 實作排程、彙總、復發判定、執行紀錄；nonprod 開 `rollup`，與 Lambda 並行（同 SQL、冪等，同時寫入結果相同） | 連續 24 小時 `/runs` 皆成功；用 `/rollup` 重算最近 3 天，`slow_query_hourly` 與重算前逐列相同 |
+| M1 | maestro 實作排程、彙總、復發判定、執行紀錄；nonprod 在 Settings 頁開每小時彙總，與 Lambda 並行（同 SQL、冪等，同時寫入結果相同） | 連續 24 小時 `/runs` 皆成功；用 `/rollup` 重算最近 3 天，`slow_query_hourly` 與重算前逐列相同 |
 | M2 | maestro 實作摘要；nonprod 用 `/digest/daily/preview` 與當天 Lambda 每日摘要比對 | 各區塊 pattern 與數字一致 |
-| M3 | nonprod 切換：開 `daily_digest`、`weekly_digest`；停用 Lambda 的每小時、每日（含分區維護）、每週排程 | 連續 3 天每日摘要、1 次每週摘要由 maestro 發出；分區預建期限已處理（見「不在本規格範圍」） |
+| M3 | nonprod 切換：Settings 頁開每日、每週摘要；停用 Lambda 的每小時、每日（含分區維護）、每週排程 | 連續 3 天每日摘要、1 次每週摘要由 maestro 發出；DBA 已接手手動分區維護 |
 | M4 | prod 授權後依 M1～M3 切換 | 同上 |
 | M5 | Lambda 刪除彙總、摘要、每小時 / 每週報告、分區維護的程式與排程；`aurora_monitor` 只留 consumer 與 subscription sync | Lambda 只剩收集相關程式；README 更新 |
 
@@ -165,6 +171,5 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 
 ## 未決事項
 
-- 每週摘要發到哪個群：目前發原本的慢查詢群（Lambda `*_WEEKLY_LARK_CHAT_ID`），本規格預設改發巡檢群（`SLOW_QUERY_WEEKLY_CHAT_ID` 未設定時用每日摘要群），待確認。
-- 分區維護的 maestro 獨立功能（另立規格），需在 2026-12-04 前上線，或先依上方緩衝做法延長預建。
+- 分區維護的 maestro 獨立功能（另立規格）；上線前由 DBA 手動處理（`slow_queries` 預建到 2026-12-04）。
 - `notified_at` 欄位不再有人寫入，是否在之後的 schema 整理中移除。
