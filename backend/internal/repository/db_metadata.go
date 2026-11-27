@@ -478,51 +478,6 @@ func (r *DBMetadataRepo) ReplaceInventorySnapshots(ctx context.Context, snapshot
 	return nil
 }
 
-func (r *DBMetadataRepo) ReplaceObjectSnapshotsForConnection(ctx context.Context, snapshotAt time.Time, dbConnectionID uint64, items []model.DBObjectSnapshot) error {
-	tx, err := r.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin replace object snapshots tx: %w", err)
-	}
-	defer func() {
-		if tx != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM db_object_snapshots WHERE db_connection_id = ?`, dbConnectionID); err != nil {
-		return fmt.Errorf("clear db_object_snapshots for connection %d: %w", dbConnectionID, err)
-	}
-
-	for _, item := range items {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO db_object_snapshots
-			 (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			snapshotAt.UTC(),
-			dbConnectionID,
-			item.ConnectionName,
-			item.Engine,
-			item.ClusterName,
-			item.NodeName,
-			item.DatabaseName,
-			item.SchemaName,
-			item.TableName,
-			item.RowCount,
-			item.DataSizeBytes,
-			item.IndexSizeBytes,
-			timeutil.NowUTC(),
-		); err != nil {
-			return fmt.Errorf("insert object snapshot %s.%s.%s: %w", item.DatabaseName, item.SchemaName, item.TableName, err)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit replace object snapshots tx: %w", err)
-	}
-	tx = nil
-	return nil
-}
-
 func (r *DBMetadataRepo) ReplaceObjectAndDatabaseSnapshotsForConnection(ctx context.Context, snapshotAt time.Time, connectionID uint64, objects []model.DBObjectSnapshot, databases []model.DBDatabaseSnapshot) error {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
