@@ -4,7 +4,7 @@ status: active
 
 # 慢查詢治理搬遷到 maestro（Lambda 只負責收集）
 
-> 狀態：設計中（2026-11-26）
+> 狀態：已完成（2026-11-27，M0～M5 皆上線；nonprod 與 prod 同日切換）
 > 前置規格：[慢查詢治理（Slow Query Governance）](slow-query-governance.md)
 > 相關 repo：`devops/dba_scripts_tool`（`lambdas/aurora_monitor`）
 
@@ -21,7 +21,7 @@ status: active
 
 ### 不在本規格範圍
 
-- **分區維護**（依 `data_retention_policies` 預建 / 刪除 `slow_queries`、`slow_query_hourly`、`long_transaction_events` 的分區）：之後另做成 maestro 的獨立功能。Lambda 的分區維護隨每日排程在 M3 **一併刪除**；在 maestro 功能上線前由 DBA 手動處理。2026-11-26 兩環境的預建狀況：`slow_queries`（日分區、保留 30 天）到 **2026-12-04**，`slow_query_hourly`、`long_transaction_events`（月分區）到 2027-03-01。
+- **分區維護**（依 `data_retention_policies` 預建 / 刪除 `slow_queries`、`slow_query_hourly`、`long_transaction_events` 的分區）：之後另做成 maestro 的獨立功能。Lambda 的分區維護隨每日排程在 M3 **一併刪除**；在 maestro 功能上線前由 DBA 手動處理。2026-11-27 DBA 已手動補到：`slow_queries`（日分區、保留 30 天）到 **2027-01-31**（`p20270131`），`slow_query_hourly`、`long_transaction_events`（月分區、保留 365 天）到 2027-02（`p202702`）；過期分區每週手動刪除。
 - 多副本：maestro 目前單副本，排程不做 leader 選舉。
 - 單一依賴：maestro 停機期間彙總與卡片暫停，恢復後補做（見「排程」），不另做備援。
 - 長事務告警（另一支 Lambda）。
@@ -154,14 +154,14 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 
 每一步都可單獨回退（關掉 maestro 對應工作、恢復 Lambda 排程）。
 
-| 步驟 | 內容 | 完成條件 |
-|---|---|---|
-| M0 | Lambda 刪除補 hash（`fill_missing_hashes` 與相關設定） | 兩環境空 hash 仍為 0；每小時排程正常 |
-| M1 | maestro 實作排程、彙總、復發判定、執行紀錄；nonprod 在 Settings 頁開每小時彙總，與 Lambda 並行（同 SQL、冪等，同時寫入結果相同） | 連續 24 小時 `/runs` 皆成功；用 `/rollup` 重算最近 3 天，`slow_query_hourly` 與重算前逐列相同 |
-| M2 | maestro 實作摘要；nonprod 用 `/digest/daily/preview` 與當天 Lambda 每日摘要比對 | 各區塊 pattern 與數字一致 |
-| M3 | nonprod 切換：Settings 頁開每日、每週摘要；停用 Lambda 的每小時、每日（含分區維護）、每週排程 | 連續 3 天每日摘要、1 次每週摘要由 maestro 發出；DBA 已接手手動分區維護 |
-| M4 | prod 授權後依 M1～M3 切換 | 同上 |
-| M5 | Lambda 刪除彙總、摘要、每小時 / 每週報告、分區維護的程式與排程；`aurora_monitor` 只留 consumer 與 subscription sync | Lambda 只剩收集相關程式；README 更新 |
+| 步驟 | 內容 | 完成條件 | 狀態 |
+|---|---|---|---|
+| M0 | Lambda 刪除補 hash（`fill_missing_hashes` 與相關設定） | 兩環境空 hash 仍為 0；每小時排程正常 | ✅ 2026-11-26（dba_scripts_tool !35） |
+| M1 | maestro 實作排程、彙總、復發判定、執行紀錄；nonprod 在 Settings 頁開每小時彙總，與 Lambda 並行（同 SQL、冪等，同時寫入結果相同） | 連續 24 小時 `/runs` 皆成功；用 `/rollup` 重算最近 3 天，`slow_query_hourly` 與重算前逐列相同 | ✅ 2026-11-26（!149、!151；2026-11-27 起每 10 分鐘，!153）。重算 3 天逐列比對未執行 |
+| M2 | maestro 實作摘要；nonprod 用 `/digest/daily/preview` 與當天 Lambda 每日摘要比對 | 各區塊 pattern 與數字一致 | ✅ 2026-11-27（!150）：10:00 nonprod 兩張卡逐字相同；prod 與 maestro 預覽 pattern、順序、區塊相同，僅產生時間差 1 分鐘的筆數差 |
+| M3 | nonprod 切換：Settings 頁開每日、每週摘要；停用 Lambda 的每小時、每日（含分區維護）、每週排程 | 連續 3 天每日摘要、1 次每週摘要由 maestro 發出；DBA 已接手手動分區維護 | ✅ 2026-11-27 切換；每週摘要首次由 maestro 發送為 2026-11-30 |
+| M4 | prod 授權後依 M1～M3 切換 | 同上 | ✅ 2026-11-27 與 nonprod 同日切換（`maestro_app_prod` 補 `slow_queries` SELECT、兩張彙總表 INSERT／UPDATE） |
+| M5 | Lambda 刪除彙總、摘要、每小時 / 每週報告、分區維護的程式與排程；`aurora_monitor` 只留 consumer 與 subscription sync | Lambda 只剩收集相關程式；README 更新 | ✅ 2026-11-27（dba_scripts_tool !36）；已刪除 `dba-slowquery-report-*` 4 支 Lambda 與 6 個 EventBridge Scheduler 排程 |
 
 ## 驗收
 
@@ -172,5 +172,5 @@ WHERE status = 'resolved' AND last_seen > resolved_at;
 
 ## 未決事項
 
-- 分區維護的 maestro 獨立功能（另立規格）；上線前由 DBA 手動處理（`slow_queries` 預建到 2026-12-04）。
+- 分區維護的 maestro 獨立功能（另立規格，見 [TODOS](../../TODOS.md)「分區自動擴建與刪除」）；目前所有分區表只由 maestro 物件掃描檢查（Partitions 分頁與修復 SQL），由 DBA 手動擴建與刪除。
 - `notified_at` 欄位不再有人寫入，是否在之後的 schema 整理中移除。
