@@ -116,8 +116,8 @@ func TestTicketHandlerCreateDDLAndDMLPreservesReviewWorkflowAndAuditContract(t *
 
 			mock.ExpectBegin()
 			mock.ExpectExec(`DELETE FROM ticket_review_results`).WithArgs(uint64(101)).WillReturnResult(sqlmock.NewResult(0, 0))
-			mock.ExpectExec(`INSERT INTO ticket_review_results`).WillReturnResult(sqlmock.NewResult(1, 1))
-			mock.ExpectExec(`INSERT INTO ticket_review_results`).WillReturnResult(sqlmock.NewResult(2, 1))
+			// 兩條語句的審查結果在同一個多列 INSERT 寫入
+			mock.ExpectExec(`INSERT INTO ticket_review_results .* VALUES \(\?(, \?){13}\), \(\?(, \?){13}\)$`).WillReturnResult(sqlmock.NewResult(1, 2))
 			mock.ExpectCommit()
 
 			mock.ExpectQuery(`SELECT \* FROM users WHERE id = \?`).WithArgs(uint64(1)).WillReturnRows(protectedUserRows())
