@@ -11,7 +11,7 @@ vi.mock('@/modules/tickets/api', () => ({
   tuneOnlineDDL: vi.fn(),
 }))
 
-import { controlOnlineDDL, dryRunOnlineDDL } from '@/modules/tickets/api'
+import { controlOnlineDDL, dryRunOnlineDDL, getOnlineDDLRun } from '@/modules/tickets/api'
 
 const execution: TicketExecution = { id: 7, ticket_id: 3, seq: 1, sql_stmt: 'ALTER TABLE users ADD COLUMN note text', status: 'pending' }
 const modes = { 'gh-ost': { enabled: true }, 'pt-osc': { enabled: false } }
@@ -115,6 +115,39 @@ describe('OnlineDDLExecutionPanel', () => {
     expect(screen.getByText('2+03:59:30')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /pause/i }))
     await waitFor(() => expect(controlOnlineDDL).toHaveBeenCalledWith('TK-3', 7, 'pause', 4))
+  })
+
+  // 筆電休眠時網路中斷，狀態輪詢會失敗：要顯示成「狀態更新失敗」而不是「操作失敗」，
+  // 網路恢復後下一次輪詢成功要自動清掉，不能一直留著誤導使用者以為 gh-ost 出錯。
+  it('shows a refresh warning while polling fails and clears it once polling recovers', async () => {
+    vi.useFakeTimers()
+    try {
+      const run = makeRun('running')
+      vi.mocked(getOnlineDDLRun)
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValue({ ...run, progress_percent: 50 })
+      renderPanel(run)
+      fireEvent.click(screen.getByRole('button', { name: 'Manage statement 1 gh-ost' }))
+
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByRole('status')).toHaveTextContent('Could not refresh the status; retrying.')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(callbacks.onRunChange).toHaveBeenCalledWith({ ...run, progress_percent: 50 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // 從休眠回來時不必等下一個 2 秒，頁面回到前景就立刻重新抓一次狀態。
+  it('refreshes immediately when the page becomes visible again', async () => {
+    const run = makeRun('running')
+    vi.mocked(getOnlineDDLRun).mockResolvedValue(run)
+    renderPanel(run)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(getOnlineDDLRun).toHaveBeenCalledWith('TK-3', 7, expect.any(AbortSignal)))
   })
 
   it('falls back to legacy seconds for runs created before raw ETA storage', () => {

@@ -41,9 +41,14 @@ export function OnlineDDLExecutionPanel(props: Props) {
   const [parameters, setParameters] = useState<OnlineDDLParameters>(() => props.run?.effective_parameters ?? ghostDefaults)
   const [modalOpen, setModalOpen] = useState(false)
   const [error, setError] = useState('')
+  // Status refresh failures (e.g. network dropped while the laptop slept) are kept
+  // apart from action errors and cleared by the next successful refresh.
+  const [pollError, setPollError] = useState('')
   const [acting, setActing] = useState('')
   const [dryRun, setDryRun] = useState<{ success: boolean; stdout?: string; stderr?: string; output_truncated: boolean; error_code?: string }>()
   const run = props.run
+  const { ticketRef, onRunChange } = props
+  const executionId = props.execution.id
 
   useEffect(() => {
     if (run) {
@@ -55,18 +60,31 @@ export function OnlineDDLExecutionPanel(props: Props) {
   useEffect(() => {
     if (!run || !activeStatuses.has(run.status)) return
     const controller = new AbortController()
-    const timer = window.setInterval(() => {
-      getOnlineDDLRun(props.ticketRef, props.execution.id, controller.signal)
-        .then(props.onRunChange)
-        .catch((pollError: unknown) => {
-          if (!(pollError instanceof DOMException && pollError.name === 'AbortError')) setError(errorMessage(pollError, i18n.t('onlineDDLPanel.errors.action')))
+    const refresh = () => {
+      getOnlineDDLRun(ticketRef, executionId, controller.signal)
+        .then((next) => {
+          setPollError('')
+          onRunChange(next)
         })
-    }, 2000)
+        .catch((refreshError: unknown) => {
+          if (!(refreshError instanceof DOMException && refreshError.name === 'AbortError')) setPollError(errorMessage(refreshError, i18n.t('onlineDDLPanel.errors.refresh')))
+        })
+    }
+    // Refresh right away when the tab comes back or the network returns instead of
+    // waiting for the next tick (timers are throttled while the machine sleeps).
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    const timer = window.setInterval(refresh, 2000)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    window.addEventListener('online', refresh)
     return () => {
       controller.abort()
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      window.removeEventListener('online', refresh)
     }
-  }, [props.execution.id, props.onRunChange, props.ticketRef, run])
+  }, [executionId, onRunChange, ticketRef, run])
 
   const editable = props.execution.status === 'pending' && !run
   const parameterRows = useMemo(() => mode === 'gh-ost'
@@ -184,6 +202,7 @@ export function OnlineDDLExecutionPanel(props: Props) {
               {run && run.status !== 'planned' ? <RunStatus run={run} /> : null}
               {run?.mode === 'gh-ost' && (run.status === 'running' || run.status === 'paused') && props.canExecute ? <RuntimeTuning run={run} busy={Boolean(acting)} onTune={(key, value) => act('tune', () => tuneOnlineDDL(props.ticketRef, props.execution.id, run.version, { [key]: value }))} /> : null}
               {run?.mode === 'pt-osc' && activeStatuses.has(run.status) ? <p className="mt-3 text-[11px] text-muted">{t('onlineDDLPanel.ptoscReadOnly')}</p> : null}
+              {pollError && run && activeStatuses.has(run.status) ? <p role="status" className="mt-4 text-[12px] text-amber-700 dark:text-amber-300">{pollError}</p> : null}
               {error ? <p role="alert" className="mt-4 text-[12px] text-rose-700 dark:text-rose-300">{error}</p> : null}
               {dryRun ? <div className={`mt-4 rounded-md border p-3 text-[12px] ${dryRun.success ? 'border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30' : 'border-rose-300 bg-rose-50 dark:bg-rose-950/30'}`}><p className="font-semibold text-ink">{t(dryRun.success ? 'onlineDDLPanel.dryRun.succeeded' : 'onlineDDLPanel.dryRun.failed')}{dryRun.output_truncated ? t('onlineDDLPanel.dryRun.truncated') : ''}</p>{dryRun.error_code ? <p className="mt-1 text-muted">{dryRun.error_code}</p> : null}{dryRun.stdout ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-[11px] text-ink">{dryRun.stdout}</pre> : null}{dryRun.stderr ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-[11px] text-ink">{dryRun.stderr}</pre> : null}</div> : null}
             </div>
