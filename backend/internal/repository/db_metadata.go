@@ -230,15 +230,21 @@ func (r *DBMetadataRepo) ReplaceAccountSnapshots(ctx context.Context, connection
 	if _, err := tx.ExecContext(ctx, `DELETE FROM db_account_snapshots WHERE db_connection_id = ?`, connectionID); err != nil {
 		return err
 	}
-	for _, item := range accounts {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_account_snapshots (snapshot_at, db_connection_id, engine, principal_key, principal_name, principal_host, principal_type, can_login, is_superuser, inherits_roles, can_create_role, can_create_database, can_replicate, can_bypass_rls, is_locked, valid_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.Engine, item.PrincipalKey, item.PrincipalName, item.PrincipalHost, item.PrincipalType, item.CanLogin, item.IsSuperuser, item.InheritsRoles, item.CanCreateRole, item.CanCreateDB, item.CanReplicate, item.CanBypassRLS, item.IsLocked, item.ValidUntil); err != nil {
-			return fmt.Errorf("insert account snapshot %s: %w", item.PrincipalKey, err)
-		}
+	if err := insertRowsInBatches(ctx, tx,
+		`INSERT INTO db_account_snapshots (snapshot_at, db_connection_id, engine, principal_key, principal_name, principal_host, principal_type, can_login, is_superuser, inherits_roles, can_create_role, can_create_database, can_replicate, can_bypass_rls, is_locked, valid_until) VALUES `,
+		placeholderRow(16), len(accounts), func(i int) []any {
+			item := accounts[i]
+			return []any{snapshotAt.UTC(), connectionID, item.Engine, item.PrincipalKey, item.PrincipalName, item.PrincipalHost, item.PrincipalType, item.CanLogin, item.IsSuperuser, item.InheritsRoles, item.CanCreateRole, item.CanCreateDB, item.CanReplicate, item.CanBypassRLS, item.IsLocked, item.ValidUntil}
+		}); err != nil {
+		return fmt.Errorf("insert account snapshots for connection %d: %w", connectionID, err)
 	}
-	for _, item := range grants {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_account_grant_snapshots (snapshot_at, db_connection_id, principal_key, grant_kind, grant_statement, granted_role, scope_type, database_name, schema_name, object_name, privilege_type, is_grantable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.PrincipalKey, item.GrantKind, item.GrantStatement, item.GrantedRole, item.ScopeType, item.DatabaseName, item.SchemaName, item.ObjectName, item.PrivilegeType, item.IsGrantable); err != nil {
-			return fmt.Errorf("insert account grant snapshot %s: %w", item.PrincipalKey, err)
-		}
+	if err := insertRowsInBatches(ctx, tx,
+		`INSERT INTO db_account_grant_snapshots (snapshot_at, db_connection_id, principal_key, grant_kind, grant_statement, granted_role, scope_type, database_name, schema_name, object_name, privilege_type, is_grantable) VALUES `,
+		placeholderRow(12), len(grants), func(i int) []any {
+			item := grants[i]
+			return []any{snapshotAt.UTC(), connectionID, item.PrincipalKey, item.GrantKind, item.GrantStatement, item.GrantedRole, item.ScopeType, item.DatabaseName, item.SchemaName, item.ObjectName, item.PrivilegeType, item.IsGrantable}
+		}); err != nil {
+		return fmt.Errorf("insert account grant snapshots for connection %d: %w", connectionID, err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO db_account_snapshot_statuses (db_connection_id, last_attempt_at, last_success_at, status, error_message) VALUES (?, ?, ?, 'success', NULL) ON DUPLICATE KEY UPDATE last_attempt_at = VALUES(last_attempt_at), last_success_at = VALUES(last_success_at), status = 'success', error_message = NULL`, connectionID, snapshotAt.UTC(), snapshotAt.UTC()); err != nil {
 		return err
@@ -491,46 +497,23 @@ func (r *DBMetadataRepo) ReplaceObjectAndDatabaseSnapshotsForConnection(ctx cont
 		return err
 	}
 	createdAt := timeutil.NowUTC()
-	if err := insertSnapshotRows(ctx, tx,
+	if err := insertRowsInBatches(ctx, tx,
 		`INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, instant_row_versions, created_at) VALUES `,
-		14, len(objects), func(i int) []any {
+		placeholderRow(14), len(objects), func(i int) []any {
 			item := objects[i]
 			return []any{snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, item.InstantRowVersions, createdAt}
 		}); err != nil {
 		return fmt.Errorf("insert object snapshots for connection %d: %w", connectionID, err)
 	}
-	if err := insertSnapshotRows(ctx, tx,
+	if err := insertRowsInBatches(ctx, tx,
 		`INSERT INTO db_database_snapshots (snapshot_at, db_connection_id, engine, database_name, character_set_name, collation_name, table_count, data_size_bytes, index_size_bytes) VALUES `,
-		9, len(databases), func(i int) []any {
+		placeholderRow(9), len(databases), func(i int) []any {
 			item := databases[i]
 			return []any{snapshotAt.UTC(), connectionID, item.Engine, item.DatabaseName, item.CharacterSetName, item.CollationName, item.TableCount, item.DataSizeBytes, item.IndexSizeBytes}
 		}); err != nil {
 		return fmt.Errorf("insert database snapshots for connection %d: %w", connectionID, err)
 	}
 	return tx.Commit()
-}
-
-// snapshotInsertBatchRows rows go into one multi-row INSERT: 14 columns x 1000
-// rows stays under MySQL's 65,535 placeholder limit, and a ~5,000-table
-// connection needs ~5 round trips instead of 5,000 while its snapshot
-// transaction is open (each idle gap made the scan show up as a long transaction).
-const snapshotInsertBatchRows = 1000
-
-func insertSnapshotRows(ctx context.Context, tx *sqlx.Tx, insertPrefix string, columns, total int, rowArgs func(int) []any) error {
-	placeholders := "(" + strings.TrimSuffix(strings.Repeat("?, ", columns), ", ") + ")"
-	for start := 0; start < total; start += snapshotInsertBatchRows {
-		end := min(start+snapshotInsertBatchRows, total)
-		values := make([]string, 0, end-start)
-		args := make([]any, 0, (end-start)*columns)
-		for i := start; i < end; i++ {
-			values = append(values, placeholders)
-			args = append(args, rowArgs(i)...)
-		}
-		if _, err := tx.ExecContext(ctx, insertPrefix+strings.Join(values, ", "), args...); err != nil {
-			return fmt.Errorf("rows %d-%d: %w", start+1, end, err)
-		}
-	}
-	return nil
 }
 
 func (r *DBMetadataRepo) DeleteAccountSnapshotsExceptConnectionIDs(ctx context.Context, connectionIDs []uint64) error {
