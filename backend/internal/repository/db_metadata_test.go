@@ -2,11 +2,14 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -230,5 +233,43 @@ func TestDeleteAccountSnapshotsExceptConnectionIDsWithoutIDsRemovesDisabledScope
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+// 物件掃描在同一個交易裡重寫快照：逐列 INSERT 時 5,000 張表要來回 5,000 次，
+// 交易開著 4～6 秒，每小時都觸發 prod 長事務告警（2026-11-27）。
+// 改成每批 1,000 列（14 欄 × 1,000 = 14,000 個 placeholder，低於 MySQL 上限 65,535）。
+func TestReplaceObjectAndDatabaseSnapshotsBatchesInserts(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewDBMetadataRepo(sqlx.NewDb(db, "sqlmock"))
+
+	objects := make([]model.DBObjectSnapshot, 2500)
+	for i := range objects {
+		objects[i] = model.DBObjectSnapshot{DatabaseName: "db", TableName: fmt.Sprintf("t%d", i)}
+	}
+	databases := []model.DBDatabaseSnapshot{{DatabaseName: "db"}, {DatabaseName: "db2"}}
+	rowsIn := func(n int) string {
+		row := `\(\?(, \?){13}\)`
+		return `INSERT INTO db_object_snapshots .* VALUES ` + row + strings.Repeat(`, `+row, n-1) + `$`
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM db_object_snapshots WHERE db_connection_id = ?")).WithArgs(7).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM db_database_snapshots WHERE db_connection_id = ?")).WithArgs(7).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(rowsIn(1000)).WillReturnResult(sqlmock.NewResult(0, 1000))
+	mock.ExpectExec(rowsIn(1000)).WillReturnResult(sqlmock.NewResult(0, 1000))
+	mock.ExpectExec(rowsIn(500)).WillReturnResult(sqlmock.NewResult(0, 500))
+	mock.ExpectExec(`INSERT INTO db_database_snapshots .* VALUES \(\?(, \?){8}\), \(\?(, \?){8}\)$`).WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectCommit()
+
+	if err := repo.ReplaceObjectAndDatabaseSnapshotsForConnection(context.Background(), time.Now(), 7, objects, databases); err != nil {
+		t.Fatalf("replace snapshots: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

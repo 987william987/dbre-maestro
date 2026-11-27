@@ -535,17 +535,47 @@ func (r *DBMetadataRepo) ReplaceObjectAndDatabaseSnapshotsForConnection(ctx cont
 	if _, err := tx.ExecContext(ctx, `DELETE FROM db_database_snapshots WHERE db_connection_id = ?`, connectionID); err != nil {
 		return err
 	}
-	for _, item := range objects {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, instant_row_versions, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, item.InstantRowVersions, timeutil.NowUTC()); err != nil {
-			return fmt.Errorf("insert object snapshot %s.%s.%s: %w", item.DatabaseName, item.SchemaName, item.TableName, err)
-		}
+	createdAt := timeutil.NowUTC()
+	if err := insertSnapshotRows(ctx, tx,
+		`INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, instant_row_versions, created_at) VALUES `,
+		14, len(objects), func(i int) []any {
+			item := objects[i]
+			return []any{snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, item.InstantRowVersions, createdAt}
+		}); err != nil {
+		return fmt.Errorf("insert object snapshots for connection %d: %w", connectionID, err)
 	}
-	for _, item := range databases {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_database_snapshots (snapshot_at, db_connection_id, engine, database_name, character_set_name, collation_name, table_count, data_size_bytes, index_size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.Engine, item.DatabaseName, item.CharacterSetName, item.CollationName, item.TableCount, item.DataSizeBytes, item.IndexSizeBytes); err != nil {
-			return fmt.Errorf("insert database snapshot %s: %w", item.DatabaseName, err)
-		}
+	if err := insertSnapshotRows(ctx, tx,
+		`INSERT INTO db_database_snapshots (snapshot_at, db_connection_id, engine, database_name, character_set_name, collation_name, table_count, data_size_bytes, index_size_bytes) VALUES `,
+		9, len(databases), func(i int) []any {
+			item := databases[i]
+			return []any{snapshotAt.UTC(), connectionID, item.Engine, item.DatabaseName, item.CharacterSetName, item.CollationName, item.TableCount, item.DataSizeBytes, item.IndexSizeBytes}
+		}); err != nil {
+		return fmt.Errorf("insert database snapshots for connection %d: %w", connectionID, err)
 	}
 	return tx.Commit()
+}
+
+// snapshotInsertBatchRows rows go into one multi-row INSERT: 14 columns x 1000
+// rows stays under MySQL's 65,535 placeholder limit, and a ~5,000-table
+// connection needs ~5 round trips instead of 5,000 while its snapshot
+// transaction is open (each idle gap made the scan show up as a long transaction).
+const snapshotInsertBatchRows = 1000
+
+func insertSnapshotRows(ctx context.Context, tx *sqlx.Tx, insertPrefix string, columns, total int, rowArgs func(int) []any) error {
+	placeholders := "(" + strings.TrimSuffix(strings.Repeat("?, ", columns), ", ") + ")"
+	for start := 0; start < total; start += snapshotInsertBatchRows {
+		end := min(start+snapshotInsertBatchRows, total)
+		values := make([]string, 0, end-start)
+		args := make([]any, 0, (end-start)*columns)
+		for i := start; i < end; i++ {
+			values = append(values, placeholders)
+			args = append(args, rowArgs(i)...)
+		}
+		if _, err := tx.ExecContext(ctx, insertPrefix+strings.Join(values, ", "), args...); err != nil {
+			return fmt.Errorf("rows %d-%d: %w", start+1, end, err)
+		}
+	}
+	return nil
 }
 
 func (r *DBMetadataRepo) DeleteAccountSnapshotsExceptConnectionIDs(ctx context.Context, connectionIDs []uint64) error {
