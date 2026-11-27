@@ -1453,13 +1453,12 @@ func (r *TicketRepo) EnsureExecutions(ctx context.Context, ticketID uint64, stat
 		tx = nil
 		return nil
 	}
-	for _, statement := range statements {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO ticket_executions (ticket_id, seq, sql_stmt, status, started_at) VALUES (?, ?, ?, 'pending', NULL)`,
-			ticketID, statement.Seq, statement.SQLStmt,
-		); err != nil {
-			return fmt.Errorf("create pending ticket execution: %w", err)
-		}
+	if err := insertRowsInBatches(ctx, tx,
+		`INSERT INTO ticket_executions (ticket_id, seq, sql_stmt, status, started_at) VALUES `,
+		`(?, ?, ?, 'pending', NULL)`, len(statements), func(i int) []any {
+			return []any{ticketID, statements[i].Seq, statements[i].SQLStmt}
+		}); err != nil {
+		return fmt.Errorf("create pending ticket executions: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit ensure ticket executions tx: %w", err)
@@ -1674,28 +1673,16 @@ func (r *TicketRepo) ReplaceReviewResults(ctx context.Context, ticketID uint64, 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ticket_review_results WHERE ticket_id = ?`, ticketID); err != nil {
 		return fmt.Errorf("delete ticket review results: %w", err)
 	}
-	for _, result := range results {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO ticket_review_results
-			 (ticket_id, seq, sql_stmt, phase, validation_stage, statement_kind, object_type, tables_json, validation_method, scan_rows, status, message, issues, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			ticketID,
-			result.Seq,
-			result.SQLStmt,
-			result.Phase,
-			result.ValidationStage,
-			result.StatementKind,
-			result.ObjectType,
-			result.Tables,
-			result.ValidationMethod,
-			result.ScanRows,
-			result.Status,
-			result.Message,
-			result.Issues,
-			timeutil.NowUTC(),
-		); err != nil {
-			return fmt.Errorf("insert ticket review result: %w", err)
-		}
+	createdAt := timeutil.NowUTC()
+	if err := insertRowsInBatches(ctx, tx,
+		`INSERT INTO ticket_review_results
+		 (ticket_id, seq, sql_stmt, phase, validation_stage, statement_kind, object_type, tables_json, validation_method, scan_rows, status, message, issues, created_at)
+		 VALUES `,
+		placeholderRow(14), len(results), func(i int) []any {
+			result := results[i]
+			return []any{ticketID, result.Seq, result.SQLStmt, result.Phase, result.ValidationStage, result.StatementKind, result.ObjectType, result.Tables, result.ValidationMethod, result.ScanRows, result.Status, result.Message, result.Issues, createdAt}
+		}); err != nil {
+		return fmt.Errorf("insert ticket review results: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {

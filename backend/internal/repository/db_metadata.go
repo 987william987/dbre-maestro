@@ -230,15 +230,21 @@ func (r *DBMetadataRepo) ReplaceAccountSnapshots(ctx context.Context, connection
 	if _, err := tx.ExecContext(ctx, `DELETE FROM db_account_snapshots WHERE db_connection_id = ?`, connectionID); err != nil {
 		return err
 	}
-	for _, item := range accounts {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_account_snapshots (snapshot_at, db_connection_id, engine, principal_key, principal_name, principal_host, principal_type, can_login, is_superuser, inherits_roles, can_create_role, can_create_database, can_replicate, can_bypass_rls, is_locked, valid_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.Engine, item.PrincipalKey, item.PrincipalName, item.PrincipalHost, item.PrincipalType, item.CanLogin, item.IsSuperuser, item.InheritsRoles, item.CanCreateRole, item.CanCreateDB, item.CanReplicate, item.CanBypassRLS, item.IsLocked, item.ValidUntil); err != nil {
-			return fmt.Errorf("insert account snapshot %s: %w", item.PrincipalKey, err)
-		}
+	if err := insertRowsInBatches(ctx, tx,
+		`INSERT INTO db_account_snapshots (snapshot_at, db_connection_id, engine, principal_key, principal_name, principal_host, principal_type, can_login, is_superuser, inherits_roles, can_create_role, can_create_database, can_replicate, can_bypass_rls, is_locked, valid_until) VALUES `,
+		placeholderRow(16), len(accounts), func(i int) []any {
+			item := accounts[i]
+			return []any{snapshotAt.UTC(), connectionID, item.Engine, item.PrincipalKey, item.PrincipalName, item.PrincipalHost, item.PrincipalType, item.CanLogin, item.IsSuperuser, item.InheritsRoles, item.CanCreateRole, item.CanCreateDB, item.CanReplicate, item.CanBypassRLS, item.IsLocked, item.ValidUntil}
+		}); err != nil {
+		return fmt.Errorf("insert account snapshots for connection %d: %w", connectionID, err)
 	}
-	for _, item := range grants {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_account_grant_snapshots (snapshot_at, db_connection_id, principal_key, grant_kind, grant_statement, granted_role, scope_type, database_name, schema_name, object_name, privilege_type, is_grantable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.PrincipalKey, item.GrantKind, item.GrantStatement, item.GrantedRole, item.ScopeType, item.DatabaseName, item.SchemaName, item.ObjectName, item.PrivilegeType, item.IsGrantable); err != nil {
-			return fmt.Errorf("insert account grant snapshot %s: %w", item.PrincipalKey, err)
-		}
+	if err := insertRowsInBatches(ctx, tx,
+		`INSERT INTO db_account_grant_snapshots (snapshot_at, db_connection_id, principal_key, grant_kind, grant_statement, granted_role, scope_type, database_name, schema_name, object_name, privilege_type, is_grantable) VALUES `,
+		placeholderRow(12), len(grants), func(i int) []any {
+			item := grants[i]
+			return []any{snapshotAt.UTC(), connectionID, item.PrincipalKey, item.GrantKind, item.GrantStatement, item.GrantedRole, item.ScopeType, item.DatabaseName, item.SchemaName, item.ObjectName, item.PrivilegeType, item.IsGrantable}
+		}); err != nil {
+		return fmt.Errorf("insert account grant snapshots for connection %d: %w", connectionID, err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO db_account_snapshot_statuses (db_connection_id, last_attempt_at, last_success_at, status, error_message) VALUES (?, ?, ?, 'success', NULL) ON DUPLICATE KEY UPDATE last_attempt_at = VALUES(last_attempt_at), last_success_at = VALUES(last_success_at), status = 'success', error_message = NULL`, connectionID, snapshotAt.UTC(), snapshotAt.UTC()); err != nil {
 		return err
@@ -478,51 +484,6 @@ func (r *DBMetadataRepo) ReplaceInventorySnapshots(ctx context.Context, snapshot
 	return nil
 }
 
-func (r *DBMetadataRepo) ReplaceObjectSnapshotsForConnection(ctx context.Context, snapshotAt time.Time, dbConnectionID uint64, items []model.DBObjectSnapshot) error {
-	tx, err := r.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin replace object snapshots tx: %w", err)
-	}
-	defer func() {
-		if tx != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM db_object_snapshots WHERE db_connection_id = ?`, dbConnectionID); err != nil {
-		return fmt.Errorf("clear db_object_snapshots for connection %d: %w", dbConnectionID, err)
-	}
-
-	for _, item := range items {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO db_object_snapshots
-			 (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			snapshotAt.UTC(),
-			dbConnectionID,
-			item.ConnectionName,
-			item.Engine,
-			item.ClusterName,
-			item.NodeName,
-			item.DatabaseName,
-			item.SchemaName,
-			item.TableName,
-			item.RowCount,
-			item.DataSizeBytes,
-			item.IndexSizeBytes,
-			timeutil.NowUTC(),
-		); err != nil {
-			return fmt.Errorf("insert object snapshot %s.%s.%s: %w", item.DatabaseName, item.SchemaName, item.TableName, err)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit replace object snapshots tx: %w", err)
-	}
-	tx = nil
-	return nil
-}
-
 func (r *DBMetadataRepo) ReplaceObjectAndDatabaseSnapshotsForConnection(ctx context.Context, snapshotAt time.Time, connectionID uint64, objects []model.DBObjectSnapshot, databases []model.DBDatabaseSnapshot) error {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -535,15 +496,22 @@ func (r *DBMetadataRepo) ReplaceObjectAndDatabaseSnapshotsForConnection(ctx cont
 	if _, err := tx.ExecContext(ctx, `DELETE FROM db_database_snapshots WHERE db_connection_id = ?`, connectionID); err != nil {
 		return err
 	}
-	for _, item := range objects {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, instant_row_versions, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, item.InstantRowVersions, timeutil.NowUTC()); err != nil {
-			return fmt.Errorf("insert object snapshot %s.%s.%s: %w", item.DatabaseName, item.SchemaName, item.TableName, err)
-		}
+	createdAt := timeutil.NowUTC()
+	if err := insertRowsInBatches(ctx, tx,
+		`INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, instant_row_versions, created_at) VALUES `,
+		placeholderRow(14), len(objects), func(i int) []any {
+			item := objects[i]
+			return []any{snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, item.InstantRowVersions, createdAt}
+		}); err != nil {
+		return fmt.Errorf("insert object snapshots for connection %d: %w", connectionID, err)
 	}
-	for _, item := range databases {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_database_snapshots (snapshot_at, db_connection_id, engine, database_name, character_set_name, collation_name, table_count, data_size_bytes, index_size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.Engine, item.DatabaseName, item.CharacterSetName, item.CollationName, item.TableCount, item.DataSizeBytes, item.IndexSizeBytes); err != nil {
-			return fmt.Errorf("insert database snapshot %s: %w", item.DatabaseName, err)
-		}
+	if err := insertRowsInBatches(ctx, tx,
+		`INSERT INTO db_database_snapshots (snapshot_at, db_connection_id, engine, database_name, character_set_name, collation_name, table_count, data_size_bytes, index_size_bytes) VALUES `,
+		placeholderRow(9), len(databases), func(i int) []any {
+			item := databases[i]
+			return []any{snapshotAt.UTC(), connectionID, item.Engine, item.DatabaseName, item.CharacterSetName, item.CollationName, item.TableCount, item.DataSizeBytes, item.IndexSizeBytes}
+		}); err != nil {
+		return fmt.Errorf("insert database snapshots for connection %d: %w", connectionID, err)
 	}
 	return tx.Commit()
 }
