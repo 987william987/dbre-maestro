@@ -1118,28 +1118,37 @@ func executeSingleSQLStatement(
 	queryCtx queryExecutionContext,
 	threadID uint64,
 	options sqlQueryExecutionOptions,
-) (*masking.QueryResult, error) {
+) (_ *masking.QueryResult, err error) {
 	statementCtx := ctx
+	active := activeSQLQuery{
+		UserID:         options.UserID,
+		ConnectionID:   conn.ID,
+		DBType:         conn.DBType,
+		MySQLThreadID:  threadID,
+		Statement:      statement,
+		Conn:           conn,
+		CancelDBOpener: options.CancelDBOpener,
+		RegisteredAt:   time.Now(),
+	}
 	if threadID > 0 && options.Registry != nil && options.QueryExecutionID != "" {
 		var cancel context.CancelFunc
 		statementCtx, cancel = context.WithCancel(ctx)
-		if canceled := options.Registry.register(options.QueryExecutionID, activeSQLQuery{
-			UserID:         options.UserID,
-			ConnectionID:   conn.ID,
-			DBType:         conn.DBType,
-			MySQLThreadID:  threadID,
-			Statement:      statement,
-			Conn:           conn,
-			CancelDBOpener: options.CancelDBOpener,
-			Cancel:         cancel,
-			RegisteredAt:   time.Now(),
-		}); canceled {
+		active.Cancel = cancel
+		if canceled := options.Registry.register(options.QueryExecutionID, active); canceled {
 			cancel()
 			return nil, context.Canceled
 		}
 		defer func() {
 			options.Registry.remove(options.QueryExecutionID)
 			cancel()
+		}()
+	}
+	if threadID > 0 && options.CancelDBOpener != nil {
+		// Runs before the deregistration above and before pinnedConn is released, so the thread is still ours.
+		defer func() {
+			if err != nil {
+				killStatementAfterRequestEnded(ctx, options.Registry, options.QueryExecutionID, active, cancelActiveSQLQuery)
+			}
 		}()
 	}
 
@@ -1221,6 +1230,25 @@ func currentMySQLConnectionID(ctx context.Context, pinnedConn *sql.Conn) uint64 
 		return 0
 	}
 	return threadID
+}
+
+// killStatementAfterRequestEnded kills the MySQL statement when the request ended (client gave up
+// or the app timeout fired) while the statement was still running. Cancelling the Go context only
+// drops the client connection; MySQL keeps executing until the query finishes or max_execution_time
+// fires, which shows up as a long transaction (for example the maestro CLI gives up after 35s).
+func killStatementAfterRequestEnded(ctx context.Context, registry *activeSQLQueryRegistry, queryExecutionID string, query activeSQLQuery, kill func(context.Context, activeSQLQuery) error) {
+	if ctx.Err() == nil {
+		return
+	}
+	if queryExecutionID != "" && registry != nil {
+		// A user stop already took the entry and killed the statement.
+		if _, ok := registry.cancelAny(queryExecutionID); !ok {
+			return
+		}
+	}
+	if err := kill(context.Background(), query); err != nil {
+		slog.Warn("sql editor statement kill after request ended failed", "connection_id", query.ConnectionID, "mysql_thread_id", query.MySQLThreadID, "err", err)
+	}
 }
 
 func cancelActiveSQLQuery(ctx context.Context, query activeSQLQuery) error {

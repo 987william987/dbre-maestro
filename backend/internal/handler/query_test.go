@@ -454,6 +454,93 @@ func TestKillMySQLQueryCallsRDSKillQuery(t *testing.T) {
 	}
 }
 
+// 客戶端放棄請求（例如 maestro CLI 35 秒逾時）時，DB 端查詢要跟著停；
+// 否則 MySQL 會繼續跑到 max_execution_time（180 秒），觸發長事務告警並持續吃 CPU。
+func TestExecuteSingleSQLStatementKillsStatementWhenRequestEnds(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("SELECT book_contract_id").WillDelayFor(5 * time.Second).
+		WillReturnRows(sqlmock.NewRows([]string{"book_contract_id"}).AddRow(1))
+	pinned, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("db.Conn: %v", err)
+	}
+	defer pinned.Close()
+
+	killDB, killMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer killDB.Close()
+	killMock.ExpectExec(`CALL mysql\.rds_kill_query\(\?\)`).WithArgs(uint64(2992978)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	opener := func(context.Context) (*sql.DB, string, func(), error) {
+		return killDB, model.DBCredentialRoleReadonly, func() {}, nil
+	}
+
+	registry := newActiveSQLQueryRegistry()
+	ctx, clientGaveUp := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, clientGaveUp)
+	_, err = executeSingleSQLStatement(ctx, pinned, &model.DBConnection{ID: 12, DBType: "mysql"},
+		"SELECT book_contract_id FROM t_order_fill_transaction", queryExecutionContext{}, 2992978,
+		sqlQueryExecutionOptions{QueryExecutionID: "q1", UserID: 5, Registry: registry, CancelDBOpener: opener})
+	if err == nil {
+		t.Fatal("want an error after the client gave up")
+	}
+	if err := killMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("thread was not killed: %v", err)
+	}
+	if _, ok := registry.cancelAny("q1"); ok {
+		t.Fatal("query is still registered after the request ended")
+	}
+}
+
+// 只在請求已結束時補 kill：使用者按停止已經 kill 過的不重複 kill，正常完成的查詢不 kill。
+func TestKillStatementAfterRequestEnded(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	query := activeSQLQuery{UserID: 5, ConnectionID: 12, DBType: "mysql", MySQLThreadID: 2992978}
+
+	tests := []struct {
+		name        string
+		ctx         context.Context
+		queryID     string
+		register    bool
+		userStopped bool
+		wantKill    bool
+	}{
+		{name: "client gave up kills thread", ctx: canceled, queryID: "q1", register: true, wantKill: true},
+		{name: "app timeout kills thread", ctx: expired, queryID: "q1", register: true, wantKill: true},
+		{name: "without query execution id still kills thread", ctx: canceled, wantKill: true},
+		{name: "user stop already killed it", ctx: canceled, queryID: "q1", register: true, userStopped: true, wantKill: false},
+		{name: "request still alive is not killed", ctx: context.Background(), queryID: "q1", register: true, wantKill: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := newActiveSQLQueryRegistry()
+			if tt.register {
+				registry.register(tt.queryID, query)
+			}
+			if tt.userStopped {
+				registry.cancel(tt.queryID, query.UserID)
+			}
+			var killed int
+			killStatementAfterRequestEnded(tt.ctx, registry, tt.queryID, query, func(context.Context, activeSQLQuery) error {
+				killed++
+				return nil
+			})
+			if want := map[bool]int{true: 1, false: 0}[tt.wantKill]; killed != want {
+				t.Fatalf("killed %d times, want %d", killed, want)
+			}
+		})
+	}
+}
+
 func TestKillMySQLQueryFallsBackToRDSKill(t *testing.T) {
 	killDB, mock, err := sqlmock.New()
 	if err != nil {
