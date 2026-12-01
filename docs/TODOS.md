@@ -178,3 +178,22 @@
 **Context：** 2026-11-07 端到端測試中，Change Plan 的 `MODIFY name ... NOT NULL` 於執行時因既有 NULL 失敗。
 
 **Depends on / blocked by：** 無。
+
+---
+
+## 11. 分區自動擴建與刪除
+
+**What：** 在 maestro 新增分區維護功能：依保留政策自動預建未來分區（`REORGANIZE PARTITION pmax`）、刪除超過保留期的分區，執行結果寫紀錄並在失敗時通知。
+
+**Why：** 目前所有分區表都只有檢查、沒有自動維護：物件掃描的 Partitions 分頁會在分區即將用完時排在最前並提供修復 SQL，但擴建與刪除都要 DBA 手動執行。2026-11-27 慢查詢治理搬遷時，aurora_monitor Lambda 原本每天維護 `slow_queries`、`slow_query_hourly`、`long_transaction_events` 分區的 `partition_maintenance` 也一併移除，這三張表同樣改為手動。
+
+**Pros：** 不必記得定期補分區；分區用完時資料會全部寫進 `pmax`，之後要拆會變成大表重組。
+
+**Cons：** 會對線上表執行 DDL（短暫 metadata lock），需要 dry-run、執行時段、權限（ALTER、DROP）與失敗通知；業務表要不要納入需逐表決定。
+
+**Context：**
+- 現況：`slow_queries` 已手動預建到 2027-01-31（`p20270131`）、每週手動刪除 30 天前的分區；`slow_query_hourly`、`long_transaction_events` 月分區到 2027-02（`p202702`）。保留政策在各環境 `<env>_dbms.data_retention_policies`。
+- 可沿用的邏輯：dba_scripts_tool 已刪除的 `lambdas/aurora_monitor/partition_maintenance.py`（commit 1d46ab1 之前），命名 `p<YYYYMMDD>`／`p<YYYYMM>`、`VALUES LESS THAN ('<下一期>')`。
+- 物件掃描已收集分區資訊（`db_partition_snapshots`），可共用判斷「即將不足」的邏輯。
+
+**Depends on / blocked by：** **2027-01 月底前**要上線，或在那之前再手動補一次 `slow_queries` 分區。
