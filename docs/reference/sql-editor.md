@@ -212,6 +212,8 @@ SQL Editor 的 Stop Query 目前支援 MySQL 與 PostgreSQL 的 DB engine cancel
 6. 使用者點 Stop 時，前端呼叫 `POST /api/query/cancel`。
 7. 後端用 readonly credential 開短連線執行 DB engine cancel，再 cancel app context。
 
+Client 沒有呼叫 cancel 就中斷 request（關閉分頁、CLI 或 proxy timeout）或 app timeout 到期時，後端會對 MySQL 自動補做同樣的 DB engine cancel，查詢不會留在 DB 繼續執行。
+
 MySQL cancel 順序：
 
 ```sql

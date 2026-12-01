@@ -63,6 +63,17 @@ MySQL / PostgreSQL
 
 這讓 Stop 可以處理「查詢已開始」與「查詢還沒真正送出」兩種狀態。
 
+## Request 結束但沒有呼叫 cancel
+
+Client 不一定會呼叫 `/api/query/cancel`：關閉分頁、網路中斷、CLI 或 proxy 自己的 timeout（例如 maestro CLI 等 35 秒就放棄）都只會中斷 HTTP request。這時 Go 的 MySQL driver 只關閉 client 端連線，MySQL 仍會把 SQL 跑到完成或 `max_execution_time`，表現為長事務告警與持續的 CPU 消耗。
+
+因此 MySQL 的 statement 因為 request context 已結束（client 中斷或 app timeout）而失敗時，後端會自己補做一次 DB engine cancel，順序與 Stop Query 相同（`rds_kill_query` → `rds_kill` → `KILL QUERY`）：
+
+- 使用者已經按 Stop 的查詢不會重複 kill（registry entry 已被 cancel endpoint 取走）。
+- 正常完成的查詢不會 kill。
+- 沒帶 `query_execution_id` 的查詢同樣會 kill。
+- PostgreSQL 不需要這一步：pgx 在 context 取消時會自行送 cancel request。
+
 ## Credential 邊界
 
 SQL Editor 查詢本身使用 readonly credential。Stop Query 也使用 readonly credential 開一條短連線執行 DB engine cancel。
