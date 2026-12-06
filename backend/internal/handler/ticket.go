@@ -1265,6 +1265,7 @@ func (h *TicketHandler) finishNoApprovalWorkflow(ctx context.Context, ticket *mo
 	if updated != nil {
 		ticket = updated
 	}
+	h.ensureTicketExecutionPlanBestEffort(ctx, ticket)
 	if h.shouldAutoExecuteAfterApproval(ticket, resolution) {
 		if err := h.startWorkflowAutoExecution(ctx, ticket, actorID, resolution, comment); err != nil {
 			return ticket, err
@@ -2507,6 +2508,7 @@ func (h *TicketHandler) Approve(w http.ResponseWriter, r *http.Request) {
 		if updated != nil {
 			ticket = updated
 		}
+		h.ensureTicketExecutionPlanBestEffort(r.Context(), ticket)
 		resolution, resolveErr := h.ticketWorkflowResolution(r.Context(), ticket)
 		if resolveErr != nil {
 			jsonErr(w, http.StatusInternalServerError, "load workflow resolution failed")

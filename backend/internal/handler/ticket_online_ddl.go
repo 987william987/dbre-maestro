@@ -280,39 +280,42 @@ func (h *TicketHandler) OnlineDDLReadiness(w http.ResponseWriter, r *http.Reques
 		jsonOK(w, onlineDDLReadinessResponse{})
 		return
 	}
+	checked, ready := h.readGhostBinlogReady(r.Context(), conn)
+	jsonOK(w, onlineDDLReadinessResponse{Checked: checked, GhostBinlogReady: ready})
+}
+
+// readGhostBinlogReady reads the binlog variables gh-ost depends on from the target. checked is false when
+// they could not be read (connection or permission problem); callers then leave the decision to the gh-ost
+// dry-run instead of ruling the tool out.
+func (h *TicketHandler) readGhostBinlogReady(ctx context.Context, conn *model.DBConnection) (checked, ready bool) {
 	resolvedConn, password, err := h.dbConns.ResolveCredential(conn, model.DBCredentialRoleReadwrite)
 	if err != nil {
-		jsonOK(w, onlineDDLReadinessResponse{})
-		return
+		return false, false
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	db, cleanup, err := openResolvedSQLDB(ctx, resolvedConn, password)
 	if err != nil {
-		jsonOK(w, onlineDDLReadinessResponse{})
-		return
+		return false, false
 	}
 	defer cleanup()
 	values := map[string]string{}
 	rows, err := db.QueryContext(ctx, `SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format', 'binlog_row_image')`)
 	if err != nil {
-		jsonOK(w, onlineDDLReadinessResponse{})
-		return
+		return false, false
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var name, value string
 		if err := rows.Scan(&name, &value); err != nil {
-			jsonOK(w, onlineDDLReadinessResponse{})
-			return
+			return false, false
 		}
 		values[strings.ToLower(name)] = value
 	}
 	if rows.Err() != nil {
-		jsonOK(w, onlineDDLReadinessResponse{})
-		return
+		return false, false
 	}
-	jsonOK(w, onlineDDLReadinessResponse{Checked: true, GhostBinlogReady: ghostBinlogReady(values)})
+	return true, ghostBinlogReady(values)
 }
 
 func ghostBinlogReady(values map[string]string) bool {

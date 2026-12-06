@@ -347,6 +347,25 @@ def group_d():
     tables = next((r.get("tables") for r in reviews if r.get("tables")), None)
     message = "\n".join(r.get("message") or "" for r in reviews)
     check("D1b 沒有快照：工單仍顯示列數／大小", table_stats_problems(tables, message), message)
+    if s < 300:
+        # 工單一進入待執行就要有執行計畫：小表的 NULL→NOT NULL 屬於可能改變資料的欄位變更，
+        # 建議 Native（嚴格模式下資料有問題會報錯），且要人確認，不可交給 gh-ost／pt-osc。
+        _, detail = call("GET", f"/tickets/{b['ticket_no']}")
+        status = (detail.get("ticket") or {}).get("status")
+        if status == "pending_review":
+            call("POST", f"/tickets/{b['ticket_no']}/approve", {"comment": "e2e"})
+            _, detail = call("GET", f"/tickets/{b['ticket_no']}")
+            status = (detail.get("ticket") or {}).get("status")
+        ps, plan = call("GET", f"/tickets/{b['ticket_no']}/execution-plan")
+        items = plan.get("items") if ps == 200 else None
+        if status != "pending_execution":
+            check("D1c 待執行工單產生執行計畫：欄位縮小的小表建議 Native 且需確認", [f"ticket status={status}; the e2e user must be able to approve its own ticket"])
+        else:
+            want = {"mode": "native", "status": "needs_confirm", "category": 4}
+            got = {k: (items[0].get(k) if items else None) for k in want}
+            reason = ((items[0].get("reasons") or {}).get("reason") if items else None)
+            problems = [] if items and len(items) == 1 and got == want and reason == "narrowing_change" else [f"HTTP {ps} items={items}"]
+            check("D1c 待執行工單產生執行計畫：欄位縮小的小表建議 Native 且需確認", problems)
 
     s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
     check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])
