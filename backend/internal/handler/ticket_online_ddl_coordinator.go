@@ -377,7 +377,12 @@ func (c *ticketOnlineDDLCoordinator) HandleTerminal(ctx context.Context, run *mo
 		actor := run.ExecutorID
 		_ = c.handler.audit.Log(ctx, repository.AuditEntry{ActorID: &actor, ActorName: c.handler.auditActorName(ctx, &actor, ""), ActionType: "ticket_online_ddl_terminal", ResourceType: "ticket", ResourceID: &run.TicketID, Details: map[string]any{"execution_id": run.ExecutionID, "run_id": run.ID, "mode": run.Mode, "status": status, "error_code": code, "duration_ms": durationMs}})
 	}
-	if ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModeBatch {
+	planBatch := ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModePlanBatch
+	if planBatch && status == onlineddl.StatusCompletedAfterCancel {
+		// The executor asked to cancel, but the tool had already cut over: the statement is done, and the
+		// rest of the ticket must not run on its own.
+		c.handler.stopPlanBatchAfterCancelledToolCompleted(ctx, ticket, run)
+	} else if planBatch || (ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModeBatch) {
 		c.handler.runTicketExecutionWithOptions(ticket, run.ExecutorID, ticketExecutionRunOptions{})
 	} else {
 		c.handler.refreshTicketStatusFromExecutions(ctx, run.TicketID)

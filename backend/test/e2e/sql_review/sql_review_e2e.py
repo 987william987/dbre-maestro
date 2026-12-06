@@ -412,6 +412,11 @@ def group_d():
                         message = (final.get("dry_run_result") or {}).get("message") or ""
                         consistent = attempts and message and ((final.get("status") == "confirmed") == bool(succeeded)) and (succeeded or (final.get("status") == "needs_manual" and attempts[-1].get("output") and "choose another mode" in message))
                         check("D1i 選 gh-ost：Dry-run 失敗時變成需人工並保留失敗原因，不會被當成已確認", [] if consistent else [f"item={json.dumps(final, ensure_ascii=False)[:900]}"])
+                        if final.get("status") == "needs_manual":
+                            # 計畫沒確認完就不能整單執行，而且要說清楚是哪一句、該怎麼做。
+                            es, eb = call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
+                            check("D1j 計畫未確認時整單執行被擋下，並指出哪一句與下一步",
+                                  [] if es == 422 and eb.get("code") == "plan_not_confirmed" and "#1" in eb.get("error", "") and "confirm the plan" in eb.get("error", "") else [f"HTTP {es} {eb}"])
 
     s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
     check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])
@@ -469,6 +474,52 @@ def group_d():
         check(f"D5 gate 出現 error 擋下執行（plan {plan_id}）", problems)
     finally:
         set_rule("high_row_count", *RULE_BASELINE["high_row_count"])
+    plan_driven_execution()
+
+
+def plan_driven_execution():
+    """整單執行依計畫：第 1 句 Native、第 2 句 pt-osc，要依序完成且工單在工具跑完後才算完成。"""
+    sql = ("ALTER TABLE t_small ADD COLUMN e2e_plan_col INT NOT NULL DEFAULT 0 COMMENT 'plan';\n"
+           "ALTER TABLE t_small ADD INDEX idx_e2e_plan_v (v)")
+    s, b = create_ticket("D6 plan execution", "ddl", sql)
+    if s >= 300:
+        check("D6 依計畫整單執行", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    base = f"/tickets/{no}/execution-plan"
+    items = call("GET", base)[1].get("items") or []
+    if len(items) != 2 or any(i.get("mode") != "native" or i.get("status") != "confirmed" for i in items):
+        check("D6 依計畫整單執行（小表的加欄位與加索引應自動確認為 Native）", [f"items={items}"])
+        return
+    us, _ = call("PUT", f"{base}/items/{items[1]['execution_id']}", {"mode": "pt-osc", "version": items[1]["version"]})
+    if us == 422:
+        check("D6 依計畫整單執行（本機 Settings 未啟用 pt-osc，略過）", [])
+        return
+    call("POST", f"{base}/confirm", {})
+    confirmed = wait_for(lambda: (lambda cur: cur if all(i.get("status") != "confirming" for i in cur) else None)(call("GET", base)[1].get("items") or []), 360) or []
+    if not confirmed or confirmed[1].get("status") != "confirmed":
+        check("D6 依計畫整單執行（pt-osc Dry-run 應通過）", [f"items={confirmed}"])
+        return
+    es, eb = call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+    final = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 300)
+    detail = ticket_detail(no)
+    executions = detail.get("executions") or []
+    runs = detail.get("online_ddl_runs") or []
+    run_mode = (detail.get("ticket") or {}).get("execution_run_mode")
+    problems = []
+    if es >= 300:
+        problems.append(f"execute HTTP {es} {eb}")
+    if final != "completed":
+        problems.append(f"ticket status={final}")
+    if run_mode != "plan_batch":
+        problems.append(f"run mode={run_mode}")
+    if [e.get("status") for e in executions] != ["completed", "completed"]:
+        problems.append(f"statements={[e.get('status') for e in executions]}")
+    if not any(r.get("mode") == "pt-osc" and r.get("execution_id") == items[1]["execution_id"] and r.get("status") == "completed" for r in runs):
+        problems.append(f"no completed pt-osc run for statement 2: {[(r.get('mode'), r.get('status')) for r in runs]}")
+    check("D6 依計畫整單執行：Native 接 pt-osc 依序完成，工具跑完後工單才完成", problems, json.dumps(executions, ensure_ascii=False)[:600])
 
 
 def check_issue_codes():

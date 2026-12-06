@@ -141,3 +141,17 @@ func (r *TicketRepo) ResetStaleExecutionPlanDryRuns(ctx context.Context, ticketI
 	}
 	return nil
 }
+
+// ExpireExecutionPlanDryRuns moves confirmed external tool items whose dry-run is too old back to
+// needs_confirm, so confirming the plan again re-runs the dry-run.
+func (r *TicketRepo) ExpireExecutionPlanDryRuns(ctx context.Context, ticketID uint64, olderThanSeconds int) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE ticket_execution_plans
+		    SET status = 'needs_confirm', confirmed_by = NULL, confirmed_at = NULL, version = version + 1
+		  WHERE ticket_id = ? AND status = 'confirmed' AND mode IN ('gh-ost', 'pt-osc')
+		    AND (dry_run_at IS NULL OR dry_run_at < NOW(3) - INTERVAL ? SECOND)`, ticketID, olderThanSeconds)
+	if err != nil {
+		return fmt.Errorf("expire ticket execution plan dry-runs: %w", err)
+	}
+	return nil
+}

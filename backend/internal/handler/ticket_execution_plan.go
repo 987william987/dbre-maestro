@@ -29,6 +29,10 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 	if ticket == nil || ticket.TicketType != model.TicketTypeDDL || ticket.DBConnectionID == nil || h.dbConns == nil {
 		return nil
 	}
+	if ticket.SourceChangePlanItemID != nil {
+		// Change Plan child tickets are driven by the plan's own stages and gate; they keep running natively.
+		return nil
+	}
 	conn, err := h.dbConns.GetByID(ctx, *ticket.DBConnectionID)
 	if err != nil {
 		return err

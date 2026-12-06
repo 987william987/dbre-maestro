@@ -29,8 +29,12 @@ const (
 	TicketExecutionRunModeWorkflowAuto    = "workflow_auto"
 	TicketExecutionRunModeManualStatement = "manual_statement"
 	TicketExecutionRunModeWholeTicket     = "whole_ticket"
-	TicketDMLExecutionModePerStatement    = "per_statement"
-	TicketDMLExecutionModeWholeTicket     = "whole_ticket"
+	// TicketExecutionRunModePlanBatch runs a DDL ticket statement by statement following its execution plan:
+	// native statements run inline, gh-ost / pt-osc statements are handed to the tool and the next statement
+	// starts when the tool finishes.
+	TicketExecutionRunModePlanBatch    = "plan_batch"
+	TicketDMLExecutionModePerStatement = "per_statement"
+	TicketDMLExecutionModeWholeTicket  = "whole_ticket"
 
 	// TicketExecutionInterruptionLockWaitTimeout marks a native DDL that gave up waiting for the
 	// metadata lock (MySQL 1205); the statement made no change and the executor may retry it.

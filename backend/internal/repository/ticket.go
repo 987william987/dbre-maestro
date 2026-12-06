@@ -1372,7 +1372,7 @@ func (r *TicketRepo) RetryLockWaitTimeoutExecution(ctx context.Context, ticketID
 	res, err := tx.ExecContext(ctx,
 		`UPDATE tickets
 		 SET status = 'executing',
-		     execution_run_mode = ?,
+		     execution_run_mode = IF(execution_run_mode = 'plan_batch', execution_run_mode, ?),
 		     completed_at = NULL,
 		     updated_at = ?
 		 WHERE id = ?
@@ -1905,7 +1905,8 @@ func AggregateTicketStatusFromCounts(total, pending, running, completed, failed 
 	isManualStatementRun := normalizedRunMode == model.TicketExecutionRunModeManualStatement
 	isBatchOrAutoRun := normalizedRunMode == model.TicketExecutionRunModeBatch ||
 		normalizedRunMode == model.TicketExecutionRunModeWorkflowAuto ||
-		normalizedRunMode == model.TicketExecutionRunModeWholeTicket
+		normalizedRunMode == model.TicketExecutionRunModeWholeTicket ||
+		normalizedRunMode == model.TicketExecutionRunModePlanBatch
 
 	switch {
 	case running > 0:
