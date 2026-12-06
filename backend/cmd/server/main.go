@@ -820,6 +820,8 @@ func main() {
 				r.With(requireTicketsExecute).Post("/online-ddl/dry-run", ticketH.OnlineDDLDryRun)
 				r.With(requireTicketsExecute).Get("/online-ddl/readiness", ticketH.OnlineDDLReadiness)
 				r.With(requireTicketsRead).Get("/execution-plan", ticketH.GetExecutionPlan)
+				r.With(requireTicketsExecute).Put("/execution-plan/items/{executionID}", ticketH.UpdateExecutionPlanItem)
+				r.With(requireTicketsExecute).Post("/execution-plan/confirm", ticketH.ConfirmExecutionPlan)
 				r.With(requireTicketsRead).Get("/executions/{executionID}/online-ddl", ticketH.GetOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/pause", ticketH.PauseOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/resume", ticketH.ResumeOnlineDDL)

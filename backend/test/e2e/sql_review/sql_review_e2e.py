@@ -366,6 +366,52 @@ def group_d():
             reason = ((items[0].get("reasons") or {}).get("reason") if items else None)
             problems = [] if items and len(items) == 1 and got == want and reason == "narrowing_change" else [f"HTTP {ps} items={items}"]
             check("D1c 待執行工單產生執行計畫：欄位縮小的小表建議 Native 且需確認", problems)
+            if not problems:
+                item, base = items[0], f"/tickets/{b['ticket_no']}/execution-plan"
+                # 過期的 version 不可覆蓋別人剛改的計畫。
+                stale, stale_body = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": item["version"] + 5})
+                check("D1d 修改計畫帶過期 version 被拒絕，並說明原因與下一步",
+                      [] if stale == 409 and stale_body.get("code") == "stale_version" and "Reload the plan" in stale_body.get("error", "") else [f"HTTP {stale} {stale_body}"])
+                # 確認後才能整單執行；人工確認要記下確認人。
+                cs, confirmed = call("POST", f"{base}/confirm", {})
+                first = (confirmed.get("items") or [{}])[0] if cs == 200 else {}
+                check("D1e 確認計畫：Native 項目立即確認並記錄確認人",
+                      [] if first.get("status") == "confirmed" and first.get("confirmed_by") else [f"HTTP {cs} item={first}"])
+                # 執行者改過方式後，原本的確認作廢，必須重新確認。
+                us, changed = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": first.get("version")})
+                again = (changed.get("items") or [{}])[0] if us == 200 else {}
+                check("D1f 修改計畫後回到需確認並標記為人工修改",
+                      [] if again.get("status") == "needs_confirm" and again.get("source") == "manual" and not again.get("confirmed_by") else [f"HTTP {us} item={again}"])
+                bad, bad_body = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "inplace", "version": again.get("version")})
+                check("D1g 不認得的執行方式被拒絕，並列出可用的方式",
+                      [] if bad == 422 and bad_body.get("code") == "invalid_mode" and "native, gh-ost or pt-osc" in bad_body.get("error", "") else [f"HTTP {bad} {bad_body}"])
+                # 選外部工具後，確認時要真的跑 Dry-run：成功才算確認，失敗要變成需人工並留下原因。
+                def dry_run_done():
+                    current = (call("GET", base)[1].get("items") or [{}])[0]
+                    return current if current.get("status") != "confirming" else None
+
+                def choose_and_confirm(mode, version):
+                    status, _ = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": mode, "version": version})
+                    if status == 422:
+                        return None
+                    call("POST", f"{base}/confirm", {})
+                    return wait_for(dry_run_done, 360) or {}
+
+                final = choose_and_confirm("pt-osc", again.get("version"))
+                if final is None:
+                    check("D1h 外部工具 Dry-run（本機 Settings 未啟用 pt-osc，略過）", [])
+                else:
+                    attempts = (final.get("dry_run_result") or {}).get("attempts") or []
+                    ok = final.get("status") == "confirmed" and final.get("mode") == "pt-osc" and attempts and attempts[-1].get("success") and final.get("confirmed_by")
+                    check("D1h 選 pt-osc 後確認計畫：Dry-run 成功才變成已確認", [] if ok else [f"item={json.dumps(final, ensure_ascii=False)[:900]}"])
+                    # e2e 目標庫經 Docker 連接埠對應，gh-ost 會因連接埠檢查而失敗；不論成敗，結果都要與 Dry-run 一致。
+                    final = choose_and_confirm("gh-ost", final.get("version"))
+                    if final is not None:
+                        attempts = (final.get("dry_run_result") or {}).get("attempts") or []
+                        succeeded = bool(attempts) and attempts[-1].get("success")
+                        message = (final.get("dry_run_result") or {}).get("message") or ""
+                        consistent = attempts and message and ((final.get("status") == "confirmed") == bool(succeeded)) and (succeeded or (final.get("status") == "needs_manual" and attempts[-1].get("output") and "choose another mode" in message))
+                        check("D1i 選 gh-ost：Dry-run 失敗時變成需人工並保留失敗原因，不會被當成已確認", [] if consistent else [f"item={json.dumps(final, ensure_ascii=False)[:900]}"])
 
     s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
     check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])
