@@ -75,6 +75,12 @@ type shadowIndexPart struct {
 
 type shadowColumn struct {
 	dataType string
+	// The fields below feed the column change check (ticket_review_ddl_column_change.go).
+	columnType        string // full type, e.g. "varchar(100)", "int unsigned", "decimal(10,2)"
+	nullable          bool
+	charset           string
+	collation         string
+	datetimePrecision int64
 }
 
 type shadowTableState struct {
@@ -161,6 +167,7 @@ func (h *TicketHandler) executeMySQLShadowTableDDL(
 	}
 	if probe != nil {
 		h.evaluateTableRebuild(ctx, readonlyDB, session, alter, probe, before, after, sourceTable, metadata, rules, findings)
+		evaluateColumnChanges(alter, before, after, findings)
 	}
 	if checkIndexes {
 		evaluateShadowIndexRules(before, after, rules, findings)
@@ -410,17 +417,27 @@ func loadShadowTableState(ctx context.Context, session *mysqlShadowSession, data
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		columnRows, err := conn.QueryContext(ctx, `SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, database, table)
+		columnRows, err := conn.QueryContext(ctx, `SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE,
+			COALESCE(CHARACTER_SET_NAME, ''), COALESCE(COLLATION_NAME, ''), COALESCE(DATETIME_PRECISION, 0)
+			FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, database, table)
 		if err != nil {
 			return err
 		}
 		for columnRows.Next() {
-			var name, dataType string
-			if err := columnRows.Scan(&name, &dataType); err != nil {
+			var name, dataType, columnType, nullable, charset, collation string
+			var datetimePrecision int64
+			if err := columnRows.Scan(&name, &dataType, &columnType, &nullable, &charset, &collation, &datetimePrecision); err != nil {
 				columnRows.Close()
 				return err
 			}
-			state.columns[strings.ToLower(name)] = shadowColumn{dataType: strings.ToLower(dataType)}
+			state.columns[strings.ToLower(name)] = shadowColumn{
+				dataType:          strings.ToLower(dataType),
+				columnType:        strings.ToLower(columnType),
+				nullable:          strings.EqualFold(nullable, "YES"),
+				charset:           strings.ToLower(charset),
+				collation:         strings.ToLower(collation),
+				datetimePrecision: datetimePrecision,
+			}
 		}
 		if err := columnRows.Close(); err != nil {
 			return err

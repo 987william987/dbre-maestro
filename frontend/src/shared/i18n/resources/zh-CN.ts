@@ -326,6 +326,10 @@ export const zhCN = {
       instant: '原生预计执行方式：INSTANT',
       version_mismatch: '注意：执行方式以平台 MySQL {{shadow}} 判断，目标为 {{target}}，版本不同时结果可能有差异',
     },
+    ddl_column_change: {
+      safe: '字段变更属于安全放宽，不会丢失或改变现有数据',
+      unsafe: '字段变更可能丢失或改变现有数据：{{columns}}',
+    },
     max_index_count: '表的索引数量（不含主键）将达 {{count}} 个，超过建议上限 {{limit}}；每个索引都会拖慢写入',
     max_composite_index_columns: '索引 {{index}} 有 {{columns}} 个字段，超过建议上限 {{limit}}',
     max_text_index_prefix_length: '索引 {{index}} 对 TEXT/BLOB 字段 {{column}} 建了长度 {{prefix}} 的前缀索引，超过上限 {{limit}}',

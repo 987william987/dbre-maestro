@@ -202,10 +202,12 @@ def group_a():
     expect("A3 utf8mb3 建表", *ticket_review("ddl", utf8), "error", ["使用 utf8"])
     expect("A4 ADD COLUMN → INSTANT", *ticket_review("ddl", alter + "ADD COLUMN c1 INT NOT NULL DEFAULT 0 COMMENT 'c1'"), "pass", ["執行方式：INSTANT"])
     expect("A5 INT→BIGINT → COPY", *ticket_review("ddl", alter + "MODIFY amount BIGINT NOT NULL DEFAULT 0 COMMENT 'amount'"), "warn",
-           ["原生預計執行方式：COPY", "gh-ost"])
+           ["原生預計執行方式：COPY", "gh-ost", "欄位變更屬於安全放寬"], ["可能遺失或改變現有資料"])
     modify_name = alter + "MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
     expect("A6 NULL→NOT NULL → INPLACE 重建（未超門檻）", *ticket_review("ddl", modify_name), "warn",
-           ["INPLACE", "重建整張表"], ["gh-ost", "無法判斷", "約"])
+           ["INPLACE", "重建整張表", "欄位變更可能遺失或改變現有資料：name"], ["gh-ost", "無法判斷", "約", "安全放寬"])
+    expect("A6b 不改欄位定義的 ALTER 不產生欄位變更判定", *ticket_review("ddl", alter + "ADD INDEX idx_amount (amount)"), None,
+           ["不重建表"], ["欄位變更"])
     expect("A7 冗餘索引", *ticket_review("ddl", alter + "ADD INDEX idx_a (a)"), "warn", ["不重建表", "idx_a (a) 與 idx_ab (a, b) 重複或冗餘"])
     expect("A8 自帶 ALGORITHM/LOCK", *ticket_review("ddl", alter + "ADD COLUMN c2 INT NOT NULL DEFAULT 0 COMMENT 'c2', ALGORITHM=INPLACE, LOCK=NONE"), "error",
            ["ALGORITHM / LOCK", "執行方式：INSTANT"])

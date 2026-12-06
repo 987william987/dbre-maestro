@@ -252,7 +252,7 @@ type onlineDDLReadinessResponse struct {
 }
 
 // OnlineDDLReadiness reports whether the target cluster can run gh-ost, which tails
-// the binlog: log_bin must be on and binlog_format must be ROW. It is a read-only
+// the binlog: log_bin must be on, binlog_format must be ROW and binlog_row_image must be FULL. It is a read-only
 // probe for the execution UI, so it writes no audit entry.
 func (h *TicketHandler) OnlineDDLReadiness(w http.ResponseWriter, r *http.Request) {
 	ticket, resolved := h.resolveTicketRef(w, r)
@@ -294,7 +294,7 @@ func (h *TicketHandler) OnlineDDLReadiness(w http.ResponseWriter, r *http.Reques
 	}
 	defer cleanup()
 	values := map[string]string{}
-	rows, err := db.QueryContext(ctx, `SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format')`)
+	rows, err := db.QueryContext(ctx, `SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format', 'binlog_row_image')`)
 	if err != nil {
 		jsonOK(w, onlineDDLReadinessResponse{})
 		return
@@ -317,5 +317,7 @@ func (h *TicketHandler) OnlineDDLReadiness(w http.ResponseWriter, r *http.Reques
 
 func ghostBinlogReady(values map[string]string) bool {
 	logBin := strings.ToUpper(strings.TrimSpace(values["log_bin"]))
-	return (logBin == "ON" || logBin == "1") && strings.EqualFold(strings.TrimSpace(values["binlog_format"]), "ROW")
+	return (logBin == "ON" || logBin == "1") &&
+		strings.EqualFold(strings.TrimSpace(values["binlog_format"]), "ROW") &&
+		strings.EqualFold(strings.TrimSpace(values["binlog_row_image"]), "FULL")
 }

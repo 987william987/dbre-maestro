@@ -330,6 +330,10 @@ export const en = {
       instant: 'Expected native algorithm: INSTANT',
       version_mismatch: 'Note: the execution method was decided on platform MySQL {{shadow}} while the target runs {{target}}; results may differ between versions',
     },
+    ddl_column_change: {
+      safe: 'The column change only widens the definition; existing data is not lost or altered',
+      unsafe: 'The column change can lose or alter existing data: {{columns}}',
+    },
     max_index_count: 'The table will have {{count}} indexes (excluding the primary key), above the recommended {{limit}}; every index slows down writes',
     max_composite_index_columns: 'Index {{index}} has {{columns}} columns, above the recommended {{limit}}',
     max_text_index_prefix_length: 'Index {{index}} uses a prefix of length {{prefix}} on TEXT/BLOB column {{column}}, above the limit {{limit}}',

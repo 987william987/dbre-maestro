@@ -303,6 +303,9 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 			continue
 		}
 		metadata, index := false, false
+		if SpecChangesColumnDefinitions(spec) {
+			stmt.changesColumns = true
+		}
 		switch spec.Tp {
 		case tidbast.AlterTableAlgorithm, tidbast.AlterTableLock:
 			// ALGORITHM= / LOCK= clauses only steer how the other specs run.
@@ -327,7 +330,6 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 				}
 			}
 		case tidbast.AlterTableModifyColumn, tidbast.AlterTableChangeColumn:
-			stmt.changesColumns = true
 			// A column change only counts as metadata-only when the review marked it safe and the probe
 			// reported no rebuild; SuggestPlan checks both before it reads metadataOnly.
 			metadata = true
@@ -337,11 +339,6 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 				}
 			}
 		case tidbast.AlterTableOption:
-			for _, option := range spec.Options {
-				if option != nil && (option.Tp == tidbast.TableOptionCharset || option.Tp == tidbast.TableOptionCollate) {
-					stmt.changesColumns = true
-				}
-			}
 		case tidbast.AlterTableRenameTable:
 			stmt.toolUnsupported = true
 		default:
@@ -357,6 +354,26 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 		}
 	}
 	return stmt
+}
+
+// SpecChangesColumnDefinitions reports whether an ALTER spec can change the definition of existing columns:
+// MODIFY / CHANGE COLUMN, or a table-level character set / collation change (including CONVERT TO).
+// The SQL review compares the columns before and after such a statement and records whether data can be lost.
+func SpecChangesColumnDefinitions(spec *tidbast.AlterTableSpec) bool {
+	if spec == nil {
+		return false
+	}
+	switch spec.Tp {
+	case tidbast.AlterTableModifyColumn, tidbast.AlterTableChangeColumn:
+		return true
+	case tidbast.AlterTableOption:
+		for _, option := range spec.Options {
+			if option != nil && (option.Tp == tidbast.TableOptionCharset || option.Tp == tidbast.TableOptionCollate) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func columnDefinesUniqueKey(column *tidbast.ColumnDef) bool {

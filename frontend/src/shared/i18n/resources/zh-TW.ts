@@ -326,6 +326,10 @@ export const zhTW = {
       instant: '原生預計執行方式：INSTANT',
       version_mismatch: '注意：執行方式以平台 MySQL {{shadow}} 判斷，目標為 {{target}}，版本不同時結果可能有差異',
     },
+    ddl_column_change: {
+      safe: '欄位變更屬於安全放寬，不會遺失或改變現有資料',
+      unsafe: '欄位變更可能遺失或改變現有資料：{{columns}}',
+    },
     max_index_count: '表的索引數量（不含主鍵）將達 {{count}} 個，超過建議上限 {{limit}}；每個索引都會拖慢寫入',
     max_composite_index_columns: '索引 {{index}} 有 {{columns}} 個欄位，超過建議上限 {{limit}}',
     max_text_index_prefix_length: '索引 {{index}} 對 TEXT/BLOB 欄位 {{column}} 建了長度 {{prefix}} 的前綴索引，超過上限 {{limit}}',
