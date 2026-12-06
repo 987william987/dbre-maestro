@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,27 +15,41 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+// Clients branch on the status and the code, and people read the message: every known error keeps a
+// stable status and code, and its message must say more than the code (what happened and what to do).
+// An unknown error must not leak internal details.
 func TestWriteOnlineDDLErrorUsesStableStatusAndCode(t *testing.T) {
 	tests := []struct {
-		err  error
-		code int
+		err      error
+		status   int
+		wantCode string
 	}{
-		{onlineddl.ErrStaleVersion, http.StatusConflict},
-		{onlineddl.ErrConflict, http.StatusConflict},
-		{onlineddl.ErrInvalidTransition, http.StatusConflict},
-		{onlineddl.ErrInvalidParameters, http.StatusUnprocessableEntity},
-		{onlineddl.ErrUnsupportedStatement, http.StatusUnprocessableEntity},
-		{onlineddl.ErrPreflightChanged, http.StatusUnprocessableEntity},
-		{onlineddl.ErrModeDisabled, http.StatusUnprocessableEntity},
-		{onlineddl.ErrControlNotSupported, http.StatusUnprocessableEntity},
-		{onlineddl.ErrToolUnavailable, http.StatusServiceUnavailable},
-		{errors.New("storage failed"), http.StatusInternalServerError},
+		{onlineddl.ErrStaleVersion, http.StatusConflict, "stale_control_version"},
+		{onlineddl.ErrConflict, http.StatusConflict, "online_ddl_conflict"},
+		{onlineddl.ErrInvalidTransition, http.StatusConflict, "invalid_online_ddl_transition"},
+		{onlineddl.ErrInvalidParameters, http.StatusUnprocessableEntity, "invalid_tool_parameters"},
+		{onlineddl.ErrUnsupportedStatement, http.StatusUnprocessableEntity, "unsupported_statement"},
+		{onlineddl.ErrPreflightChanged, http.StatusUnprocessableEntity, "preflight_changed"},
+		{onlineddl.ErrModeDisabled, http.StatusUnprocessableEntity, "mode_disabled"},
+		{onlineddl.ErrControlNotSupported, http.StatusUnprocessableEntity, "control_not_supported"},
+		{onlineddl.ErrToolUnavailable, http.StatusServiceUnavailable, "tool_unavailable"},
+		{errors.New("storage failed"), http.StatusInternalServerError, "online_ddl_failed"},
 	}
 	for _, tt := range tests {
 		recorder := httptest.NewRecorder()
 		writeOnlineDDLError(recorder, tt.err)
-		if recorder.Code != tt.code || !strings.Contains(recorder.Body.String(), `"error":"`+tt.err.Error()+`"`) {
-			t.Fatalf("err=%v status=%d body=%s", tt.err, recorder.Code, recorder.Body.String())
+		var body struct {
+			Code  string `json:"code"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			t.Fatalf("err=%v body=%s: %v", tt.err, recorder.Body.String(), err)
+		}
+		if recorder.Code != tt.status || body.Code != tt.wantCode {
+			t.Fatalf("err=%v status=%d code=%q, want status=%d code=%q", tt.err, recorder.Code, body.Code, tt.status, tt.wantCode)
+		}
+		if len(body.Error) < 40 || body.Error == body.Code || strings.Contains(body.Error, "storage failed") {
+			t.Fatalf("err=%v message %q must explain the problem and the next step without leaking internals", tt.err, body.Error)
 		}
 	}
 }

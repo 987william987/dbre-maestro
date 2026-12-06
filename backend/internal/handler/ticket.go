@@ -4075,6 +4075,14 @@ func (h *TicketHandler) executeTicketStatementSQL(ctx context.Context, ticket *m
 		if _, err := pinnedConn.ExecContext(ctx, fmt.Sprintf("SET SESSION lock_wait_timeout = %d", h.ddlNativeLockWaitTimeoutSeconds(ctx))); err != nil {
 			return nil, nil, false, fmt.Errorf("set lock_wait_timeout: %w", err)
 		}
+		if resolvedConn.DBType == "mysql" && isAlterTableStatement(execRow.SQLStmt) {
+			// Without strict mode an ALTER that cannot convert existing values (truncation, NULL into NOT NULL)
+			// changes them and only raises a warning. With it the ALTER fails and the data stays untouched.
+			// This affects only this session, not the server default or the applications.
+			if _, err := pinnedConn.ExecContext(ctx, nativeAlterStrictModeSQL); err != nil {
+				return nil, nil, false, fmt.Errorf("enable strict sql_mode for ALTER TABLE: %w", err)
+			}
+		}
 		// After lock_wait_timeout is set, so a warm-up ANALYZE that cannot get its lock fails fast too.
 		if resolvedConn.DBType == "mysql" {
 			h.warmUpBeforeNativeDDL(ctx, pinnedConn, ticket, execRow, executorID)
@@ -4345,10 +4353,22 @@ func (h *TicketHandler) StartScheduledTicket(ctx context.Context, ticket *model.
 	if err := h.enforceChangePlanExecutionGate(ctx, ticket, executorID); err != nil {
 		return false
 	}
-	ok, err := h.tickets.StartExecution(ctx, ticket.ID, executorID, model.TicketExecutionRunModeBatch, nil)
+	// A DDL ticket with an execution plan runs by it. The plan may have changed since the run was scheduled,
+	// and nobody is watching now, so the conditions are checked again before anything runs.
+	runMode := model.TicketExecutionRunModeBatch
+	plans, problem := h.scheduledRunPlan(ctx, ticket)
+	if problem != nil {
+		h.skipScheduledRun(ctx, ticket, executorID, problem)
+		return false
+	}
+	if len(plans) > 0 {
+		runMode = model.TicketExecutionRunModePlanBatch
+	}
+	ok, err := h.tickets.StartExecution(ctx, ticket.ID, executorID, runMode, nil)
 	if err != nil || !ok {
 		return false
 	}
+	ticket.ExecutionRunMode = &runMode
 	go h.runTicketExecutionSafely(ticket, executorID, ticketExecutionRunOptions{})
 	return true
 }

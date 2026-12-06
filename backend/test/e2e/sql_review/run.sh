@@ -17,7 +17,7 @@ trap cleanup EXIT
 
 docker rm -f "$container" >/dev/null 2>&1 || true
 docker run -d --name "$container" -p "${E2E_TARGET_PORT}:3306" -e MYSQL_ROOT_PASSWORD="$E2E_TARGET_PASSWORD" \
-  mysql:8.0 --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci >/dev/null
+  mysql:8.0 --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --sql-mode="" >/dev/null
 for _ in $(seq 1 90); do
   if docker exec "$container" mysql -uroot -p"$E2E_TARGET_PASSWORD" -e "SELECT 1" >/dev/null 2>&1; then
     break

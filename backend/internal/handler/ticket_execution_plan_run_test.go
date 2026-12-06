@@ -117,3 +117,36 @@ func TestAggregateTicketStatusForPlanBatch(t *testing.T) {
 		})
 	}
 }
+
+// Strict mode is what makes a narrowing ALTER fail instead of silently changing data, so every ALTER TABLE
+// must be recognised, including one behind a comment; other statements keep the session mode untouched.
+func TestIsAlterTableStatement(t *testing.T) {
+	cases := map[string]bool{
+		"ALTER TABLE t MODIFY c INT":                 true,
+		"  alter   table `db`.`t` add column c int":  true,
+		"/* ticket 1 */ ALTER TABLE t DROP COLUMN c": true,
+		"-- note\nALTER TABLE t ADD INDEX i (c)":     true,
+		"CREATE TABLE t (id INT)":                    false,
+		"ALTER DATABASE d CHARACTER SET utf8mb4":     false,
+		"CREATE INDEX i ON t (c)":                    false,
+		"/* only a comment":                          false,
+	}
+	for sqlText, want := range cases {
+		if got := isAlterTableStatement(sqlText); got != want {
+			t.Errorf("isAlterTableStatement(%q) = %v, want %v", sqlText, got, want)
+		}
+	}
+}
+
+// A skipped scheduled run is only reported through a notification, so every reason code needs a readable
+// explanation; an unknown code must still produce a sentence rather than an empty reason.
+func TestScheduledSkipReasonCoversEveryPlanProblem(t *testing.T) {
+	for _, code := range []string{"plan_not_confirmed", "dry_run_in_progress", "dry_run_expired", "plan_outdated", "schedule_requires_native_plan", "precheck_warning"} {
+		if reason := scheduledSkipReason(code); reason == "" || reason == scheduledSkipReason("unknown_code") {
+			t.Errorf("code %s has no specific reason: %q", code, reason)
+		}
+	}
+	if scheduledSkipReason("unknown_code") == "" {
+		t.Error("unknown code must fall back to a generic reason")
+	}
+}

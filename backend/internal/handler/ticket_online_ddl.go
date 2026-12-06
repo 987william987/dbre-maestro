@@ -83,16 +83,14 @@ func (h *TicketHandler) CancelOnlineDDL(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *TicketHandler) TuneOnlineDDL(w http.ResponseWriter, r *http.Request) {
-	_, execution, actor, ok := h.onlineDDLExecution(w, r, true, false, false)
+	// Tuning controls a run that is already in progress, so it follows the stop permission (the executors
+	// of the ticket and the DBA / admin groups) rather than the stricter "may start an execution" check.
+	_, execution, actor, ok := h.onlineDDLExecution(w, r, false, true, false)
 	if !ok {
 		return
 	}
 	run, ok := h.loadOnlineDDLRun(w, r, execution)
 	if !ok {
-		return
-	}
-	if run.ExecutorID != actor {
-		h.forbidTicketAccess(w, r, nil, "online_ddl_tune", "not_execution_owner")
 		return
 	}
 	var req struct {
@@ -112,17 +110,15 @@ func (h *TicketHandler) TuneOnlineDDL(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TicketHandler) onlineDDLControl(w http.ResponseWriter, r *http.Request, action string) {
-	requireExecute := action == "resume"
-	_, execution, actor, ok := h.onlineDDLExecution(w, r, requireExecute, !requireExecute, false)
+	// Pause, resume and cancel all control a run that is already in progress and share the stop
+	// permission: whoever may pause a tool (ticket executors, DBA / admin groups) may also resume it,
+	// otherwise a run paused by a DBA on a ticket without executors could never continue.
+	_, execution, actor, ok := h.onlineDDLExecution(w, r, false, true, false)
 	if !ok {
 		return
 	}
 	run, ok := h.loadOnlineDDLRun(w, r, execution)
 	if !ok {
-		return
-	}
-	if action == "resume" && run.ExecutorID != actor {
-		h.forbidTicketAccess(w, r, nil, "online_ddl_resume", "not_execution_owner")
 		return
 	}
 	var req struct {
@@ -231,17 +227,31 @@ func (h *TicketHandler) onlineDDLExecutionByID(w http.ResponseWriter, r *http.Re
 	return ticket, execution, actor, true
 }
 
+// writeOnlineDDLError answers with the error code and a message saying what happened and what to do next.
 func writeOnlineDDLError(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	switch {
-	case errors.Is(err, onlineddl.ErrStaleVersion), errors.Is(err, onlineddl.ErrConflict), errors.Is(err, onlineddl.ErrInvalidTransition):
-		status = http.StatusConflict
-	case errors.Is(err, onlineddl.ErrInvalidParameters), errors.Is(err, onlineddl.ErrUnsupportedStatement), errors.Is(err, onlineddl.ErrPreflightChanged), errors.Is(err, onlineddl.ErrModeDisabled), errors.Is(err, onlineddl.ErrControlNotSupported):
-		status = http.StatusUnprocessableEntity
-	case errors.Is(err, onlineddl.ErrToolUnavailable):
-		status = http.StatusServiceUnavailable
+	status, code, message := http.StatusInternalServerError, "online_ddl_failed",
+		"The request failed because of a server error."+planRetryHint
+	for _, known := range []struct {
+		err     error
+		status  int
+		message string
+	}{
+		{onlineddl.ErrStaleVersion, http.StatusConflict, "This tool run changed after you loaded it (someone paused, resumed, cancelled or tuned it, or it finished). Nothing was changed. Reload the ticket to see the current state, then try again."},
+		{onlineddl.ErrConflict, http.StatusConflict, "Another gh-ost / pt-osc run is using this database instance, and only one may run per instance. Wait for it to finish, then try again."},
+		{onlineddl.ErrInvalidTransition, http.StatusConflict, "This action is not possible in the run's current state (for example pausing a run that has already finished). Reload the ticket to see the current state."},
+		{onlineddl.ErrInvalidParameters, http.StatusUnprocessableEntity, "The request or the tool parameters are not valid. Check each value against its allowed range, or use the standard preset."},
+		{onlineddl.ErrUnsupportedStatement, http.StatusUnprocessableEntity, "gh-ost / pt-osc can only run a single-table ALTER TABLE on MySQL, and this is something else. Run this statement natively."},
+		{onlineddl.ErrPreflightChanged, http.StatusUnprocessableEntity, "The table or the tool environment changed since it was last checked. Run the dry-run again, then execute."},
+		{onlineddl.ErrModeDisabled, http.StatusUnprocessableEntity, "This tool is not enabled on this platform. Ask an administrator to enable it in Settings, or choose another mode."},
+		{onlineddl.ErrControlNotSupported, http.StatusUnprocessableEntity, "This run does not support that action: pt-osc parameters cannot be changed while it runs, and native statements cannot be paused. Wait for it to finish, or cancel it."},
+		{onlineddl.ErrToolUnavailable, http.StatusServiceUnavailable, "The tool is not available right now (its binary is missing on this server, or the target database could not be reached). Try again; if it keeps failing, choose another mode or contact the platform administrator."},
+	} {
+		if errors.Is(err, known.err) {
+			status, code, message = known.status, known.err.Error(), known.message
+			break
+		}
 	}
-	jsonErr(w, status, err.Error())
+	planError(w, status, code, message)
 }
 
 type onlineDDLReadinessResponse struct {

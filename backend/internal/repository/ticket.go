@@ -1736,6 +1736,15 @@ func (r *TicketRepo) SetScheduled(ctx context.Context, id, executorID uint64, sc
 	return err
 }
 
+// ClearScheduled removes the schedule of a ticket that is still pending execution.
+func (r *TicketRepo) ClearScheduled(ctx context.Context, id uint64) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE tickets SET scheduled_at = NULL, updated_at = ? WHERE id = ? AND status = 'pending_execution'`,
+		timeutil.NowUTC(), id,
+	)
+	return err
+}
+
 // GetDueScheduled returns pending_execution tickets whose scheduled_at has arrived.
 func (r *TicketRepo) GetDueScheduled(ctx context.Context) ([]model.Ticket, error) {
 	var tickets []model.Ticket

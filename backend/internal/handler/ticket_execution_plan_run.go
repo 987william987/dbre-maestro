@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -202,4 +203,91 @@ func (h *TicketHandler) runPlanBatchLockWaitRetrySafely(ticket *model.Ticket, ex
 	}
 	// The retried statement succeeded: continue with the remaining statements of the plan.
 	h.runTicketExecutionWithOptions(ticket, executorID, ticketExecutionRunOptions{})
+}
+
+// nativeAlterStrictModeSQL adds STRICT_ALL_TABLES to whatever sql_mode the session already has.
+const nativeAlterStrictModeSQL = "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'STRICT_ALL_TABLES')"
+
+// isAlterTableStatement reports whether a statement is an ALTER TABLE, skipping leading comments.
+func isAlterTableStatement(sqlText string) bool {
+	fields := strings.Fields(strings.ToUpper(stripLeadingSQLComments(sqlText)))
+	return len(fields) >= 2 && fields[0] == "ALTER" && fields[1] == "TABLE"
+}
+
+func stripLeadingSQLComments(sqlText string) string {
+	text := strings.TrimSpace(sqlText)
+	for {
+		switch {
+		case strings.HasPrefix(text, "/*"):
+			end := strings.Index(text, "*/")
+			if end < 0 {
+				return ""
+			}
+			text = strings.TrimSpace(text[end+2:])
+		case strings.HasPrefix(text, "--"), strings.HasPrefix(text, "#"):
+			end := strings.IndexByte(text, '\n')
+			if end < 0 {
+				return ""
+			}
+			text = strings.TrimSpace(text[end+1:])
+		default:
+			return text
+		}
+	}
+}
+
+// scheduledRunPlan returns the plan a scheduled run follows, or why the run must not start: the plan is
+// not fully confirmed any more, it now needs an external tool, or the pre-flight check found a lock holder
+// or long transaction on the target tables. An unavailable pre-flight check does not block the run; the
+// native lock_wait_timeout still protects the table.
+func (h *TicketHandler) scheduledRunPlan(ctx context.Context, ticket *model.Ticket) ([]model.TicketExecutionPlan, *executionPlanProblem) {
+	plans, problem := h.executionPlanForRun(ctx, ticket)
+	if problem == nil {
+		problem = executionPlanScheduleProblem(plans)
+	}
+	if problem != nil || len(plans) == 0 {
+		return nil, problem
+	}
+	result, _, err := h.computeDDLPrecheck(ctx, ticket, 0, ddlPrecheckTimeout)
+	if err == nil && result.Status == ddlPrecheckStatusWarning {
+		return nil, &executionPlanProblem{http.StatusConflict, "precheck_warning", "The pre-flight check found a metadata lock holder or a long transaction on the target tables."}
+	}
+	return plans, nil
+}
+
+// scheduledSkipReasons explains, in the language of the notifications, why a scheduled run did not start.
+var scheduledSkipReasons = map[string]string{
+	"plan_not_confirmed":            "執行計畫尚未全部確認（有語句需要選擇方式或等待確認）",
+	"dry_run_in_progress":           "執行計畫的 Dry-run 仍在進行中",
+	"dry_run_expired":               "外部工具的 Dry-run 已超過 24 小時，需要重新確認計畫",
+	"plan_outdated":                 "執行計畫與已審批的 SQL 不符，需要重新提交工單",
+	"schedule_requires_native_plan": "執行計畫含 gh-ost／pt-osc 語句，定時執行只會執行 Native 語句",
+	"precheck_warning":              "執行前檢查發現目標表有 MDL 持有者或長交易",
+}
+
+func scheduledSkipReason(code string) string {
+	if reason, ok := scheduledSkipReasons[code]; ok {
+		return reason
+	}
+	return "無法載入執行計畫"
+}
+
+// skipScheduledRun cancels the schedule of a ticket that may not run unattended and tells the executors
+// why and what to do. Without clearing the schedule the scheduler would retry every 30 seconds.
+func (h *TicketHandler) skipScheduledRun(ctx context.Context, ticket *model.Ticket, executorID uint64, problem *executionPlanProblem) {
+	if err := h.tickets.ClearScheduled(ctx, ticket.ID); err != nil {
+		slog.Warn("clear ticket schedule failed", "ticket_id", ticket.ID, "err", err)
+		return
+	}
+	reason := scheduledSkipReason(problem.code)
+	if h.audit != nil {
+		_ = h.audit.Log(ctx, repository.AuditEntry{
+			ActorID: &executorID, ActorName: "scheduler", ActionType: "ticket_schedule_skipped",
+			ResourceType: "ticket", ResourceID: &ticket.ID,
+			Details: h.ticketAuditDetails(ctx, ticket, map[string]any{"code": problem.code, "reason": reason, "scheduled_at": ticket.ScheduledAt}),
+		})
+	}
+	h.dispatchTicketNotification(ctx, ticket, ticketEventPendingExecution, &executorID,
+		"定時執行未開始："+reason+"。工單仍在待執行，定時已取消；請到工單處理後手動執行，或重新設定定時。")
+	h.publishTicketUpdateByID(ctx, ticket.ID, ticket, &executorID)
 }

@@ -417,6 +417,16 @@ def group_d():
                             es, eb = call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
                             check("D1j 計畫未確認時整單執行被擋下，並指出哪一句與下一步",
                                   [] if es == 422 and eb.get("code") == "plan_not_confirmed" and "#1" in eb.get("error", "") and "confirm the plan" in eb.get("error", "") else [f"HTTP {es} {eb}"])
+                            # 目標庫的 sql_mode 是空的（與 prod／testnet 相同）：原生 ALTER 要以嚴格模式執行，
+                            # name 欄有 NULL 時 NULL→NOT NULL 必須報錯失敗、資料不動，而不是默默把 NULL 改成空字串。
+                            call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": final.get("version")})
+                            call("POST", f"{base}/confirm", {})
+                            call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
+                            ended = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(b["ticket_no"])), 120)
+                            rows = ticket_detail(b["ticket_no"]).get("executions") or [{}]
+                            error_text = rows[0].get("error_msg") or ""
+                            check("D1k 原生 ALTER 以嚴格模式執行：資料無法轉換時報錯失敗，不默默改資料",
+                                  [] if ended == "failed" and ("NULL" in error_text or "truncated" in error_text.lower()) else [f"ticket={ended} error={error_text}"])
 
     s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
     check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])
@@ -502,6 +512,10 @@ def plan_driven_execution():
     if not confirmed or confirmed[1].get("status") != "confirmed":
         check("D6 依計畫整單執行（pt-osc Dry-run 應通過）", [f"items={confirmed}"])
         return
+    # 定時執行沒有人在場，計畫含外部工具時不可排定，並要說明原因與替代做法。
+    ss, sb = call("POST", f"/tickets/{no}/execute", {"scheduled_at": "2099-01-01T00:00:00Z"})
+    check("D6a 計畫含 pt-osc 時不能設定定時，並說明原因與下一步",
+          [] if ss == 422 and sb.get("code") == "schedule_requires_native_plan" and "Execute it now" in sb.get("error", "") else [f"HTTP {ss} {sb}"])
     es, eb = call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
     final = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 300)
     detail = ticket_detail(no)
