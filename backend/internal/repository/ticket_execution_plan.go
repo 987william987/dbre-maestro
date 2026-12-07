@@ -90,8 +90,9 @@ func (r *TicketRepo) UpdateExecutionPlanChoice(ctx context.Context, id uint64, v
 	return affected == 1, nil
 }
 
-// ConfirmExecutionPlanNative confirms a native item; no dry-run is involved.
-func (r *TicketRepo) ConfirmExecutionPlanNative(ctx context.Context, id uint64, version int, confirmedBy uint64) (bool, error) {
+// ConfirmExecutionPlanNative confirms a native item; no dry-run is involved. confirmedBy is nil when the
+// platform confirms on its own (automatic execution).
+func (r *TicketRepo) ConfirmExecutionPlanNative(ctx context.Context, id uint64, version int, confirmedBy *uint64) (bool, error) {
 	result, err := r.db.ExecContext(ctx,
 		`UPDATE ticket_execution_plans
 		    SET status = 'confirmed', confirmed_by = ?, confirmed_at = NOW(3), version = version + 1

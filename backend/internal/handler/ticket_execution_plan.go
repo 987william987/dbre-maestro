@@ -445,14 +445,14 @@ func (h *TicketHandler) confirmChosenPlanItem(ctx context.Context, ticket *model
 		return err
 	}
 	if plan.Mode == onlineddl.ModeNative {
-		_, err = h.tickets.ConfirmExecutionPlanNative(ctx, plan.ID, plan.Version, actor)
+		_, err = h.tickets.ConfirmExecutionPlanNative(ctx, plan.ID, plan.Version, &actor)
 		return err
 	}
 	started, err := h.tickets.StartExecutionPlanDryRun(ctx, plan.ID, plan.Version)
 	if err != nil || !started {
 		return err
 	}
-	go h.runExecutionPlanConfirmations(context.WithoutCancel(ctx), ticket, []model.TicketExecutionPlan{*plan}, &actor)
+	go h.runExecutionPlanConfirmations(context.WithoutCancel(ctx), ticket, []model.TicketExecutionPlan{*plan}, &actor, actor)
 	return nil
 }
 
@@ -499,7 +499,7 @@ func (h *TicketHandler) ConfirmExecutionPlan(w http.ResponseWriter, r *http.Requ
 		case plan.Status != onlineddl.PlanStatusNeedsConfirm:
 			// confirmed or already confirming
 		case plan.Mode == onlineddl.ModeNative:
-			done, confirmErr := h.tickets.ConfirmExecutionPlanNative(r.Context(), plan.ID, plan.Version, actor)
+			done, confirmErr := h.tickets.ConfirmExecutionPlanNative(r.Context(), plan.ID, plan.Version, &actor)
 			if confirmErr != nil {
 				planError(w, http.StatusInternalServerError, "plan_confirm_failed", "Could not confirm the plan because of a server error. Some items may already be confirmed; reload the plan to see its current state, then confirm again.")
 				return
@@ -520,7 +520,7 @@ func (h *TicketHandler) ConfirmExecutionPlan(w http.ResponseWriter, r *http.Requ
 	}
 	if len(dryRuns) > 0 {
 		// The dry-runs outlive the request: each takes up to 5 minutes per tool.
-		go h.runExecutionPlanConfirmations(context.WithoutCancel(r.Context()), ticket, dryRuns, &actor)
+		go h.runExecutionPlanConfirmations(context.WithoutCancel(r.Context()), ticket, dryRuns, &actor, actor)
 	}
 	if h.audit != nil {
 		dryRunIDs := make([]uint64, 0, len(dryRuns))
@@ -542,17 +542,14 @@ func (h *TicketHandler) ConfirmExecutionPlan(w http.ResponseWriter, r *http.Requ
 }
 
 // runExecutionPlanConfirmations dry-runs the external tool items one after another and stores each result.
-// confirmedBy is nil when the platform confirms on its own (auto execution).
-func (h *TicketHandler) runExecutionPlanConfirmations(ctx context.Context, ticket *model.Ticket, plans []model.TicketExecutionPlan, confirmedBy *uint64) {
+// confirmedBy is nil when the platform confirms on its own (auto execution); actor is the user the tool runs
+// are attributed to.
+func (h *TicketHandler) runExecutionPlanConfirmations(ctx context.Context, ticket *model.Ticket, plans []model.TicketExecutionPlan, confirmedBy *uint64, actor uint64) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			slog.Error("execution plan dry-run panicked", "ticket_id", ticket.ID, "panic", recovered)
 		}
 	}()
-	var actor uint64
-	if confirmedBy != nil {
-		actor = *confirmedBy
-	}
 	for _, plan := range plans {
 		status, mode, parameters := onlineddl.PlanStatusNeedsManual, plan.Mode, []byte(plan.Parameters)
 		outcome := executionPlanDryRunOutcome{}

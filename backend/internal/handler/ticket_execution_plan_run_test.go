@@ -218,3 +218,32 @@ func TestExecutionPlanItemProblem(t *testing.T) {
 		})
 	}
 }
+
+// When automatic execution refuses to run, this is the only explanation the submitter gets: it must name
+// every blocking statement and say why, and a fully confirmed plan must not be blocked at all.
+func TestWorkflowAutoPlanBlock(t *testing.T) {
+	seq := map[uint64]int{11: 1, 12: 2, 13: 3}
+	confirmed := model.TicketExecutionPlan{ExecutionID: 11, Mode: onlineddl.ModeNative, Status: onlineddl.PlanStatusConfirmed}
+	if block := workflowAutoPlanBlock([]model.TicketExecutionPlan{confirmed}, seq); block != nil {
+		t.Fatalf("a confirmed plan must run, got %+v", block)
+	}
+
+	needsChoice := model.TicketExecutionPlan{ExecutionID: 12, Status: onlineddl.PlanStatusNeedsManual,
+		Reasons: model.NullableJSON(`{"reason":"unique_key_change","detail":"over_threshold"}`)}
+	dryRunFailed := model.TicketExecutionPlan{ExecutionID: 13, Mode: onlineddl.ModeGhost, Status: onlineddl.PlanStatusNeedsManual,
+		DryRunResult: model.NullableJSON(`{"attempts":[{"mode":"gh-ost","success":false},{"mode":"pt-osc","success":false}]}`)}
+	block := workflowAutoPlanBlock([]model.TicketExecutionPlan{confirmed, needsChoice, dryRunFailed}, seq)
+	if block == nil || block.executionID != 12 || block.code != "plan_needs_person" {
+		t.Fatalf("block = %+v, want it recorded on the first blocking statement", block)
+	}
+	for _, want := range []string{"no statement was run", "statement #2 needs a mode chosen by a person (unique_key_change: over_threshold)", "statement #3 failed the dry-run of gh-ost and pt-osc"} {
+		if !strings.Contains(block.message, want) {
+			t.Errorf("message %q does not contain %q", block.message, want)
+		}
+	}
+	for _, want := range []string{"語句 #2 需要人工選擇執行方式", "語句 #3 的 gh-ost、pt-osc Dry-run 失敗"} {
+		if !strings.Contains(block.notice, want) {
+			t.Errorf("notice %q does not contain %q", block.notice, want)
+		}
+	}
+}

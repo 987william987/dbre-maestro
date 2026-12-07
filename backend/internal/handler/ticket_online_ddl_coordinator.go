@@ -381,7 +381,13 @@ func (c *ticketOnlineDDLCoordinator) HandleTerminal(ctx context.Context, run *mo
 		// rest of the ticket must not run on its own.
 		c.handler.stopPlanBatchAfterCancelledToolCompleted(ctx, ticket, run)
 	} else if planBatch || (ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModeBatch) {
-		c.handler.runTicketExecutionWithOptions(ticket, run.ExecutorID, ticketExecutionRunOptions{})
+		// A run started by the platform has no executor (0); keep treating it as automated so the rest of
+		// the plan gets the same retries and audit as its first statements.
+		if planBatch && run.ExecutorID == 0 {
+			c.handler.runTicketExecutionWithOptions(ticket, 0, ticketExecutionRunOptions{Automated: true})
+		} else {
+			c.handler.runTicketExecutionWithOptions(ticket, run.ExecutorID, ticketExecutionRunOptions{})
+		}
 	} else {
 		c.handler.refreshTicketStatusFromExecutions(ctx, run.TicketID)
 		c.handler.publishTicketUpdateByID(ctx, run.TicketID, ticket, &run.ExecutorID)

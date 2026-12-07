@@ -2376,6 +2376,10 @@ func (h *TicketHandler) auditActorName(ctx context.Context, actorID *uint64, fal
 	if actorID == nil || h.users == nil {
 		return ""
 	}
+	if *actorID == 0 {
+		// No user: the platform acted on its own (automatic execution).
+		return "workflow automation"
+	}
 	name, err := h.lookupUsername(ctx, *actorID)
 	if err != nil {
 		return ""
@@ -2574,14 +2578,24 @@ func (h *TicketHandler) startWorkflowAutoExecution(ctx context.Context, ticket *
 	if err := h.enforceChangePlanExecutionGate(ctx, ticket, 0); err != nil {
 		return err
 	}
-	ok, err := h.tickets.StartExecution(ctx, ticket.ID, 0, model.TicketExecutionRunModeWorkflowAuto, nil)
+	if h.ticketHasExecutionPlan(ctx, ticket) {
+		// A ticket with an execution plan runs by it. Confirming the plan (dry-runs included) and waiting
+		// for a busy table take minutes, so that happens in the background and the approval returns now.
+		go h.runWorkflowAutoExecutionByPlanSafely(ticket, actorID, resolution, notification)
+		return nil
+	}
+	return h.beginWorkflowAutoRun(ctx, ticket, actorID, resolution, notification, model.TicketExecutionRunModeWorkflowAuto, nil)
+}
+
+// beginWorkflowAutoRun moves the ticket to executing and starts the run that needs no person.
+func (h *TicketHandler) beginWorkflowAutoRun(ctx context.Context, ticket *model.Ticket, actorID *uint64, resolution *model.WorkflowResolution, notification, mode string, extraAudit map[string]any) error {
+	ok, err := h.tickets.StartExecution(ctx, ticket.ID, 0, mode, nil)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return fmt.Errorf("ticket already taken by another executor")
 	}
-	mode := model.TicketExecutionRunModeWorkflowAuto
 	ticket.ExecutionRunMode = &mode
 	details := map[string]any{
 		"automated":          true,
@@ -2593,6 +2607,9 @@ func (h *TicketHandler) startWorkflowAutoExecution(ctx context.Context, ticket *
 	}
 	if resolution.RuleID != nil {
 		details["workflow_rule_id"] = *resolution.RuleID
+	}
+	for key, value := range extraAudit {
+		details[key] = value
 	}
 	details = h.ticketAuditDetails(ctx, ticket, details)
 	h.audit.Log(ctx, repository.AuditEntry{
@@ -3553,6 +3570,10 @@ func (h *TicketHandler) runTicketSQL(ticket *model.Ticket, executorID uint64, op
 		}
 
 		result := h.runTicketStatementExecution(ticket, execRow, executorID, false)
+		if planBatch && opts.Automated {
+			// Nobody is there to press "retry", so a lock wait timeout is retried by the platform.
+			result = h.autoRetryLockWait(ctx, ticket, execRow, executorID, result)
+		}
 		statementAudit := map[string]any{
 			"seq": execRow.Seq,
 			"sql": ticketStatementAuditSQL(stmt),

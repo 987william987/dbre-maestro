@@ -1073,13 +1073,23 @@ function WorkflowRuleEditor({
             {isExecutable && !autoExecution ? <><br />{t('settingsPage.workflow.executionPermission', { value: 'tickets.execute' })}</> : null}
           </div>
         </div>
-        <Checklist
-          title={t('settingsPage.workflow.approvalGroups')}
-          emptyMessage={t('settingsPage.workflow.noGroups')}
-          items={approvalGroupItems}
-          selectedIDs={rule.approval_auth_groups}
-          onChange={(selectedIDs) => onChange({ approval_auth_groups: selectedIDs })}
-        />
+        {rule.approval_enabled ? (
+          <Checklist
+            title={t('settingsPage.workflow.approvalGroups')}
+            emptyMessage={t('settingsPage.workflow.noGroups')}
+            items={approvalGroupItems}
+            selectedIDs={rule.approval_auth_groups}
+            onChange={(selectedIDs) => onChange({ approval_auth_groups: selectedIDs })}
+          />
+        ) : (
+          // Without approval the platform approves the ticket itself, so there is nobody to pick.
+          <div className="grid content-start gap-2">
+            <p className="text-[12px] font-semibold text-muted">{t('settingsPage.workflow.approvalGroups')}</p>
+            <div className="min-h-[56px] rounded-lg border border-dashed border-border bg-panel-soft px-3 py-3 text-[12px] leading-5 text-muted">
+              {t('settingsPage.workflow.approvalNotRequired')}
+            </div>
+          </div>
+        )}
         <div className="grid gap-3">
           {isExecutable && !autoExecution ? (
             <Checklist
@@ -1120,7 +1130,9 @@ function WorkflowRulePreviewSummary({ preview }: { preview?: WorkflowRulePreview
       </div>
     )
   }
-  const reviewerNames = preview.approval_users.map((user) => user.username).join(', ') || t('settingsPage.workflow.none')
+  const reviewerNames = preview.rule.approval_enabled
+    ? preview.approval_users.map((user) => user.username).join(', ') || t('settingsPage.workflow.none')
+    : t('settingsPage.workflow.reviewersNotRequired')
   const executorNames = preview.executor_users.map((user) => user.username).join(', ') || t('settingsPage.workflow.none')
   const conflictNames = preview.conflict_rule_names.join(', ')
   const hasIssue = Boolean(preview.resolution.error_code || preview.shadowed_by_rule_id || preview.conflict_rule_ids.length > 0)

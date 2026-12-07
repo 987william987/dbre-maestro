@@ -587,6 +587,41 @@ describe('SettingsPage', () => {
     expect(autoExecute).toHaveAttribute('aria-checked', 'true')
   })
 
+  // Without approval the platform approves the ticket itself. Offering approval groups there suggests a
+  // person still reviews it, so the picker is replaced by an explanation until approval is turned on.
+  it('hides the approval group picker while a workflow rule needs no approval', async () => {
+    mockedGetSettings.mockResolvedValue(makeSettings({
+      app_env: 'staging',
+      workflow_rules: [
+        {
+          id: 1,
+          rule_name: 'Global DDL',
+          ticket_type: 'ddl',
+          db_connection_id: null,
+          export_sensitivity: null,
+          approval_enabled: false,
+          execution_mode: 'auto_after_approval',
+          approval_auth_groups: ['dba'],
+          executor_auth_groups: [],
+          priority: 100,
+          enabled: true,
+        },
+      ],
+    }))
+    mockSettingsDependencies()
+
+    renderSettingsPage()
+
+    const approval = await screen.findByRole('switch', { name: 'Global DDL approval enabled' })
+    expect(screen.getByText('Approval is off for this rule: the platform approves the ticket itself, so approval auth groups are not used.')).toBeInTheDocument()
+    // Other settings on the page have their own group checkboxes, so compare the count.
+    const before = screen.queryAllByRole('checkbox', { name: 'DBA' }).length
+
+    fireEvent.click(approval)
+    await waitFor(() => expect(screen.queryByText(/Approval is off for this rule/)).not.toBeInTheDocument())
+    expect(screen.queryAllByRole('checkbox', { name: 'DBA' })).toHaveLength(before + 1)
+  })
+
   it('filters workflow DB connection options by ticket type', async () => {
     mockedGetSettings.mockResolvedValue(makeSettings({
       workflow_rules: [

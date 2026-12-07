@@ -489,6 +489,84 @@ def group_d():
     finally:
         set_rule("high_row_count", *RULE_BASELINE["high_row_count"])
     plan_driven_execution()
+    auto_execution_by_plan()
+
+
+def auto_execution_by_plan():
+    """審批後自動執行依計畫：沒有人在場，平台自己確認計畫（含 Dry-run）後執行；不能自動執行時要停在第一句之前並說明原因。"""
+    original = must(*call("GET", "/settings/workflow-rules"), "list workflow rules")["workflow_rules"]
+    auto_rule = {"rule_name": "sql-review-e2e auto ddl", "ticket_type": "ddl", "db_connection_id": connection_id,
+                 "approval_enabled": False, "execution_mode": "auto_after_approval", "approval_auth_groups": [],
+                 "executor_auth_groups": [], "priority": min([r.get("priority", 0) for r in original] + [0]) - 1, "enabled": True}
+    ps, pb = call("PUT", "/settings/workflow-rules", {"workflow_rules": original + [auto_rule]})
+    if ps >= 300:
+        check("D7 審批後自動執行依計畫（無法建立自動執行規則）", [f"HTTP {ps} {pb}"])
+        return
+    done = lambda no: wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 420)
+    try:
+        # 第 1 句 INSTANT（原生），第 2 句 INT→BIGINT 會整段擋寫入（平台建議外部工具）。
+        # e2e 目標庫經 Docker 連接埠對應，gh-ost 的 Dry-run 會失敗，平台要自動改用 pt-osc 並跑完。
+        sql = ("ALTER TABLE t_small ADD COLUMN e2e_auto_col INT NOT NULL DEFAULT 0 COMMENT 'auto';\n"
+               "ALTER TABLE t_small MODIFY v BIGINT NOT NULL DEFAULT 0 COMMENT 'v'")
+        s, b = create_ticket("D7 auto execution", "ddl", sql)
+        if s >= 300:
+            check("D7 審批後自動執行依計畫", [f"create HTTP {s} {b}"])
+        else:
+            no = b["ticket_no"]
+            final = done(no)
+            detail = ticket_detail(no)
+            items = detail.get("execution_plan") or []
+            executions = detail.get("executions") or []
+            runs = detail.get("online_ddl_runs") or []
+            tool_item = items[1] if len(items) == 2 else {}
+            if (tool_item.get("reasons") or {}).get("detail") == "tools_unavailable":
+                check("D7 審批後自動執行依計畫（本機 Settings 未啟用 gh-ost／pt-osc，略過）", [])
+            else:
+                problems = []
+                if final != "completed":
+                    problems.append(f"ticket status={final}")
+                if (detail.get("ticket") or {}).get("execution_run_mode") != "plan_batch":
+                    problems.append(f"run mode={(detail.get('ticket') or {}).get('execution_run_mode')}")
+                if [e.get("status") for e in executions] != ["completed", "completed"]:
+                    problems.append(f"statements={[(e.get('status'), e.get('error_msg')) for e in executions]}")
+                if any(i.get("status") != "confirmed" or i.get("confirmed_by") for i in items):
+                    problems.append(f"plan items must be confirmed by the platform (no confirmer): {[(i.get('mode'), i.get('status'), i.get('confirmed_by')) for i in items]}")
+                if tool_item.get("mode") not in ("gh-ost", "pt-osc") or not any(r.get("mode") == tool_item.get("mode") and r.get("status") == "completed" for r in runs):
+                    problems.append(f"statement 2 must run with the tool of its plan: plan={tool_item.get('mode')} runs={[(r.get('mode'), r.get('status')) for r in runs]}")
+                # 自動執行沒有執行人：工單與外部工具的執行記錄都不可掛在任何使用者身上。
+                if (detail.get("ticket") or {}).get("executor_id") or any(r.get("executor_id") for r in runs):
+                    problems.append(f"automatic run must have no executor: ticket={(detail.get('ticket') or {}).get('executor_id')} runs={[r.get('executor_id') for r in runs]}")
+                check("D7 審批後自動執行依計畫：原生接外部工具，平台自行確認並跑完", problems, json.dumps(items, ensure_ascii=False)[:900])
+                attempts = (tool_item.get("dry_run_result") or {}).get("attempts") or []
+                if attempts and not attempts[0].get("success"):
+                    check("D7a gh-ost Dry-run 失敗時自動改用 pt-osc",
+                          [] if tool_item.get("mode") == "pt-osc" and attempts[-1].get("mode") == "pt-osc" and attempts[-1].get("success") else [f"item={json.dumps(tool_item, ensure_ascii=False)[:600]}"])
+
+        # 關掉探測規則後平台無法判斷執行方式：規則沒有執行人，工單要直接失敗、一句都不執行，並說明原因與下一步。
+        set_rule("ddl_table_rebuild", RULE_BASELINE["ddl_table_rebuild"][0], RULE_BASELINE["ddl_table_rebuild"][1], enabled=False)
+        try:
+            s, b = create_ticket("D8 auto execution blocked", "ddl", "ALTER TABLE t_small ADD COLUMN e2e_blocked_col INT NOT NULL DEFAULT 0 COMMENT 'blocked'")
+        finally:
+            set_rule("ddl_table_rebuild", *RULE_BASELINE["ddl_table_rebuild"])
+        if s >= 300:
+            check("D8 需人工的工單不自動執行", [f"create HTTP {s} {b}"])
+        else:
+            no = b["ticket_no"]
+            final = done(no)
+            detail = ticket_detail(no)
+            rows = detail.get("executions") or [{}]
+            error_text = rows[0].get("error_msg") or ""
+            problems = []
+            if final != "failed":
+                problems.append(f"ticket status={final}")
+            if rows[0].get("status") != "failed" or rows[0].get("sent_to_db_at"):
+                problems.append(f"statement must be marked failed without being sent to the database: {rows[0]}")
+            for want in ("no statement was run", "#1", "has no executors", "submit a new ticket"):
+                if want not in error_text:
+                    problems.append(f"error message lacks {want!r}: {error_text}")
+            check("D8 需人工且規則沒有執行人：一句都不執行，工單失敗並說明原因與下一步", problems)
+    finally:
+        must(*call("PUT", "/settings/workflow-rules", {"workflow_rules": original}), "restore workflow rules")
 
 
 def plan_driven_execution():
