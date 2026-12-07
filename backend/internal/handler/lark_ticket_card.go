@@ -207,6 +207,7 @@ func (h *TicketHandler) syncLarkTicketCardsByID(ctx context.Context, ticketID ui
 		if renderState == "" {
 			continue
 		}
+		renderState = h.larkExecutionCardRenderState(ctx, ticket, stage, renderState)
 		cards, err := h.notifRepo.ListLarkTicketCards(ctx, ticket.ID, stage)
 		if err != nil {
 			slog.Warn("list lark ticket cards failed", "ticket_id", ticket.ID, "stage", stage, "err", err)
@@ -221,6 +222,7 @@ func (h *TicketHandler) syncLarkTicketCardsByID(ctx context.Context, ticketID ui
 			if !ok {
 				handled := larkTicketCardContextHandled(ticket, stage, false)
 				card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, ticket, statusLabel, stage, handled)
+				h.applyLarkExecutionPlan(ctx, ticket, card, stage, handled)
 				result = h.lark.UpdateMessage(ctx, saved.MessageID, *card)
 				seen[saved.MessageID] = result
 			}

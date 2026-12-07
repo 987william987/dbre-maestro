@@ -124,7 +124,13 @@ func (h *TicketHandler) HandleLarkCardAction(ctx context.Context, actionReq lark
 	}
 	resp := larkCardToast("success", "工單操作完成。")
 	if updated != nil {
-		card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, updated, h.ticketStateLabel(updated.Status), actionReq.CardStage, true)
+		// Confirming the plan leaves the ticket pending execution, so the card stays actionable.
+		handled := actionReq.Action != larkTicketActionConfirmPlan || larkTicketCardContextHandled(updated, actionReq.CardStage, false)
+		card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, updated, h.ticketStateLabel(updated.Status), actionReq.CardStage, handled)
+		h.applyLarkExecutionPlan(ctx, updated, card, actionReq.CardStage, handled)
+		if actionReq.Action == larkTicketActionConfirmPlan {
+			resp = larkCardToast("success", "計畫已確認；需要 Dry-run 的語句會在背景執行，完成後卡片會更新。")
+		}
 		resp["card"] = notification.BuildCardContent(*card)
 	}
 	return resp, nil
@@ -155,6 +161,7 @@ func (h *TicketHandler) larkTicketSummaryResponse(ctx context.Context, action la
 
 	handled := larkTicketCardContextHandled(ticket, action.CardStage, action.Handled)
 	card := buildLarkTicketSummaryCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), action.CardStage, handled)
+	h.applyLarkExecutionPlan(actionCtx, ticket, card, action.CardStage, handled)
 	resp := larkCardToast("success", "工單詳情已收起。")
 	if card != nil {
 		resp["card"] = notification.BuildCardContent(*card)
@@ -217,7 +224,7 @@ func validateLarkTicketActionStageForTicket(ticket *model.Ticket, action larkCar
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageReview || ticket.Status != model.TicketStatusPendingReview {
 			return fmt.Errorf("ticket is no longer pending review")
 		}
-	case larkTicketActionExecute, larkTicketActionExecuteConfirmed:
+	case larkTicketActionExecute, larkTicketActionExecuteConfirmed, larkTicketActionConfirmPlan:
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageExecution || ticket.Status != model.TicketStatusPendingExecution {
 			return fmt.Errorf("ticket is no longer pending execution")
 		}
@@ -327,6 +334,9 @@ func (h *TicketHandler) executeLarkTicketAction(ctx context.Context, action lark
 	case larkTicketActionExecuteConfirmed:
 		body = fmt.Sprintf(`{"comment":%q}`, username+" 經由 Lark app 觸發執行（執行前檢查有警告，仍要執行）")
 		handlerFunc = h.Execute
+	case larkTicketActionConfirmPlan:
+		body = `{}`
+		handlerFunc = h.ConfirmExecutionPlan
 	default:
 		return nil, fmt.Errorf("unsupported lark ticket action")
 	}

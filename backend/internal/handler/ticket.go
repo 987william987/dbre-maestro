@@ -568,6 +568,19 @@ func (h *TicketHandler) dispatchTicketNotification(
 		return
 	}
 	body := h.buildTicketNotificationBody(ctx, ticket, policy.Status)
+	larkCard := buildLarkTicketCard(
+		ctx,
+		h.settings,
+		h.dbConns,
+		h.users,
+		h.appBaseURL,
+		ticket,
+		policy.Title,
+		policy.NotifType,
+		h.ticketStateLabel(policy.Status),
+	)
+	// A pending execution card shows the execution plan and only offers what the plan allows.
+	h.applyLarkExecutionPlan(ctx, ticket, larkCard, larkTicketCardStageForNotification(policy.NotifType), larkTicketCardHandledForNotification(policy.NotifType))
 	h.notifications.SendTicket(ctx, ticket, NotificationRoute{
 		RecipientIDs: recipientIDs,
 		ActorID:      actorID,
@@ -575,17 +588,7 @@ func (h *TicketHandler) dispatchTicketNotification(
 		NotifType:    policy.NotifType,
 		Title:        policy.Title,
 		Body:         body,
-		LarkCard: buildLarkTicketCard(
-			ctx,
-			h.settings,
-			h.dbConns,
-			h.users,
-			h.appBaseURL,
-			ticket,
-			policy.Title,
-			policy.NotifType,
-			h.ticketStateLabel(policy.Status),
-		),
+		LarkCard:     larkCard,
 	})
 }
 

@@ -434,6 +434,7 @@ func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.R
 		return
 	}
 	h.publishTicketUpdateByID(r.Context(), ticket.ID, ticket, &actor)
+	h.queueLarkTicketCardSync(ticket.ID)
 	h.writeExecutionPlan(w, r, ticket.ID, nil)
 }
 
@@ -538,6 +539,7 @@ func (h *TicketHandler) ConfirmExecutionPlan(w http.ResponseWriter, r *http.Requ
 		extra["message"] = fmt.Sprintf("%d statement(s) were not confirmed because the platform could not choose a mode for them. Pick a mode for each of them, then confirm again.", len(skipped))
 	}
 	h.publishTicketUpdateByID(r.Context(), ticket.ID, ticket, &actor)
+	h.queueLarkTicketCardSync(ticket.ID)
 	h.writeExecutionPlan(w, r, ticket.ID, extra)
 }
 
@@ -590,6 +592,9 @@ func (h *TicketHandler) runExecutionPlanConfirmations(ctx context.Context, ticke
 		}
 		// Open ticket pages reload, so the executor sees the dry-run result without refreshing.
 		h.publishTicketUpdateByID(ctx, ticket.ID, ticket, confirmedBy)
+	}
+	if len(plans) > 0 {
+		h.queueLarkTicketCardSync(ticket.ID)
 	}
 }
 
