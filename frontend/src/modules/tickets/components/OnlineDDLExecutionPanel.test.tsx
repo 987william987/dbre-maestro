@@ -268,6 +268,18 @@ describe('OnlineDDLExecutionPanel', () => {
       expect(screen.getByRole('button', { name: 'Execute' })).toBeEnabled()
     })
 
+    // "Needs a decision" alone does not say what went wrong. With the probe rule off, the fix is on another
+    // page and by another role, so the disabled button must say so.
+    it('says why the platform could not choose when the probe rule is off', () => {
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: '', status: 'needs_manual', category: 2, reasons: { reason: 'not_probed', detail: 'rule_disabled' } })} onPlanSave={vi.fn(async () => undefined)} />)
+
+      const blocked = screen.getByRole('button', { name: 'Execute' })
+      expect(blocked).toBeDisabled()
+      expect(blocked).toHaveAttribute('title', expect.stringContaining('The SQL review rule ddl_table_rebuild is off'))
+      expect(blocked).toHaveAttribute('title', expect.stringContaining('ask an administrator to enable the rule'))
+    })
+
     // When the dry-run of the chosen tool failed, the executor needs to know the mode is unusable and
     // where to read why, not just that "a decision is needed".
     it('explains a failed dry-run on the disabled Execute button', () => {

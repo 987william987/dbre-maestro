@@ -313,8 +313,13 @@ export function planReasonText(plan: ExecutionPlanItem, t: (key: string, options
 }
 
 /** Why the row's Execute button is disabled, and what to do about it. */
-function planBlockedText(plan: ExecutionPlanItem, t: (key: string) => string) {
+function planBlockedText(plan: ExecutionPlanItem, t: (key: string, options?: Record<string, unknown>) => string) {
   if (plan.status === 'needs_manual' && plan.dry_run_result?.attempts?.length) return t('executionPlan.executeBlocked.dry_run_failed')
+  if (plan.status === 'needs_manual') {
+    // Say why the platform could not choose (for example the probe rule is off), not only that it could not.
+    const reason = planReasonText(plan, t)
+    return reason ? `${t('executionPlan.executeBlocked.needs_manual')} ${reason}` : t('executionPlan.executeBlocked.needs_manual')
+  }
   return t(`executionPlan.executeBlocked.${plan.status}`)
 }
 

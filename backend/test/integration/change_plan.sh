@@ -17,4 +17,4 @@ export CHANGE_PLAN_IT_TARGET_DSN="root:change_plan_target@tcp(127.0.0.1:${CHANGE
 export CHANGE_PLAN_IT_SHADOW_DSN="maestro_shadow:change_plan_shadow@tcp(127.0.0.1:${CHANGE_PLAN_IT_TARGET_MYSQL_PORT:-13321})/?parseTime=true&multiStatements=true"
 
 cd "$repo_root/backend"
-go test -tags=integration -count=1 ./internal/handler -run '^TestChangePlanIntegration$'
+go test -tags=integration -count=1 ./internal/handler -run '^(TestChangePlanIntegration|TestLarkCardActionPermissionsIntegration)$'

@@ -44,6 +44,7 @@ const (
 // Details that narrow a reason down (why a statement counts as not probed, or why no mode was suggested).
 const (
 	PlanDetailNoProbeResult       = "no_probe_result"
+	PlanDetailRuleDisabled        = "rule_disabled"
 	PlanDetailRebuildUnknown      = "rebuild_unknown"
 	PlanDetailRowsUnknown         = "rows_unknown"
 	PlanDetailColumnChangeUnknown = "column_change_unknown"
@@ -80,6 +81,8 @@ type PlanInput struct {
 	// not meet its requirements (for gh-ost: binlog on, ROW format, binlog_row_image=FULL).
 	GhostAvailable bool
 	PTOSCAvailable bool
+	// ProbeRuleDisabled is true when the ddl_table_rebuild review rule is off, so no ALTER gets probed.
+	ProbeRuleDisabled bool
 }
 
 // PlanSuggestion is the suggested way to run one statement.
@@ -105,6 +108,10 @@ func SuggestPlan(in PlanInput) PlanSuggestion {
 	probe := readPlanProbe(in.Issues)
 	if stmt.kind == planStatementAlter {
 		if !probe.found {
+			if in.ProbeRuleDisabled {
+				// Say what to fix: without the rule the platform cannot choose for any ALTER.
+				return needsManual(PlanCategoryNotProbed, PlanReasonNotProbed, PlanDetailRuleDisabled)
+			}
 			return needsManual(PlanCategoryNotProbed, PlanReasonNotProbed, PlanDetailNoProbeResult)
 		}
 		if probe.detail == "rebuild_unknown" {

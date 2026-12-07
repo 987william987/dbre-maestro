@@ -210,6 +210,11 @@ def group_a():
            ["INPLACE", "重建整張表", "欄位變更可能遺失或改變現有資料：name"], ["gh-ost", "無法判斷", "約", "安全放寬"])
     expect("A6b 不改欄位定義的 ALTER 不產生欄位變更判定", *ticket_review("ddl", alter + "ADD INDEX idx_amount (amount)"), None,
            ["不重建表"], ["欄位變更"])
+    # 工單不接受 CREATE INDEX／DROP INDEX；拒絕時要告訴提交者怎麼改寫，而不是只說不支援。
+    expect("A6c CREATE INDEX 被拒絕並提示改寫成 ALTER TABLE ... ADD INDEX", *ticket_review("ddl", "CREATE INDEX idx_amount ON t_order (amount)"), None,
+           ["CREATE INDEX is not supported in tickets", "ALTER TABLE t_order ADD INDEX idx_amount"])
+    expect("A6d DROP INDEX 被拒絕並提示改寫成 ALTER TABLE ... DROP INDEX", *ticket_review("ddl", "DROP INDEX idx_user ON t_order"), None,
+           ["ALTER TABLE t_order DROP INDEX idx_user"])
     expect("A7 冗餘索引", *ticket_review("ddl", alter + "ADD INDEX idx_a (a)"), "warn", ["不重建表", "idx_a (a) 與 idx_ab (a, b) 重複或冗餘"])
     expect("A8 自帶 ALGORITHM/LOCK", *ticket_review("ddl", alter + "ADD COLUMN c2 INT NOT NULL DEFAULT 0 COMMENT 'c2', ALGORITHM=INPLACE, LOCK=NONE"), "error",
            ["ALGORITHM / LOCK", "執行方式：INSTANT"])

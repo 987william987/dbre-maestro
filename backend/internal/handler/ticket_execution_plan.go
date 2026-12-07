@@ -57,9 +57,12 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 	}
 
 	threshold := int64(defaultRebuildRowThreshold)
+	probeRuleDisabled := false
 	if h.sqlReviewRules != nil {
 		if rules, ruleErr := h.sqlReviewRules.List(ctx); ruleErr == nil {
-			threshold = newReviewRuleConfig(rules).thresholdOr("ddl_table_rebuild", defaultRebuildRowThreshold)
+			config := newReviewRuleConfig(rules)
+			threshold = config.thresholdOr("ddl_table_rebuild", defaultRebuildRowThreshold)
+			probeRuleDisabled = !config.enabled["ddl_table_rebuild"]
 		}
 	}
 	ghostAvailable, ptoscAvailable := false, false
@@ -83,7 +86,7 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 		issues, rows := executionPlanInputs(reviewResults, execution.Seq)
 		plans = append(plans, buildExecutionPlanItem(execution, onlineddl.PlanInput{
 			SQL: execution.SQLStmt, Issues: issues, Rows: rows, Threshold: threshold,
-			GhostAvailable: ghostAvailable, PTOSCAvailable: ptoscAvailable,
+			GhostAvailable: ghostAvailable, PTOSCAvailable: ptoscAvailable, ProbeRuleDisabled: probeRuleDisabled,
 		}, now))
 	}
 	return h.tickets.EnsureExecutionPlans(ctx, ticket.ID, plans)

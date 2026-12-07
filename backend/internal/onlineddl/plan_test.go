@@ -160,6 +160,19 @@ func TestSuggestPlan(t *testing.T) {
 	}
 }
 
+// With the probe rule off no ALTER can be classified. Naming the rule tells the executor (and the admin)
+// what to turn back on, instead of a generic "no probe result".
+func TestSuggestPlanNamesTheDisabledProbeRule(t *testing.T) {
+	got := SuggestPlan(PlanInput{SQL: "ALTER TABLE t ADD COLUMN c INT", Rows: rows(10), Threshold: 100, ProbeRuleDisabled: true})
+	if got.Status != PlanStatusNeedsManual || got.Reason != PlanReasonNotProbed || got.Detail != PlanDetailRuleDisabled {
+		t.Fatalf("got %+v", got)
+	}
+	probed := SuggestPlan(PlanInput{SQL: "ALTER TABLE t ADD COLUMN c INT", Issues: []PlanIssue{instantNote}, Rows: rows(10), Threshold: 100, ProbeRuleDisabled: true})
+	if probed.Status != PlanStatusConfirmed {
+		t.Fatalf("a statement that was probed before the rule was turned off keeps its result: %+v", probed)
+	}
+}
+
 // The version mismatch note is shown to the reviewer only; it must not change the suggestion.
 func TestSuggestPlanIgnoresVersionMismatch(t *testing.T) {
 	base := PlanInput{SQL: "ALTER TABLE t ADD COLUMN c INT", Issues: []PlanIssue{instantNote}, Rows: rows(10), Threshold: 100, GhostAvailable: true}

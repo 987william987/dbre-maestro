@@ -962,7 +962,7 @@ func (h *TicketHandler) prepareMySQLShadowValidation(
 		}
 		return target, rewrittenSQL, nil, nil
 	default:
-		return target, "", fmt.Errorf("unsupported DDL object for shadow validation"), nil
+		return target, "", unsupportedShadowDDLError(stmt.AST), nil
 	}
 }
 
@@ -1748,8 +1748,27 @@ func rewriteMySQLDDLForShadow(stmt sqlparse.ParsedStatement, shadowDatabase stri
 		ddl.Name = tidbast.NewCIStr(shadowDatabase)
 		return restoreMySQLNode(ddl), explicitDatabase, false, nil
 	default:
-		return "", "", false, fmt.Errorf("unsupported DDL object for shadow validation")
+		return "", "", false, unsupportedShadowDDLError(node)
 	}
+}
+
+// unsupportedShadowDDLError explains why a DDL statement cannot be reviewed. Index statements get the
+// rewrite that works: tickets take index changes as ALTER TABLE, which is what the algorithm probe and
+// gh-ost / pt-osc operate on.
+func unsupportedShadowDDLError(node any) error {
+	tableName := func(table *tidbast.TableName) string {
+		if table == nil {
+			return "<table>"
+		}
+		return table.Name.O
+	}
+	switch ddl := node.(type) {
+	case *tidbast.CreateIndexStmt:
+		return fmt.Errorf("CREATE INDEX is not supported in tickets. Rewrite it as ALTER TABLE %s ADD INDEX %s (...), so the platform can check how it will run and choose gh-ost / pt-osc when needed", tableName(ddl.Table), ddl.IndexName)
+	case *tidbast.DropIndexStmt:
+		return fmt.Errorf("DROP INDEX is not supported in tickets. Rewrite it as ALTER TABLE %s DROP INDEX %s", tableName(ddl.Table), ddl.IndexName)
+	}
+	return fmt.Errorf("unsupported DDL object for shadow validation")
 }
 
 // mysqlDDLShadowTargetTables lists the table names a table-scoped DDL rewrite points at the shadow database.

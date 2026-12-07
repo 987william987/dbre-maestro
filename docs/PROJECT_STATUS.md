@@ -1,6 +1,6 @@
 # 專案目前狀態
 
-> 最後更新：2026-10-29
+> 最後更新：2026-12-07
 > 本文件提供新 session 的快速上下文，不取代程式碼、reference 文件或 Git history。
 
 ## 專案目的
@@ -11,7 +11,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 前端 ESLint 已導入 type-aware 設定，涵蓋 `tsconfig.app.json` 與 `tsconfig.node.json`。
 - `npm run lint`：0 errors、0 warnings。
-- `npm test`：45 test files、449 tests 全部通過（2026-10-29 工單 UI 調整後）。
+- `npm test`：49 test files、508 tests 全部通過（2026-12-07 DDL 執行計畫完成後）。
 - `npm run build`：通過；Vite 仍有既有的單一 chunk 超過 500 kB warning。
 - 所有 30 個 render routes 已達到目前功能階段對應的 routed page 最低整合測試標準。
 - `/`、`/settings`、`/sql-review-rules` 與 catch-all redirect 已有 route coverage。
@@ -21,6 +21,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 ## 最近完成
 
+- 2026-12-07 DDL 執行計畫（MySQL DDL 工單自動選擇執行方式）：工單進入待執行時，平台依 SQL 審查的探測結果為每句建議 Native／gh-ost／pt-osc（`onlineddl.SuggestPlan`，migration `110_ticket_execution_plans`），並標出需要人確認或需要人選擇方式的語句。整單執行（run mode `plan_batch`）、逐句執行、定時執行與審批後自動執行都受同一份計畫約束：需要人決定的語句未處理前不能執行；外部工具一律先通過 Dry-run（gh-ost 失敗改試 pt-osc）；原生 `ALTER TABLE` 的 session 加上 `STRICT_ALL_TABLES`。審批後自動執行由平台自行確認並依計畫執行，不能自動執行時一句都不執行（規則有執行人則通知，沒有則工單失敗並寫明原因）；自動執行沒有執行人，外部工具執行記錄的 `executor_id` 為 0（migration `111_online_ddl_platform_executor`）。工單詳情頁的語句列預設帶入建議方式，選擇並儲存即為確認，大表加唯一鍵／欄位縮小會先顯示三種方式的風險；Lark Execution 卡顯示計畫與執行進度，可確認計畫、暫停、恢復、取消、重試。SQL 審查另附註欄位變更是否可能改變資料（`ddl_column_change.safe`／`unsafe`）；gh-ost readiness 另檢查 `binlog_row_image`。API 的拒絕一律回 `code` 與說明原因、下一步的訊息。行為見 [Backend API 與權限](reference/backend-api-and-permissions.md)、[工單](reference/tickets.md#有執行計畫的-ddl-工單)、[SQL 審查規則](reference/sql-review-rules.md)。本機 gate：`go vet`、後端測試、前端 lint／test／build、`make test-sql-review-e2e` 52/52（含依計畫整單執行、審批後自動執行、gh-ost 失敗改用 pt-osc、嚴格模式）。
 - 2026-11-09 工單列表與詳情查詢效能：生產環境非管理員（看不到全部工單）打開工單列表約 20 秒（log `ticket_visibility_scan_ms` 約 19,600），原因是逐張檢查候選工單時，每張都重查同一位使用者的權限群組、全部權限、自我審批／執行例外設定與工作流程快照；平台設定也是逐個 key 讀取（一次約 70 條查詢）。改為設定一條查詢讀完，並以只屬於單一請求的暫存（`access_cache.go`，僅列表與詳情啟用）共用權限資料；列表另外每批候選工單（100 張）用一條查詢預先讀回工作流程快照。本機以非管理員 fly（240 張候選）實測：列表查詢數 2,973 → 26、耗時 402ms → 7ms，可見工單（189 張）修改前後逐筆一致；工單詳情查詢數 197 → 35。
 - 2026-11-09 SQL 語法錯誤訊息與工單詳情排版：一般工單與 Change Plan 解析失敗時，顯示編輯器裡的行號、欄位（以字元計算，中文不偏移）、出錯位置附近的文字與正確的語句序號；內建函式名稱與括號之間多了空格（如 `NOW ()`，MySQL 會當成呼叫自訂函式）時附上修正提示。原本 Change Plan 只回「SQL contains an invalid or unknown statement」，一般工單的語句序號是數整段 SQL 的分號而非數到出錯位置。工單詳情的 SQL 排版改用連線對應方言（原本通用方言把 `NOW()` 排成 `NOW ()`、拆開 `ON DUPLICATE KEY UPDATE`，複製後無法執行），並在排版改變內容或函式呼叫時改顯示原文；ticket detail 回應新增 `db_connection_type`。真實提交測試新增 B8、C9（36 個案例）。
 - 2026-11-07 SQL 審查訊息多語系（見 [SQL 審查規則](reference/sql-review-rules.md#審查訊息與多語系)）：審查結果新增結構化 `issues`（規則代碼與參數，migration `106_review_result_issues`），前端依介面語系（en／zh-TW／zh-CN）組成訊息，系統與 MySQL 錯誤照原文；`message` 文字不變，舊紀錄照舊顯示；審查訊息的展開／收合按鈕改為多語系；真實提交測試新增 E1 檢查代碼與翻譯（34 個案例）。
@@ -86,6 +87,9 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 - application image build 目前只執行前端 build，尚未把 ESLint 作為 image build gate。
 - 尚未導入瀏覽器 E2E 與視覺回歸測試；目前決定延後，不是遺漏。
 - 平台目前以單副本部署為前提；多副本限制見 [工程待辦](TODOS.md)。
+- DDL 執行計畫尚未在 Testnet 驗收：本機 e2e 的目標庫經 Docker 連接埠對應，gh-ost 會因連接埠檢查失敗，所以 gh-ost 的 Dry-run 與實際執行從未成功跑過；Lark 卡片的計畫、進度與各按鈕只有單元測試，沒有在 Lark 上操作過；審批後自動執行的「目標表被鎖時重新檢查」「等鎖逾時自動重試」沒有測試覆蓋。待辦見 [工程待辦](TODOS.md) 第 12 項。
+- Change Plan 的子工單不產生執行計畫，仍全部以 Native 執行。
+- 外部工具執行期間的 Lark 卡片定時更新由行程內的計時器負責，服務重啟後不會接續，直到工單狀態改變或有人在卡片按「重新整理」。
 
 ## 下一步
 
