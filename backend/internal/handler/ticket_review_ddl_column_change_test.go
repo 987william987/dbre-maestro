@@ -3,6 +3,7 @@ package handler
 import (
 	"testing"
 
+	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/onlineddl"
 	"github.com/dbre-maestro/maestro/internal/sqlparse"
 	tidbast "github.com/pingcap/tidb/pkg/parser/ast"
@@ -76,19 +77,24 @@ func columnChangeCodes(findings *ddlStandardFindings) []string {
 	return codes
 }
 
-// The execution plan treats a column change without a verdict as "not probed", so the review must leave
-// exactly one verdict for every ALTER that changes columns and none for the others.
+// The execution plan treats a column change without a verdict as "not probed", so the review must leave a
+// verdict for every ALTER that changes columns: a visible note when data can change, a silent mark on the
+// probe result when it is safe, and nothing for statements that do not change columns.
 func TestEvaluateColumnChanges(t *testing.T) {
 	state := func(columns map[string]shadowColumn) *shadowTableState {
 		return &shadowTableState{columns: columns, indexes: map[string]shadowIndex{}}
 	}
-	t.Run("rename keeps following the column and stays safe", func(t *testing.T) {
+	t.Run("a safe change adds no line to the review and marks the probe result", func(t *testing.T) {
 		findings := &ddlStandardFindings{}
+		findings.note(model.ReviewIssue{Code: onlineddl.IssueCodeRebuildCopy, Params: map[string]any{"rows": 0}, Text: "x"})
 		evaluateColumnChanges(parseAlterForTest(t, "ALTER TABLE t CHANGE a b VARCHAR(100)"),
 			state(map[string]shadowColumn{"a": shadowCol("varchar", "varchar(50)", true)}),
 			state(map[string]shadowColumn{"b": shadowCol("varchar", "varchar(100)", true)}), findings)
-		if codes := columnChangeCodes(findings); len(codes) != 1 || codes[0] != onlineddl.IssueCodeColumnChangeSafe {
-			t.Fatalf("codes = %v, want one safe verdict", codes)
+		if len(findings.issues) != 1 || findings.issues[0].Code != onlineddl.IssueCodeRebuildCopy {
+			t.Fatalf("issues = %+v, want only the probe issue", findings.issues)
+		}
+		if findings.issues[0].Params[onlineddl.IssueParamColumnChange] != onlineddl.ColumnChangeSafe || findings.issues[0].Params["rows"] != 0 {
+			t.Fatalf("probe params = %+v, want the safe mark next to the existing params", findings.issues[0].Params)
 		}
 	})
 	t.Run("narrowing lists the affected column", func(t *testing.T) {

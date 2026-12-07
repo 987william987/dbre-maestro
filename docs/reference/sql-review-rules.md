@@ -61,7 +61,7 @@ Change Plan 中依賴本計畫 DDL 的 DML，預覽時無法以真實表 EXPLAIN
 - 演算法以平台 MySQL 版本判斷；與目標版本不同時，審查訊息會附註。
 - 工單不接受 `CREATE INDEX`／`DROP INDEX` 語句；提交時會被拒絕，訊息提示改寫成 `ALTER TABLE <表> ADD INDEX ...`／`DROP INDEX ...`，這樣才能探測執行方式並在需要時交給 gh-ost／pt-osc。
 - `ddl_table_rebuild` 規則關閉時不做探測：DDL 工單的每一句 ALTER 都需要人工選擇執行方式，執行計畫的原因會標示規則已關閉；SQL 審查規則頁在關閉這條規則時會提示此影響。
-- ALTER 含 `MODIFY`／`CHANGE COLUMN` 或表層級字元集／排序規則變更（含 `CONVERT TO CHARACTER SET`）時，另比對 shadow 表變更前後的欄位定義，在審查訊息附註「欄位變更屬於安全放寬」（`ddl_column_change.safe`）或「欄位變更可能遺失或改變現有資料：欄位名」（`ddl_column_change.unsafe`）。安全放寬只有：VARCHAR／VARBINARY 加長、整數同號放大、DECIMAL 整數位與小數位都不減少、NOT NULL 改 NULL、TEXT／BLOB 族群放大、只改預設值／註解／欄位名稱；其餘（NULL 改 NOT NULL、縮短、有號無號互換、ENUM／SET 變更、時間精度變更、換字元集或排序規則、跨型別）一律視為可能改變資料。這是附註，不影響審查狀態；執行計畫的建議方式會讀取它（可能改變資料的變更不交給 gh-ost／pt-osc）。
+- ALTER 含 `MODIFY`／`CHANGE COLUMN` 或表層級字元集／排序規則變更（含 `CONVERT TO CHARACTER SET`）時，另比對 shadow 表變更前後的欄位定義，可能遺失或改變資料時在審查訊息附註「欄位變更可能遺失或改變現有資料：欄位名」（`ddl_column_change.unsafe`）；屬於安全放寬時不顯示訊息，只在該句探測結果的參數記下 `column_change: safe`，供執行計畫分辨「已檢查且安全」與「未檢查」。安全放寬只有：VARCHAR／VARBINARY 加長、整數同號放大、DECIMAL 整數位與小數位都不減少、NOT NULL 改 NULL、TEXT／BLOB 族群放大、只改預設值／註解／欄位名稱；其餘（NULL 改 NOT NULL、縮短、有號無號互換、ENUM／SET 變更、時間精度變更、換字元集或排序規則、跨型別）一律視為可能改變資料。這是附註，不影響審查狀態；執行計畫的建議方式會讀取它（可能改變資料的變更不交給 gh-ost／pt-osc）。
 - 判斷結果寫在 shadow 執行階段的審查訊息（如「執行方式：INSTANT」），DBA 執行時可依提示選擇 gh-ost / pt-osc。
 - Change Plan 的 DDL 在 prospective workspace 套用同一套 shadow 規則（演算法判斷與索引規則），結果帶入子工單審查結果。
 

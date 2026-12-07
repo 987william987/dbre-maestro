@@ -228,7 +228,7 @@ func (h *TicketHandler) syncLarkTicketCardsByID(ctx context.Context, ticketID ui
 			if !ok {
 				handled := larkTicketCardContextHandled(ticket, stage, false)
 				card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, ticket, statusLabel, stage, handled)
-				h.applyLarkExecutionState(ctx, ticket, card, stage, handled)
+				h.applyLarkExecutionState(ctx, ticket, card, stage, handled, false)
 				result = h.lark.UpdateMessage(ctx, saved.MessageID, *card)
 				seen[saved.MessageID] = result
 			}
@@ -485,7 +485,7 @@ func buildLarkTicketDetailCard(
 		// A query-access ticket has no SQL (only a placeholder); reviewers need the requested rules.
 		blocks = append(blocks, larkQueryAccessRulesBlock(ticket, queryAccessItems))
 	} else if strings.TrimSpace(ticket.SQLContent) != "" {
-		blocks = append(blocks, "**SQL**\n```sql\n"+larkCardCodeBlock(ticket.SQLContent, 3000)+"\n```")
+		blocks = append(blocks, larkTicketSQLBlockPrefix+"```sql\n"+larkCardCodeBlock(ticket.SQLContent, 3000)+"\n```")
 	}
 	return &notification.Card{
 		Title:          "工單詳情",
@@ -667,7 +667,7 @@ func (h *TicketHandler) resendLarkTicketCard(ctx context.Context, ticket *model.
 	if card == nil {
 		return
 	}
-	h.applyLarkExecutionState(ctx, ticket, card, stage, handled)
+	h.applyLarkExecutionState(ctx, ticket, card, stage, handled, false)
 	h.notifications.SendTicket(ctx, ticket, NotificationRoute{
 		RecipientIDs: []uint64{saved.UserID},
 		NotifyActor:  true,
@@ -677,3 +677,7 @@ func (h *TicketHandler) resendLarkTicketCard(ctx context.Context, ticket *model.
 		LarkCard:     card,
 	})
 }
+
+// larkTicketSQLBlockPrefix starts the SQL section of the expanded card; the execution plan replaces that
+// section with the same statements annotated one by one.
+const larkTicketSQLBlockPrefix = "**SQL**\n"

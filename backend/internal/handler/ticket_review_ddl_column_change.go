@@ -71,7 +71,9 @@ func evaluateColumnChanges(alter *tidbast.AlterTableStmt, before, after *shadowT
 		}
 	}
 	if len(unsafe) == 0 {
-		findings.note(model.ReviewIssue{Code: onlineddl.IssueCodeColumnChangeSafe, Text: "欄位變更屬於安全放寬，不會遺失或改變現有資料"})
+		// A safe change needs no line in the review message. The verdict is still recorded, on the probe
+		// result, because the execution plan must tell "checked and safe" from "not checked".
+		markColumnChangeSafe(findings)
 		return
 	}
 	sort.Slice(unsafe, func(i, j int) bool { return unsafe[i].column < unsafe[j].column })
@@ -181,4 +183,20 @@ func decimalArgs(columnType string) (int, int) {
 		second, _ = strconv.Atoi(strings.TrimSpace(parts[1]))
 	}
 	return first, second
+}
+
+// markColumnChangeSafe records the safe verdict in the params of the algorithm probe issue of the statement.
+func markColumnChangeSafe(findings *ddlStandardFindings) {
+	for i := range findings.issues {
+		switch findings.issues[i].Code {
+		case onlineddl.IssueCodeRebuildCopy, onlineddl.IssueCodeRebuildInplace, onlineddl.IssueCodeInstant:
+			params := map[string]any{}
+			for key, value := range findings.issues[i].Params {
+				params[key] = value
+			}
+			params[onlineddl.IssueParamColumnChange] = onlineddl.ColumnChangeSafe
+			findings.issues[i].Params = params
+			return
+		}
+	}
 }

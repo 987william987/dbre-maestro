@@ -63,6 +63,13 @@ const (
 	IssueCodeColumnChangeUnsafe = "ddl_column_change.unsafe"
 )
 
+// IssueParamColumnChange on a probe issue records that the statement's column changes were compared and
+// found safe; nothing is shown for it in the review message.
+const (
+	IssueParamColumnChange = "column_change"
+	ColumnChangeSafe       = "safe"
+)
+
 // PlanIssue is the part of a SQL review issue the suggestion needs.
 type PlanIssue struct {
 	Code   string
@@ -131,7 +138,7 @@ func SuggestPlan(in PlanInput) PlanSuggestion {
 		switch {
 		case hasIssue(in.Issues, IssueCodeColumnChangeUnsafe):
 			return bySize(in, PlanCategoryColumnChange, PlanReasonNarrowingChange, PlanStatusNeedsConfirm)
-		case !hasIssue(in.Issues, IssueCodeColumnChangeSafe):
+		case !columnChangeMarkedSafe(in.Issues):
 			return needsManual(PlanCategoryNotProbed, PlanReasonNotProbed, PlanDetailColumnChangeUnknown)
 		}
 	}
@@ -240,6 +247,23 @@ func readPlanProbe(issues []PlanIssue) planProbe {
 		return planProbe{found: true, algorithm: "INSTANT"}
 	}
 	return planProbe{}
+}
+
+// columnChangeMarkedSafe reports whether the review compared the columns and found the change safe. The
+// separate safe issue is what reviews stored before the verdict moved onto the probe issue.
+func columnChangeMarkedSafe(issues []PlanIssue) bool {
+	if hasIssue(issues, IssueCodeColumnChangeSafe) {
+		return true
+	}
+	for _, issue := range issues {
+		switch issue.Code {
+		case IssueCodeRebuildCopy, IssueCodeRebuildInplace, IssueCodeInstant:
+			if paramString(issue.Params, IssueParamColumnChange) == ColumnChangeSafe {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasIssue(issues []PlanIssue, code string) bool {

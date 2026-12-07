@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -18,9 +19,22 @@ const (
 	larkPlanCardStatements = 8
 )
 
-// larkPlanCardView is the execution plan of a ticket as an execution-stage card shows it.
+// larkPlanStatement is one statement of the ticket with its plan, for the expanded card.
+type larkPlanStatement struct {
+	seq    int
+	sql    string
+	mode   string
+	status string
+	reason string
+}
+
+// larkPlanCardView is the execution plan of a ticket as an execution-stage card shows it. The summary card
+// carries one sentence. The expanded card shows the SQL once, statement by statement, each with the mode it
+// will run in; a statement that still needs someone is marked in red with the reason.
 type larkPlanCardView struct {
-	lines        []string
+	statements []larkPlanStatement
+	// tools names the confirmed statements that run with an external tool, e.g. "第 2 句用 gh-ost".
+	tools        []string
 	total        int
 	needsManual  int
 	needsConfirm int
@@ -40,6 +54,18 @@ var larkPlanStatusLabels = map[string]string{
 	onlineddl.PlanStatusNeedsManual:  "需人工",
 }
 
+// larkPlanReasonLabels says, in the language of the cards, why a statement got its suggestion.
+var larkPlanReasonLabels = map[string]string{
+	onlineddl.PlanReasonNotProbed:       "平台無法判斷這一句的執行方式",
+	onlineddl.PlanReasonUniqueKeyChange: "新增唯一鍵或主鍵，原生與外部工具各有風險",
+	onlineddl.PlanReasonNarrowingChange: "欄位變更可能遺失或改變現有資料",
+	onlineddl.PlanReasonAddIndex:        "大表新增索引",
+	onlineddl.PlanReasonInplaceRebuild:  "原生執行會重建整張表",
+	onlineddl.PlanReasonInstantLimit:    "INSTANT 次數已達上限，原生會重建整張表",
+	onlineddl.PlanReasonBlocksWrites:    "原生執行會整段擋住寫入",
+	onlineddl.PlanReasonUnclassified:    "平台沒有這類變更的建議方式",
+}
+
 func larkPlanModeLabel(mode string) string {
 	switch mode {
 	case onlineddl.ModeNative:
@@ -50,7 +76,31 @@ func larkPlanModeLabel(mode string) string {
 	return mode
 }
 
-// buildLarkPlanCardView turns plan items into the lines and counts a card shows.
+// larkPlanItemReason explains why one plan item needs attention.
+func larkPlanItemReason(plan model.TicketExecutionPlan) string {
+	var dryRun struct {
+		Attempts []executionPlanDryRunAttempt `json:"attempts"`
+		Busy     bool                         `json:"busy"`
+	}
+	_ = json.Unmarshal(plan.DryRunResult, &dryRun)
+	if plan.Status != onlineddl.PlanStatusConfirming {
+		if dryRun.Busy {
+			return "同一個資料庫實例正有其他 gh-ost／pt-osc 在執行，Dry-run 尚未開始"
+		}
+		if plan.Status == onlineddl.PlanStatusNeedsManual && len(dryRun.Attempts) > 0 {
+			tools := make([]string, 0, len(dryRun.Attempts))
+			for _, attempt := range dryRun.Attempts {
+				tools = append(tools, attempt.Mode)
+			}
+			return strings.Join(tools, "、") + " 的 Dry-run 失敗，請到平台查看工具輸出"
+		}
+	}
+	var reasons model.TicketExecutionPlanReasons
+	_ = json.Unmarshal(plan.Reasons, &reasons)
+	return larkPlanReasonLabels[reasons.Reason]
+}
+
+// buildLarkPlanCardView turns plan items into what a card shows.
 func buildLarkPlanCardView(plans []model.TicketExecutionPlan, executions []model.TicketExecution) larkPlanCardView {
 	view := larkPlanCardView{total: len(plans)}
 	byExecution := map[uint64]model.TicketExecution{}
@@ -58,7 +108,14 @@ func buildLarkPlanCardView(plans []model.TicketExecutionPlan, executions []model
 		byExecution[execution.ID] = execution
 	}
 	var signature strings.Builder
-	for i, plan := range plans {
+	for _, plan := range plans {
+		execution := byExecution[plan.ExecutionID]
+		fmt.Fprintf(&signature, "%d:%s:%s;", plan.ExecutionID, plan.Mode, plan.Status)
+		statement := larkPlanStatement{seq: execution.Seq, sql: strings.TrimSpace(execution.SQLStmt), mode: plan.Mode, status: plan.Status}
+		if plan.Status != onlineddl.PlanStatusConfirmed {
+			statement.reason = larkPlanItemReason(plan)
+		}
+		view.statements = append(view.statements, statement)
 		switch plan.Status {
 		case onlineddl.PlanStatusNeedsManual:
 			view.needsManual++
@@ -66,37 +123,67 @@ func buildLarkPlanCardView(plans []model.TicketExecutionPlan, executions []model
 			view.needsConfirm++
 		case onlineddl.PlanStatusConfirming:
 			view.confirming++
+		default:
+			if plan.Mode == onlineddl.ModeGhost || plan.Mode == onlineddl.ModePTOSC {
+				view.tools = append(view.tools, fmt.Sprintf("第 %d 句用 %s", execution.Seq, plan.Mode))
+			}
 		}
-		fmt.Fprintf(&signature, "%d:%s:%s;", plan.ExecutionID, plan.Mode, plan.Status)
-		if i >= larkPlanCardStatements {
-			continue
-		}
-		execution := byExecution[plan.ExecutionID]
-		sqlText := strings.Join(strings.Fields(execution.SQLStmt), " ")
-		view.lines = append(view.lines, fmt.Sprintf("%d. %s｜**%s**　`%s`", execution.Seq, larkPlanModeLabel(plan.Mode), larkPlanStatusLabels[plan.Status], larkCardCodeBlock(sqlText, 60)))
 	}
 	sum := sha256.Sum256([]byte(signature.String()))
 	view.signature = hex.EncodeToString(sum[:])[:8]
 	return view
 }
 
-// markdown renders the plan block: what each statement will run with, and what the executor has to do next.
-func (v larkPlanCardView) markdown() string {
-	var b strings.Builder
-	b.WriteString("**執行計畫**\n")
-	b.WriteString(strings.Join(v.lines, "\n"))
-	if hidden := v.total - len(v.lines); hidden > 0 {
-		fmt.Fprintf(&b, "\n…另有 %d 句，請到平台查看。", hidden)
-	}
+// summary is the single sentence the summary card shows about the plan; empty when the whole ticket runs
+// natively and is ready, because then there is nothing to say.
+func (v larkPlanCardView) summary() string {
 	switch {
 	case v.needsManual > 0:
-		fmt.Fprintf(&b, "\n\n有 %d 句需要人工選擇執行方式，卡片上無法選擇：請點上方連結到平台，在語句列選好方式並儲存後，再回來執行。", v.needsManual)
+		return fmt.Sprintf("**執行計畫**：有 %d 句需要人工選擇執行方式，卡片上無法選擇。點「查看詳情」看是哪幾句，再到平台選好方式並儲存，之後才能執行。", v.needsManual)
 	case v.confirming > 0:
-		fmt.Fprintf(&b, "\n\n有 %d 句正在跑 Dry-run（每個工具最長 5 分鐘），完成後這張卡片會自動更新。", v.confirming)
+		return fmt.Sprintf("**執行計畫**：有 %d 句正在跑 Dry-run（每個工具最長 5 分鐘），完成後這張卡片會自動更新。", v.confirming)
 	case v.needsConfirm > 0:
-		fmt.Fprintf(&b, "\n\n有 %d 句等待確認：按「確認計畫」後才能執行（外部工具會先跑 Dry-run）。要改執行方式請到平台。", v.needsConfirm)
-	default:
-		b.WriteString("\n\n計畫已全部確認，按「Execute」會依計畫逐句執行。")
+		return fmt.Sprintf("**執行計畫**：有 %d 句等待確認，按「確認計畫」後才能執行；點「查看詳情」看細節，要改執行方式請到平台。", v.needsConfirm)
+	case len(v.tools) > 0:
+		return "**執行計畫**：已全部確認，" + strings.Join(v.tools, "、") + "，其餘用原生執行。"
+	}
+	return ""
+}
+
+// larkPlanSQLBudget keeps the SQL section of the expanded card within what the card showed before the plan
+// was added (3,000 characters of SQL), so a long ticket cannot push the card over Lark's size limit.
+const (
+	larkPlanSQLBudget       = 3000
+	larkPlanStatementSQLMax = 800
+)
+
+// sqlWithPlan renders the SQL of the ticket once, statement by statement, with the mode each statement will
+// run in. A statement that still needs someone is marked in red with its status and the reason; a confirmed
+// one only shows its mode.
+func (v larkPlanCardView) sqlWithPlan() string {
+	var b strings.Builder
+	b.WriteString("**SQL 與執行計畫**")
+	used, shown := 0, 0
+	for _, statement := range v.statements {
+		sqlText := larkCardCodeBlock(statement.sql, larkPlanStatementSQLMax)
+		if shown > 0 && used+len([]rune(sqlText)) > larkPlanSQLBudget {
+			break
+		}
+		used += len([]rune(sqlText))
+		shown++
+		mode := larkPlanModeLabel(statement.mode)
+		if statement.status == onlineddl.PlanStatusConfirmed {
+			fmt.Fprintf(&b, "\n**第 %d 句**｜%s", statement.seq, mode)
+		} else {
+			fmt.Fprintf(&b, "\n<font color='red'>**第 %d 句｜%s｜%s**</font>", statement.seq, mode, larkPlanStatusLabels[statement.status])
+			if statement.reason != "" {
+				b.WriteString("　" + statement.reason)
+			}
+		}
+		b.WriteString("\n```sql\n" + sqlText + "\n```")
+	}
+	if hidden := len(v.statements) - shown; hidden > 0 {
+		fmt.Fprintf(&b, "\n…另有 %d 句未顯示，請到平台查看完整內容。", hidden)
 	}
 	return b.String()
 }
@@ -119,7 +206,7 @@ func (h *TicketHandler) larkExecutionPlanView(ctx context.Context, ticket *model
 
 // applyLarkExecutionPlan adds the plan to an execution-stage card and makes its buttons follow the plan:
 // Execute only when every item is confirmed, "確認計畫" while suggestions wait for confirmation.
-func (h *TicketHandler) applyLarkExecutionPlan(ctx context.Context, ticket *model.Ticket, card *notification.Card, cardStage string, handled bool) {
+func (h *TicketHandler) applyLarkExecutionPlan(ctx context.Context, ticket *model.Ticket, card *notification.Card, cardStage string, handled, expanded bool) {
 	if card == nil || handled || normalizeLarkTicketCardStage(cardStage) != larkTicketCardStageExecution {
 		return
 	}
@@ -127,11 +214,28 @@ func (h *TicketHandler) applyLarkExecutionPlan(ctx context.Context, ticket *mode
 	if !ok {
 		return
 	}
-	applyLarkPlanToCard(card, view)
+	applyLarkPlanToCard(card, view, expanded)
 }
 
-func applyLarkPlanToCard(card *notification.Card, view larkPlanCardView) {
-	card.MarkdownBlocks = append(card.MarkdownBlocks, view.markdown())
+func applyLarkPlanToCard(card *notification.Card, view larkPlanCardView, expanded bool) {
+	if expanded {
+		// The expanded card already shows the SQL; the plan is written onto that same listing instead of
+		// repeating the statements in a second section.
+		replaced := false
+		for i, block := range card.MarkdownBlocks {
+			if strings.HasPrefix(block, larkTicketSQLBlockPrefix) {
+				card.MarkdownBlocks[i] = view.sqlWithPlan()
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			card.MarkdownBlocks = append(card.MarkdownBlocks, view.sqlWithPlan())
+		}
+	}
+	if text := view.summary(); text != "" {
+		card.MarkdownBlocks = append(card.MarkdownBlocks, text)
+	}
 	if view.ready() {
 		return
 	}

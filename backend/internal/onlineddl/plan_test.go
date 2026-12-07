@@ -160,6 +160,20 @@ func TestSuggestPlan(t *testing.T) {
 	}
 }
 
+// A safe column change is no longer a line in the review; it is a mark on the probe result. Missing it
+// would send every MODIFY to "needs a decision", reading it wrongly would hand a narrowing change to a tool.
+func TestSuggestPlanReadsTheSafeMarkOnTheProbeResult(t *testing.T) {
+	marked := PlanIssue{Code: IssueCodeRebuildCopy, Params: map[string]any{IssueParamColumnChange: ColumnChangeSafe}}
+	got := SuggestPlan(PlanInput{SQL: "ALTER TABLE t MODIFY c BIGINT", Issues: []PlanIssue{marked}, Rows: rows(10), Threshold: 100, GhostAvailable: true})
+	if got.Category != PlanCategoryBlocksWrites || got.Mode != ModeGhost {
+		t.Fatalf("a marked safe COPY change goes to a tool, got %+v", got)
+	}
+	unmarked := SuggestPlan(PlanInput{SQL: "ALTER TABLE t MODIFY c BIGINT", Issues: []PlanIssue{copyIssue}, Rows: rows(10), Threshold: 100, GhostAvailable: true})
+	if unmarked.Status != PlanStatusNeedsManual || unmarked.Detail != PlanDetailColumnChangeUnknown {
+		t.Fatalf("without a verdict the change needs a decision, got %+v", unmarked)
+	}
+}
+
 // With the probe rule off no ALTER can be classified. Naming the rule tells the executor (and the admin)
 // what to turn back on, instead of a generic "no probe result".
 func TestSuggestPlanNamesTheDisabledProbeRule(t *testing.T) {
