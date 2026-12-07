@@ -92,12 +92,12 @@ func executionPlanStartProblem(plans []model.TicketExecutionPlan, executions []m
 	case len(needsManual) > 0 || len(needsConfirm) > 0:
 		var parts []string
 		if len(needsManual) > 0 {
-			parts = append(parts, fmt.Sprintf("statement %s needs a mode chosen by you (the platform could not choose one)", strings.Join(needsManual, ", ")))
+			parts = append(parts, fmt.Sprintf("statement %s needs a mode chosen and saved by you (the platform could not choose one)", strings.Join(needsManual, ", ")))
 		}
 		if len(needsConfirm) > 0 {
 			parts = append(parts, fmt.Sprintf("statement %s waits for confirmation", strings.Join(needsConfirm, ", ")))
 		}
-		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_not_confirmed", "The ticket cannot run yet: " + strings.Join(parts, "; ") + ". Choose a mode where needed, confirm the plan, then execute. You can also run the statements one by one instead."}
+		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_not_confirmed", "The ticket cannot run yet: " + strings.Join(parts, "; ") + ". Choose and save a mode where needed, press \"Confirm plan\" for the statements that wait for confirmation, then execute."}
 	case len(expired) > 0:
 		return &executionPlanProblem{http.StatusUnprocessableEntity, "dry_run_expired", fmt.Sprintf("The dry-run of statement %s is older than 24 hours, so it no longer backs the plan. These statements were moved back to waiting for confirmation; confirm the plan again (this re-runs the dry-run), then execute.", strings.Join(expired, ", "))}
 	}
@@ -290,4 +290,56 @@ func (h *TicketHandler) skipScheduledRun(ctx context.Context, ticket *model.Tick
 	h.dispatchTicketNotification(ctx, ticket, ticketEventPendingExecution, &executorID,
 		"定時執行未開始："+reason+"。工單仍在待執行，定時已取消；請到工單處理後手動執行，或重新設定定時。")
 	h.publishTicketUpdateByID(ctx, ticket.ID, ticket, &executorID)
+}
+
+// executionPlanStatementProblem says why one statement cannot be run on its own yet. Statements without a
+// plan item (other ticket types, Change Plan tickets) are not restricted.
+func (h *TicketHandler) executionPlanStatementProblem(ctx context.Context, ticket *model.Ticket, execution *model.TicketExecution, requestedMode string) *executionPlanProblem {
+	if ticket == nil || execution == nil || ticket.TicketType != model.TicketTypeDDL {
+		return nil
+	}
+	h.ensureTicketExecutionPlanBestEffort(ctx, ticket)
+	plan, err := h.tickets.GetExecutionPlan(ctx, ticket.ID, execution.ID)
+	if err != nil {
+		return &executionPlanProblem{http.StatusInternalServerError, "plan_load_failed", "Could not load the execution plan because of a server error." + planRetryHint}
+	}
+	if plan == nil {
+		return nil
+	}
+	problem := executionPlanItemProblem(*plan, *execution, requestedMode, time.Now())
+	if problem != nil && problem.code == "dry_run_expired" {
+		if err := h.tickets.ExpireExecutionPlanDryRuns(ctx, ticket.ID, int(executionPlanDryRunValidity.Seconds())); err != nil {
+			return &executionPlanProblem{http.StatusInternalServerError, "plan_load_failed", "Could not update the execution plan because of a server error." + planRetryHint}
+		}
+	}
+	return problem
+}
+
+// executionPlanItemProblem checks one statement against its plan item: the item must be confirmed (by the
+// platform or by a person), the statement must run in the mode the plan holds, and an external tool needs
+// a recent dry-run.
+func executionPlanItemProblem(plan model.TicketExecutionPlan, execution model.TicketExecution, requestedMode string, now time.Time) *executionPlanProblem {
+	seq := fmt.Sprintf("#%d", execution.Seq)
+	sum := sha256.Sum256([]byte(execution.SQLStmt))
+	if hex.EncodeToString(sum[:]) != plan.SQLSHA256 {
+		return &executionPlanProblem{http.StatusConflict, "plan_outdated", fmt.Sprintf("The plan of statement %s no longer matches the approved SQL. Reject this ticket and submit the SQL again to get a new plan.", seq)}
+	}
+	switch plan.Status {
+	case onlineddl.PlanStatusNeedsManual:
+		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_item_needs_decision", fmt.Sprintf("Statement %s cannot run yet: the platform could not choose a mode for it. Choose a mode on its row and save it; a native choice can then be executed at once, an external tool after its dry-run passes.", seq)}
+	case onlineddl.PlanStatusNeedsConfirm:
+		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_item_not_confirmed", fmt.Sprintf("Statement %s cannot run yet: its plan waits for confirmation. Press \"Confirm plan\" first (an external tool is dry-run at that point), then execute.", seq)}
+	case onlineddl.PlanStatusConfirming:
+		return &executionPlanProblem{http.StatusConflict, "dry_run_in_progress", fmt.Sprintf("A dry-run is still running for statement %s. Wait for it to finish (up to 5 minutes per tool), reload, then execute.", seq)}
+	}
+	if strings.TrimSpace(requestedMode) == "" {
+		requestedMode = onlineddl.ModeNative
+	}
+	if requestedMode != plan.Mode {
+		return &executionPlanProblem{http.StatusConflict, "plan_mode_mismatch", fmt.Sprintf("Statement %s is planned to run with %s, not %s. To use another mode, choose it on the row and save it to the plan (an external tool is dry-run at that point), then execute.", seq, plan.Mode, requestedMode)}
+	}
+	if (plan.Mode == onlineddl.ModeGhost || plan.Mode == onlineddl.ModePTOSC) && (plan.DryRunAt == nil || now.Sub(*plan.DryRunAt) > executionPlanDryRunValidity) {
+		return &executionPlanProblem{http.StatusUnprocessableEntity, "dry_run_expired", fmt.Sprintf("The dry-run of statement %s is older than 24 hours, so it no longer backs the plan. The statement was moved back to waiting for confirmation; confirm the plan again (this re-runs the dry-run), then execute.", seq)}
+	}
+	return nil
 }

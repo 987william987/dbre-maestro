@@ -3,6 +3,7 @@ import { apiClient } from '@/shared/api/client'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import type {
   DMLExecutionMode,
+  ExecutionPlanItem,
   QueryAccessScopeMode,
   QueryAccessEffect,
   QueryAccessTicketItem,
@@ -286,6 +287,7 @@ export async function getTicket(id: string): Promise<TicketDetail> {
   return apiClient.get<TicketDetail>(`/tickets/${id}`).then((response) => ({
     ...response,
     executions: Array.isArray(response.executions) ? response.executions : [],
+    execution_plan: Array.isArray(response.execution_plan) ? response.execution_plan : [],
     online_ddl_runs: Array.isArray(response.online_ddl_runs) ? response.online_ddl_runs : [],
     online_ddl_modes: response.online_ddl_modes ?? {
       'gh-ost': { enabled: false },
@@ -393,6 +395,18 @@ export async function executeTicket(ticketRef: string | number, comment?: string
 
 export async function executeTicketStatement(ticketRef: string | number, executionID: number, mode: 'native' | OnlineDDLMode = 'native', parameters?: OnlineDDLParameters) {
   return apiClient.post<Ticket>(`/tickets/${ticketRef}/executions/${executionID}/execute`, mode === 'native' ? undefined : { mode, parameters })
+}
+
+// Stores the mode (and, for gh-ost / pt-osc, the parameters) an executor picked for one statement. The item
+// then waits for confirmation again. version guards against overwriting someone else's change.
+export async function updateExecutionPlanItem(ticketRef: string | number, executionID: number, input: { mode: 'native' | OnlineDDLMode; parameters?: OnlineDDLParameters; preset?: string; version: number }) {
+  return apiClient.put<{ items: ExecutionPlanItem[] }>(`/tickets/${ticketRef}/execution-plan/items/${executionID}`, input)
+}
+
+// Confirms every plan item that waits for confirmation. External tool items are dry-run in the background
+// and show as confirming until the dry-run finishes.
+export async function confirmExecutionPlan(ticketRef: string | number) {
+  return apiClient.post<{ items: ExecutionPlanItem[]; skipped_execution_ids?: number[]; message?: string }>(`/tickets/${ticketRef}/execution-plan/confirm`, {})
 }
 
 // Re-runs a native DDL statement that failed only on lock_wait_timeout (MDL not acquired, no change made).

@@ -43,7 +43,7 @@ func TestExecutionPlanStartProblem(t *testing.T) {
 			plans: []model.TicketExecutionPlan{planFor(first, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), tool(&recent)}},
 		{name: "needs manual and needs confirm are both named",
 			plans:    []model.TicketExecutionPlan{planFor(first, "", onlineddl.PlanStatusNeedsManual), planFor(second, onlineddl.ModeNative, onlineddl.PlanStatusNeedsConfirm)},
-			wantCode: "plan_not_confirmed", wantStatus: http.StatusUnprocessableEntity, wantText: []string{"#1 needs a mode", "#2 waits for confirmation", "confirm the plan"}},
+			wantCode: "plan_not_confirmed", wantStatus: http.StatusUnprocessableEntity, wantText: []string{"#1 needs a mode", "#2 waits for confirmation", `press "Confirm plan"`}},
 		{name: "running dry-run asks to wait",
 			plans:    []model.TicketExecutionPlan{planFor(first, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), planFor(second, onlineddl.ModeGhost, onlineddl.PlanStatusConfirming)},
 			wantCode: "dry_run_in_progress", wantStatus: http.StatusConflict, wantText: []string{"#2", "Wait for it to finish"}},
@@ -148,5 +148,73 @@ func TestScheduledSkipReasonCoversEveryPlanProblem(t *testing.T) {
 	}
 	if scheduledSkipReason("unknown_code") == "" {
 		t.Error("unknown code must fall back to a generic reason")
+	}
+}
+
+// The statement row shows this text as the error. It must carry what the tool or platform reported and a
+// next step; a bare "tool_process_failed" leaves the executor with nothing to act on.
+func TestOnlineDDLFailureMessage(t *testing.T) {
+	withDetail := onlineDDLFailureMessage("gh-ost", "tool_process_failed", "dial tcp 10.0.0.5:3306: connect: connection refused")
+	for _, want := range []string{"gh-ost failed (tool_process_failed)", "connection refused", "dry-run"} {
+		if !strings.Contains(withDetail, want) {
+			t.Errorf("message %q does not contain %q", withDetail, want)
+		}
+	}
+	bare := onlineDDLFailureMessage("pt-osc", "tool_process_failed", "tool_process_failed")
+	if strings.Count(bare, "tool_process_failed") != 1 || !strings.Contains(bare, "target database is reachable") {
+		t.Errorf("a code-only failure must not repeat the code as its detail and must say what to check: %q", bare)
+	}
+	if got := onlineDDLFailureMessage("gh-ost", "cancelled_with_artifacts", ""); !strings.Contains(got, "Clean them up") {
+		t.Errorf("leftover objects must be called out: %q", got)
+	}
+	if got := onlineDDLFailureMessage("gh-ost", "outcome_unknown", ""); !strings.Contains(got, "Compare the table definition") {
+		t.Errorf("an unknown outcome must tell the executor to verify the table: %q", got)
+	}
+}
+
+// Running statements one by one must not be a way around the plan: a statement that waits for a person
+// stays blocked, while one the platform confirmed on its own runs without an extra step.
+func TestExecutionPlanItemProblem(t *testing.T) {
+	now := time.Now()
+	execution := model.TicketExecution{ID: 11, Seq: 2, SQLStmt: "ALTER TABLE t MODIFY c VARCHAR(10) NOT NULL"}
+	recent, old := now.Add(-time.Hour), now.Add(-25*time.Hour)
+	withDryRun := func(plan model.TicketExecutionPlan, at *time.Time) model.TicketExecutionPlan {
+		plan.DryRunAt = at
+		return plan
+	}
+	cases := []struct {
+		name     string
+		plan     model.TicketExecutionPlan
+		mode     string
+		wantCode string
+		wantText string
+	}{
+		{name: "confirmed by the platform runs", plan: planFor(execution, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), mode: "native"},
+		{name: "empty mode means native", plan: planFor(execution, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), mode: ""},
+		{name: "waiting for confirmation is blocked", plan: planFor(execution, onlineddl.ModeNative, onlineddl.PlanStatusNeedsConfirm), mode: "native",
+			wantCode: "plan_item_not_confirmed", wantText: "Confirm plan"},
+		{name: "needs a decision is blocked", plan: planFor(execution, "", onlineddl.PlanStatusNeedsManual), mode: "native",
+			wantCode: "plan_item_needs_decision", wantText: "Choose a mode"},
+		{name: "running dry-run is blocked", plan: planFor(execution, onlineddl.ModeGhost, onlineddl.PlanStatusConfirming), mode: "gh-ost",
+			wantCode: "dry_run_in_progress", wantText: "Wait for it to finish"},
+		{name: "a mode the plan does not hold is blocked", plan: planFor(execution, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), mode: "gh-ost",
+			wantCode: "plan_mode_mismatch", wantText: "save it to the plan"},
+		{name: "confirmed tool with a recent dry-run runs", plan: withDryRun(planFor(execution, onlineddl.ModePTOSC, onlineddl.PlanStatusConfirmed), &recent), mode: "pt-osc"},
+		{name: "confirmed tool with an old dry-run is blocked", plan: withDryRun(planFor(execution, onlineddl.ModePTOSC, onlineddl.PlanStatusConfirmed), &old), mode: "pt-osc",
+			wantCode: "dry_run_expired", wantText: "confirm the plan again"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			problem := executionPlanItemProblem(tc.plan, execution, tc.mode, now)
+			if tc.wantCode == "" {
+				if problem != nil {
+					t.Fatalf("unexpected problem %+v", problem)
+				}
+				return
+			}
+			if problem == nil || problem.code != tc.wantCode || !strings.Contains(problem.message, tc.wantText) || !strings.Contains(problem.message, "#2") {
+				t.Fatalf("problem = %+v, want code %s mentioning #2 and %q", problem, tc.wantCode, tc.wantText)
+			}
+		})
 	}
 }

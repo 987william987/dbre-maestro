@@ -9,7 +9,7 @@ import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
-import type { DMLExecutionMode, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace, DDLPrecheckResult, DDLStatsWarmupResult } from '@/shared/types/ticket'
+import type { DMLExecutionMode, OnlineDDLMode, OnlineDDLParameters, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace, DDLPrecheckResult, DDLStatsWarmupResult } from '@/shared/types/ticket'
 import type { TicketStatus } from '@/shared/types/ticket'
 import type { CurrentUser } from '@/shared/types/auth'
 import type { AuditLog } from '@/shared/types/audit'
@@ -25,7 +25,8 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
 import { useToast } from '@/shared/ui/ToastContext'
-import { approveTicket, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, withdrawTicket } from '@/modules/tickets/api'
+import { approveTicket, confirmExecutionPlan, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, updateExecutionPlanItem, withdrawTicket } from '@/modules/tickets/api'
+import { apiErrorText } from '@/modules/tickets/executionPlanErrors'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
 import type { RollbackPreviewItem } from '@/modules/tickets/api'
 
@@ -812,7 +813,7 @@ function formatReviewTableSizes(tables: ReviewStatementTable[]) {
 }
 
 function isFullTicketExecutionRunMode(mode?: string | null) {
-  return mode === 'batch' || mode === 'workflow_auto' || mode === 'whole_ticket'
+  return mode === 'batch' || mode === 'workflow_auto' || mode === 'whole_ticket' || mode === 'plan_batch'
 }
 
 function isWholeTicketDMLExecutionMode(mode?: string | null) {
@@ -1163,6 +1164,7 @@ export function TicketDetailPage() {
   const [comment, setComment] = useState('')
   const [reason, setReason] = useState('')
   const [acting, setActing] = useState<'approve' | 'reject' | 'withdraw' | 'execute' | 'revoke' | 'retry_workflow' | null>(null)
+  const [confirmingPlan, setConfirmingPlan] = useState(false)
   const [actingExecutionID, setActingExecutionID] = useState<number | null>(null)
   const [rollbackPreviewOpen, setRollbackPreviewOpen] = useState(false)
   const [rollbackPreviewItems, setRollbackPreviewItems] = useState<RollbackPreviewItem[]>([])
@@ -1287,6 +1289,15 @@ export function TicketDetailPage() {
     setExpandedStatementSQLs(new Set())
   }, [detail?.ticket.id])
 
+  // A dry-run started by "confirm plan" finishes in the background; keep the plan status fresh even if
+  // the realtime notification is missed.
+  const planConfirming = Boolean(detail?.execution_plan?.some((item) => item.status === 'confirming'))
+  useEffect(() => {
+    if (!planConfirming) return
+    const timer = window.setInterval(() => { void reloadTicket({ background: true }) }, 5000)
+    return () => window.clearInterval(timer)
+  }, [planConfirming, reloadTicket])
+
   useEffect(() => {
     if (confirmAction === 'execute') {
       setExecuteMode('per_statement')
@@ -1331,6 +1342,21 @@ export function TicketDetailPage() {
   const canRetryWorkflow = detail?.capabilities?.can_retry_workflow_resolution ?? false
   const exportDownloadURL = detail?.export_request?.download_url ?? null
   const statementResults = detail ? buildStatementResults(detail) : []
+  const executionPlan = detail?.execution_plan ?? []
+  const planCounts = {
+    needsManual: executionPlan.filter((item) => item.status === 'needs_manual').length,
+    needsConfirm: executionPlan.filter((item) => item.status === 'needs_confirm').length,
+    confirming: executionPlan.filter((item) => item.status === 'confirming').length,
+  }
+  // Whole-ticket execution follows the plan, so it stays unavailable until every item is confirmed.
+  const planBlocksExecution = planCounts.needsManual + planCounts.needsConfirm + planCounts.confirming > 0
+  const planBatchRunning = ticket?.execution_run_mode === 'plan_batch'
+  // Shown on the disabled Execute button: what is still open on this ticket. The general rule lives in the page help.
+  const planBlockedSummary = [
+    planCounts.needsManual ? t('executionPlan.summary.needsManual', { count: planCounts.needsManual }) : '',
+    planCounts.needsConfirm ? t('executionPlan.summary.needsConfirm', { count: planCounts.needsConfirm }) : '',
+    planCounts.confirming ? t('executionPlan.summary.confirming', { count: planCounts.confirming }) : '',
+  ].filter(Boolean).join(' ')
   const displaySQLContent = ticket ? formatTicketSQLForDisplay(ticket.sql_content, ticket.ticket_type, ticket.db_connection_type) : ''
   const displayStatementResults = statementResults.map((row) => ({
     ...row,
@@ -1415,10 +1441,34 @@ export function TicketDetailPage() {
       setReason('')
       pushToast(t('tickets.detailActions.ticketUpdated'), 'success')
     } catch (actionError) {
-      setError(actionError instanceof ApiError ? actionError.message : t('tickets.detailActions.errors.action'))
+      setError(apiErrorText(actionError, t('tickets.detailActions.errors.action')))
     } finally {
       setActing(null)
     }
+  }
+
+  async function confirmPlan() {
+    if (!ticket) return
+    setConfirmingPlan(true)
+    setError('')
+    try {
+      const result = await confirmExecutionPlan(ticket.ticket_no)
+      await reloadTicket({ background: true })
+      if (result.skipped_execution_ids?.length) {
+        pushToast(t('executionPlan.confirmSkipped', { count: result.skipped_execution_ids.length }), 'info')
+      }
+    } catch (actionError) {
+      setError(apiErrorText(actionError, t('executionPlan.errors.confirmFailed')))
+    } finally {
+      setConfirmingPlan(false)
+    }
+  }
+
+  // Saves the mode an executor picked on a statement row into the plan. Errors go to the row's panel.
+  async function savePlanItem(executionID: number, version: number, mode: 'native' | OnlineDDLMode, parameters?: OnlineDDLParameters, preset?: string) {
+    if (!ticket) return
+    await updateExecutionPlanItem(ticket.ticket_no, executionID, { mode, parameters, preset, version })
+    await reloadTicket({ background: true })
   }
 
   function openExecuteConfirm() {
@@ -1467,7 +1517,7 @@ export function TicketDetailPage() {
       await action()
       await reloadTicket({ background: true })
     } catch (actionError) {
-      setError(actionError instanceof ApiError ? actionError.message : t('tickets.detailActions.errors.statementAction'))
+      setError(apiErrorText(actionError, t('tickets.detailActions.errors.statementAction')))
     } finally {
       setActingExecutionID(null)
     }
@@ -1727,7 +1777,8 @@ export function TicketDetailPage() {
                       {showStatementRollback ? <col className="w-[210px]" /> : null}
                       <col className="w-[90px]" />
                       {showErrorMessageColumn ? <col className="w-[220px]" /> : null}
-                      <col className={ticket.ticket_type === 'ddl' ? 'w-[280px]' : 'w-[120px]'} />
+                      {/* The plan status badge sits on the same line as the mode dropdown and Execute, so the column is wider. */}
+                      <col className={ticket.ticket_type !== 'ddl' ? 'w-[120px]' : executionPlan.length > 0 ? 'w-[400px]' : 'w-[260px]'} />
                     </colgroup>
                     <DataTableHead>
                       <tr>
@@ -1755,6 +1806,7 @@ export function TicketDetailPage() {
                         const rowActionBusy = actingExecutionID === row.executionID
                         const rowOnlineDDLRun = (detail.online_ddl_runs ?? []).find((run) => run.execution_id === row.executionID)
                         const rowExecution = detail.executions.find((execution) => execution.id === row.executionID)
+                        const rowPlan = executionPlan.find((item) => item.execution_id === row.executionID)
                         const rowCanExecute = Boolean(canExecute && !isFullTicketExecutionRunMode(ticket.execution_run_mode) && !isWholeTicketDMLExecutionMode(ticket.dml_execution_mode) && ticket.ticket_type === 'dml' && ticket.status !== 'completed' && ticket.status !== 'failed' && row.executionID && row.executionStatus === 'pending')
                         const rowCanStop = Boolean(canStop && !rowOnlineDDLRun && row.executionID && row.executionStatus === 'running')
                         const rowLockWaitRetryCount = rowExecution?.lock_wait_retry_count ?? 0
@@ -1844,11 +1896,14 @@ export function TicketDetailPage() {
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
                                   {t('tickets.detailActions.retryLockWait', { count: rowLockWaitRetryCount, max: lockWaitMaxRetries })}
                                 </button>
-                              ) : ticket.ticket_type === 'ddl' && rowExecution && !isFullTicketExecutionRunMode(ticket.execution_run_mode) ? (
+                              ) : ticket.ticket_type === 'ddl' && rowExecution && (!isFullTicketExecutionRunMode(ticket.execution_run_mode) || planBatchRunning) ? (
                                 <OnlineDDLExecutionPanel
                                   ticketRef={ticket.ticket_no}
                                   execution={rowExecution}
                                   run={rowOnlineDDLRun}
+                                  plan={rowPlan}
+                                  planLocked={planBatchRunning}
+                                  onPlanSave={rowPlan && ticket.status === 'pending_execution' ? (mode, parameters, preset) => savePlanItem(rowExecution.id, rowPlan.version, mode, parameters, preset) : undefined}
                                   modes={onlineDDLModes}
                                   onlineDDLEligible={detail.online_ddl_eligible_execution_ids?.includes(rowExecution.id) ?? true}
                                   canExecute={canExecute}
@@ -1864,7 +1919,7 @@ export function TicketDetailPage() {
                                   type="button"
                                   onClick={() => void runStatementAction(row.executionID!, () => executeTicketStatement(ticket.ticket_no, row.executionID!))}
                                   disabled={rowActionBusy}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
+                                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
                                   {t('tickets.detailActions.execute')}
@@ -1914,7 +1969,8 @@ export function TicketDetailPage() {
                           <textarea
                             value={comment}
                             onChange={(event) => setComment(event.target.value)}
-                            className="min-h-[96px] rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                            rows={1}
+                            className="min-h-[38px] rounded-lg border border-border bg-panel px-3 py-2 text-[13px] leading-5 text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                             placeholder={canReview ? t('tickets.detailActions.reviewPlaceholder') : t('tickets.detailActions.withdrawPlaceholder')}
                             disabled={acting !== null}
                           />
@@ -1981,7 +2037,8 @@ export function TicketDetailPage() {
                               <textarea
                                 value={reason}
                                 onChange={(event) => setReason(event.target.value)}
-                                className="min-h-[96px] rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                                rows={1}
+                                className="min-h-[38px] rounded-lg border border-border bg-panel px-3 py-2 text-[13px] leading-5 text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                                 placeholder={t('tickets.detailActions.executionPlaceholder')}
                                 disabled={acting !== null}
                               />
@@ -1990,14 +2047,26 @@ export function TicketDetailPage() {
                         ) : null}
                         {ticket.status === 'pending_execution' ? (
                           <div className="flex flex-wrap items-center gap-2">
+                            {canExecute && planCounts.needsConfirm > 0 ? (
+                              <button
+                                type="button"
+                                disabled={acting !== null || confirmingPlan}
+                                onClick={() => void confirmPlan()}
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {confirmingPlan ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                                {t('executionPlan.confirm')}
+                              </button>
+                            ) : null}
                             <button
                               type="button"
-                              disabled={acting !== null || !canExecute}
+                              disabled={acting !== null || !canExecute || planBlocksExecution}
+                              title={planBlocksExecution ? planBlockedSummary : undefined}
                               onClick={openExecuteConfirm}
                               className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               {acting === 'execute' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                              {t('tickets.detailActions.execute')}
+                              {t('tickets.detailActions.executeTicket')}
                             </button>
                             {canReject ? (
                               <button
@@ -2279,7 +2348,7 @@ export function TicketDetailPage() {
             : confirmAction === 'execute'
                 ? ticket?.ticket_type === 'ddl' && !executePrecheck.loading && (executePrecheck.error || (executePrecheck.result && executePrecheck.result.status !== 'clear'))
                   ? t('tickets.ddlPrecheck.proceed')
-                  : t('tickets.detailActions.execute')
+                  : t('tickets.detailActions.executeTicket')
                 : t('tickets.detailActions.confirm.revoke')
         }
         loading={confirmAction !== null && acting === confirmAction}

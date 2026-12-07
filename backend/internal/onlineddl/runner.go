@@ -168,6 +168,9 @@ func (r *Runner) run(parent context.Context, run *model.OnlineDDLRun) {
 			detail = terminal.Detail
 		} else {
 			status, code = StatusFailed, runnerErrorCode(execErr)
+			// Keep what actually went wrong (for example the target could not be reached); the code
+			// alone does not tell the executor what to fix.
+			detail = truncateRunnerDetail(execErr.Error())
 		}
 	}
 	finishCtx, finishCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -194,6 +197,14 @@ func (r *Runner) run(parent context.Context, run *model.OnlineDDLRun) {
 			r.logger.Warn("online ddl: terminal audit failed", "run_id", run.ID, "status", status, "err", err)
 		}
 	}
+}
+
+func truncateRunnerDetail(detail string) string {
+	const limit = 500
+	if runes := []rune(detail); len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return detail
 }
 
 func runnerErrorCode(err error) string {

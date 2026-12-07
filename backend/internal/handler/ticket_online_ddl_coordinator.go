@@ -362,9 +362,7 @@ func (c *ticketOnlineDDLCoordinator) HandleTerminal(ctx context.Context, run *mo
 		if code == "" {
 			code = status
 		}
-		if strings.TrimSpace(detail) == "" {
-			detail = code
-		}
+		detail = onlineDDLFailureMessage(run.Mode, code, detail)
 		if err := c.handler.tickets.MarkExecutionFailedWithOutcome(ctx, run.ExecutionID, &durationMs, detail, code, status); err != nil {
 			return err
 		}
@@ -424,4 +422,42 @@ func onlineDDLEligibleExecutions(executions []model.TicketExecution, database st
 		}
 	}
 	return eligible
+}
+
+// onlineDDLFailureMessage builds the error shown on a statement an external tool could not finish: the
+// code, what the tool or the platform reported, and what to do next. A bare code such as
+// "tool_process_failed" tells the executor nothing.
+func onlineDDLFailureMessage(mode, code, detail string) string {
+	detail = strings.TrimSpace(detail)
+	if detail == code {
+		detail = ""
+	}
+	hint := "Open the statement settings and run a dry-run to see the tool's own message, then fix the cause or choose another mode."
+	switch code {
+	case onlineddl.ErrToolProcessFailed.Error():
+		if detail == "" {
+			hint = "The tool exited with an error and left no output. Check that the target database is reachable from the platform, then run a dry-run from the statement settings to see why, or choose another mode."
+		}
+	case onlineddl.ErrToolUnavailable.Error():
+		hint = "The tool binary is missing on this server or the target could not be reached. Choose another mode or contact the platform administrator."
+	case onlineddl.ErrConflict.Error():
+		hint = "Another gh-ost / pt-osc run is using this database instance. Wait for it to finish, then run this statement again."
+	case onlineddl.ErrModeDisabled.Error():
+		hint = "The tool was disabled in Settings. Ask an administrator to enable it, or choose another mode."
+	case onlineddl.ErrPreflightChanged.Error():
+		hint = "The table or the tool environment changed after the plan was checked. Run the dry-run again before executing."
+	case onlineddl.StatusCancelled:
+		hint = "The run was cancelled before it changed the table. Run the statement again when ready."
+	case onlineddl.StatusCancelledArtifacts, onlineddl.ErrCancelledArtifacts.Error():
+		hint = "The run was cancelled and left temporary objects (shadow table or triggers) on the target. Clean them up before running the statement again."
+	case onlineddl.StatusOutcomeUnknown, onlineddl.ErrOutcomeUnknown.Error():
+		hint = "The platform could not verify whether the table was changed. Compare the table definition on the target with the statement before doing anything else."
+	case onlineddl.StatusInterrupted, "server_shutdown":
+		hint = "The platform restarted while the tool was running. Check the table definition and leftover temporary objects on the target before running the statement again."
+	}
+	message := mode + " failed (" + code + ")"
+	if detail != "" {
+		message += ": " + detail
+	}
+	return message + ". " + hint
 }

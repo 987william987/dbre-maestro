@@ -368,6 +368,11 @@ def group_d():
             check("D1c 待執行工單產生執行計畫：欄位縮小的小表建議 Native 且需確認", problems)
             if not problems:
                 item, base = items[0], f"/tickets/{b['ticket_no']}/execution-plan"
+                # 逐句執行不能繞過計畫：等待確認的語句要先確認才能執行。
+                rs, rb = call("POST", f"/tickets/{b['ticket_no']}/executions/{item['execution_id']}/execute")
+                still = (call("GET", base)[1].get("items") or [{}])[0]
+                check("D1c2 需確認的語句不能直接逐句執行，並說明要先確認計畫",
+                      [] if rs == 422 and rb.get("code") == "plan_item_not_confirmed" and "Confirm plan" in rb.get("error", "") and ticket_status(b["ticket_no"]) == "pending_execution" and still.get("status") == "needs_confirm" else [f"HTTP {rs} {rb}"])
                 # 過期的 version 不可覆蓋別人剛改的計畫。
                 stale, stale_body = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": item["version"] + 5})
                 check("D1d 修改計畫帶過期 version 被拒絕，並說明原因與下一步",
@@ -377,11 +382,11 @@ def group_d():
                 first = (confirmed.get("items") or [{}])[0] if cs == 200 else {}
                 check("D1e 確認計畫：Native 項目立即確認並記錄確認人",
                       [] if first.get("status") == "confirmed" and first.get("confirmed_by") else [f"HTTP {cs} item={first}"])
-                # 執行者改過方式後，原本的確認作廢，必須重新確認。
+                # 執行者自己選好方式並儲存，就是確認：原生立即可執行，不需要再按一次確認計畫。
                 us, changed = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": first.get("version")})
                 again = (changed.get("items") or [{}])[0] if us == 200 else {}
-                check("D1f 修改計畫後回到需確認並標記為人工修改",
-                      [] if again.get("status") == "needs_confirm" and again.get("source") == "manual" and not again.get("confirmed_by") else [f"HTTP {us} item={again}"])
+                check("D1f 人工選擇原生並儲存後即為已確認，並標記為人工修改與確認人",
+                      [] if again.get("status") == "confirmed" and again.get("source") == "manual" and again.get("confirmed_by") else [f"HTTP {us} item={again}"])
                 bad, bad_body = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "inplace", "version": again.get("version")})
                 check("D1g 不認得的執行方式被拒絕，並列出可用的方式",
                       [] if bad == 422 and bad_body.get("code") == "invalid_mode" and "native, gh-ost or pt-osc" in bad_body.get("error", "") else [f"HTTP {bad} {bad_body}"])
@@ -391,10 +396,10 @@ def group_d():
                     return current if current.get("status") != "confirming" else None
 
                 def choose_and_confirm(mode, version):
+                    # 儲存外部工具的選擇會自動跑 Dry-run，不需要另外呼叫確認。
                     status, _ = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": mode, "version": version})
                     if status == 422:
                         return None
-                    call("POST", f"{base}/confirm", {})
                     return wait_for(dry_run_done, 360) or {}
 
                 final = choose_and_confirm("pt-osc", again.get("version"))
@@ -416,11 +421,10 @@ def group_d():
                             # 計畫沒確認完就不能整單執行，而且要說清楚是哪一句、該怎麼做。
                             es, eb = call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
                             check("D1j 計畫未確認時整單執行被擋下，並指出哪一句與下一步",
-                                  [] if es == 422 and eb.get("code") == "plan_not_confirmed" and "#1" in eb.get("error", "") and "confirm the plan" in eb.get("error", "") else [f"HTTP {es} {eb}"])
+                                  [] if es == 422 and eb.get("code") == "plan_not_confirmed" and "#1" in eb.get("error", "") and "choose" in eb.get("error", "").lower() else [f"HTTP {es} {eb}"])
                             # 目標庫的 sql_mode 是空的（與 prod／testnet 相同）：原生 ALTER 要以嚴格模式執行，
                             # name 欄有 NULL 時 NULL→NOT NULL 必須報錯失敗、資料不動，而不是默默把 NULL 改成空字串。
                             call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": final.get("version")})
-                            call("POST", f"{base}/confirm", {})
                             call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
                             ended = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(b["ticket_no"])), 120)
                             rows = ticket_detail(b["ticket_no"]).get("executions") or [{}]
@@ -507,7 +511,6 @@ def plan_driven_execution():
     if us == 422:
         check("D6 依計畫整單執行（本機 Settings 未啟用 pt-osc，略過）", [])
         return
-    call("POST", f"{base}/confirm", {})
     confirmed = wait_for(lambda: (lambda cur: cur if all(i.get("status") != "confirming" for i in cur) else None)(call("GET", base)[1].get("items") or []), 360) or []
     if not confirmed or confirmed[1].get("status") != "confirmed":
         check("D6 依計畫整單執行（pt-osc Dry-run 應通過）", [f"items={confirmed}"])

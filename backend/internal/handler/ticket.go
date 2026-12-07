@@ -1904,9 +1904,12 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	executionPlan := h.ticketDetailExecutionPlan(r.Context(), ticket)
+
 	jsonOK(w, map[string]any{
 		"ticket":                            enrichedTicket,
 		"executions":                        executions,
+		"execution_plan":                    executionPlan,
 		"online_ddl_runs":                   onlineDDLRuns,
 		"online_ddl_modes":                  onlineDDLModes,
 		"online_ddl_eligible_execution_ids": onlineDDLEligibleExecutionIDs,
@@ -3053,6 +3056,12 @@ func (h *TicketHandler) ExecuteStatement(w http.ResponseWriter, r *http.Request)
 	}
 	if execRow.Status != "pending" {
 		jsonErr(w, http.StatusConflict, "statement is not pending")
+		return
+	}
+	// A statement whose plan item still waits for a person must be confirmed first, exactly as for a
+	// whole-ticket run; otherwise running statements one by one would bypass the plan.
+	if problem := h.executionPlanStatementProblem(r.Context(), ticket, execRow, request.Mode); problem != nil {
+		planError(w, problem.status, problem.code, problem.message)
 		return
 	}
 	ok, err := h.tickets.ClaimManualStatementExecution(r.Context(), ticket.ID, userID)

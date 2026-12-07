@@ -319,8 +319,8 @@ func (h *TicketHandler) writeExecutionPlan(w http.ResponseWriter, r *http.Reques
 	jsonOK(w, body)
 }
 
-// UpdateExecutionPlanItem lets an executor pick the mode and parameters of one statement. The item then
-// waits for confirmation again; an external tool choice is dry-run when it is confirmed.
+// UpdateExecutionPlanItem lets an executor pick the mode and parameters of one statement. Saving the choice
+// is the confirmation: native is confirmed at once, an external tool after a dry-run started here passes.
 func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.Request) {
 	executionID, err := strconv.ParseUint(chi.URLParam(r, "executionID"), 10, 64)
 	if err != nil || executionID == 0 {
@@ -427,7 +427,33 @@ func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.R
 			},
 		})
 	}
+	// The executor just decided how this statement runs, so the choice needs no second confirmation:
+	// native is confirmed at once, an external tool as soon as its dry-run passes.
+	if err := h.confirmChosenPlanItem(r.Context(), ticket, executionID, actor); err != nil {
+		planError(w, http.StatusInternalServerError, "plan_confirm_failed", "The choice was saved, but it could not be confirmed because of a server error. Reload the plan and press \"Confirm plan\".")
+		return
+	}
+	h.publishTicketUpdateByID(r.Context(), ticket.ID, ticket, &actor)
 	h.writeExecutionPlan(w, r, ticket.ID, nil)
+}
+
+// confirmChosenPlanItem confirms the item an executor just saved: a native choice immediately, an external
+// tool by starting its dry-run in the background (the item shows as confirming until it finishes).
+func (h *TicketHandler) confirmChosenPlanItem(ctx context.Context, ticket *model.Ticket, executionID, actor uint64) error {
+	plan, err := h.tickets.GetExecutionPlan(ctx, ticket.ID, executionID)
+	if err != nil || plan == nil || plan.Status != onlineddl.PlanStatusNeedsConfirm {
+		return err
+	}
+	if plan.Mode == onlineddl.ModeNative {
+		_, err = h.tickets.ConfirmExecutionPlanNative(ctx, plan.ID, plan.Version, actor)
+		return err
+	}
+	started, err := h.tickets.StartExecutionPlanDryRun(ctx, plan.ID, plan.Version)
+	if err != nil || !started {
+		return err
+	}
+	go h.runExecutionPlanConfirmations(context.WithoutCancel(ctx), ticket, []model.TicketExecutionPlan{*plan}, &actor)
+	return nil
 }
 
 // ConfirmExecutionPlan confirms the plan items waiting for confirmation: native items at once, external
@@ -511,6 +537,7 @@ func (h *TicketHandler) ConfirmExecutionPlan(w http.ResponseWriter, r *http.Requ
 	if len(skipped) > 0 {
 		extra["message"] = fmt.Sprintf("%d statement(s) were not confirmed because the platform could not choose a mode for them. Pick a mode for each of them, then confirm again.", len(skipped))
 	}
+	h.publishTicketUpdateByID(r.Context(), ticket.ID, ticket, &actor)
 	h.writeExecutionPlan(w, r, ticket.ID, extra)
 }
 
@@ -564,6 +591,8 @@ func (h *TicketHandler) runExecutionPlanConfirmations(ctx context.Context, ticke
 		if err := h.tickets.FinishExecutionPlanDryRun(ctx, plan.ID, status, mode, parameters, dryRunResult, confirmer); err != nil {
 			slog.Warn("store execution plan dry-run failed", "ticket_id", ticket.ID, "execution_id", plan.ExecutionID, "err", err)
 		}
+		// Open ticket pages reload, so the executor sees the dry-run result without refreshing.
+		h.publishTicketUpdateByID(ctx, ticket.ID, ticket, confirmedBy)
 	}
 }
 
@@ -597,7 +626,7 @@ func executionPlanDryRunMessage(outcome executionPlanDryRunOutcome, chosenMode s
 	case outcome.Busy:
 		return "Another gh-ost / pt-osc run is using this database instance, so the dry-run did not start. Confirm the plan again after that run has finished."
 	}
-	return "Every dry-run failed, so this statement needs a decision. Read the tool output of each attempt, then fix the cause and confirm again, or choose another mode."
+	return "Every dry-run failed, so this statement cannot run with this choice. Read the tool output of each attempt, then fix the cause and save the choice again, or choose another mode."
 }
 
 // forbidExecutionPlanChange rejects a caller who may not execute the ticket, with the same audit record and
@@ -611,4 +640,28 @@ func (h *TicketHandler) forbidExecutionPlanChange(w http.ResponseWriter, r *http
 	}
 	h.logForbiddenTicketAccess(r, ticket, action, "not_executor")
 	planError(w, http.StatusForbidden, "not_executor", "Only the executors assigned to this ticket by its workflow rule can change or confirm the execution plan, and by default not the person who submitted or reviewed it. Ask one of the executors listed on the ticket, or ask an administrator to add you to the executor group.")
+}
+
+// ticketDetailExecutionPlan returns the plan items shown on the ticket page: always a list, empty for
+// tickets without a plan. A ticket waiting for execution gets its plan built here if it has none yet.
+func (h *TicketHandler) ticketDetailExecutionPlan(ctx context.Context, ticket *model.Ticket) []model.TicketExecutionPlan {
+	empty := []model.TicketExecutionPlan{}
+	if ticket == nil || ticket.TicketType != model.TicketTypeDDL {
+		return empty
+	}
+	if ticket.Status == model.TicketStatusPendingExecution {
+		h.ensureTicketExecutionPlanBestEffort(ctx, ticket)
+		if err := h.tickets.ResetStaleExecutionPlanDryRuns(ctx, ticket.ID, executionPlanStaleDryRunSeconds); err != nil {
+			slog.Warn("reset stale execution plan dry-runs failed", "ticket_id", ticket.ID, "err", err)
+		}
+	}
+	plans, err := h.tickets.ListExecutionPlans(ctx, ticket.ID)
+	if err != nil {
+		slog.Warn("load ticket execution plan failed", "ticket_id", ticket.ID, "err", err)
+		return empty
+	}
+	if plans == nil {
+		return empty
+	}
+	return plans
 }

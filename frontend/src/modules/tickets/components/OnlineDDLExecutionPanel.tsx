@@ -3,12 +3,12 @@ import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { Loader2, Pause, Play, Settings2, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { ApiError } from '@/shared/api/client'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
-import type { OnlineDDLMode, OnlineDDLParameters, OnlineDDLRun, TicketExecution } from '@/shared/types/ticket'
+import type { ExecutionPlanItem, OnlineDDLMode, OnlineDDLParameters, OnlineDDLRun, TicketExecution } from '@/shared/types/ticket'
 import { controlOnlineDDL, dryRunOnlineDDL, getOnlineDDLRun, tuneOnlineDDL } from '@/modules/tickets/api'
 import { i18n } from '@/shared/i18n/i18n'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
+import { apiErrorText } from '@/modules/tickets/executionPlanErrors'
 
 type Props = {
   ticketRef: string
@@ -23,6 +23,22 @@ type Props = {
   busy: boolean
   onExecute: (mode: 'native' | OnlineDDLMode, parameters?: OnlineDDLParameters) => Promise<void>
   onRunChange: (run: OnlineDDLRun) => void
+  /** The platform's plan for this statement; its mode and parameters are the defaults of the panel. */
+  plan?: ExecutionPlanItem
+  /** Saves the mode / parameters picked here into the plan, which whole-ticket execution follows. */
+  onPlanSave?: (mode: 'native' | OnlineDDLMode, parameters?: OnlineDDLParameters, preset?: string) => Promise<void>
+  /** True while the ticket runs by its plan: the statement cannot be started or changed from here. */
+  planLocked?: boolean
+}
+
+type PanelMode = 'native' | OnlineDDLMode | ''
+
+// Statements where either choice can cost something: the platform leaves them to the executor and the
+// panel shows what each mode risks before the choice is saved.
+const riskyReasons = new Set(['unique_key_change', 'narrowing_change'])
+
+function planMode(plan?: ExecutionPlanItem): PanelMode {
+  return plan ? plan.mode : 'native'
 }
 
 const ghostDefaults: OnlineDDLParameters = {
@@ -37,8 +53,9 @@ const activeStatuses = new Set(['queued', 'running', 'paused', 'cancel_requested
 
 export function OnlineDDLExecutionPanel(props: Props) {
   const { t } = useTranslation()
-  const [mode, setMode] = useState<'native' | OnlineDDLMode>(props.run?.mode ?? 'native')
-  const [parameters, setParameters] = useState<OnlineDDLParameters>(() => props.run?.effective_parameters ?? ghostDefaults)
+  const [mode, setMode] = useState<PanelMode>(props.run?.mode ?? planMode(props.plan))
+  const [parameters, setParameters] = useState<OnlineDDLParameters>(() => props.run?.effective_parameters ?? props.plan?.parameters ?? ghostDefaults)
+  const [riskMode, setRiskMode] = useState<'native' | OnlineDDLMode | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [error, setError] = useState('')
   // Status refresh failures (e.g. network dropped while the laptop slept) are kept
@@ -56,6 +73,16 @@ export function OnlineDDLExecutionPanel(props: Props) {
       setParameters(run.effective_parameters)
     }
   }, [run])
+
+  // Follow the saved plan (someone else may have changed it, or a dry-run switched the tool).
+  const plan = props.plan
+  const planVersion = plan?.version
+  useEffect(() => {
+    if (run || !plan) return
+    setMode(plan.mode)
+    if (plan.parameters) setParameters(plan.parameters)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the plan version, not its identity
+  }, [planVersion, run])
 
   useEffect(() => {
     if (!run || !activeStatuses.has(run.status)) return
@@ -86,7 +113,12 @@ export function OnlineDDLExecutionPanel(props: Props) {
     }
   }, [executionId, onRunChange, ticketRef, run])
 
-  const editable = props.execution.status === 'pending' && !run
+  const editable = props.execution.status === 'pending' && !run && !props.planLocked && plan?.status !== 'confirming'
+  const savesToPlan = Boolean(plan && props.onPlanSave && props.canExecute)
+  // A statement whose plan still waits for a person cannot be run from its row either; items the platform
+  // confirmed on its own run without an extra step.
+  const planBlocksExecute = Boolean(plan && plan.status !== 'confirmed')
+  const risky = Boolean(plan && plan.status === 'needs_manual' && riskyReasons.has(plan.reasons?.reason ?? ''))
   const parameterRows = useMemo(() => mode === 'gh-ost'
     ? [
         ['max_load_threads_running', t('onlineDDLPanel.parameters.maxLoad'), 1, 10000],
@@ -106,12 +138,41 @@ export function OnlineDDLExecutionPanel(props: Props) {
       ] as const, [mode, t])
 
   function selectMode(next: 'native' | OnlineDDLMode) {
+    if (risky && savesToPlan) {
+      // The executor reads what each mode risks before the choice is saved.
+      setRiskMode(next)
+      return
+    }
+    applyMode(next)
+  }
+
+  function applyMode(next: 'native' | OnlineDDLMode) {
+    const nextParameters = next === 'gh-ost' ? ghostDefaults : next === 'pt-osc' ? ptoscDefaults : undefined
     setMode(next)
     setError('')
     setDryRun(undefined)
-    if (next === 'gh-ost') setParameters(ghostDefaults)
-    if (next === 'pt-osc') setParameters(ptoscDefaults)
+    if (nextParameters) setParameters(nextParameters)
     setModalOpen(next !== 'native')
+    // Native has nothing to configure, so it is saved at once. An external tool is only a draft until
+    // the executor presses "Save to plan" in the settings dialog; closing the dialog discards it.
+    if (savesToPlan && next === 'native') void act('plan', () => props.onPlanSave!(next))
+  }
+
+  // With a plan, the dialog edits a draft: leaving it without saving goes back to what the plan holds.
+  function closeModal() {
+    setModalOpen(false)
+    if (!savesToPlan || !plan || run) return
+    setMode(plan.mode)
+    setParameters(plan.parameters ?? ghostDefaults)
+    setDryRun(undefined)
+    setError('')
+  }
+
+  async function savePlanChoice() {
+    const tool = mode as OnlineDDLMode
+    const defaults = tool === 'gh-ost' ? ghostDefaults : ptoscDefaults
+    await props.onPlanSave!(tool, parameters, JSON.stringify(parameters) === JSON.stringify(defaults) ? 'standard' : 'custom')
+    setModalOpen(false)
   }
 
   function updateNumber(key: string, value: number) {
@@ -134,15 +195,16 @@ export function OnlineDDLExecutionPanel(props: Props) {
   }
 
   const eligible = props.onlineDDLEligible !== false
-  const modeDisabled = mode !== 'native' && (!eligible || props.modes[mode]?.enabled !== true || props.modes[mode]?.unavailable === true)
+  const modeDisabled = mode !== 'native' && mode !== '' && (!eligible || props.modes[mode]?.enabled !== true || props.modes[mode]?.unavailable === true)
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2" title={plan && !run && props.execution.status === 'pending' ? planReasonText(plan, t) || undefined : undefined}>
       <DropdownSelect
         ariaLabel={t('onlineDDLPanel.executionMode', { seq: props.execution.seq })}
         value={mode}
         disabled={!editable}
-        onChange={(value) => selectMode(value as 'native' | OnlineDDLMode)}
+        onChange={(value) => { if (value !== '') selectMode(value as 'native' | OnlineDDLMode) }}
         options={[
+          ...(mode === '' ? [{ value: '', label: t('executionPlan.chooseMode'), disabled: true }] : []),
           { value: 'native', label: t('onlineDDLPanel.native') },
           ...(['gh-ost', 'pt-osc'] as const).flatMap((tool) => props.modes[tool] ? [{
             value: tool,
@@ -151,20 +213,29 @@ export function OnlineDDLExecutionPanel(props: Props) {
           }] : []),
         ]}
         menuPortal
-        className="w-[120px] shrink-0"
+        className="w-[100px] shrink-0"
         triggerClassName="h-8"
       />
-      {mode !== 'native' ? (
+      {mode !== 'native' && mode !== '' ? (
         <button type="button" aria-label={t(run ? 'onlineDDLPanel.manage' : 'onlineDDLPanel.configure', { seq: props.execution.seq, mode })} onClick={() => setModalOpen(true)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-panel text-muted transition hover:bg-panel-soft hover:text-ink">
           <Settings2 className="h-3.5 w-3.5" />
         </button>
       ) : null}
-      {props.execution.status === 'pending' && props.canExecute && !run ? (
-        <button type="button" disabled={props.busy || Boolean(acting)} onClick={() => void act('execute', () => props.onExecute(mode, mode === 'native' ? undefined : parameters))} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[12px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-          {acting === 'execute' || props.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} {t('onlineDDLPanel.actions.execute')}
+      {props.execution.status === 'pending' && props.canExecute && !run && !props.planLocked ? (
+        <button type="button" disabled={props.busy || Boolean(acting) || mode === '' || planBlocksExecute} title={planBlocksExecute && plan ? planBlockedText(plan, t) : undefined} onClick={() => void act('execute', () => props.onExecute(mode as 'native' | OnlineDDLMode, mode === 'native' ? undefined : parameters))} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[12px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+          {acting === 'execute' || props.busy || plan?.status === 'confirming' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} {t('onlineDDLPanel.actions.execute')}
         </button>
       ) : null}
-      {modalOpen && mode !== 'native' ? createPortal(
+      {riskMode ? createPortal(
+        <PlanRiskDialog
+          seq={props.execution.seq}
+          plan={plan!}
+          chosen={riskMode}
+          onCancel={() => setRiskMode(null)}
+          onConfirm={() => { const next = riskMode; setRiskMode(null); applyMode(next) }}
+        />, document.body) : null}
+      {error && !modalOpen ? <span role="alert" className="max-w-[260px] text-[11px] leading-4 text-rose-700 dark:text-rose-300">{error}</span> : null}
+      {modalOpen && mode !== 'native' && mode !== '' ? createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" role="presentation">
           <div role="dialog" aria-modal="true" aria-labelledby={`online-ddl-title-${props.execution.id}`} className="max-h-[calc(100vh-2rem)] w-full max-w-4xl overflow-y-auto rounded-card border border-border bg-panel shadow-card">
             <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-border bg-panel px-5 py-4">
@@ -172,7 +243,7 @@ export function OnlineDDLExecutionPanel(props: Props) {
                 <h3 id={`online-ddl-title-${props.execution.id}`} className="text-[16px] font-semibold text-ink">{t('onlineDDLPanel.statement', { seq: props.execution.seq })} · {mode}</h3>
                 <p className="mt-1 text-[12px] text-muted">{t(`onlineDDLPanel.descriptions.${mode}`)}</p>
               </div>
-              <button type="button" aria-label={t('onlineDDLPanel.closeSettings')} onClick={() => setModalOpen(false)} disabled={Boolean(acting)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-panel-soft hover:text-ink disabled:opacity-50"><X className="h-4 w-4" /></button>
+              <button type="button" aria-label={t('onlineDDLPanel.closeSettings')} onClick={closeModal} disabled={Boolean(acting)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-panel-soft hover:text-ink disabled:opacity-50"><X className="h-4 w-4" /></button>
             </div>
             <div className="p-5">
               {run ? <div className="mb-4 flex items-center gap-2"><span className="rounded-full border border-border bg-panel-soft px-2 py-1 text-[11px] font-semibold text-muted">{run.mode} · {run.status}</span></div> : null}
@@ -200,7 +271,9 @@ export function OnlineDDLExecutionPanel(props: Props) {
                 ) : null}
               </div>
               {run && run.status !== 'planned' ? <RunStatus run={run} /> : null}
-              {run?.mode === 'gh-ost' && (run.status === 'running' || run.status === 'paused') && props.canExecute ? <RuntimeTuning run={run} busy={Boolean(acting)} onTune={(key, value) => act('tune', () => tuneOnlineDDL(props.ticketRef, props.execution.id, run.version, { [key]: value }))} /> : null}
+              {editable && savesToPlan ? <p className="mt-3 text-[12px] leading-5 text-muted">{t('executionPlan.draftHint')}</p> : null}
+              {plan && !run && plan.mode === mode ? <PlanDryRunResult plan={plan} /> : null}
+              {run?.mode === 'gh-ost' && (run.status === 'running' || run.status === 'paused') && props.canStop ? <RuntimeTuning run={run} busy={Boolean(acting)} onTune={(key, value) => act('tune', () => tuneOnlineDDL(props.ticketRef, props.execution.id, run.version, { [key]: value }))} /> : null}
               {run?.mode === 'pt-osc' && activeStatuses.has(run.status) ? <p className="mt-3 text-[11px] text-muted">{t('onlineDDLPanel.ptoscReadOnly')}</p> : null}
               {pollError && run && activeStatuses.has(run.status) ? <p role="status" className="mt-4 text-[12px] text-amber-700 dark:text-amber-300">{pollError}</p> : null}
               {error ? <p role="alert" className="mt-4 text-[12px] text-rose-700 dark:text-rose-300">{error}</p> : null}
@@ -208,12 +281,17 @@ export function OnlineDDLExecutionPanel(props: Props) {
             </div>
             <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-border bg-panel px-5 py-4">
               {run?.status === 'running' && props.canStop ? <ControlButton label={t('onlineDDLPanel.actions.pause')} icon={<Pause className="h-3.5 w-3.5" />} disabled={Boolean(acting)} onClick={() => void act('pause', () => controlOnlineDDL(props.ticketRef, props.execution.id, 'pause', run.version))} /> : null}
-              {run?.status === 'paused' && props.canExecute ? <ControlButton label={t('onlineDDLPanel.actions.resume')} icon={<Play className="h-3.5 w-3.5" />} disabled={Boolean(acting)} onClick={() => void act('resume', () => controlOnlineDDL(props.ticketRef, props.execution.id, 'resume', run.version))} /> : null}
+              {run?.status === 'paused' && props.canStop ? <ControlButton label={t('onlineDDLPanel.actions.resume')} icon={<Play className="h-3.5 w-3.5" />} disabled={Boolean(acting)} onClick={() => void act('resume', () => controlOnlineDDL(props.ticketRef, props.execution.id, 'resume', run.version))} /> : null}
               {run && (run.status === 'running' || run.status === 'paused') && props.canStop ? <ControlButton label={t('onlineDDLPanel.actions.cancel')} icon={<Square className="h-3.5 w-3.5" />} disabled={Boolean(acting)} danger onClick={() => void act('cancel', () => controlOnlineDDL(props.ticketRef, props.execution.id, 'cancel', run.version))} /> : null}
-              <button type="button" disabled={Boolean(acting)} onClick={() => setModalOpen(false)} className="h-9 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">{t('onlineDDLPanel.actions.close')}</button>
+              <button type="button" disabled={Boolean(acting)} onClick={closeModal} className="h-9 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">{t('onlineDDLPanel.actions.close')}</button>
+              {editable && savesToPlan ? (
+                <button type="button" disabled={modeDisabled || Boolean(acting)} onClick={() => void act('plan', savePlanChoice)} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">
+                  {acting === 'plan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} {t('executionPlan.saveParameters')}
+                </button>
+              ) : null}
               {editable ? (
                 <button type="button" disabled={!props.canExecute || modeDisabled || Boolean(acting)} onClick={() => void act('dry-run', async () => {
-                  setDryRun(await dryRunOnlineDDL(props.ticketRef, props.execution.id, mode, parameters))
+                  setDryRun(await dryRunOnlineDDL(props.ticketRef, props.execution.id, mode as OnlineDDLMode, parameters))
                 })} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">
                   {acting === 'dry-run' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} {t('onlineDDLPanel.actions.dryRun')}
                 </button>
@@ -221,6 +299,69 @@ export function OnlineDDLExecutionPanel(props: Props) {
             </div>
           </div>
         </div>, document.body) : null}
+    </div>
+  )
+}
+
+/** Why the platform suggested this mode, in one sentence. */
+export function planReasonText(plan: ExecutionPlanItem, t: (key: string, options?: Record<string, unknown>) => string) {
+  const reasons = plan.reasons
+  if (!reasons?.reason) return ''
+  const values = { rows: reasons.rows == null ? '?' : formatNumber(reasons.rows), threshold: formatNumber(reasons.threshold ?? 0) }
+  const base = t(`executionPlan.reasons.${reasons.reason}`, values)
+  return reasons.detail ? `${base} ${t(`executionPlan.details.${reasons.detail}`, values)}` : base
+}
+
+/** Why the row's Execute button is disabled, and what to do about it. */
+function planBlockedText(plan: ExecutionPlanItem, t: (key: string) => string) {
+  if (plan.status === 'needs_manual' && plan.dry_run_result?.attempts?.length) return t('executionPlan.executeBlocked.dry_run_failed')
+  return t(`executionPlan.executeBlocked.${plan.status}`)
+}
+
+function PlanDryRunResult({ plan }: { plan: ExecutionPlanItem }) {
+  const { t } = useTranslation()
+  const result = plan.dry_run_result
+  if (!result?.attempts?.length) return null
+  return (
+    <div className="mt-4 rounded-md border border-border bg-panel-soft p-3 text-[12px]">
+      <p className="font-semibold text-ink">{t('executionPlan.dryRun.title')}{plan.dry_run_at ? ` · ${formatDateTime(plan.dry_run_at, true)}` : ''}</p>
+      {result.attempts.map((attempt, index) => (
+        <div key={`${attempt.mode}-${index}`} className="mt-2">
+          <p className={attempt.success ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}>
+            {attempt.mode} · {t(attempt.success ? 'executionPlan.dryRun.passed' : 'executionPlan.dryRun.failed')}{attempt.error_code ? ` (${attempt.error_code})` : ''}
+          </p>
+          {attempt.output ? <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-[11px] text-ink">{attempt.output}</pre> : null}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Shown before an executor's choice is saved for a statement where every mode has a real downside. */
+function PlanRiskDialog({ seq, plan, chosen, onCancel, onConfirm }: { seq: number; plan: ExecutionPlanItem; chosen: 'native' | OnlineDDLMode; onCancel: () => void; onConfirm: () => void }) {
+  const { t } = useTranslation()
+  const kind = plan.reasons?.reason === 'unique_key_change' ? 'unique' : 'narrowing'
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" role="presentation">
+      <div role="dialog" aria-modal="true" aria-labelledby={`plan-risk-title-${plan.execution_id}`} className="max-h-[calc(100vh-2rem)] w-full max-w-2xl overflow-y-auto rounded-card border border-border bg-panel shadow-card">
+        <div className="border-b border-border px-5 py-4">
+          <h3 id={`plan-risk-title-${plan.execution_id}`} className="text-[16px] font-semibold text-ink">{t('executionPlan.risk.title', { seq })}</h3>
+          <p className="mt-1 text-[12px] leading-5 text-muted">{planReasonText(plan, t)}</p>
+          <p className="mt-1 text-[12px] leading-5 text-muted">{t('executionPlan.risk.intro')}</p>
+        </div>
+        <div className="grid gap-3 p-5">
+          {(['native', 'gh-ost', 'pt-osc'] as const).map((item) => (
+            <div key={item} className={`rounded-md border p-3 text-[12px] leading-5 ${item === chosen ? 'border-accent bg-panel-soft' : 'border-border'}`}>
+              <p className="font-semibold text-ink">{item === 'native' ? t('onlineDDLPanel.native') : item}{item === chosen ? ` · ${t('executionPlan.risk.yourChoice')}` : ''}</p>
+              <p className="mt-1 text-ink">{t(`executionPlan.risk.${kind}.${item === 'gh-ost' ? 'ghost' : item === 'pt-osc' ? 'ptosc' : 'native'}`)}</p>
+            </div>
+          ))}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
+          <button type="button" onClick={onCancel} className="h-9 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink">{t('executionPlan.risk.cancel')}</button>
+          <button type="button" onClick={onConfirm} className="h-9 rounded-md bg-brand px-3 text-[12px] font-semibold text-white">{t('executionPlan.risk.confirm', { mode: chosen === 'native' ? t('onlineDDLPanel.native') : chosen })}</button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -256,4 +397,4 @@ function NumberField({ label, value, min, max, disabled, onChange }: { label: st
 }
 function Metric({ label, value }: { label: string; value: string }) { return <div><span className="font-semibold text-muted">{label}</span><p className="mt-0.5 break-words text-ink">{value}</p></div> }
 function ControlButton({ label, icon, disabled, danger, onClick }: { label: string; icon: ReactNode; disabled: boolean; danger?: boolean; onClick: () => void }) { return <button type="button" disabled={disabled} onClick={onClick} className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12px] font-semibold disabled:opacity-50 ${danger ? 'border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'border-border bg-panel text-ink'}`}>{icon}{label}</button> }
-function errorMessage(error: unknown, fallback: string) { return error instanceof ApiError ? error.message : fallback }
+function errorMessage(error: unknown, fallback: string) { return apiErrorText(error, fallback) }
