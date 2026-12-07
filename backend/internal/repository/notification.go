@@ -34,6 +34,8 @@ type LarkTicketCard struct {
 	CardStage        string `db:"card_stage"`
 	MessageID        string `db:"message_id"`
 	LastTicketStatus string `db:"last_ticket_status"`
+	// CreatedAt is when the current message was sent; Lark refuses to update messages older than 14 days.
+	CreatedAt time.Time `db:"created_at"`
 }
 
 func (r *NotificationRepo) UpsertLarkTicketCard(ctx context.Context, card LarkTicketCard) error {
@@ -41,7 +43,7 @@ func (r *NotificationRepo) UpsertLarkTicketCard(ctx context.Context, card LarkTi
 	_, err := r.db.ExecContext(ctx, `INSERT INTO lark_ticket_cards
 		(ticket_id, user_id, card_stage, message_id, last_ticket_status, update_status, update_attempts, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, 'active', 0, ?, ?)
-		ON DUPLICATE KEY UPDATE message_id = VALUES(message_id), last_ticket_status = VALUES(last_ticket_status), update_status = 'active', update_attempts = 0, last_error = NULL, updated_at = VALUES(updated_at)`,
+		ON DUPLICATE KEY UPDATE message_id = VALUES(message_id), last_ticket_status = VALUES(last_ticket_status), update_status = 'active', update_attempts = 0, last_error = NULL, created_at = VALUES(created_at), updated_at = VALUES(updated_at)`,
 		card.TicketID, card.UserID, card.CardStage, card.MessageID, card.LastTicketStatus, now, now)
 	if err != nil {
 		return fmt.Errorf("upsert lark ticket card: %w", err)
@@ -51,7 +53,7 @@ func (r *NotificationRepo) UpsertLarkTicketCard(ctx context.Context, card LarkTi
 
 func (r *NotificationRepo) ListLarkTicketCards(ctx context.Context, ticketID uint64, cardStage string) ([]LarkTicketCard, error) {
 	items := []LarkTicketCard{}
-	if err := r.db.SelectContext(ctx, &items, `SELECT id, ticket_id, user_id, card_stage, message_id, last_ticket_status
+	if err := r.db.SelectContext(ctx, &items, `SELECT id, ticket_id, user_id, card_stage, message_id, last_ticket_status, created_at
 		FROM lark_ticket_cards WHERE ticket_id = ? AND card_stage = ? ORDER BY id`, ticketID, cardStage); err != nil {
 		return nil, fmt.Errorf("list lark ticket cards: %w", err)
 	}

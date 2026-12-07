@@ -12,6 +12,7 @@
   E2E_TARGET_HOST        Maestro app 連目標庫用的 host，預設 host.docker.internal
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
+  E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
   E2E_GROUPS             要跑的組別，預設 A,B,C,D
 """
 
@@ -24,7 +25,8 @@ import urllib.request
 
 BASE = os.environ.get("MAESTRO_API_URL", "http://localhost:8080/api").rstrip("/")
 DB = "e2e_app"
-CONNECTION_NAME = "sql-review-e2e target"
+# 平台的連線名稱不可與已刪除的連線重複；連線被刪除後，用 E2E_CONNECTION_NAME 指定新名稱。
+CONNECTION_NAME = os.environ.get("E2E_CONNECTION_NAME", "sql-review-e2e target")
 TITLE = "[sql-review-e2e]"
 
 # 測試依賴的規則設定。除 high_row_count 門檻外與 migration 預設一致：fixture 只有 2 萬列，

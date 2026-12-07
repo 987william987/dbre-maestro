@@ -151,11 +151,19 @@ func applyLarkPlanToCard(card *notification.Card, view larkPlanCardView) {
 // larkExecutionCardRenderState extends the render state of a pending execution card with the plan
 // signature, so a plan change (a confirmation, a finished dry-run) updates the cards already sent.
 func (h *TicketHandler) larkExecutionCardRenderState(ctx context.Context, ticket *model.Ticket, stage, renderState string) string {
-	if stage != larkTicketCardStageExecution || renderState != "pending_execution" {
+	if stage != larkTicketCardStageExecution {
 		return renderState
 	}
-	if view, ok := h.larkExecutionPlanView(ctx, ticket); ok {
-		return renderState + ":" + view.signature
+	switch renderState {
+	case "pending_execution":
+		if view, ok := h.larkExecutionPlanView(ctx, ticket); ok {
+			return renderState + ":" + view.signature
+		}
+	case "executing", "failed":
+		// Progress of a running tool and retries change what the card shows without a status change.
+		if view, ok := h.larkExecutionRunView(ctx, ticket, stage); ok {
+			return renderState + ":" + view.signature
+		}
 	}
 	return renderState
 }

@@ -27,6 +27,10 @@ type larkCardActionRequest struct {
 	Handled   bool
 	// PrecheckAt is the unix time of the pre-flight check a "仍要執行" button was rendered for.
 	PrecheckAt string
+	// ExecutionID and RunVersion identify the statement (and the tool run as the card showed it) for
+	// pause / resume / cancel / retry. They are references only: the server checks them against the ticket.
+	ExecutionID uint64
+	RunVersion  uint64
 	// PatternHash, Status and Option are only used by slow_query_status actions.
 	// Buttons carry status in value; overflow menus send the chosen option instead.
 	PatternHash string
@@ -102,10 +106,13 @@ func (h *TicketHandler) HandleLarkCardAction(ctx context.Context, actionReq lark
 		}
 		return resp, nil
 	}
-	if actionReq.Action == larkTicketActionHideDetails {
+	if actionReq.Action == larkTicketActionHideDetails || actionReq.Action == larkTicketActionRefresh {
 		resp, err := h.larkTicketSummaryResponse(ctx, actionReq, user.ID)
 		if err != nil {
 			return larkCardToast("error", err.Error()), err
+		}
+		if actionReq.Action == larkTicketActionRefresh {
+			resp["toast"] = map[string]string{"type": "success", "content": "已更新為最新狀態。"}
 		}
 		return resp, nil
 	}
@@ -127,9 +134,9 @@ func (h *TicketHandler) HandleLarkCardAction(ctx context.Context, actionReq lark
 		// Confirming the plan leaves the ticket pending execution, so the card stays actionable.
 		handled := actionReq.Action != larkTicketActionConfirmPlan || larkTicketCardContextHandled(updated, actionReq.CardStage, false)
 		card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, updated, h.ticketStateLabel(updated.Status), actionReq.CardStage, handled)
-		h.applyLarkExecutionPlan(ctx, updated, card, actionReq.CardStage, handled)
-		if actionReq.Action == larkTicketActionConfirmPlan {
-			resp = larkCardToast("success", "計畫已確認；需要 Dry-run 的語句會在背景執行，完成後卡片會更新。")
+		h.applyLarkExecutionState(ctx, updated, card, actionReq.CardStage, handled)
+		if toast, ok := larkTicketActionToasts[actionReq.Action]; ok {
+			resp = larkCardToast("success", toast)
 		}
 		resp["card"] = notification.BuildCardContent(*card)
 	}
@@ -161,7 +168,7 @@ func (h *TicketHandler) larkTicketSummaryResponse(ctx context.Context, action la
 
 	handled := larkTicketCardContextHandled(ticket, action.CardStage, action.Handled)
 	card := buildLarkTicketSummaryCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), action.CardStage, handled)
-	h.applyLarkExecutionPlan(actionCtx, ticket, card, action.CardStage, handled)
+	h.applyLarkExecutionState(actionCtx, ticket, card, action.CardStage, handled)
 	resp := larkCardToast("success", "工單詳情已收起。")
 	if card != nil {
 		resp["card"] = notification.BuildCardContent(*card)
@@ -197,6 +204,8 @@ func (h *TicketHandler) larkTicketDetailsResponse(ctx context.Context, action la
 		queryAccessItems = h.mustListQueryAccessItems(actionCtx, ticket.ID)
 	}
 	card := buildLarkTicketDetailCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), action.CardStage, handled, queryAccessItems)
+	// The expanded card keeps the same plan / progress section and buttons as the summary card.
+	h.applyLarkExecutionState(actionCtx, ticket, card, action.CardStage, handled)
 	resp := larkCardToast("success", "工單詳情已載入。")
 	if card != nil {
 		resp["card"] = notification.BuildCardContent(*card)
@@ -227,6 +236,14 @@ func validateLarkTicketActionStageForTicket(ticket *model.Ticket, action larkCar
 	case larkTicketActionExecute, larkTicketActionExecuteConfirmed, larkTicketActionConfirmPlan:
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageExecution || ticket.Status != model.TicketStatusPendingExecution {
 			return fmt.Errorf("ticket is no longer pending execution")
+		}
+	case larkTicketActionStmtPause, larkTicketActionStmtResume, larkTicketActionStmtCancel:
+		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageExecution || ticket.Status != model.TicketStatusExecuting {
+			return fmt.Errorf("工單已不在執行中，無法操作；請按「重新整理」或到平台查看最新狀態")
+		}
+	case larkTicketActionStmtRetry:
+		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageExecution || (ticket.Status != model.TicketStatusFailed && ticket.Status != model.TicketStatusExecuting) {
+			return fmt.Errorf("這一句已無法重試；請到平台查看最新狀態")
 		}
 	case larkTicketActionReject:
 		switch normalizeLarkTicketCardStage(action.CardStage) {
@@ -284,9 +301,11 @@ func parseLarkCardAction(payload map[string]any) larkCardActionRequest {
 		stringAt(payload, "ticket_no"),
 	)
 	return larkCardActionRequest{
-		Action:     larkFirstNonEmptyString(stringAt(value, "action"), stringAt(action, "action"), stringAt(payload, "action")),
-		Ticket:     ticket,
-		PrecheckAt: stringAt(value, "precheck_at"),
+		Action:      larkFirstNonEmptyString(stringAt(value, "action"), stringAt(action, "action"), stringAt(payload, "action")),
+		Ticket:      ticket,
+		PrecheckAt:  stringAt(value, "precheck_at"),
+		ExecutionID: uintFromAny(value["execution_id"]),
+		RunVersion:  uintFromAny(value["run_version"]),
 		CardStage: larkFirstNonEmptyString(
 			stringAt(value, "card_stage"),
 			stringAt(action, "card_stage"),
@@ -337,6 +356,24 @@ func (h *TicketHandler) executeLarkTicketAction(ctx context.Context, action lark
 	case larkTicketActionConfirmPlan:
 		body = `{}`
 		handlerFunc = h.ConfirmExecutionPlan
+	case larkTicketActionStmtPause:
+		body = fmt.Sprintf(`{"version":%d}`, action.RunVersion)
+		handlerFunc = h.PauseOnlineDDL
+	case larkTicketActionStmtResume:
+		body = fmt.Sprintf(`{"version":%d}`, action.RunVersion)
+		handlerFunc = h.ResumeOnlineDDL
+	case larkTicketActionStmtCancel:
+		body = fmt.Sprintf(`{"version":%d}`, action.RunVersion)
+		handlerFunc = h.CancelOnlineDDL
+	case larkTicketActionStmtRetry:
+		// Same guard as the web: look for lock holders before trying again, so a retry does not just
+		// queue behind the transaction that blocked the first attempt.
+		if ticket, _ := h.resolveTicketByRef(ctx, action.Ticket); ticket != nil {
+			if result, _, checkErr := h.computeDDLPrecheck(actionCtx, ticket, action.ExecutionID, larkCardDDLPrecheckTimeout); checkErr == nil && result.Status == ddlPrecheckStatusWarning {
+				return nil, fmt.Errorf("目標表仍有 MDL 持有者或長交易，現在重試很可能再次等鎖逾時。請到平台查看是誰持有鎖，處理後再重試（平台上也可以選擇仍要重試）")
+			}
+		}
+		handlerFunc = h.RetryStatementLockWait
 	default:
 		return nil, fmt.Errorf("unsupported lark ticket action")
 	}
@@ -346,6 +383,9 @@ func (h *TicketHandler) executeLarkTicketAction(ctx context.Context, action lark
 	req.Header.Set("Content-Type", "application/json")
 	routeCtx := chi.NewRouteContext()
 	routeCtx.URLParams.Add("id", action.Ticket)
+	if isLarkStatementAction(action.Action) {
+		routeCtx.URLParams.Add("executionID", strconv.FormatUint(action.ExecutionID, 10))
+	}
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx))
 	rec := httptest.NewRecorder()
 	handlerFunc(rec, req)
@@ -431,4 +471,41 @@ func larkFirstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// larkTicketActionToasts tells the executor what a card action did when the default "done" is not enough.
+var larkTicketActionToasts = map[string]string{
+	larkTicketActionConfirmPlan: "計畫已確認；需要 Dry-run 的語句會在背景執行，完成後卡片會更新。",
+	larkTicketActionStmtPause:   "已要求暫停，工具會在目前這一批資料複製完後停下。",
+	larkTicketActionStmtResume:  "已恢復執行。",
+	larkTicketActionStmtCancel:  "已要求取消；結果確認後卡片會更新。",
+	larkTicketActionStmtRetry:   "已重新執行這一句；成功後會自動接續剩下的語句。",
+}
+
+func uintFromAny(value any) uint64 {
+	switch v := value.(type) {
+	case float64:
+		if v > 0 {
+			return uint64(v)
+		}
+	case int:
+		if v > 0 {
+			return uint64(v)
+		}
+	case int64:
+		if v > 0 {
+			return uint64(v)
+		}
+	case uint64:
+		return v
+	case json.Number:
+		if parsed, err := v.Int64(); err == nil && parsed > 0 {
+			return uint64(parsed)
+		}
+	case string:
+		if parsed, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64); err == nil {
+			return parsed
+		}
+	}
+	return 0
 }

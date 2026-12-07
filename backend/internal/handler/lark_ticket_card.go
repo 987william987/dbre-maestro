@@ -218,11 +218,17 @@ func (h *TicketHandler) syncLarkTicketCardsByID(ctx context.Context, ticketID ui
 			if saved.LastTicketStatus == renderState {
 				continue
 			}
+			if larkTicketCardTooOldToUpdate(saved.CreatedAt, time.Now()) {
+				// Lark only updates messages for 14 days. A card that still has something to show is sent
+				// again as a new message, which then replaces the old one in the records.
+				h.resendLarkTicketCard(ctx, ticket, saved, stage)
+				continue
+			}
 			result, ok := seen[saved.MessageID]
 			if !ok {
 				handled := larkTicketCardContextHandled(ticket, stage, false)
 				card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, ticket, statusLabel, stage, handled)
-				h.applyLarkExecutionPlan(ctx, ticket, card, stage, handled)
+				h.applyLarkExecutionState(ctx, ticket, card, stage, handled)
 				result = h.lark.UpdateMessage(ctx, saved.MessageID, *card)
 				seen[saved.MessageID] = result
 			}
@@ -624,4 +630,50 @@ func larkDurationLabel(minutes int) string {
 		return fmt.Sprintf("%d 小時", minutes/60)
 	}
 	return fmt.Sprintf("%d 分鐘", minutes)
+}
+
+// larkTicketCardUpdateWindow stays under Lark's 14 day limit for updating a sent message.
+const larkTicketCardUpdateWindow = 13 * 24 * time.Hour
+
+func larkTicketCardTooOldToUpdate(sentAt, now time.Time) bool {
+	return !sentAt.IsZero() && now.Sub(sentAt) > larkTicketCardUpdateWindow
+}
+
+// resendLarkTicketCard sends the current state of a ticket to one recipient as a new card, because the
+// card they have can no longer be updated. Only tickets that still need attention are sent again.
+func (h *TicketHandler) resendLarkTicketCard(ctx context.Context, ticket *model.Ticket, saved repository.LarkTicketCard, stage string) {
+	if h.notifications == nil {
+		return
+	}
+	var event ticketNotificationEvent
+	switch {
+	case stage == larkTicketCardStageReview && ticket.Status == model.TicketStatusPendingReview:
+		event = ticketEventPendingReview
+	case stage == larkTicketCardStageExecution && (ticket.Status == model.TicketStatusPendingExecution || ticket.Status == model.TicketStatusExecuting || ticket.Status == model.TicketStatusFailed):
+		event = ticketEventPendingExecution
+	default:
+		// The ticket is finished; an outdated card that says "pending" is recorded so it is not retried.
+		_ = h.notifRepo.RecordLarkTicketCardUpdate(ctx, saved.ID, saved.LastTicketStatus, fmt.Errorf("lark card is older than 14 days and can no longer be updated"))
+		return
+	}
+	policy, ok := ticketNotificationPolicies[event]
+	if !ok {
+		return
+	}
+	notifType := policy.NotifType
+	// Built like a card update, so the buttons match the ticket's current state (no Execute on a running ticket).
+	handled := larkTicketCardContextHandled(ticket, stage, false)
+	card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), stage, handled)
+	if card == nil {
+		return
+	}
+	h.applyLarkExecutionState(ctx, ticket, card, stage, handled)
+	h.notifications.SendTicket(ctx, ticket, NotificationRoute{
+		RecipientIDs: []uint64{saved.UserID},
+		NotifyActor:  true,
+		NotifType:    notifType,
+		Title:        policy.Title,
+		Body:         "原本的 Lark 卡片已超過 14 天無法更新，這是同一張工單的最新狀態。\n" + h.buildTicketNotificationBody(ctx, ticket, ticket.Status),
+		LarkCard:     card,
+	})
 }

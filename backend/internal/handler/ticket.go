@@ -580,7 +580,7 @@ func (h *TicketHandler) dispatchTicketNotification(
 		h.ticketStateLabel(policy.Status),
 	)
 	// A pending execution card shows the execution plan and only offers what the plan allows.
-	h.applyLarkExecutionPlan(ctx, ticket, larkCard, larkTicketCardStageForNotification(policy.NotifType), larkTicketCardHandledForNotification(policy.NotifType))
+	h.applyLarkExecutionState(ctx, ticket, larkCard, larkTicketCardStageForNotification(policy.NotifType), larkTicketCardHandledForNotification(policy.NotifType))
 	h.notifications.SendTicket(ctx, ticket, NotificationRoute{
 		RecipientIDs: recipientIDs,
 		ActorID:      actorID,

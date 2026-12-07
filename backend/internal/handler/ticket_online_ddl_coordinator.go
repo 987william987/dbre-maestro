@@ -113,6 +113,10 @@ func (c *ticketOnlineDDLCoordinator) Queue(ctx context.Context, ticket *model.Ti
 		return nil, err
 	}
 	run, err := c.runs.CreateQueued(ctx, repository.OnlineDDLCreateInput{TicketID: ticket.ID, ExecutionID: execution.ID, ConnectionID: *ticket.DBConnectionID, ExecutorID: executorID, Mode: mode, SQLSHA256: statement.SQLSHA256, PreflightSHA256: fingerprint, ToolVersion: version, Parameters: parameters})
+	if err == nil {
+		// Lark cards follow the tool while it runs (phase, progress, paused) without anyone opening the platform.
+		go c.handler.watchLarkTicketCardProgress(ticket.ID, execution.ID)
+	}
 	if err == nil && c.handler.audit != nil {
 		_ = c.handler.audit.Log(ctx, repository.AuditEntry{ActorID: &executorID, ActorName: c.handler.auditActorName(ctx, &executorID, ""), ActionType: "ticket_online_ddl_queued", ResourceType: "ticket", ResourceID: &ticket.ID, Details: map[string]any{"execution_id": execution.ID, "mode": mode, "parameters": parameters}})
 	}
