@@ -47,10 +47,14 @@ func TestBuildLarkRunCardViewControlsFollowTheToolState(t *testing.T) {
 		t.Fatalf("cancel must ask first and say what it means: %+v", running.actions[1].Confirm)
 	}
 	block := running.markdown()
-	for _, want := range []string{"1. 原生｜**完成**", "2. gh-ost｜**執行中** 42.5%", "階段 copying rows", "預計剩餘 3m10s", "節流：max-load", "3. 原生｜**等待**"} {
+	for _, want := range []string{"**執行進度**：已完成 1／3 句", "第 2 句｜gh-ost｜**執行中** 42.5%", "階段 copying rows", "預計剩餘 3m10s", "節流：max-load"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("block %q does not contain %q", block, want)
 		}
+	}
+	// Finished and waiting statements are counted, not listed.
+	if strings.Contains(block, "ADD COLUMN a INT") || strings.Contains(block, "ADD INDEX i") {
+		t.Errorf("only the statement in progress is listed: %q", block)
 	}
 
 	paused := run
@@ -87,7 +91,7 @@ func TestBuildLarkRunCardViewOffersLockWaitRetry(t *testing.T) {
 	if got := actionNames(view.actions); got != "ticket_stmt_retry_lock_wait" || view.actions[0].Text != "重試 #1（1/3）" || view.actions[0].Value["execution_id"] != uint64(21) {
 		t.Fatalf("actions = %+v", view.actions)
 	}
-	if !strings.Contains(view.markdown(), "**失敗**") || !strings.Contains(view.markdown(), "錯誤：Error 1205") {
+	if !strings.Contains(view.markdown(), "<font color='red'>**第 1 句｜原生｜失敗**</font>") || !strings.Contains(view.markdown(), "錯誤：Error 1205") {
 		t.Fatalf("the failed statement must show its error: %q", view.markdown())
 	}
 
@@ -103,8 +107,8 @@ func TestBuildLarkRunCardViewOffersLockWaitRetry(t *testing.T) {
 	}
 }
 
-// A long ticket must keep the statement in progress on the card instead of only its first statements.
-func TestBuildLarkRunCardViewShowsTheStatementsAroundTheCurrentOne(t *testing.T) {
+// A long ticket shows how far it got and the statement in progress, not every statement.
+func TestBuildLarkRunCardViewCountsFinishedStatements(t *testing.T) {
 	executions := make([]model.TicketExecution, 0, 20)
 	for i := 1; i <= 20; i++ {
 		status := "pending"
@@ -116,11 +120,9 @@ func TestBuildLarkRunCardViewShowsTheStatementsAroundTheCurrentOne(t *testing.T)
 		executions = append(executions, model.TicketExecution{ID: uint64(i), Seq: i, SQLStmt: "ALTER TABLE t ADD COLUMN c INT", Status: status})
 	}
 	view := buildLarkRunCardView(&model.Ticket{Status: model.TicketStatusExecuting}, executions, nil, nil, 3, runCardBaseValue())
-	if len(view.lines) != larkPlanCardStatements || !strings.HasPrefix(view.lines[0], "9. ") || !strings.Contains(view.markdown(), "12. 原生｜**執行中**") {
-		t.Fatalf("lines = %v", view.lines)
-	}
-	if !strings.Contains(view.note, "顯示第 9–16 句，共 20 句") {
-		t.Fatalf("note = %q", view.note)
+	block := view.markdown()
+	if len(view.lines) != 1 || !strings.Contains(block, "**執行進度**：已完成 11／20 句") || !strings.Contains(block, "第 12 句｜原生｜**執行中**") {
+		t.Fatalf("block = %q", block)
 	}
 }
 

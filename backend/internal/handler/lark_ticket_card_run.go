@@ -35,8 +35,12 @@ func isLarkStatementAction(action string) bool {
 // larkRunCardView is what an execution-stage card shows once a DDL ticket is running or has failed:
 // every statement with its state, the progress of the external tool, and the controls that apply.
 type larkRunCardView struct {
+	// lines holds only the statements that are running, failed or stopped; finished and waiting ones are
+	// counted in the first line instead of listed.
 	lines     []string
-	note      string
+	total     int
+	completed int
+	hidden    int
 	actions   []notification.CardAction
 	signature string
 }
@@ -49,9 +53,9 @@ var larkStatementStatusLabels = map[string]string{
 	"stopped":   "已停止",
 }
 
-// buildLarkRunCardView lists up to larkPlanCardStatements statements around the one in progress.
+// buildLarkRunCardView counts the finished statements and lists only the ones that are running or failed.
 func buildLarkRunCardView(ticket *model.Ticket, executions []model.TicketExecution, runs []model.OnlineDDLRun, plans []model.TicketExecutionPlan, lockWaitMaxRetries int, baseValue map[string]any) larkRunCardView {
-	view := larkRunCardView{}
+	view := larkRunCardView{total: len(executions)}
 	runByExecution := map[uint64]model.OnlineDDLRun{}
 	for _, run := range runs {
 		runByExecution[run.ExecutionID] = run
@@ -59,25 +63,6 @@ func buildLarkRunCardView(ticket *model.Ticket, executions []model.TicketExecuti
 	modeByExecution := map[uint64]string{}
 	for _, plan := range plans {
 		modeByExecution[plan.ExecutionID] = plan.Mode
-	}
-
-	current := len(executions)
-	for i, execution := range executions {
-		if execution.Status != "completed" {
-			current = i
-			break
-		}
-	}
-	start := current - 3
-	if start+larkPlanCardStatements > len(executions) {
-		start = len(executions) - larkPlanCardStatements
-	}
-	if start < 0 {
-		start = 0
-	}
-	end := start + larkPlanCardStatements
-	if end > len(executions) {
-		end = len(executions)
 	}
 
 	var signature strings.Builder
@@ -89,7 +74,7 @@ func buildLarkRunCardView(ticket *model.Ticket, executions []model.TicketExecuti
 		}
 		return value
 	}
-	for i, execution := range executions {
+	for _, execution := range executions {
 		run, hasRun := runByExecution[execution.ID]
 		mode := modeByExecution[execution.ID]
 		if hasRun {
@@ -147,18 +132,25 @@ func buildLarkRunCardView(ticket *model.Ticket, executions []model.TicketExecuti
 			view.actions = append(view.actions, notification.CardAction{Action: larkTicketActionStmtRetry, Type: "primary", Value: valueFor(execution, nil),
 				Text: fmt.Sprintf("重試 #%d（%d/%d）", execution.Seq, execution.LockWaitRetryCount, lockWaitMaxRetries)})
 		}
-		if i < start || i >= end {
+		if execution.Status == "completed" {
+			view.completed++
+		}
+		if execution.Status == "completed" || execution.Status == "pending" {
+			continue
+		}
+		if len(view.lines) >= larkPlanCardStatements {
+			view.hidden++
 			continue
 		}
 		sqlText := strings.Join(strings.Fields(execution.SQLStmt), " ")
-		line := fmt.Sprintf("%d. %s｜**%s**%s　`%s`", execution.Seq, larkPlanModeLabel(mode), status, detail, larkCardCodeBlock(sqlText, 60))
+		line := fmt.Sprintf("第 %d 句｜%s｜**%s**%s\n`%s`", execution.Seq, larkPlanModeLabel(mode), status, detail, larkCardCodeBlock(sqlText, 80))
+		if execution.Status == "failed" || execution.Status == "stopped" {
+			line = fmt.Sprintf("<font color='red'>**第 %d 句｜%s｜%s**</font>\n`%s`", execution.Seq, larkPlanModeLabel(mode), status, larkCardCodeBlock(sqlText, 80))
+		}
 		if execution.Status == "failed" && execution.ErrorMsg != nil && strings.TrimSpace(*execution.ErrorMsg) != "" {
-			line += "\n　　錯誤：" + escapeLarkCardText(truncate(strings.TrimSpace(*execution.ErrorMsg), larkRunCardStatementErrorLen))
+			line += "\n錯誤：" + escapeLarkCardText(truncate(strings.TrimSpace(*execution.ErrorMsg), larkRunCardStatementErrorLen))
 		}
 		view.lines = append(view.lines, line)
-	}
-	if len(executions) > end-start {
-		view.note = fmt.Sprintf("顯示第 %d–%d 句，共 %d 句；其餘請到平台查看。", executions[start].Seq, executions[end-1].Seq, len(executions))
 	}
 	if ticket.Status == model.TicketStatusExecuting {
 		view.actions = append(view.actions, notification.CardAction{Action: larkTicketActionRefresh, Text: "重新整理", Type: "default", Value: cloneLarkCardActionValue(baseValue)})
@@ -170,10 +162,12 @@ func buildLarkRunCardView(ticket *model.Ticket, executions []model.TicketExecuti
 
 func (v larkRunCardView) markdown() string {
 	var b strings.Builder
-	b.WriteString("**執行進度**\n")
-	b.WriteString(strings.Join(v.lines, "\n"))
-	if v.note != "" {
-		b.WriteString("\n" + v.note)
+	fmt.Fprintf(&b, "**執行進度**：已完成 %d／%d 句", v.completed, v.total)
+	if len(v.lines) > 0 {
+		b.WriteString("\n" + strings.Join(v.lines, "\n"))
+	}
+	if v.hidden > 0 {
+		fmt.Fprintf(&b, "\n…另有 %d 句執行中或失敗，請到平台查看。", v.hidden)
 	}
 	return b.String()
 }
@@ -211,8 +205,9 @@ func (h *TicketHandler) applyLarkExecutionRun(ctx context.Context, ticket *model
 
 // applyLarkExecutionState makes an execution-stage card reflect the ticket: the plan while it waits for
 // execution, the progress once it runs. Every place that renders such a card goes through here.
-func (h *TicketHandler) applyLarkExecutionState(ctx context.Context, ticket *model.Ticket, card *notification.Card, cardStage string, handled bool) {
-	h.applyLarkExecutionPlan(ctx, ticket, card, cardStage, handled)
+// expanded is true for the "查看詳情" card, which has room for the statements that need attention.
+func (h *TicketHandler) applyLarkExecutionState(ctx context.Context, ticket *model.Ticket, card *notification.Card, cardStage string, handled, expanded bool) {
+	h.applyLarkExecutionPlan(ctx, ticket, card, cardStage, handled, expanded)
 	h.applyLarkExecutionRun(ctx, ticket, card, cardStage)
 }
 

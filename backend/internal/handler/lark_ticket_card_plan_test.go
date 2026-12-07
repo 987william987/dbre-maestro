@@ -43,6 +43,7 @@ func planView(statuses ...string) larkPlanCardView {
 
 // The card is where an executor acts without opening the platform, so its buttons must follow the plan:
 // Execute only when everything is confirmed, never a way to run a statement that still needs a decision.
+// The summary card stays one sentence long; which statements need attention is left to the expanded card.
 func TestApplyLarkPlanToCardButtonsFollowThePlan(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -50,54 +51,113 @@ func TestApplyLarkPlanToCardButtonsFollowThePlan(t *testing.T) {
 		actions  string
 		contains string
 	}{
-		{"all confirmed keeps Execute", planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusConfirmed),
-			"ticket_execute,ticket_reject,ticket_view_details", "計畫已全部確認"},
+		{"all confirmed and native keeps Execute and adds nothing", planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusConfirmed),
+			"ticket_execute,ticket_reject,ticket_view_details", ""},
 		{"waiting for confirmation offers Confirm plan instead of Execute", planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusNeedsConfirm),
-			"ticket_plan_confirm,ticket_reject,ticket_view_details", "有 1 句等待確認"},
+			"ticket_plan_confirm,ticket_reject,ticket_view_details", "有 1 句等待確認，按「確認計畫」後才能執行；點「查看詳情」看細節"},
 		{"needs a decision removes Execute and sends the executor to the platform", planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusNeedsManual),
 			"ticket_reject,ticket_view_details", "有 1 句需要人工選擇執行方式"},
 		{"needs a decision and confirmation still lets the suggestions be confirmed", planView(onlineddl.PlanStatusNeedsConfirm, onlineddl.PlanStatusNeedsManual),
-			"ticket_plan_confirm,ticket_reject,ticket_view_details", "請點上方連結到平台"},
+			"ticket_plan_confirm,ticket_reject,ticket_view_details", "到平台選好方式並儲存"},
 		{"running dry-run offers neither Execute nor Confirm", planView(onlineddl.PlanStatusConfirming, onlineddl.PlanStatusNeedsConfirm),
 			"ticket_reject,ticket_view_details", "正在跑 Dry-run"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			card := &notification.Card{Actions: executionCardActions()}
-			applyLarkPlanToCard(card, tc.view)
+			applyLarkPlanToCard(card, tc.view, false)
 			if got := strings.Join(cardActionNames(card), ","); got != tc.actions {
 				t.Fatalf("actions = %s, want %s", got, tc.actions)
 			}
+			if tc.contains == "" {
+				if len(card.MarkdownBlocks) != 0 {
+					t.Fatalf("a ready native plan must add nothing to the summary card: %q", card.MarkdownBlocks)
+				}
+				return
+			}
 			if len(card.MarkdownBlocks) != 1 || !strings.Contains(card.MarkdownBlocks[0], tc.contains) {
 				t.Fatalf("plan block %q does not contain %q", card.MarkdownBlocks, tc.contains)
+			}
+			if strings.Contains(card.MarkdownBlocks[0], "ALTER TABLE") {
+				t.Fatalf("the summary card must not list statements: %q", card.MarkdownBlocks[0])
 			}
 		})
 	}
 }
 
-// Cards already sent are only updated when their render state changes, so the signature must change with
-// anything the card shows and stay the same otherwise. Long tickets must not blow up the card either.
-func TestBuildLarkPlanCardView(t *testing.T) {
-	waiting := planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusNeedsConfirm)
-	if waiting.total != 2 || waiting.needsConfirm != 1 || waiting.ready() {
+// The expanded card shows the SQL once. Each statement carries the mode it will run in, and one that still
+// needs someone stands out with its status and the reason; a second copy of the statements would only make
+// the card longer. Cards already sent are updated when the signature changes, so it must follow the plan.
+func TestLarkPlanCardExpandedShowsSQLOnceWithThePlan(t *testing.T) {
+	executions := []model.TicketExecution{
+		{ID: 1, Seq: 1, SQLStmt: "ALTER TABLE t ADD COLUMN c INT"},
+		{ID: 2, Seq: 2, SQLStmt: "ALTER TABLE t MODIFY v BIGINT"},
+		{ID: 3, Seq: 3, SQLStmt: "ALTER TABLE t ADD UNIQUE KEY uk (v)"},
+	}
+	waiting := buildLarkPlanCardView([]model.TicketExecutionPlan{
+		{ExecutionID: 1, Mode: onlineddl.ModeNative, Status: onlineddl.PlanStatusConfirmed},
+		{ExecutionID: 2, Mode: onlineddl.ModeGhost, Status: onlineddl.PlanStatusNeedsConfirm, Reasons: model.NullableJSON(`{"reason":"blocks_writes"}`)},
+		{ExecutionID: 3, Mode: "", Status: onlineddl.PlanStatusNeedsManual, Reasons: model.NullableJSON(`{"reason":"unique_key_change"}`)},
+	}, executions)
+	if waiting.total != 3 || waiting.needsConfirm != 1 || waiting.needsManual != 1 || waiting.ready() {
 		t.Fatalf("view = %+v", waiting)
 	}
-	if !strings.Contains(waiting.lines[1], "2. 原生｜**需確認**") || !strings.Contains(waiting.lines[1], "`ALTER TABLE t ADD COLUMN c INT`") {
-		t.Fatalf("line = %q, want the statement number, mode, status and the SQL on one line", waiting.lines[1])
+
+	card := &notification.Card{
+		Actions:        executionCardActions(),
+		MarkdownBlocks: []string{"**說明**\ntest", larkTicketSQLBlockPrefix + "```sql\nALTER TABLE t ADD COLUMN c INT;\nALTER TABLE t MODIFY v BIGINT;\n```"},
 	}
-	if again := planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusNeedsConfirm); again.signature != waiting.signature {
-		t.Fatalf("the same plan must keep its signature: %s vs %s", again.signature, waiting.signature)
+	applyLarkPlanToCard(card, waiting, true)
+	if len(card.MarkdownBlocks) != 3 || card.MarkdownBlocks[0] != "**說明**\ntest" {
+		t.Fatalf("blocks = %q, want the description, the annotated SQL and the summary sentence", card.MarkdownBlocks)
 	}
-	if confirmed := planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusConfirmed); confirmed.signature == waiting.signature || !confirmed.ready() {
-		t.Fatalf("a confirmed plan must have another signature and be ready: %+v", confirmed)
+	listing := card.MarkdownBlocks[1]
+	for _, want := range []string{
+		"**SQL 與執行計畫**",
+		"**第 1 句**｜原生\n```sql\nALTER TABLE t ADD COLUMN c INT\n```",
+		"<font color='red'>**第 2 句｜gh-ost｜需確認**</font>　原生執行會整段擋住寫入\n```sql\nALTER TABLE t MODIFY v BIGINT\n```",
+		"<font color='red'>**第 3 句｜未選擇｜需人工**</font>　新增唯一鍵或主鍵",
+	} {
+		if !strings.Contains(listing, want) {
+			t.Errorf("listing %q does not contain %q", listing, want)
+		}
+	}
+	for _, sql := range []string{"ADD COLUMN c INT", "MODIFY v BIGINT", "ADD UNIQUE KEY uk"} {
+		if strings.Count(strings.Join(card.MarkdownBlocks, "\n"), sql) != 1 {
+			t.Errorf("%q must appear exactly once on the expanded card: %q", sql, card.MarkdownBlocks)
+		}
+	}
+	if !strings.Contains(card.MarkdownBlocks[2], "有 1 句需要人工選擇執行方式") {
+		t.Errorf("the summary sentence stays below the listing: %q", card.MarkdownBlocks[2])
 	}
 
-	statuses := make([]string, 12)
-	for i := range statuses {
-		statuses[i] = onlineddl.PlanStatusConfirmed
+	confirmed := buildLarkPlanCardView([]model.TicketExecutionPlan{
+		{ExecutionID: 1, Mode: onlineddl.ModeNative, Status: onlineddl.PlanStatusConfirmed},
+		{ExecutionID: 2, Mode: onlineddl.ModeGhost, Status: onlineddl.PlanStatusConfirmed},
+	}, executions)
+	if !confirmed.ready() || confirmed.signature == waiting.signature || confirmed.summary() != "**執行計畫**：已全部確認，第 2 句用 gh-ost，其餘用原生執行。" {
+		t.Fatalf("a confirmed plan must be ready, change the signature and name the tool statements: %+v %q", confirmed, confirmed.summary())
 	}
-	long := planView(statuses...)
-	if len(long.lines) != larkPlanCardStatements || !strings.Contains(long.markdown(), "另有 4 句，請到平台查看") {
-		t.Fatalf("a long plan must list %d statements and count the rest: %d lines, %q", larkPlanCardStatements, len(long.lines), long.markdown())
+	if listing := confirmed.sqlWithPlan(); strings.Contains(listing, "<font") || !strings.Contains(listing, "**第 2 句**｜gh-ost") {
+		t.Errorf("confirmed statements show their mode without a red mark: %q", listing)
+	}
+}
+
+// A ticket with many long statements must not push the card past Lark's size limit: the listing stays
+// within the SQL budget the card had before and says how many statements were left out.
+func TestLarkPlanCardSQLListingStaysWithinTheBudget(t *testing.T) {
+	var plans []model.TicketExecutionPlan
+	var executions []model.TicketExecution
+	for i := 1; i <= 40; i++ {
+		plans = append(plans, model.TicketExecutionPlan{ExecutionID: uint64(i), Mode: onlineddl.ModeGhost, Status: onlineddl.PlanStatusNeedsConfirm})
+		executions = append(executions, model.TicketExecution{ID: uint64(i), Seq: i, SQLStmt: "ALTER TABLE t MODIFY v BIGINT COMMENT '" + strings.Repeat("x", 300) + "'"})
+	}
+	listing := buildLarkPlanCardView(plans, executions).sqlWithPlan()
+	shown := strings.Count(listing, "```sql")
+	if shown == 0 || shown >= 40 || len([]rune(listing)) > larkPlanSQLBudget+shown*120+200 {
+		t.Fatalf("listing shows %d statements in %d characters", shown, len([]rune(listing)))
+	}
+	if !strings.Contains(listing, "句未顯示，請到平台查看完整內容") {
+		t.Fatalf("the listing must say that statements were left out: %q", listing[len(listing)-80:])
 	}
 }

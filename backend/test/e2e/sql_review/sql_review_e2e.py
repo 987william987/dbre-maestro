@@ -204,7 +204,7 @@ def group_a():
     expect("A3 utf8mb3 建表", *ticket_review("ddl", utf8), "error", ["使用 utf8"])
     expect("A4 ADD COLUMN → INSTANT", *ticket_review("ddl", alter + "ADD COLUMN c1 INT NOT NULL DEFAULT 0 COMMENT 'c1'"), "pass", ["執行方式：INSTANT"])
     expect("A5 INT→BIGINT → COPY", *ticket_review("ddl", alter + "MODIFY amount BIGINT NOT NULL DEFAULT 0 COMMENT 'amount'"), "warn",
-           ["原生預計執行方式：COPY", "gh-ost", "欄位變更屬於安全放寬"], ["可能遺失或改變現有資料"])
+           ["原生預計執行方式：COPY", "gh-ost"], ["可能遺失或改變現有資料", "安全放寬"])
     modify_name = alter + "MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
     expect("A6 NULL→NOT NULL → INPLACE 重建（未超門檻）", *ticket_review("ddl", modify_name), "warn",
            ["INPLACE", "重建整張表", "欄位變更可能遺失或改變現有資料：name"], ["gh-ost", "無法判斷", "約", "安全放寬"])
