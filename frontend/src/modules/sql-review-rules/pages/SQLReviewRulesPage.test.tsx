@@ -158,6 +158,28 @@ describe('SQLReviewRulesPage', () => {
     expect(screen.getByDisplayValue('N/A')).toBeDisabled()
   })
 
+  // Turning ddl_table_rebuild off looks like silencing one warning, but it also stops the platform from
+  // choosing how DDL runs. The admin must see that before saving.
+  it('warns that turning off ddl_table_rebuild disables automatic mode selection', async () => {
+    mockedListSQLReviewRules.mockResolvedValue({
+      rules: [{ id: 2, rule_name: 'ddl_table_rebuild', enabled: true, threshold: 5000000, description: 'legacy text', updated_by: 1, updated_at: '2026-01-01T00:00:00Z' }],
+    })
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <SQLReviewRulesPage />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('ddl_table_rebuild')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('switch'))
+    expect(screen.getByRole('alert')).toHaveTextContent('every ALTER of a DDL ticket needs a person to choose its mode')
+  })
+
   // Count/width/prefix limits come from the database standard but differ per team, so DBAs must be able to
   // tune them; the placeholder must name the unit (an index count is not a row limit).
   it('lets DBAs tune standard rule thresholds with rule-specific labels', async () => {

@@ -59,6 +59,13 @@ type CardAction struct {
 	Type   string
 	URL    string
 	Value  map[string]any
+	// Confirm makes Lark ask before the callback is sent (for actions that are hard to undo).
+	Confirm *CardConfirm
+}
+
+type CardConfirm struct {
+	Title string
+	Text  string
 }
 
 // Client sends Lark notifications with retry logic.
@@ -612,6 +619,12 @@ func buildCardButton(action CardAction) map[string]any {
 		behavior["value"] = value
 	}
 	button["behaviors"] = []any{behavior}
+	if action.Confirm != nil && strings.TrimSpace(action.Confirm.Title) != "" {
+		button["confirm"] = map[string]any{
+			"title": map[string]string{"tag": "plain_text", "content": strings.TrimSpace(action.Confirm.Title)},
+			"text":  map[string]string{"tag": "plain_text", "content": strings.TrimSpace(action.Confirm.Text)},
+		}
+	}
 	return button
 }
 

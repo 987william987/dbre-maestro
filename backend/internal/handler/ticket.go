@@ -568,6 +568,19 @@ func (h *TicketHandler) dispatchTicketNotification(
 		return
 	}
 	body := h.buildTicketNotificationBody(ctx, ticket, policy.Status)
+	larkCard := buildLarkTicketCard(
+		ctx,
+		h.settings,
+		h.dbConns,
+		h.users,
+		h.appBaseURL,
+		ticket,
+		policy.Title,
+		policy.NotifType,
+		h.ticketStateLabel(policy.Status),
+	)
+	// A pending execution card shows the execution plan and only offers what the plan allows.
+	h.applyLarkExecutionState(ctx, ticket, larkCard, larkTicketCardStageForNotification(policy.NotifType), larkTicketCardHandledForNotification(policy.NotifType))
 	h.notifications.SendTicket(ctx, ticket, NotificationRoute{
 		RecipientIDs: recipientIDs,
 		ActorID:      actorID,
@@ -575,17 +588,7 @@ func (h *TicketHandler) dispatchTicketNotification(
 		NotifType:    policy.NotifType,
 		Title:        policy.Title,
 		Body:         body,
-		LarkCard: buildLarkTicketCard(
-			ctx,
-			h.settings,
-			h.dbConns,
-			h.users,
-			h.appBaseURL,
-			ticket,
-			policy.Title,
-			policy.NotifType,
-			h.ticketStateLabel(policy.Status),
-		),
+		LarkCard:     larkCard,
 	})
 }
 
@@ -1265,6 +1268,7 @@ func (h *TicketHandler) finishNoApprovalWorkflow(ctx context.Context, ticket *mo
 	if updated != nil {
 		ticket = updated
 	}
+	h.ensureTicketExecutionPlanBestEffort(ctx, ticket)
 	if h.shouldAutoExecuteAfterApproval(ticket, resolution) {
 		if err := h.startWorkflowAutoExecution(ctx, ticket, actorID, resolution, comment); err != nil {
 			return ticket, err
@@ -1903,9 +1907,12 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	executionPlan := h.ticketDetailExecutionPlan(r.Context(), ticket)
+
 	jsonOK(w, map[string]any{
 		"ticket":                            enrichedTicket,
 		"executions":                        executions,
+		"execution_plan":                    executionPlan,
 		"online_ddl_runs":                   onlineDDLRuns,
 		"online_ddl_modes":                  onlineDDLModes,
 		"online_ddl_eligible_execution_ids": onlineDDLEligibleExecutionIDs,
@@ -2372,6 +2379,10 @@ func (h *TicketHandler) auditActorName(ctx context.Context, actorID *uint64, fal
 	if actorID == nil || h.users == nil {
 		return ""
 	}
+	if *actorID == 0 {
+		// No user: the platform acted on its own (automatic execution).
+		return "workflow automation"
+	}
 	name, err := h.lookupUsername(ctx, *actorID)
 	if err != nil {
 		return ""
@@ -2507,6 +2518,7 @@ func (h *TicketHandler) Approve(w http.ResponseWriter, r *http.Request) {
 		if updated != nil {
 			ticket = updated
 		}
+		h.ensureTicketExecutionPlanBestEffort(r.Context(), ticket)
 		resolution, resolveErr := h.ticketWorkflowResolution(r.Context(), ticket)
 		if resolveErr != nil {
 			jsonErr(w, http.StatusInternalServerError, "load workflow resolution failed")
@@ -2569,14 +2581,24 @@ func (h *TicketHandler) startWorkflowAutoExecution(ctx context.Context, ticket *
 	if err := h.enforceChangePlanExecutionGate(ctx, ticket, 0); err != nil {
 		return err
 	}
-	ok, err := h.tickets.StartExecution(ctx, ticket.ID, 0, model.TicketExecutionRunModeWorkflowAuto, nil)
+	if h.ticketHasExecutionPlan(ctx, ticket) {
+		// A ticket with an execution plan runs by it. Confirming the plan (dry-runs included) and waiting
+		// for a busy table take minutes, so that happens in the background and the approval returns now.
+		go h.runWorkflowAutoExecutionByPlanSafely(ticket, actorID, resolution, notification)
+		return nil
+	}
+	return h.beginWorkflowAutoRun(ctx, ticket, actorID, resolution, notification, model.TicketExecutionRunModeWorkflowAuto, nil)
+}
+
+// beginWorkflowAutoRun moves the ticket to executing and starts the run that needs no person.
+func (h *TicketHandler) beginWorkflowAutoRun(ctx context.Context, ticket *model.Ticket, actorID *uint64, resolution *model.WorkflowResolution, notification, mode string, extraAudit map[string]any) error {
+	ok, err := h.tickets.StartExecution(ctx, ticket.ID, 0, mode, nil)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return fmt.Errorf("ticket already taken by another executor")
 	}
-	mode := model.TicketExecutionRunModeWorkflowAuto
 	ticket.ExecutionRunMode = &mode
 	details := map[string]any{
 		"automated":          true,
@@ -2588,6 +2610,9 @@ func (h *TicketHandler) startWorkflowAutoExecution(ctx context.Context, ticket *
 	}
 	if resolution.RuleID != nil {
 		details["workflow_rule_id"] = *resolution.RuleID
+	}
+	for key, value := range extraAudit {
+		details[key] = value
 	}
 	details = h.ticketAuditDetails(ctx, ticket, details)
 	h.audit.Log(ctx, repository.AuditEntry{
@@ -2794,7 +2819,13 @@ func (h *TicketHandler) Stop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if isFullTicketExecutionRunMode(ticket.ExecutionRunMode) {
+	if cancelled, cancelErr := h.cancelPlanBatchRunningTool(r.Context(), ticket, userID); cancelErr != nil {
+		writeOnlineDDLError(w, cancelErr)
+		return
+	} else if cancelled {
+		// The tool decides the outcome: once it stops, the ticket becomes failed, or stopped when the
+		// statement had already been applied.
+	} else if isFullTicketExecutionRunMode(ticket.ExecutionRunMode) {
 		if err := h.tickets.MarkCompleted(r.Context(), id, model.TicketStatusFailed); err != nil {
 			jsonErr(w, http.StatusInternalServerError, "stop failed")
 			return
@@ -2878,8 +2909,19 @@ func (h *TicketHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A DDL ticket with an execution plan runs by that plan; it must be fully confirmed first.
+	planItems, planProblem := h.executionPlanForRun(r.Context(), ticket)
+	if planProblem != nil {
+		planError(w, planProblem.status, planProblem.code, planProblem.message)
+		return
+	}
+
 	// Scheduled execution: store scheduled_at and return without running
 	if req.ScheduledAt != nil && req.ScheduledAt.After(time.Now()) {
+		if problem := executionPlanScheduleProblem(planItems); problem != nil {
+			planError(w, problem.status, problem.code, problem.message)
+			return
+		}
 		if err := h.tickets.SetScheduled(r.Context(), id, userID, *req.ScheduledAt); err != nil {
 			jsonErr(w, http.StatusInternalServerError, "set scheduled time failed")
 			return
@@ -2921,6 +2963,9 @@ func (h *TicketHandler) Execute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(planItems) > 0 {
+		runMode = model.TicketExecutionRunModePlanBatch
+	}
 	ok, err := h.tickets.StartExecution(r.Context(), id, userID, runMode, dmlExecutionMode)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "execution start failed")
@@ -2942,7 +2987,7 @@ func (h *TicketHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		ActionType:   "ticket_execute_start",
 		ResourceType: "ticket",
 		ResourceID:   &id,
-		Details:      executionAuditDetails(h.ticketAuditDetails(r.Context(), ticket, nil), comment),
+		Details:      executionAuditDetails(h.ticketAuditDetails(r.Context(), ticket, executionPlanAuditSnapshot(planItems)), comment),
 		IPAddress:    clientIP(r),
 	})
 
@@ -3031,6 +3076,12 @@ func (h *TicketHandler) ExecuteStatement(w http.ResponseWriter, r *http.Request)
 	}
 	if execRow.Status != "pending" {
 		jsonErr(w, http.StatusConflict, "statement is not pending")
+		return
+	}
+	// A statement whose plan item still waits for a person must be confirmed first, exactly as for a
+	// whole-ticket run; otherwise running statements one by one would bypass the plan.
+	if problem := h.executionPlanStatementProblem(r.Context(), ticket, execRow, request.Mode); problem != nil {
+		planError(w, problem.status, problem.code, problem.message)
 		return
 	}
 	ok, err := h.tickets.ClaimManualStatementExecution(r.Context(), ticket.ID, userID)
@@ -3215,10 +3266,18 @@ func (h *TicketHandler) RetryStatementLockWait(w http.ResponseWriter, r *http.Re
 		IPAddress:    clientIP(r),
 	})
 	h.queueLarkTicketCardSync(ticket.ID)
-	mode := model.TicketExecutionRunModeManualStatement
-	ticket.ExecutionRunMode = &mode
 	execRow.Status = "pending"
 	execRow.LockWaitRetryCount = attempt
+	if ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModePlanBatch {
+		// A plan-driven run stays plan-driven: after the retried statement succeeds the remaining
+		// statements continue by the plan without another click.
+		go h.runPlanBatchLockWaitRetrySafely(ticket, *execRow, userID)
+		updated, _ := h.tickets.GetByID(r.Context(), ticket.ID)
+		jsonOK(w, updated)
+		return
+	}
+	mode := model.TicketExecutionRunModeManualStatement
+	ticket.ExecutionRunMode = &mode
 	go h.runTicketStatementExecutionSafely(ticket, *execRow, userID, true)
 	updated, _ := h.tickets.GetByID(r.Context(), ticket.ID)
 	jsonOK(w, updated)
@@ -3351,7 +3410,8 @@ func isFullTicketExecutionRunMode(runMode *string) bool {
 		return false
 	}
 	switch strings.TrimSpace(*runMode) {
-	case model.TicketExecutionRunModeBatch, model.TicketExecutionRunModeWorkflowAuto, model.TicketExecutionRunModeWholeTicket:
+	case model.TicketExecutionRunModeBatch, model.TicketExecutionRunModeWorkflowAuto, model.TicketExecutionRunModeWholeTicket,
+		model.TicketExecutionRunModePlanBatch:
 		return true
 	default:
 		return false
@@ -3466,12 +3526,29 @@ func (h *TicketHandler) runTicketSQL(ticket *model.Ticket, executorID uint64, op
 		return
 	}
 
+	planBatch := ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModePlanBatch
+	plansByExecution := map[uint64]model.TicketExecutionPlan{}
+	if planBatch {
+		plans, planErr := h.tickets.ListExecutionPlans(ctx, ticket.ID)
+		if planErr != nil {
+			h.finishTicketExecutionStartFailure(ctx, ticket, executorID, opts, "load execution plan failed: "+planErr.Error())
+			return
+		}
+		for _, plan := range plans {
+			plansByExecution[plan.ExecutionID] = plan
+		}
+	}
+
 	for _, execRow := range executions {
 		stmt := strings.TrimSpace(execRow.SQLStmt)
 		if execRow.Status != "pending" {
 			if execRow.Status == "failed" || execRow.Status == "stopped" {
 				finalStatus = model.TicketStatusFailed
 				break
+			}
+			if planBatch && execRow.Status == "running" {
+				// An external tool is still working on this statement; the loop resumes when it finishes.
+				return
 			}
 			continue
 		}
@@ -3482,7 +3559,24 @@ func (h *TicketHandler) runTicketSQL(ticket *model.Ticket, executorID uint64, op
 			return
 		}
 
+		if plan, ok := plansByExecution[execRow.ID]; planBatch && ok && (plan.Mode == onlineddl.ModeGhost || plan.Mode == onlineddl.ModePTOSC) {
+			if queueErr := h.queuePlannedOnlineDDL(ctx, ticket, &execRow, executorID, plan); queueErr != nil {
+				message := "queue " + plan.Mode + " failed: " + queueErr.Error()
+				executedStatements = append(executedStatements, map[string]any{"seq": execRow.Seq, "sql": ticketStatementAuditSQL(stmt), "mode": plan.Mode, "error": message})
+				finalStatus = model.TicketStatusFailed
+				break
+			}
+			// The tool runs in the background; the coordinator calls this loop again when it reaches a
+			// terminal state. Finishing the ticket here would mark it completed while the tool still runs.
+			h.publishTicketUpdateByID(ctx, ticket.ID, ticket, &executorID)
+			return
+		}
+
 		result := h.runTicketStatementExecution(ticket, execRow, executorID, false)
+		if planBatch && opts.Automated {
+			// Nobody is there to press "retry", so a lock wait timeout is retried by the platform.
+			result = h.autoRetryLockWait(ctx, ticket, execRow, executorID, result)
+		}
 		statementAudit := map[string]any{
 			"seq": execRow.Seq,
 			"sql": ticketStatementAuditSQL(stmt),
@@ -4014,6 +4108,14 @@ func (h *TicketHandler) executeTicketStatementSQL(ctx context.Context, ticket *m
 		if _, err := pinnedConn.ExecContext(ctx, fmt.Sprintf("SET SESSION lock_wait_timeout = %d", h.ddlNativeLockWaitTimeoutSeconds(ctx))); err != nil {
 			return nil, nil, false, fmt.Errorf("set lock_wait_timeout: %w", err)
 		}
+		if resolvedConn.DBType == "mysql" && isAlterTableStatement(execRow.SQLStmt) {
+			// Without strict mode an ALTER that cannot convert existing values (truncation, NULL into NOT NULL)
+			// changes them and only raises a warning. With it the ALTER fails and the data stays untouched.
+			// This affects only this session, not the server default or the applications.
+			if _, err := pinnedConn.ExecContext(ctx, nativeAlterStrictModeSQL); err != nil {
+				return nil, nil, false, fmt.Errorf("enable strict sql_mode for ALTER TABLE: %w", err)
+			}
+		}
 		// After lock_wait_timeout is set, so a warm-up ANALYZE that cannot get its lock fails fast too.
 		if resolvedConn.DBType == "mysql" {
 			h.warmUpBeforeNativeDDL(ctx, pinnedConn, ticket, execRow, executorID)
@@ -4284,10 +4386,22 @@ func (h *TicketHandler) StartScheduledTicket(ctx context.Context, ticket *model.
 	if err := h.enforceChangePlanExecutionGate(ctx, ticket, executorID); err != nil {
 		return false
 	}
-	ok, err := h.tickets.StartExecution(ctx, ticket.ID, executorID, model.TicketExecutionRunModeBatch, nil)
+	// A DDL ticket with an execution plan runs by it. The plan may have changed since the run was scheduled,
+	// and nobody is watching now, so the conditions are checked again before anything runs.
+	runMode := model.TicketExecutionRunModeBatch
+	plans, problem := h.scheduledRunPlan(ctx, ticket)
+	if problem != nil {
+		h.skipScheduledRun(ctx, ticket, executorID, problem)
+		return false
+	}
+	if len(plans) > 0 {
+		runMode = model.TicketExecutionRunModePlanBatch
+	}
+	ok, err := h.tickets.StartExecution(ctx, ticket.ID, executorID, runMode, nil)
 	if err != nil || !ok {
 		return false
 	}
+	ticket.ExecutionRunMode = &runMode
 	go h.runTicketExecutionSafely(ticket, executorID, ticketExecutionRunOptions{})
 	return true
 }

@@ -278,7 +278,13 @@ export function SQLReviewRulesPage() {
                   return (
                     <DataTableRow key={rule.rule_name}>
                       <DataTableCell>{rule.rule_name}</DataTableCell>
-                      <DataTableCell>{getRuleDescription(rule, t)}</DataTableCell>
+                      <DataTableCell>
+                        {getRuleDescription(rule, t)}
+                        {/* Turning this rule off silently disables automatic mode selection for DDL tickets. */}
+                        {rule.rule_name === 'ddl_table_rebuild' && draft && !draft.enabled ? (
+                          <p role="alert" className="mt-1 text-[12px] leading-5 text-amber-700 dark:text-amber-300">{t('sqlReviewRulesPage.tableRebuildDisabledWarning')}</p>
+                        ) : null}
+                      </DataTableCell>
                       <DataTableCell>
                         <div className="inline-flex h-8 overflow-hidden rounded-md border border-border bg-panel">
                           {(['error', 'warning'] as const).map((severity) => {

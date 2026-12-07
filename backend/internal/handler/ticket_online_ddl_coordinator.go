@@ -113,6 +113,10 @@ func (c *ticketOnlineDDLCoordinator) Queue(ctx context.Context, ticket *model.Ti
 		return nil, err
 	}
 	run, err := c.runs.CreateQueued(ctx, repository.OnlineDDLCreateInput{TicketID: ticket.ID, ExecutionID: execution.ID, ConnectionID: *ticket.DBConnectionID, ExecutorID: executorID, Mode: mode, SQLSHA256: statement.SQLSHA256, PreflightSHA256: fingerprint, ToolVersion: version, Parameters: parameters})
+	if err == nil {
+		// Lark cards follow the tool while it runs (phase, progress, paused) without anyone opening the platform.
+		go c.handler.watchLarkTicketCardProgress(ticket.ID, execution.ID)
+	}
 	if err == nil && c.handler.audit != nil {
 		_ = c.handler.audit.Log(ctx, repository.AuditEntry{ActorID: &executorID, ActorName: c.handler.auditActorName(ctx, &executorID, ""), ActionType: "ticket_online_ddl_queued", ResourceType: "ticket", ResourceID: &ticket.ID, Details: map[string]any{"execution_id": execution.ID, "mode": mode, "parameters": parameters}})
 	}
@@ -362,9 +366,7 @@ func (c *ticketOnlineDDLCoordinator) HandleTerminal(ctx context.Context, run *mo
 		if code == "" {
 			code = status
 		}
-		if strings.TrimSpace(detail) == "" {
-			detail = code
-		}
+		detail = onlineDDLFailureMessage(run.Mode, code, detail)
 		if err := c.handler.tickets.MarkExecutionFailedWithOutcome(ctx, run.ExecutionID, &durationMs, detail, code, status); err != nil {
 			return err
 		}
@@ -377,8 +379,19 @@ func (c *ticketOnlineDDLCoordinator) HandleTerminal(ctx context.Context, run *mo
 		actor := run.ExecutorID
 		_ = c.handler.audit.Log(ctx, repository.AuditEntry{ActorID: &actor, ActorName: c.handler.auditActorName(ctx, &actor, ""), ActionType: "ticket_online_ddl_terminal", ResourceType: "ticket", ResourceID: &run.TicketID, Details: map[string]any{"execution_id": run.ExecutionID, "run_id": run.ID, "mode": run.Mode, "status": status, "error_code": code, "duration_ms": durationMs}})
 	}
-	if ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModeBatch {
-		c.handler.runTicketExecutionWithOptions(ticket, run.ExecutorID, ticketExecutionRunOptions{})
+	planBatch := ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModePlanBatch
+	if planBatch && status == onlineddl.StatusCompletedAfterCancel {
+		// The executor asked to cancel, but the tool had already cut over: the statement is done, and the
+		// rest of the ticket must not run on its own.
+		c.handler.stopPlanBatchAfterCancelledToolCompleted(ctx, ticket, run)
+	} else if planBatch || (ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModeBatch) {
+		// A run started by the platform has no executor (0); keep treating it as automated so the rest of
+		// the plan gets the same retries and audit as its first statements.
+		if planBatch && run.ExecutorID == 0 {
+			c.handler.runTicketExecutionWithOptions(ticket, 0, ticketExecutionRunOptions{Automated: true})
+		} else {
+			c.handler.runTicketExecutionWithOptions(ticket, run.ExecutorID, ticketExecutionRunOptions{})
+		}
 	} else {
 		c.handler.refreshTicketStatusFromExecutions(ctx, run.TicketID)
 		c.handler.publishTicketUpdateByID(ctx, run.TicketID, ticket, &run.ExecutorID)
@@ -419,4 +432,42 @@ func onlineDDLEligibleExecutions(executions []model.TicketExecution, database st
 		}
 	}
 	return eligible
+}
+
+// onlineDDLFailureMessage builds the error shown on a statement an external tool could not finish: the
+// code, what the tool or the platform reported, and what to do next. A bare code such as
+// "tool_process_failed" tells the executor nothing.
+func onlineDDLFailureMessage(mode, code, detail string) string {
+	detail = strings.TrimSpace(detail)
+	if detail == code {
+		detail = ""
+	}
+	hint := "Open the statement settings and run a dry-run to see the tool's own message, then fix the cause or choose another mode."
+	switch code {
+	case onlineddl.ErrToolProcessFailed.Error():
+		if detail == "" {
+			hint = "The tool exited with an error and left no output. Check that the target database is reachable from the platform, then run a dry-run from the statement settings to see why, or choose another mode."
+		}
+	case onlineddl.ErrToolUnavailable.Error():
+		hint = "The tool binary is missing on this server or the target could not be reached. Choose another mode or contact the platform administrator."
+	case onlineddl.ErrConflict.Error():
+		hint = "Another gh-ost / pt-osc run is using this database instance. Wait for it to finish, then run this statement again."
+	case onlineddl.ErrModeDisabled.Error():
+		hint = "The tool was disabled in Settings. Ask an administrator to enable it, or choose another mode."
+	case onlineddl.ErrPreflightChanged.Error():
+		hint = "The table or the tool environment changed after the plan was checked. Run the dry-run again before executing."
+	case onlineddl.StatusCancelled:
+		hint = "The run was cancelled before it changed the table. Run the statement again when ready."
+	case onlineddl.StatusCancelledArtifacts, onlineddl.ErrCancelledArtifacts.Error():
+		hint = "The run was cancelled and left temporary objects (shadow table or triggers) on the target. Clean them up before running the statement again."
+	case onlineddl.StatusOutcomeUnknown, onlineddl.ErrOutcomeUnknown.Error():
+		hint = "The platform could not verify whether the table was changed. Compare the table definition on the target with the statement before doing anything else."
+	case onlineddl.StatusInterrupted, "server_shutdown":
+		hint = "The platform restarted while the tool was running. Check the table definition and leftover temporary objects on the target before running the statement again."
+	}
+	message := mode + " failed (" + code + ")"
+	if detail != "" {
+		message += ": " + detail
+	}
+	return message + ". " + hint
 }

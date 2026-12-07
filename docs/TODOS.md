@@ -39,15 +39,9 @@
 
 ---
 
-## 3. 評估 Lark 卡片顯示 Online DDL 執行摘要
+## 3. 評估 Lark 卡片顯示 Online DDL 執行摘要（已完成）
 
-**What：** 評估是否在執行階段卡片加入 gh-ost／pt-osc mode、status 或 progress 摘要。
-
-**Why：** 第一版刻意維持現有簡單工單狀態，避免 Online DDL UI 導入時同時改動通知內容與既有 reviewer／executor 卡片語意。
-
-**Context：** 2026-10-05 確認不納入 O7 與首版發佈；既有 Lark 收件人、重疊角色兩張卡、stage 與狀態同步邏輯均不得因後續實作改變。
-
-**Depends on / blocked by：** Online DDL O8 真實工具與 Testnet 驗收完成後再評估。
+2026-12-07 隨 DDL 執行計畫完成：Execution 卡顯示每句的執行方式、進度與工具狀態，並提供確認計畫、暫停、恢復、取消、重試。行為見 [工單](reference/tickets.md#有執行計畫的-ddl-工單)；尚待 Testnet 驗收，見第 12 項。
 
 ---
 
@@ -197,3 +191,44 @@
 - 物件掃描已收集分區資訊（`db_partition_snapshots`），可共用判斷「即將不足」的邏輯。
 
 **Depends on / blocked by：** **2027-01 月底前**要上線，或在那之前再手動補一次 `slow_queries` 分區。
+
+---
+
+## 12. DDL 執行計畫的 Testnet 驗收與後續
+
+**What：** 在 Testnet 驗收 2026-12-07 完成的 DDL 執行計畫，並處理驗收前刻意延後的項目。
+
+**Why：** 本機無法驗證 gh-ost（e2e 目標庫經 Docker 連接埠對應，gh-ost 會拒絕）與 Lark 卡片的實際操作；部分文案與規則依工具行為推論，需要實測確認。
+
+**驗收清單：**
+- gh-ost 的 Dry-run 與實際執行（含審批後自動執行由 gh-ost 完成一句）。
+- Lark Execution 卡：計畫區塊排版、「確認計畫」、執行中的進度更新，以及暫停、恢復、取消（確認框）、重試、重新整理。
+- 審批後自動執行：目標表被鎖時每分鐘重新檢查、原生語句等鎖逾時自動重試。
+- Dry-run 在目標庫留下的物件與連線（pt-osc `--dry-run` 會建立並 ALTER 新表；gh-ost 會以 replica 身分連 binlog）。
+- 欄位縮小時 gh-ost／pt-osc 的實際行為（是否靜默截斷或轉換），據此修正風險提示的文案（`executionPlan.risk.narrowing`）。
+- migration `110`、`111` 在 Testnet 套用。
+
+**延後的項目：**
+- 執行前檢查（MDL 持有者、長交易）目前由網頁與 Lark 卡片各自先做再呼叫執行，直接呼叫 `POST /api/tickets/{id}/execute` 不會檢查。搬進 `Execute`（未確認時回 409 與檢查結果）需同時改網頁確認框與卡片警告卡，卡片另受 Lark 回調 3 秒限制，待卡片在 Testnet 驗收後再做。
+- 外部工具執行期間的卡片定時更新在服務重啟後不會接續；可改為啟動時為執行中的 run 重新掛上，或由 runner 的進度更新觸發。
+- Change Plan 子工單不產生執行計畫；是否納入需另行設計（Stage 與 gate 的互動）。
+- 「保守」「激進」參數預設尚未提供，目前只有標準預設與自訂。
+- 執行前檢查尚未顯示目標表大小、可用磁碟空間與目標庫的全域 `sql_mode`（外部工具約需一份表大小的空間）。
+- 外部工具的可用性只看 Settings 的啟用開關；image 內缺少執行檔要到 Dry-run 才會失敗。
+- 網頁對非 MySQL 的 DDL 工單仍會呼叫執行前檢查；Lark 卡片回調（HTTP 與長連線兩條路徑）缺少端到端的行為測試，卡片 JSON 沒有快照與大小（30KB）測試。卡片動作對非執行人的拒絕已由 `TestLarkCardActionPermissionsIntegration` 覆蓋（`make test-change-plan-integration`）。
+- `docs/specs/active/20261005-online-ddl-execution-spec.md` 尚未同步執行計畫（manual statement 之外新增 `plan_batch`）。
+- `onlineddl.SuggestPlan` 保留了 `CREATE INDEX`／`DROP INDEX` 的分類分支，但工單審查不接受這兩種語句（提交時提示改寫成 `ALTER TABLE`），目前走不到；若日後審查開放，需同時讓 `ParseApprovedAlter` 把它們轉成 ALTER 子句才能交給外部工具。
+
+**Depends on / blocked by：** 部署到 Testnet。
+
+---
+
+## 13. 連線名稱不可與已刪除的連線重複
+
+**What：** 建立 DB Connection 時，名稱與已刪除（soft delete）的連線相同會失敗，API 只回 `create failed`（500）。
+
+**Why：** 使用者刪除連線後無法用同名重建，且錯誤沒有說明原因與下一步。2026-12-07 e2e 的測試連線被刪除後重跑測試時發現。
+
+**Context：** `db_connections` 的唯一索引 `uq_conn_name` 涵蓋已刪除的資料列。可行做法：刪除時改寫名稱、唯一索引納入刪除狀態，或至少回 409 並說明名稱被已刪除的連線佔用。e2e 目前以 `E2E_CONNECTION_NAME` 指定其他名稱繞過。
+
+**Depends on / blocked by：** 無。

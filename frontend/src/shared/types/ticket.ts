@@ -20,7 +20,7 @@ export type TicketType = 'ddl' | 'dml'
   | 'sensitive_query_access'
   | 'query_access'
 
-export type TicketExecutionRunMode = 'batch' | 'workflow_auto' | 'manual_statement' | 'whole_ticket' | string
+export type TicketExecutionRunMode = 'batch' | 'workflow_auto' | 'manual_statement' | 'whole_ticket' | 'plan_batch' | string
 export type DMLExecutionMode = 'per_statement' | 'whole_ticket'
 
 export type QueryAccessScopeMode = 'database' | 'table'
@@ -299,9 +299,32 @@ export type TicketWorkflowTrace = {
   resolution_trace?: unknown
 }
 
+export type ExecutionPlanStatus = 'needs_manual' | 'needs_confirm' | 'confirming' | 'confirmed'
+
+/** How one DDL statement of a ticket is going to run; whole-ticket execution follows these items. */
+export type ExecutionPlanItem = {
+  id: number
+  ticket_id: number
+  execution_id: number
+  /** Empty while the platform could not choose and nobody has picked a mode yet. */
+  mode: 'native' | OnlineDDLMode | ''
+  parameters?: OnlineDDLParameters | null
+  preset: string
+  category: number
+  reasons?: { reason: string; detail?: string; rows?: number; threshold?: number; fallbacks?: string[] } | null
+  status: ExecutionPlanStatus
+  source: 'suggested' | 'manual'
+  dry_run_at?: string | null
+  dry_run_result?: { message?: string; busy?: boolean; attempts?: Array<{ mode: string; success: boolean; error_code?: string; output?: string }> } | null
+  confirmed_by?: number | null
+  confirmed_at?: string | null
+  version: number
+}
+
 export type TicketDetail = {
   ticket: Ticket
   executions: TicketExecution[]
+  execution_plan?: ExecutionPlanItem[]
   online_ddl_runs?: OnlineDDLRun[]
   online_ddl_modes?: Record<OnlineDDLMode, { enabled: boolean }>
   online_ddl_eligible_execution_ids?: number[]
