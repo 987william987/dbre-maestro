@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -85,6 +86,17 @@ func (h *QueryHandler) ExecuteAdmin(w http.ResponseWriter, r *http.Request) {
 	duration := time.Since(start).Milliseconds()
 	if err != nil {
 		h.logAdminAudit(r, conn, "sql_editor_admin_execute_failed", false, req.SQL, duration, 0)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The statement was asked to stop, but its outcome is not known: a DDL in its final phase can no
+			// longer be interrupted and still completes. Say so instead of reporting a plain failure.
+			// The code lets the UI show this in the viewer's language; timeout_seconds fills in the number.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusRequestTimeout)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": adminStatementTimeoutCode, "error": adminTimeoutMessage(adminTimeout), "timeout_seconds": int(adminTimeout.Seconds()),
+			})
+			return
+		}
 		writeQueryExecutionError(w, err, "admin command", adminTimeout)
 		return
 	}
@@ -281,11 +293,15 @@ func setAdminSessionTimeout(ctx context.Context, conn *sql.Conn, dbType string, 
 	return nil
 }
 
-// killAdminStatementAfterTimeout kills the database statement once the admin app timeout fires.
-// Cancelling the Go context only drops the client side, and MySQL max_execution_time does not
-// cover DML/DDL, so without this the statement keeps running after the request returned 408.
+// killAdminStatementAfterTimeout kills the database statement when the request ended before the statement
+// did: the admin app timeout fired, or the request was cut off (a load balancer or proxy idle timeout, a
+// closed browser tab). Cancelling the Go context only drops the client side, and MySQL max_execution_time
+// does not cover DML/DDL, so without this the statement keeps running with nobody watching it: on testnet a
+// proxy cut the request at 60s, just before the app timeout, and the ALTER finished after the user was told
+// it failed. A user stop needs no kill here: POST /query/cancel kills the statement itself and takes the
+// registry entry, which is checked below.
 func killAdminStatementAfterTimeout(ctx context.Context, registry *activeSQLQueryRegistry, queryExecutionID string, query activeSQLQuery, kill func(context.Context, activeSQLQuery) error) {
-	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if ctx.Err() == nil {
 		return
 	}
 	if queryExecutionID != "" && registry != nil {
@@ -508,4 +524,14 @@ func executePostgresAdminStatement(ctx context.Context, pinned *sql.Conn, statem
 		return nil
 	})
 	return sets, affected, err
+}
+
+const adminStatementTimeoutCode = "admin_statement_timeout"
+
+// adminTimeoutMessage tells the user what happened to a statement that hit the admin timeout and what to do
+// next. The result is uncertain on purpose: the kill may arrive after a DDL can no longer be interrupted.
+func adminTimeoutMessage(timeout time.Duration) string {
+	return fmt.Sprintf("admin command timed out after %s and the database was asked to stop it. "+
+		"The result is not certain: a statement that changes a table (ALTER, OPTIMIZE...) may still have completed. "+
+		"Check the table or data before running it again. For a long-running DDL, submit a DDL ticket instead.", timeout)
 }
