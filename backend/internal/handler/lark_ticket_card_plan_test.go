@@ -161,3 +161,41 @@ func TestLarkPlanCardSQLListingStaysWithinTheBudget(t *testing.T) {
 		t.Fatalf("the listing must say that statements were left out: %q", listing[len(listing)-80:])
 	}
 }
+
+// Whoever executes from the card must see how big the table is before pressing Execute: the size and the
+// row estimate recorded with the plan appear under each statement. A plan without a recorded size (made
+// before this existed, or the target could not be read) shows nothing rather than zeros.
+func TestLarkPlanCardShowsTargetTableSize(t *testing.T) {
+	executions := []model.TicketExecution{
+		{ID: 1, Seq: 1, SQLStmt: "ALTER TABLE t_order ADD COLUMN c INT"},
+		{ID: 2, Seq: 2, SQLStmt: "ALTER TABLE t_small ADD COLUMN c INT"},
+	}
+	view := buildLarkPlanCardView([]model.TicketExecutionPlan{
+		{ExecutionID: 1, Mode: onlineddl.ModeGhost, Status: onlineddl.PlanStatusNeedsConfirm,
+			Reasons: model.NullableJSON(`{"reason":"blocks_writes","table":"t_order","table_bytes":13207024435,"table_rows":17793146}`)},
+		{ExecutionID: 2, Mode: onlineddl.ModeNative, Status: onlineddl.PlanStatusConfirmed, Reasons: model.NullableJSON(`{"reason":"instant","table":"t_small"}`)},
+	}, executions)
+	listing := view.sqlWithPlan()
+	if !strings.Contains(listing, "目標表 t_order：12.3 GB，約 17,793,146 列\n```sql\nALTER TABLE t_order ADD COLUMN c INT") {
+		t.Errorf("the size must sit between the statement header and its SQL: %q", listing)
+	}
+	if strings.Count(listing, "目標表") != 1 {
+		t.Errorf("a statement without a recorded size shows no size line: %q", listing)
+	}
+	if strings.Contains(view.summary(), "目標表") {
+		t.Errorf("the summary card stays one sentence: %q", view.summary())
+	}
+}
+
+func TestFormatPlanBytesAndCount(t *testing.T) {
+	for bytes, want := range map[int64]string{512: "512 B", 16384: "16.0 KB", 5 * 1024 * 1024: "5.0 MB", 13207024435: "12.3 GB"} {
+		if got := formatPlanBytes(bytes); got != want {
+			t.Errorf("formatPlanBytes(%d) = %q, want %q", bytes, got, want)
+		}
+	}
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1,000", 17793146: "17,793,146"} {
+		if got := formatPlanCount(n); got != want {
+			t.Errorf("formatPlanCount(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

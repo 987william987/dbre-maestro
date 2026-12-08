@@ -644,6 +644,10 @@ def plan_driven_execution():
     if len(items) != 2 or any(i.get("mode") != "native" or i.get("status") != "confirmed" for i in items):
         check("D6 依計畫整單執行（小表的加欄位與加索引應自動確認為 Native）", [f"items={items}"])
         return
+    # 計畫產生時記下目標表的大小與估計列數，卡片詳情據此顯示，不必再查目標庫。
+    sized = [(i.get("reasons") or {}) for i in items]
+    check("D6t 計畫記錄每一句目標表的名稱、大小與估計列數",
+          [] if all(r.get("table") == "t_small" and (r.get("table_bytes") or 0) > 0 and r.get("table_rows") is not None for r in sized) else [f"reasons={sized}"])
     us, _ = call("PUT", f"{base}/items/{items[1]['execution_id']}", {"mode": "pt-osc", "version": items[1]["version"]})
     if us == 422:
         check("D6 依計畫整單執行（本機 Settings 未啟用 pt-osc，略過）", [])

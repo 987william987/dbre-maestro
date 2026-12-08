@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/DATA-DOG/go-sqlmock"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +103,38 @@ func TestExecutionPlanDryRunMessage(t *testing.T) {
 		if got := executionPlanDryRunMessage(onlineddl.ModeGhost, tc.passed, tc.busy); !strings.Contains(got, tc.want) {
 			t.Errorf("message = %q, want it to contain %q", got, tc.want)
 		}
+	}
+}
+
+// The table size is read once, when the plan is made, and kept with the plan item, so cards never have to
+// query the target database. A table that cannot be read leaves the plan without a size, never with zeros.
+func TestPlanTableSizeIsRecordedWithThePlan(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("FROM information_schema.TABLES WHERE TABLE_SCHEMA = \\? AND TABLE_NAME = \\?").
+		WithArgs("shop", "t_order").
+		WillReturnRows(sqlmock.NewRows([]string{"size", "rows"}).AddRow(int64(13207024435), int64(17793146)))
+	// Two statements on the same table are read once.
+	sizes := queryPlanTableSizes(context.Background(), db, map[uint64]onlineddl.Statement{
+		1: {Database: "shop", Table: "t_order"}, 2: {Database: "shop", Table: "t_order"},
+	})
+	if got := sizes[planTableKey("shop", "t_order")]; got.Bytes != 13207024435 || got.Rows != 17793146 {
+		t.Fatalf("sizes = %+v", sizes)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+
+	var reasons model.TicketExecutionPlanReasons
+	stored := withPlanTableSize(model.NullableJSON(`{"reason":"add_index","rows":17793146,"threshold":5000000}`), "t_order", sizes[planTableKey("shop", "t_order")])
+	if err := json.Unmarshal(stored, &reasons); err != nil || reasons.Reason != "add_index" || reasons.Table != "t_order" || reasons.TableBytes == nil || *reasons.TableBytes != 13207024435 || reasons.TableRows == nil || *reasons.TableRows != 17793146 {
+		t.Fatalf("reasons = %s (%+v)", stored, reasons)
+	}
+	unknown := withPlanTableSize(model.NullableJSON(`{"reason":"instant"}`), "t_new", planTableSize{})
+	if err := json.Unmarshal(unknown, &reasons); err != nil || strings.Contains(string(unknown), "table_bytes") || !strings.Contains(string(unknown), `"table":"t_new"`) {
+		t.Fatalf("an unreadable table must carry no size: %s", unknown)
 	}
 }

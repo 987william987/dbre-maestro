@@ -70,4 +70,9 @@ type TicketExecutionPlanReasons struct {
 	Rows      *int64   `json:"rows,omitempty"`
 	Threshold int64    `json:"threshold,omitempty"`
 	Fallbacks []string `json:"fallbacks,omitempty"`
+	// Table and its size when the plan was made, so whoever executes the ticket sees how big the change is.
+	// TableRows is the database's estimate, not an exact count. Absent when the size could not be read.
+	Table      string `json:"table,omitempty"`
+	TableBytes *int64 `json:"table_bytes,omitempty"`
+	TableRows  *int64 `json:"table_rows,omitempty"`
 }

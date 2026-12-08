@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/model"
@@ -26,6 +27,8 @@ type larkPlanStatement struct {
 	mode   string
 	status string
 	reason string
+	// size describes the target table ("t_order：12.3 GB，約 17,793,146 列"); empty when unknown.
+	size string
 }
 
 // larkPlanCardView is the execution plan of a ticket as an execution-stage card shows it. The summary card
@@ -111,7 +114,7 @@ func buildLarkPlanCardView(plans []model.TicketExecutionPlan, executions []model
 	for _, plan := range plans {
 		execution := byExecution[plan.ExecutionID]
 		fmt.Fprintf(&signature, "%d:%s:%s;", plan.ExecutionID, plan.Mode, plan.Status)
-		statement := larkPlanStatement{seq: execution.Seq, sql: strings.TrimSpace(execution.SQLStmt), mode: plan.Mode, status: plan.Status}
+		statement := larkPlanStatement{seq: execution.Seq, sql: strings.TrimSpace(execution.SQLStmt), mode: plan.Mode, status: plan.Status, size: larkPlanTableSize(plan)}
 		if plan.Status != onlineddl.PlanStatusConfirmed {
 			statement.reason = larkPlanItemReason(plan)
 		}
@@ -179,6 +182,9 @@ func (v larkPlanCardView) sqlWithPlan() string {
 			if statement.reason != "" {
 				b.WriteString("　" + statement.reason)
 			}
+		}
+		if statement.size != "" {
+			b.WriteString("\n目標表 " + statement.size)
 		}
 		b.WriteString("\n```sql\n" + sqlText + "\n```")
 	}
@@ -270,4 +276,40 @@ func (h *TicketHandler) larkExecutionCardRenderState(ctx context.Context, ticket
 		}
 	}
 	return renderState
+}
+
+// larkPlanTableSize says how big the table a statement changes was when the plan was made, so the executor
+// can judge the change from the card. The row count is the database's estimate.
+func larkPlanTableSize(plan model.TicketExecutionPlan) string {
+	var reasons model.TicketExecutionPlanReasons
+	if json.Unmarshal(plan.Reasons, &reasons) != nil || reasons.Table == "" || reasons.TableBytes == nil || reasons.TableRows == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s：%s，約 %s 列", escapeLarkCardText(reasons.Table), formatPlanBytes(*reasons.TableBytes), formatPlanCount(*reasons.TableRows))
+}
+
+func formatPlanBytes(bytes int64) string {
+	units := []string{"B", "KB", "MB", "GB", "TB"}
+	value, unit := float64(bytes), 0
+	for value >= 1024 && unit < len(units)-1 {
+		value /= 1024
+		unit++
+	}
+	if unit == 0 {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	return fmt.Sprintf("%.1f %s", value, units[unit])
+}
+
+// formatPlanCount writes a count with thousands separators.
+func formatPlanCount(n int64) string {
+	digits := strconv.FormatInt(n, 10)
+	var b strings.Builder
+	for i, r := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

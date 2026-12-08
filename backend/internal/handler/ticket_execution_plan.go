@@ -79,14 +79,32 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 		}
 	}
 
+	// The size of each target table is recorded with the plan (best effort): cards and the page show it
+	// without querying the target database again.
+	selectedDatabase := ""
+	if ticket.DatabaseName != nil {
+		selectedDatabase = *ticket.DatabaseName
+	}
+	targets := map[uint64]onlineddl.Statement{}
+	for _, execution := range executions {
+		if statement, parseErr := onlineddl.ParseApprovedAlter(execution.SQLStmt, selectedDatabase); parseErr == nil {
+			targets[execution.ID] = statement
+		}
+	}
+	sizes := h.readPlanTableSizes(ctx, conn, targets)
+
 	now := time.Now()
 	plans := make([]model.TicketExecutionPlan, 0, len(executions))
 	for _, execution := range executions {
 		issues, rows := executionPlanInputs(reviewResults, execution.Seq)
-		plans = append(plans, buildExecutionPlanItem(execution, onlineddl.PlanInput{
+		plan := buildExecutionPlanItem(execution, onlineddl.PlanInput{
 			SQL: execution.SQLStmt, Issues: issues, Rows: rows, Threshold: threshold,
 			GhostAvailable: ghostAvailable, PTOSCAvailable: ptoscAvailable, ProbeRuleDisabled: probeRuleDisabled,
-		}, now))
+		}, now)
+		if target, ok := targets[execution.ID]; ok {
+			plan.Reasons = withPlanTableSize(plan.Reasons, target.Table, sizes[planTableKey(target.Database, target.Table)])
+		}
+		plans = append(plans, plan)
 	}
 	return h.tickets.EnsureExecutionPlans(ctx, ticket.ID, plans)
 }
@@ -579,4 +597,78 @@ func (h *TicketHandler) ticketDetailExecutionPlan(ctx context.Context, ticket *m
 		return empty
 	}
 	return plans
+}
+
+// planTableSize is what information_schema knows about a table: data plus index bytes and the row estimate.
+type planTableSize struct {
+	Bytes int64
+	Rows  int64
+}
+
+func planTableKey(database, table string) string {
+	return database + "." + table
+}
+
+// readPlanTableSizes reads the size of the tables a ticket alters. It never fails the plan: without a
+// connection or within 5 seconds, the plan simply carries no size.
+func (h *TicketHandler) readPlanTableSizes(ctx context.Context, conn *model.DBConnection, targets map[uint64]onlineddl.Statement) map[string]planTableSize {
+	sizes := map[string]planTableSize{}
+	if len(targets) == 0 || h.dbConns == nil {
+		return sizes
+	}
+	resolved, password, err := h.dbConns.ResolveCredential(conn, model.DBCredentialRoleReadwrite)
+	if err != nil {
+		return sizes
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	db, cleanup, err := openResolvedSQLDB(ctx, resolved, password)
+	if err != nil {
+		return sizes
+	}
+	defer cleanup()
+	return queryPlanTableSizes(ctx, db, targets)
+}
+
+func queryPlanTableSizes(ctx context.Context, db tableQuerier, targets map[uint64]onlineddl.Statement) map[string]planTableSize {
+	sizes := map[string]planTableSize{}
+	seen := map[string]bool{}
+	for _, target := range targets {
+		key := planTableKey(target.Database, target.Table)
+		if seen[key] || target.Database == "" || target.Table == "" {
+			continue
+		}
+		seen[key] = true
+		rows, err := db.QueryContext(ctx,
+			`SELECT COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0), COALESCE(TABLE_ROWS, 0)
+			   FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, target.Database, target.Table)
+		if err != nil {
+			continue
+		}
+		if rows.Next() {
+			var size planTableSize
+			if rows.Scan(&size.Bytes, &size.Rows) == nil {
+				sizes[key] = size
+			}
+		}
+		rows.Close()
+	}
+	return sizes
+}
+
+// withPlanTableSize adds the table and, when known, its size to the stored reasons of a plan item.
+func withPlanTableSize(reasons model.NullableJSON, table string, size planTableSize) model.NullableJSON {
+	var decoded model.TicketExecutionPlanReasons
+	if len(reasons) > 0 && json.Unmarshal(reasons, &decoded) != nil {
+		return reasons
+	}
+	decoded.Table = table
+	if size.Bytes > 0 || size.Rows > 0 {
+		decoded.TableBytes, decoded.TableRows = &size.Bytes, &size.Rows
+	}
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		return reasons
+	}
+	return encoded
 }
