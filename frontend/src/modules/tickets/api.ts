@@ -410,6 +410,12 @@ export async function confirmExecutionPlan(ticketRef: string | number) {
 }
 
 // Re-runs a native DDL statement that failed only on lock_wait_timeout (MDL not acquired, no change made).
+// Retries a statement whose dry-run failed (it was never sent to the database). The dry-run runs again first;
+// a ticket run by plan then continues with the remaining statements.
+export async function retryTicketStatement(ticketRef: string | number, executionID: number) {
+  return apiClient.post<Ticket>(`/tickets/${ticketRef}/executions/${executionID}/retry`)
+}
+
 export async function retryTicketStatementLockWait(ticketRef: string | number, executionID: number) {
   return apiClient.post<Ticket>(`/tickets/${ticketRef}/executions/${executionID}/retry-lock-wait`)
 }

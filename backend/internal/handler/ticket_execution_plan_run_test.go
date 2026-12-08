@@ -1,12 +1,13 @@
 package handler
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/DATA-DOG/go-sqlmock"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/onlineddl"
@@ -20,18 +21,12 @@ func planFor(execution model.TicketExecution, mode, status string) model.TicketE
 
 // Whole-ticket execution runs unattended once it starts, so it may only start when every statement has a
 // decision someone (or the platform) stands behind. Each refusal must name the statements and the next step.
+// An external tool needs no dry-run before the start: it is dry-run when its statement's turn comes.
 func TestExecutionPlanStartProblem(t *testing.T) {
-	now := time.Now()
 	first := model.TicketExecution{ID: 11, Seq: 1, SQLStmt: "ALTER TABLE t ADD COLUMN a INT"}
 	second := model.TicketExecution{ID: 12, Seq: 2, SQLStmt: "ALTER TABLE t ADD INDEX i (a)"}
 	executions := []model.TicketExecution{first, second}
-	recent, old := now.Add(-time.Hour), now.Add(-25*time.Hour)
-
-	tool := func(dryRunAt *time.Time) model.TicketExecutionPlan {
-		plan := planFor(second, onlineddl.ModeGhost, onlineddl.PlanStatusConfirmed)
-		plan.DryRunAt = dryRunAt
-		return plan
-	}
+	tool := planFor(second, onlineddl.ModeGhost, onlineddl.PlanStatusConfirmed)
 	cases := []struct {
 		name       string
 		plans      []model.TicketExecutionPlan
@@ -39,28 +34,22 @@ func TestExecutionPlanStartProblem(t *testing.T) {
 		wantStatus int
 		wantText   []string
 	}{
-		{name: "all confirmed with a recent dry-run may start",
-			plans: []model.TicketExecutionPlan{planFor(first, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), tool(&recent)}},
+		{name: "all confirmed may start, a tool statement without any dry-run included",
+			plans: []model.TicketExecutionPlan{planFor(first, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), tool}},
 		{name: "needs manual and needs confirm are both named",
 			plans:    []model.TicketExecutionPlan{planFor(first, "", onlineddl.PlanStatusNeedsManual), planFor(second, onlineddl.ModeNative, onlineddl.PlanStatusNeedsConfirm)},
 			wantCode: "plan_not_confirmed", wantStatus: http.StatusUnprocessableEntity, wantText: []string{"#1 needs a mode", "#2 waits for confirmation", `press "Confirm plan"`}},
 		{name: "running dry-run asks to wait",
 			plans:    []model.TicketExecutionPlan{planFor(first, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), planFor(second, onlineddl.ModeGhost, onlineddl.PlanStatusConfirming)},
 			wantCode: "dry_run_in_progress", wantStatus: http.StatusConflict, wantText: []string{"#2", "Wait for it to finish"}},
-		{name: "dry-run older than 24 hours must be confirmed again",
-			plans:    []model.TicketExecutionPlan{planFor(first, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), tool(&old)},
-			wantCode: "dry_run_expired", wantStatus: http.StatusUnprocessableEntity, wantText: []string{"#2", "confirm the plan again"}},
-		{name: "confirmed tool item without any dry-run is treated as expired",
-			plans:    []model.TicketExecutionPlan{planFor(first, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), tool(nil)},
-			wantCode: "dry_run_expired", wantStatus: http.StatusUnprocessableEntity},
 		{name: "plan that no longer matches the approved SQL cannot run",
 			plans: []model.TicketExecutionPlan{{ExecutionID: first.ID, SQLSHA256: strings.Repeat("0", 64), Mode: onlineddl.ModeNative, Status: onlineddl.PlanStatusConfirmed},
-				tool(&recent)},
+				tool},
 			wantCode: "plan_outdated", wantStatus: http.StatusConflict, wantText: []string{"#1", "submit the SQL again"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			problem := executionPlanStartProblem(tc.plans, executions, now)
+			problem := executionPlanStartProblem(tc.plans, executions)
 			if tc.wantCode == "" {
 				if problem != nil {
 					t.Fatalf("unexpected problem %+v", problem)
@@ -141,7 +130,7 @@ func TestIsAlterTableStatement(t *testing.T) {
 // A skipped scheduled run is only reported through a notification, so every reason code needs a readable
 // explanation; an unknown code must still produce a sentence rather than an empty reason.
 func TestScheduledSkipReasonCoversEveryPlanProblem(t *testing.T) {
-	for _, code := range []string{"plan_not_confirmed", "dry_run_in_progress", "dry_run_expired", "plan_outdated", "schedule_requires_native_plan", "precheck_warning"} {
+	for _, code := range []string{"plan_not_confirmed", "dry_run_in_progress", "plan_outdated", "schedule_requires_native_plan", "precheck_warning"} {
 		if reason := scheduledSkipReason(code); reason == "" || reason == scheduledSkipReason("unknown_code") {
 			t.Errorf("code %s has no specific reason: %q", code, reason)
 		}
@@ -175,13 +164,7 @@ func TestOnlineDDLFailureMessage(t *testing.T) {
 // Running statements one by one must not be a way around the plan: a statement that waits for a person
 // stays blocked, while one the platform confirmed on its own runs without an extra step.
 func TestExecutionPlanItemProblem(t *testing.T) {
-	now := time.Now()
 	execution := model.TicketExecution{ID: 11, Seq: 2, SQLStmt: "ALTER TABLE t MODIFY c VARCHAR(10) NOT NULL"}
-	recent, old := now.Add(-time.Hour), now.Add(-25*time.Hour)
-	withDryRun := func(plan model.TicketExecutionPlan, at *time.Time) model.TicketExecutionPlan {
-		plan.DryRunAt = at
-		return plan
-	}
 	cases := []struct {
 		name     string
 		plan     model.TicketExecutionPlan
@@ -191,6 +174,7 @@ func TestExecutionPlanItemProblem(t *testing.T) {
 	}{
 		{name: "confirmed by the platform runs", plan: planFor(execution, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), mode: "native"},
 		{name: "empty mode means native", plan: planFor(execution, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), mode: ""},
+		{name: "a confirmed tool runs; its dry-run comes right before", plan: planFor(execution, onlineddl.ModePTOSC, onlineddl.PlanStatusConfirmed), mode: "pt-osc"},
 		{name: "waiting for confirmation is blocked", plan: planFor(execution, onlineddl.ModeNative, onlineddl.PlanStatusNeedsConfirm), mode: "native",
 			wantCode: "plan_item_not_confirmed", wantText: "Confirm plan"},
 		{name: "needs a decision is blocked", plan: planFor(execution, "", onlineddl.PlanStatusNeedsManual), mode: "native",
@@ -199,13 +183,10 @@ func TestExecutionPlanItemProblem(t *testing.T) {
 			wantCode: "dry_run_in_progress", wantText: "Wait for it to finish"},
 		{name: "a mode the plan does not hold is blocked", plan: planFor(execution, onlineddl.ModeNative, onlineddl.PlanStatusConfirmed), mode: "gh-ost",
 			wantCode: "plan_mode_mismatch", wantText: "save it to the plan"},
-		{name: "confirmed tool with a recent dry-run runs", plan: withDryRun(planFor(execution, onlineddl.ModePTOSC, onlineddl.PlanStatusConfirmed), &recent), mode: "pt-osc"},
-		{name: "confirmed tool with an old dry-run is blocked", plan: withDryRun(planFor(execution, onlineddl.ModePTOSC, onlineddl.PlanStatusConfirmed), &old), mode: "pt-osc",
-			wantCode: "dry_run_expired", wantText: "confirm the plan again"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			problem := executionPlanItemProblem(tc.plan, execution, tc.mode, now)
+			problem := executionPlanItemProblem(tc.plan, execution, tc.mode)
 			if tc.wantCode == "" {
 				if problem != nil {
 					t.Fatalf("unexpected problem %+v", problem)
@@ -245,5 +226,82 @@ func TestWorkflowAutoPlanBlock(t *testing.T) {
 		if !strings.Contains(block.notice, want) {
 			t.Errorf("notice %q does not contain %q", block.notice, want)
 		}
+	}
+}
+
+// Run statement by statement, every statement that has not run stays open for another mode. A whole-ticket
+// run follows the plan it started with; only a statement whose dry-run failed (nothing was sent to the
+// database) opens again so a person can choose another mode before retrying.
+func TestExecutionPlanItemLocked(t *testing.T) {
+	manual, planBatch := model.TicketExecutionRunModeManualStatement, model.TicketExecutionRunModePlanBatch
+	dryRunFailed := model.TicketExecutionInterruptionDryRunFailed
+	lockWait := model.TicketExecutionInterruptionLockWaitTimeout
+	pending := model.TicketExecution{Seq: 4, Status: "pending"}
+	failedDryRun := model.TicketExecution{Seq: 4, Status: "failed", InterruptionReason: &dryRunFailed}
+	failedLock := model.TicketExecution{Seq: 4, Status: "failed", InterruptionReason: &lockWait}
+	done := model.TicketExecution{Seq: 4, Status: "completed"}
+	ticket := func(status model.TicketStatus, mode *string) *model.Ticket {
+		return &model.Ticket{Status: status, ExecutionRunMode: mode}
+	}
+	cases := []struct {
+		name      string
+		ticket    *model.Ticket
+		execution model.TicketExecution
+		open      bool
+	}{
+		{"waiting for execution", ticket(model.TicketStatusPendingExecution, nil), pending, true},
+		{"statement by statement, a statement not run yet", ticket(model.TicketStatusExecuting, &manual), pending, true},
+		{"statement by statement, a failed dry-run", ticket(model.TicketStatusExecuting, &manual), failedDryRun, true},
+		{"statement by statement, a statement that already ran", ticket(model.TicketStatusExecuting, &manual), done, false},
+		{"whole-ticket run in progress", ticket(model.TicketStatusExecuting, &planBatch), pending, false},
+		{"whole-ticket run stopped on a failed dry-run", ticket(model.TicketStatusFailed, &planBatch), failedDryRun, true},
+		{"whole-ticket run stopped on a lock wait timeout", ticket(model.TicketStatusFailed, &planBatch), failedLock, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			execution := tc.execution
+			if got := executionPlanItemLocked(tc.ticket, &execution) == ""; got != tc.open {
+				t.Fatalf("open = %v, want %v (%q)", got, tc.open, executionPlanItemLocked(tc.ticket, &execution))
+			}
+		})
+	}
+}
+
+// Only tables a failed dry-run created are dropped; one that was there before may belong to an earlier
+// execution and must stay for a DBA, even though it makes the dry-run fail.
+func TestDryRunArtifactTables(t *testing.T) {
+	if got := strings.Join(dryRunArtifactTables(onlineddl.ModeGhost, "t_order"), ","); got != "_t_order_gho,_t_order_ghc" {
+		t.Fatalf("gh-ost tables = %s", got)
+	}
+	if got := strings.Join(dryRunArtifactTables(onlineddl.ModePTOSC, "t_order"), ","); got != "_t_order_new,__t_order_new" {
+		t.Fatalf("pt-osc tables = %s", got)
+	}
+	if dryRunArtifactTables(onlineddl.ModeNative, "t") != nil {
+		t.Fatal("native leaves no tool tables")
+	}
+}
+
+// A failed gh-ost dry-run leaves _gho / _ghc behind and the next dry-run then fails on them, so the platform
+// removes what this dry-run created. A table that existed before the dry-run may hold an earlier execution's
+// work and must never be dropped, even if it is the reason the dry-run failed.
+func TestRemoveDryRunArtifactsDropsOnlyTablesTheDryRunCreated(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	names := dryRunArtifactTables(onlineddl.ModeGhost, "t_order")
+	before := map[string]bool{"_t_order_ghc": true}
+	mock.ExpectQuery("SELECT TABLE_NAME FROM information_schema.TABLES").
+		WithArgs("shop", "_t_order_gho", "_t_order_ghc").
+		WillReturnRows(sqlmock.NewRows([]string{"TABLE_NAME"}).AddRow("_t_order_gho").AddRow("_t_order_ghc"))
+	mock.ExpectExec("DROP TABLE IF EXISTS `shop`.`_t_order_gho`").WillReturnResult(sqlmock.NewResult(0, 0))
+
+	removed := removeDryRunArtifacts(context.Background(), db, "shop", names, before)
+	if strings.Join(removed, ",") != "_t_order_gho" {
+		t.Fatalf("removed = %v, want only the table the dry-run created", removed)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("the pre-existing _t_order_ghc must not be dropped: %v", err)
 	}
 }

@@ -117,7 +117,9 @@ func TestSetAdminSessionTimeoutAppliesAdminTimeoutOnDatabase(t *testing.T) {
 }
 
 // Cancelling the Go context only drops the client side; MySQL keeps running DML/DDL (and SELECTs
-// if max_execution_time was not applied), so an admin timeout must also kill the database thread.
+// if max_execution_time was not applied), so the database thread must be killed whenever the request
+// ends before the statement: on the admin timeout, and when the request is cut off (a proxy idle
+// timeout or a closed tab). The second case once let an ALTER finish after the user was told it failed.
 func TestKillAdminStatementAfterTimeout(t *testing.T) {
 	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancelExpired()
@@ -136,7 +138,9 @@ func TestKillAdminStatementAfterTimeout(t *testing.T) {
 		{name: "timeout without query execution id kills thread", ctx: expired, wantKill: true},
 		{name: "timeout with registered query kills thread", ctx: expired, queryID: "q1", register: true, wantKill: true},
 		{name: "timeout after user stop does not kill twice", ctx: expired, queryID: "q1", register: true, userStopped: true, wantKill: false},
-		{name: "user cancel is not a timeout", ctx: canceled, wantKill: false},
+		{name: "request cut off by a proxy or closed tab kills thread", ctx: canceled, wantKill: true},
+		{name: "cut-off request with registered query kills thread", ctx: canceled, queryID: "q1", register: true, wantKill: true},
+		{name: "user stop that also aborts the request does not kill twice", ctx: canceled, queryID: "q1", register: true, userStopped: true, wantKill: false},
 		{name: "finished statement is not killed", ctx: context.Background(), wantKill: false},
 	}
 	for _, tt := range tests {
@@ -165,5 +169,16 @@ func TestKillAdminStatementAfterTimeout(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A timed-out DDL may still have completed, so the message must not read as a plain failure and must
+// say what to do next.
+func TestAdminTimeoutMessage(t *testing.T) {
+	got := adminTimeoutMessage(60 * time.Second)
+	for _, want := range []string{"timed out after 1m0s", "may still have completed", "Check the table or data before running it again", "DDL ticket"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("message %q does not contain %q", got, want)
+		}
 	}
 }

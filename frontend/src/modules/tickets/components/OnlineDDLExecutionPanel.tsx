@@ -113,7 +113,9 @@ export function OnlineDDLExecutionPanel(props: Props) {
     }
   }, [executionId, onRunChange, ticketRef, run])
 
-  const editable = props.execution.status === 'pending' && !run && !props.planLocked && plan?.status !== 'confirming'
+  // A statement whose dry-run failed was never sent to the database, so its mode can still change before a retry.
+  const dryRunFailed = props.execution.status === 'failed' && props.execution.interruption_reason === 'dry_run_failed'
+  const editable = (props.execution.status === 'pending' || dryRunFailed) && !run && !props.planLocked && plan?.status !== 'confirming'
   const savesToPlan = Boolean(plan && props.onPlanSave && props.canExecute)
   // A statement whose plan still waits for a person cannot be run from its row either; items the platform
   // confirmed on its own run without an extra step.

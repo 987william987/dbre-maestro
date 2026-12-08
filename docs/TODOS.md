@@ -200,23 +200,28 @@
 
 **Why：** 本機無法驗證 gh-ost（e2e 目標庫經 Docker 連接埠對應，gh-ost 會拒絕）與 Lark 卡片的實際操作；部分文案與規則依工具行為推論，需要實測確認。
 
-**驗收清單：**
-- gh-ost 的 Dry-run 與實際執行（含審批後自動執行由 gh-ost 完成一句）。
-- Lark Execution 卡：計畫區塊排版、「確認計畫」、執行中的進度更新，以及暫停、恢復、取消（確認框）、重試、重新整理。
+**已在 Testnet 驗收（2026-12-07～08）：** migration `110`、`111` 套用；人工流程的計畫產生、確認計畫、gh-ost 實際執行（含分區表）、工具跑完自動接續下一句；Lark Execution 卡的計畫區塊、「確認計畫」、從卡片執行、狀態自動更新。
+
+**驗收清單（尚未驗）：**
+- 2026-12-08 的調整部署後重驗：Dry-run 改在輪到該句時才跑（先加欄位、再在新欄位上建索引的工單要能跑完）、Dry-run 失敗後在網頁換方式與重試、卡片「重試 #N」、卡片新版面。
+- 審批後自動執行由 gh-ost 完成一句；Dry-run 失敗時停在該句並通知。
+- Lark Execution 卡在工具執行中的進度更新，以及暫停、恢復、取消（確認框）、等鎖逾時的重試、重新整理。需要一張資料量夠大的表，讓工具跑數分鐘。
 - 審批後自動執行：目標表被鎖時每分鐘重新檢查、原生語句等鎖逾時自動重試。
-- Dry-run 在目標庫留下的物件與連線（pt-osc `--dry-run` 會建立並 ALTER 新表；gh-ost 會以 replica 身分連 binlog）。
+- Dry-run 在目標庫留下的物件與連線（pt-osc `--dry-run` 會建立並 ALTER 新表；gh-ost 會以 replica 身分連 binlog）。Dry-run 失敗後平台會刪除該次新建的 `_gho`／`_ghc`／`_new`，本機 gh-ost 在連接埠檢查就失敗、不會建表，所以清理只有單元測試，需在 Testnet 實測。
 - 欄位縮小時 gh-ost／pt-osc 的實際行為（是否靜默截斷或轉換），據此修正風險提示的文案（`executionPlan.risk.narrowing`）。
-- migration `110`、`111` 在 Testnet 套用。
+- 卡片超過 13 天改發新卡片。
 
 **延後的項目：**
-- 執行前檢查（MDL 持有者、長交易）目前由網頁與 Lark 卡片各自先做再呼叫執行，直接呼叫 `POST /api/tickets/{id}/execute` 不會檢查。搬進 `Execute`（未確認時回 409 與檢查結果）需同時改網頁確認框與卡片警告卡，卡片另受 Lark 回調 3 秒限制，待卡片在 Testnet 驗收後再做。
+- 執行前檢查（MDL 持有者、長交易）維持由網頁與 Lark 卡片在呼叫執行前進行，不搬進 `Execute`（2026-12-08 William 決定）：改為拒絕 API token 呼叫開始執行的 API（`interactive_session_required`），所以不經畫面就執行的途徑已不存在。若日後要讓腳本或 AI skill 執行工單，需先把檢查搬進 `Execute`。
+- 執行時才跑 Dry-run：Dry-run 進行中服務重啟時，計畫項目會在下次讀取時回到 `confirmed`，但語句仍是待執行、工單仍在執行中，需要有人按執行或重試才會繼續。
 - 外部工具執行期間的卡片定時更新在服務重啟後不會接續；可改為啟動時為執行中的 run 重新掛上，或由 runner 的進度更新觸發。
-- Change Plan 子工單不產生執行計畫；是否納入需另行設計（Stage 與 gate 的互動）。
-- 「保守」「激進」參數預設尚未提供，目前只有標準預設與自訂。
-- 執行前檢查尚未顯示目標表大小、可用磁碟空間與目標庫的全域 `sql_mode`（外部工具約需一份表大小的空間）。
+- Change Plan 子工單要納入執行計畫（2026-12-08 William 決定：子工單的行為應與一般工單相同），目前仍不產生計畫、維持原生執行。需先設計：子工單改用外部工具後一句可能執行數小時，Stage 要正確等待；子工單 Dry-run 失敗或取消時 Change Plan 如何顯示與重試；Change Plan 頁面是否顯示各子工單的計畫。
+- 目標表的大小與估計列數已在計畫產生時記錄並顯示於 Lark 卡片詳情；網頁的語句列尚未顯示。可用磁碟空間與目標庫的全域 `sql_mode` 不做（2026-12-08 William 決定）。「保守」「激進」參數預設也不做。
 - 外部工具的可用性只看 Settings 的啟用開關；image 內缺少執行檔要到 Dry-run 才會失敗。
 - 網頁對非 MySQL 的 DDL 工單仍會呼叫執行前檢查；Lark 卡片回調（HTTP 與長連線兩條路徑）缺少端到端的行為測試，卡片 JSON 沒有快照與大小（30KB）測試。卡片動作對非執行人的拒絕已由 `TestLarkCardActionPermissionsIntegration` 覆蓋（`make test-change-plan-integration`）。
-- `docs/specs/active/20261005-online-ddl-execution-spec.md` 尚未同步執行計畫（manual statement 之外新增 `plan_batch`）。
+- 工單卡在執行中而無法在平台收尾時（例如某句已由其他途徑完成），網頁沒有「標記為已完成」或「停止工單」可用；2026-12-08 曾因此直接修改平台資料庫。需要填原因並留稽核紀錄。
+- DBA 成員目前不能把其他人加入 DBA 群組（DBA 群組沒有 `users.write`）；是否開放只管理 DBA 成員的窄權限待決定。
+- SQL Editor 管理模式的逾時（`sql_editor_admin_app_timeout_seconds`）若不小於上游的閒置逾時，使用者看不到平台的逾時說明；可在儲存設定時提示，或由部署文件規定。
 - `onlineddl.SuggestPlan` 保留了 `CREATE INDEX`／`DROP INDEX` 的分類分支，但工單審查不接受這兩種語句（提交時提示改寫成 `ALTER TABLE`），目前走不到；若日後審查開放，需同時讓 `ParseApprovedAlter` 把它們轉成 ALTER 子句才能交給外部工具。
 
 **Depends on / blocked by：** 部署到 Testnet。

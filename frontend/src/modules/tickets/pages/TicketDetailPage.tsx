@@ -25,7 +25,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
 import { useToast } from '@/shared/ui/ToastContext'
-import { approveTicket, confirmExecutionPlan, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, updateExecutionPlanItem, withdrawTicket } from '@/modules/tickets/api'
+import { approveTicket, confirmExecutionPlan, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatement, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, updateExecutionPlanItem, withdrawTicket } from '@/modules/tickets/api'
 import { apiErrorText } from '@/modules/tickets/executionPlanErrors'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
 import type { RollbackPreviewItem } from '@/modules/tickets/api'
@@ -1333,6 +1333,7 @@ export function TicketDetailPage() {
   const canExecute = detail?.capabilities?.can_execute ?? false
   const canStop = detail?.capabilities?.can_stop ?? false
   const canRetryLockWait = detail?.capabilities?.can_retry_lock_wait ?? false
+  const canRetryStatement = detail?.capabilities?.can_retry_statement ?? false
   const lockWaitMaxRetries = detail?.capabilities?.lock_wait_max_retries ?? 0
   const baseOnlineDDLModes = detail?.online_ddl_modes ?? { 'gh-ost': { enabled: false }, 'pt-osc': { enabled: false } }
   const onlineDDLModes = probeTicketNo && ghostBinlogReady === false && baseOnlineDDLModes['gh-ost']
@@ -1810,6 +1811,15 @@ export function TicketDetailPage() {
                         const rowCanExecute = Boolean(canExecute && !isFullTicketExecutionRunMode(ticket.execution_run_mode) && !isWholeTicketDMLExecutionMode(ticket.dml_execution_mode) && ticket.ticket_type === 'dml' && ticket.status !== 'completed' && ticket.status !== 'failed' && row.executionID && row.executionStatus === 'pending')
                         const rowCanStop = Boolean(canStop && !rowOnlineDDLRun && row.executionID && row.executionStatus === 'running')
                         const rowLockWaitRetryCount = rowExecution?.lock_wait_retry_count ?? 0
+                        // A statement stopped by a failed dry-run was never sent to the database: it can be retried,
+                        // and its plan opens again so another mode can be chosen first.
+                        const rowDryRunFailed = Boolean(rowExecution && rowExecution.status === 'failed' && rowExecution.interruption_reason === 'dry_run_failed')
+                        const statementByStatement = ticket.execution_run_mode === 'manual_statement' && (ticket.status === 'executing' || ticket.status === 'failed')
+                        const rowPlanEditable = Boolean(rowPlan && rowExecution && (
+                          ticket.status === 'pending_execution' ||
+                          (statementByStatement && (rowExecution.status === 'pending' || rowDryRunFailed)) ||
+                          (planBatchRunning && ticket.status === 'failed' && rowDryRunFailed)))
+                        const rowCanRetryStatement = rowDryRunFailed && canRetryStatement
                         const rowCanRetryLockWait = Boolean(canRetryLockWait && rowExecution && rowExecution.status === 'failed' && rowExecution.interruption_reason === 'lock_wait_timeout' && rowLockWaitRetryCount < lockWaitMaxRetries)
                         return (
                           <DataTableRow
@@ -1897,16 +1907,17 @@ export function TicketDetailPage() {
                                   {t('tickets.detailActions.retryLockWait', { count: rowLockWaitRetryCount, max: lockWaitMaxRetries })}
                                 </button>
                               ) : ticket.ticket_type === 'ddl' && rowExecution && (!isFullTicketExecutionRunMode(ticket.execution_run_mode) || planBatchRunning) ? (
+                                <div className="flex items-center gap-2">
                                 <OnlineDDLExecutionPanel
                                   ticketRef={ticket.ticket_no}
                                   execution={rowExecution}
                                   run={rowOnlineDDLRun}
                                   plan={rowPlan}
-                                  planLocked={planBatchRunning}
-                                  onPlanSave={rowPlan && ticket.status === 'pending_execution' ? (mode, parameters, preset) => savePlanItem(rowExecution.id, rowPlan.version, mode, parameters, preset) : undefined}
+                                  planLocked={planBatchRunning && !rowPlanEditable}
+                                  onPlanSave={rowPlan && rowPlanEditable ? (mode, parameters, preset) => savePlanItem(rowExecution.id, rowPlan.version, mode, parameters, preset) : undefined}
                                   modes={onlineDDLModes}
                                   onlineDDLEligible={detail.online_ddl_eligible_execution_ids?.includes(rowExecution.id) ?? true}
-                                  canExecute={canExecute}
+                                  canExecute={canExecute || (rowPlanEditable && canRetryStatement)}
                                   canStop={canStop}
                                   busy={rowActionBusy}
                                   onRunChange={updateOnlineDDLRun}
@@ -1914,6 +1925,19 @@ export function TicketDetailPage() {
                                     ? runNativeDDLWithPrecheck(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))
                                     : runStatementAction(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))}
                                 />
+                                {rowCanRetryStatement ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => void runStatementAction(rowExecution.id, () => retryTicketStatement(ticket.ticket_no, rowExecution.id))}
+                                    disabled={rowActionBusy}
+                                    title={t('tickets.detailActions.retryStatementHint')}
+                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                                    {t('tickets.detailActions.retryStatement')}
+                                  </button>
+                                ) : null}
+                                </div>
                               ) : rowCanExecute && row.executionID ? (
                                 <button
                                   type="button"

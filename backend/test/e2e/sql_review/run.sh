@@ -4,7 +4,8 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-container="${E2E_TARGET_CONTAINER:-maestro-sql-review-e2e-target}"
+export E2E_TARGET_CONTAINER="${E2E_TARGET_CONTAINER:-maestro-sql-review-e2e-target}"
+container="$E2E_TARGET_CONTAINER"
 export E2E_TARGET_PORT="${E2E_TARGET_PORT:-13330}"
 export E2E_TARGET_PASSWORD="${E2E_TARGET_PASSWORD:-e2e_root}"
 

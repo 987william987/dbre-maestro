@@ -185,6 +185,14 @@ func TestLarkCardActionPermissionsIntegration(t *testing.T) {
 	requireRejected(larkTicketActionStmtRetry, err)
 	assertState(larkTicketActionStmtRetry, "failed", "failed")
 
+	// A statement stopped by a failed dry-run: retry.
+	if _, err := db.ExecContext(ctx, `UPDATE ticket_executions SET interruption_reason = ? WHERE ticket_id = ?`, model.TicketExecutionInterruptionDryRunFailed, ticket.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.executeLarkTicketAction(ctx, action(larkTicketActionStmtRetryDryRun, executionID), outsider, "card_outsider")
+	requireRejected(larkTicketActionStmtRetryDryRun, err)
+	assertState(larkTicketActionStmtRetryDryRun, "failed", "failed")
+
 	// Control: the same dispatcher lets an executor of the ticket through.
 	setState("pending_execution", "pending")
 	if _, err := h.executeLarkTicketAction(ctx, action(larkTicketActionConfirmPlan, executionID), executor, "card_executor"); err != nil {

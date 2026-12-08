@@ -460,6 +460,13 @@ func (h *AuthGroupHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusConflict, "protected auth group cannot be deleted")
 		return
 	}
+	if undeletableAuthGroup(group.GroupKey) {
+		// Workflow rules, ticket execution and the platform's own fallbacks rely on the DBA group, and
+		// taking it away would leave tickets without anyone allowed to run or stop them. Its members and
+		// permissions can still be changed.
+		jsonErr(w, http.StatusConflict, "The DBA auth group cannot be deleted: ticket execution and workflow rules depend on it. Remove members or permissions from it instead.")
+		return
+	}
 
 	if err := h.authGroups.Delete(r.Context(), group.ID); err != nil {
 		jsonErr(w, http.StatusInternalServerError, "delete auth group failed")
@@ -595,4 +602,10 @@ func (h *AuthGroupHandler) usersAudit(r *http.Request, actorID uint64, action st
 		Details:      details,
 		IPAddress:    clientIP(r),
 	})
+}
+
+// undeletableAuthGroup reports whether a group may never be deleted even though it is not protected.
+// Unlike protected groups, these keep the normal rules for assigning members and editing permissions.
+func undeletableAuthGroup(groupKey string) bool {
+	return groupKey == string(model.AuthGroupDBA)
 }

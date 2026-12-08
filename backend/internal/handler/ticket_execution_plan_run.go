@@ -5,20 +5,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/onlineddl"
 	"github.com/dbre-maestro/maestro/internal/repository"
+	"github.com/go-chi/chi/v5"
 )
-
-// executionPlanDryRunValidity is how long a dry-run backs an external tool choice. It is checked only when
-// execution starts; a run that already started is never interrupted because time passed.
-const executionPlanDryRunValidity = 24 * time.Hour
 
 type executionPlanProblem struct {
 	status  int
@@ -47,27 +45,22 @@ func (h *TicketHandler) executionPlanForRun(ctx context.Context, ticket *model.T
 	if err != nil {
 		return nil, &executionPlanProblem{http.StatusInternalServerError, "statement_load_failed", "Could not load the statements because of a server error." + planRetryHint}
 	}
-	if problem := executionPlanStartProblem(plans, executions, time.Now()); problem != nil {
-		if problem.code == "dry_run_expired" {
-			if err := h.tickets.ExpireExecutionPlanDryRuns(ctx, ticket.ID, int(executionPlanDryRunValidity.Seconds())); err != nil {
-				return nil, &executionPlanProblem{http.StatusInternalServerError, "plan_load_failed", "Could not update the execution plan because of a server error." + planRetryHint}
-			}
-		}
+	if problem := executionPlanStartProblem(plans, executions); problem != nil {
 		return nil, problem
 	}
 	return plans, nil
 }
 
 // executionPlanStartProblem checks that every statement has a confirmed plan item that still matches the
-// approved SQL and, for external tools, a dry-run that is recent enough.
-func executionPlanStartProblem(plans []model.TicketExecutionPlan, executions []model.TicketExecution, now time.Time) *executionPlanProblem {
+// approved SQL. External tools are dry-run later, when their statement's turn comes.
+func executionPlanStartProblem(plans []model.TicketExecutionPlan, executions []model.TicketExecution) *executionPlanProblem {
 	seqByExecution := map[uint64]int{}
 	hashByExecution := map[uint64]string{}
 	for _, execution := range executions {
 		sum := sha256.Sum256([]byte(execution.SQLStmt))
 		seqByExecution[execution.ID], hashByExecution[execution.ID] = execution.Seq, hex.EncodeToString(sum[:])
 	}
-	var needsManual, needsConfirm, confirming, expired []string
+	var needsManual, needsConfirm, confirming []string
 	for _, plan := range plans {
 		seq := fmt.Sprintf("#%d", seqByExecution[plan.ExecutionID])
 		if hash, ok := hashByExecution[plan.ExecutionID]; !ok || hash != plan.SQLSHA256 {
@@ -80,10 +73,6 @@ func executionPlanStartProblem(plans []model.TicketExecutionPlan, executions []m
 			needsConfirm = append(needsConfirm, seq)
 		case onlineddl.PlanStatusConfirming:
 			confirming = append(confirming, seq)
-		case onlineddl.PlanStatusConfirmed:
-			if (plan.Mode == onlineddl.ModeGhost || plan.Mode == onlineddl.ModePTOSC) && (plan.DryRunAt == nil || now.Sub(*plan.DryRunAt) > executionPlanDryRunValidity) {
-				expired = append(expired, seq)
-			}
 		}
 	}
 	switch {
@@ -98,8 +87,6 @@ func executionPlanStartProblem(plans []model.TicketExecutionPlan, executions []m
 			parts = append(parts, fmt.Sprintf("statement %s waits for confirmation", strings.Join(needsConfirm, ", ")))
 		}
 		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_not_confirmed", "The ticket cannot run yet: " + strings.Join(parts, "; ") + ". Choose and save a mode where needed, press \"Confirm plan\" for the statements that wait for confirmation, then execute."}
-	case len(expired) > 0:
-		return &executionPlanProblem{http.StatusUnprocessableEntity, "dry_run_expired", fmt.Sprintf("The dry-run of statement %s is older than 24 hours, so it no longer backs the plan. These statements were moved back to waiting for confirmation; confirm the plan again (this re-runs the dry-run), then execute.", strings.Join(expired, ", "))}
 	}
 	return nil
 }
@@ -259,7 +246,6 @@ func (h *TicketHandler) scheduledRunPlan(ctx context.Context, ticket *model.Tick
 var scheduledSkipReasons = map[string]string{
 	"plan_not_confirmed":            "執行計畫尚未全部確認（有語句需要選擇方式或等待確認）",
 	"dry_run_in_progress":           "執行計畫的 Dry-run 仍在進行中",
-	"dry_run_expired":               "外部工具的 Dry-run 已超過 24 小時，需要重新確認計畫",
 	"plan_outdated":                 "執行計畫與已審批的 SQL 不符，需要重新提交工單",
 	"schedule_requires_native_plan": "執行計畫含 gh-ost／pt-osc 語句，定時執行只會執行 Native 語句",
 	"precheck_warning":              "執行前檢查發現目標表有 MDL 持有者或長交易",
@@ -306,19 +292,13 @@ func (h *TicketHandler) executionPlanStatementProblem(ctx context.Context, ticke
 	if plan == nil {
 		return nil
 	}
-	problem := executionPlanItemProblem(*plan, *execution, requestedMode, time.Now())
-	if problem != nil && problem.code == "dry_run_expired" {
-		if err := h.tickets.ExpireExecutionPlanDryRuns(ctx, ticket.ID, int(executionPlanDryRunValidity.Seconds())); err != nil {
-			return &executionPlanProblem{http.StatusInternalServerError, "plan_load_failed", "Could not update the execution plan because of a server error." + planRetryHint}
-		}
-	}
-	return problem
+	return executionPlanItemProblem(*plan, *execution, requestedMode)
 }
 
 // executionPlanItemProblem checks one statement against its plan item: the item must be confirmed (by the
-// platform or by a person), the statement must run in the mode the plan holds, and an external tool needs
-// a recent dry-run.
-func executionPlanItemProblem(plan model.TicketExecutionPlan, execution model.TicketExecution, requestedMode string, now time.Time) *executionPlanProblem {
+// platform or by a person) and the statement must run in the mode the plan holds. An external tool is
+// dry-run right before the statement runs.
+func executionPlanItemProblem(plan model.TicketExecutionPlan, execution model.TicketExecution, requestedMode string) *executionPlanProblem {
 	seq := fmt.Sprintf("#%d", execution.Seq)
 	sum := sha256.Sum256([]byte(execution.SQLStmt))
 	if hex.EncodeToString(sum[:]) != plan.SQLSHA256 {
@@ -326,9 +306,9 @@ func executionPlanItemProblem(plan model.TicketExecutionPlan, execution model.Ti
 	}
 	switch plan.Status {
 	case onlineddl.PlanStatusNeedsManual:
-		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_item_needs_decision", fmt.Sprintf("Statement %s cannot run yet: the platform could not choose a mode for it. Choose a mode on its row and save it; a native choice can then be executed at once, an external tool after its dry-run passes.", seq)}
+		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_item_needs_decision", fmt.Sprintf("Statement %s cannot run yet: the platform could not choose a mode for it. Choose a mode on its row and save it, then execute.", seq)}
 	case onlineddl.PlanStatusNeedsConfirm:
-		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_item_not_confirmed", fmt.Sprintf("Statement %s cannot run yet: its plan waits for confirmation. Press \"Confirm plan\" first (an external tool is dry-run at that point), then execute.", seq)}
+		return &executionPlanProblem{http.StatusUnprocessableEntity, "plan_item_not_confirmed", fmt.Sprintf("Statement %s cannot run yet: its plan waits for confirmation. Press \"Confirm plan\" first (an external tool is dry-run right before its statement runs), then execute.", seq)}
 	case onlineddl.PlanStatusConfirming:
 		return &executionPlanProblem{http.StatusConflict, "dry_run_in_progress", fmt.Sprintf("A dry-run is still running for statement %s. Wait for it to finish (up to 5 minutes per tool), reload, then execute.", seq)}
 	}
@@ -336,10 +316,202 @@ func executionPlanItemProblem(plan model.TicketExecutionPlan, execution model.Ti
 		requestedMode = onlineddl.ModeNative
 	}
 	if requestedMode != plan.Mode {
-		return &executionPlanProblem{http.StatusConflict, "plan_mode_mismatch", fmt.Sprintf("Statement %s is planned to run with %s, not %s. To use another mode, choose it on the row and save it to the plan (an external tool is dry-run at that point), then execute.", seq, plan.Mode, requestedMode)}
-	}
-	if (plan.Mode == onlineddl.ModeGhost || plan.Mode == onlineddl.ModePTOSC) && (plan.DryRunAt == nil || now.Sub(*plan.DryRunAt) > executionPlanDryRunValidity) {
-		return &executionPlanProblem{http.StatusUnprocessableEntity, "dry_run_expired", fmt.Sprintf("The dry-run of statement %s is older than 24 hours, so it no longer backs the plan. The statement was moved back to waiting for confirmation; confirm the plan again (this re-runs the dry-run), then execute.", seq)}
+		return &executionPlanProblem{http.StatusConflict, "plan_mode_mismatch", fmt.Sprintf("Statement %s is planned to run with %s, not %s. To use another mode, choose it on the row and save it to the plan, then execute.", seq, plan.Mode, requestedMode)}
 	}
 	return nil
+}
+
+// statementHasExecutionPlan reports whether a statement is governed by the ticket's execution plan.
+func (h *TicketHandler) statementHasExecutionPlan(ctx context.Context, ticket *model.Ticket, execution *model.TicketExecution) bool {
+	plan, err := h.tickets.GetExecutionPlan(ctx, ticket.ID, execution.ID)
+	return err == nil && plan != nil
+}
+
+// dryRunBeforeStatement runs the dry-run of a statement planned for gh-ost / pt-osc right before it runs,
+// with the tool the plan holds; the tool is never swapped. On failure the statement is marked failed as not
+// sent, with the tool output and the next step, and the plan item waits for a person (another mode, or a
+// retry once the cause is fixed). Native statements pass without a dry-run.
+func (h *TicketHandler) dryRunBeforeStatement(ctx context.Context, ticket *model.Ticket, execution model.TicketExecution, actor uint64) (bool, string) {
+	plan, err := h.tickets.GetExecutionPlan(ctx, ticket.ID, execution.ID)
+	if err != nil || plan == nil || (plan.Mode != onlineddl.ModeGhost && plan.Mode != onlineddl.ModePTOSC) {
+		return true, ""
+	}
+	fail := func(message, output string, busy bool) (bool, string) {
+		text := message
+		if output != "" {
+			text += "\n" + output
+		}
+		_ = h.tickets.MarkExecutionFailedWithOutcome(ctx, execution.ID, nil, text, model.TicketExecutionInterruptionDryRunFailed, ticketExecutionOutcomeNotSent)
+		h.refreshTicketStatusFromExecutions(ctx, ticket.ID)
+		h.publishTicketUpdateByID(ctx, ticket.ID, ticket, &actor)
+		h.queueLarkTicketCardSync(ticket.ID)
+		return false, text
+	}
+	started, err := h.tickets.StartExecutionPlanDryRun(ctx, plan.ID, plan.Version)
+	if err != nil || !started {
+		return fail(fmt.Sprintf("The %s dry-run of statement #%d could not start because its plan changed or another dry-run is running for it. The statement was not run. Reload the ticket and retry the statement.", plan.Mode, execution.Seq), "", false)
+	}
+	h.publishTicketUpdateByID(ctx, ticket.ID, ticket, &actor)
+	h.queueLarkTicketCardSync(ticket.ID)
+
+	parameters := onlineddl.DefaultParameters(plan.Mode)
+	if len(plan.Parameters) > 0 {
+		_ = json.Unmarshal(plan.Parameters, &parameters)
+	}
+	var result onlineDDLDryRunResult
+	var runErr error
+	if h.onlineDDL == nil {
+		runErr = onlineddl.ErrToolUnavailable
+	} else {
+		var raw any
+		raw, runErr = h.onlineDDL.DryRun(ctx, ticket, &execution, actor, plan.Mode, parameters)
+		result, _ = raw.(onlineDDLDryRunResult)
+	}
+	busy := errors.Is(runErr, onlineddl.ErrConflict)
+	passed := runErr == nil && result.Success
+	attempt := executionPlanDryRunAttempt{Mode: plan.Mode, Success: passed, ErrorCode: result.ErrorCode}
+	if runErr != nil {
+		attempt.ErrorCode = runErr.Error()
+	}
+	attempt.Output = truncate(strings.TrimSpace(result.Stderr+"\n"+result.Stdout), 4000)
+	message := executionPlanDryRunMessage(plan.Mode, passed, busy)
+	if len(result.CleanedTables) > 0 {
+		message += " The temporary tables this dry-run left behind were removed: " + strings.Join(result.CleanedTables, ", ") + "."
+	}
+	if len(result.BlockingTables) > 0 {
+		message += " These tables existed before the dry-run and were left untouched (they may come from an earlier execution); a DBA should check and remove them: " + strings.Join(result.BlockingTables, ", ") + "."
+	}
+	stored, _ := json.Marshal(map[string]any{"attempts": []executionPlanDryRunAttempt{attempt}, "busy": busy, "message": message})
+	status := onlineddl.PlanStatusConfirmed
+	if !passed && !busy {
+		status = onlineddl.PlanStatusNeedsManual
+	}
+	if err := h.tickets.FinishExecutionPlanDryRun(ctx, plan.ID, status, stored); err != nil {
+		slog.Warn("store execution plan dry-run failed", "ticket_id", ticket.ID, "execution_id", execution.ID, "err", err)
+	}
+	if passed {
+		h.publishTicketUpdateByID(ctx, ticket.ID, ticket, &actor)
+		h.queueLarkTicketCardSync(ticket.ID)
+		return true, ""
+	}
+	output := attempt.Output
+	if runes := []rune(output); len(runes) > 1200 {
+		output = "…" + string(runes[len(runes)-1200:])
+	}
+	return fail(fmt.Sprintf("Statement #%d was not run: %s", execution.Seq, message), output, busy)
+}
+
+// runPlannedToolStatementSafely runs one statement planned for gh-ost / pt-osc on its own: the dry-run, then
+// the tool. Used when statements are run one by one and when a failed statement is retried.
+func (h *TicketHandler) runPlannedToolStatementSafely(ticket *model.Ticket, execution model.TicketExecution, actor uint64, parameters onlineddl.Parameters) {
+	defer h.recoverTicketExecutionPanic(ticket, actor, ticketExecutionRunOptions{}, &execution)
+	ctx := context.Background()
+	if passed, _ := h.dryRunBeforeStatement(ctx, ticket, execution, actor); !passed {
+		return
+	}
+	plan, err := h.tickets.GetExecutionPlan(ctx, ticket.ID, execution.ID)
+	if err != nil || plan == nil {
+		return
+	}
+	if parameters.SchemaVersion == "" {
+		parameters = onlineddl.DefaultParameters(plan.Mode)
+		if len(plan.Parameters) > 0 {
+			_ = json.Unmarshal(plan.Parameters, &parameters)
+		}
+	}
+	queued, queueErr := h.queueOnlineDDL(ctx, ticket, &execution, actor, plan.Mode, parameters)
+	if queueErr != nil || !queued {
+		if queueErr == nil {
+			queueErr = onlineddl.ErrToolUnavailable
+		}
+		code := onlineDDLQueueErrorCode(queueErr)
+		_ = h.tickets.MarkExecutionFailedWithOutcome(ctx, execution.ID, nil, onlineDDLFailureMessage(plan.Mode, code, queueErr.Error()), code, ticketExecutionOutcomeNotSent)
+		h.refreshTicketStatusFromExecutions(ctx, ticket.ID)
+	}
+	h.publishTicketUpdateByID(ctx, ticket.ID, ticket, &actor)
+	h.queueLarkTicketCardSync(ticket.ID)
+}
+
+// RetryStatement retries a statement whose dry-run failed: it was never sent to the database, so trying again
+// is safe once the cause is fixed (for example a statement it depended on has run) or another mode was chosen
+// on the platform. The dry-run runs again first. A ticket run by plan then continues with the statements after
+// it; a ticket run statement by statement runs only this one. Executors of the ticket and the DBA / admin
+// groups may retry, so a ticket that ran without executors can be taken over.
+func (h *TicketHandler) RetryStatement(w http.ResponseWriter, r *http.Request) {
+	executionID, err := strconv.ParseUint(chi.URLParam(r, "executionID"), 10, 64)
+	if err != nil || executionID == 0 {
+		planError(w, http.StatusBadRequest, "invalid_execution_id", "The statement id in the URL is not a valid number. Reload the ticket and pick the statement again.")
+		return
+	}
+	ticket, actor, ok := h.executionPlanAccess(w, r, "retry_statement")
+	if !ok {
+		return
+	}
+	execution, err := h.tickets.GetExecution(r.Context(), ticket.ID, executionID)
+	if err != nil {
+		planError(w, http.StatusInternalServerError, "statement_load_failed", "Could not load the statement because of a server error."+planRetryHint)
+		return
+	}
+	if execution == nil {
+		planError(w, http.StatusNotFound, "statement_not_found", "This statement does not belong to the ticket. Reload the ticket and pick the statement again.")
+		return
+	}
+	if execution.Status != "failed" || execution.InterruptionReason == nil || *execution.InterruptionReason != model.TicketExecutionInterruptionDryRunFailed {
+		planError(w, http.StatusConflict, "statement_not_retryable", fmt.Sprintf("Statement #%d did not stop on a failed dry-run, so it cannot be retried this way. Only a statement that was never sent to the database can be retried here; for a lock wait timeout use its own retry.", execution.Seq))
+		return
+	}
+	plan, err := h.tickets.GetExecutionPlan(r.Context(), ticket.ID, executionID)
+	if err != nil || plan == nil {
+		planError(w, http.StatusInternalServerError, "plan_load_failed", "Could not load the execution plan because of a server error."+planRetryHint)
+		return
+	}
+	switch plan.Status {
+	case onlineddl.PlanStatusConfirming:
+		planError(w, http.StatusConflict, "dry_run_in_progress", "A dry-run is already running for this statement. Wait for it to finish, then reload the ticket.")
+		return
+	case onlineddl.PlanStatusNeedsManual:
+		if plan.Mode == "" {
+			planError(w, http.StatusUnprocessableEntity, "plan_item_needs_decision", fmt.Sprintf("Statement #%d has no execution mode. Choose one on the platform and save it, then retry.", execution.Seq))
+			return
+		}
+		// Retrying keeps the current choice: confirm it again so the dry-run runs once more.
+		if err := h.tickets.ReconfirmExecutionPlanItem(r.Context(), ticket.ID, executionID, actor); err != nil {
+			planError(w, http.StatusInternalServerError, "plan_confirm_failed", "Could not confirm the plan of this statement because of a server error."+planRetryHint)
+			return
+		}
+	case onlineddl.PlanStatusNeedsConfirm:
+		if _, err := h.tickets.ConfirmExecutionPlanItem(r.Context(), plan.ID, plan.Version, &actor); err != nil {
+			planError(w, http.StatusInternalServerError, "plan_confirm_failed", "Could not confirm the plan of this statement because of a server error."+planRetryHint)
+			return
+		}
+	}
+	reopened, err := h.tickets.ReopenDryRunFailedExecution(r.Context(), ticket.ID, executionID)
+	if err != nil {
+		planError(w, http.StatusInternalServerError, "retry_failed", "Could not retry the statement because of a server error."+planRetryHint)
+		return
+	}
+	if !reopened {
+		planError(w, http.StatusConflict, "statement_not_retryable", "The ticket or the statement changed in the meantime (another statement may be running). Reload the ticket and try again.")
+		return
+	}
+	if h.audit != nil {
+		_ = h.audit.Log(r.Context(), repository.AuditEntry{
+			ActorID: &actor, ActorName: h.auditActorName(r.Context(), &actor, ""), ActionType: "ticket_statement_retry",
+			ResourceType: "ticket", ResourceID: &ticket.ID,
+			Details: h.ticketAuditDetails(r.Context(), ticket, map[string]any{"execution_id": executionID, "seq": execution.Seq, "mode": plan.Mode, "reason": model.TicketExecutionInterruptionDryRunFailed}),
+		})
+	}
+	h.queueLarkTicketCardSync(ticket.ID)
+	ticket.Status = model.TicketStatusExecuting
+	execution.Status = "pending"
+	if ticket.ExecutionRunMode != nil && *ticket.ExecutionRunMode == model.TicketExecutionRunModePlanBatch {
+		go h.runTicketExecutionSafely(ticket, actor, ticketExecutionRunOptions{})
+	} else if plan.Mode == onlineddl.ModeGhost || plan.Mode == onlineddl.ModePTOSC {
+		go h.runPlannedToolStatementSafely(ticket, *execution, actor, onlineddl.Parameters{})
+	} else {
+		go h.runTicketStatementExecutionSafely(ticket, *execution, actor, true)
+	}
+	h.publishTicketUpdateByID(r.Context(), ticket.ID, ticket, &actor)
+	updated, _ := h.tickets.GetByID(r.Context(), ticket.ID)
+	jsonOK(w, updated)
 }

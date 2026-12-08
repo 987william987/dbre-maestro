@@ -241,7 +241,7 @@ func validateLarkTicketActionStageForTicket(ticket *model.Ticket, action larkCar
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageExecution || ticket.Status != model.TicketStatusExecuting {
 			return fmt.Errorf("工單已不在執行中，無法操作；請按「重新整理」或到平台查看最新狀態")
 		}
-	case larkTicketActionStmtRetry:
+	case larkTicketActionStmtRetry, larkTicketActionStmtRetryDryRun:
 		if normalizeLarkTicketCardStage(action.CardStage) != larkTicketCardStageExecution || (ticket.Status != model.TicketStatusFailed && ticket.Status != model.TicketStatusExecuting) {
 			return fmt.Errorf("這一句已無法重試；請到平台查看最新狀態")
 		}
@@ -374,6 +374,9 @@ func (h *TicketHandler) executeLarkTicketAction(ctx context.Context, action lark
 			}
 		}
 		handlerFunc = h.RetryStatementLockWait
+	case larkTicketActionStmtRetryDryRun:
+		body = `{}`
+		handlerFunc = h.RetryStatement
 	default:
 		return nil, fmt.Errorf("unsupported lark ticket action")
 	}
@@ -475,11 +478,12 @@ func larkFirstNonEmptyString(values ...string) string {
 
 // larkTicketActionToasts tells the executor what a card action did when the default "done" is not enough.
 var larkTicketActionToasts = map[string]string{
-	larkTicketActionConfirmPlan: "計畫已確認；需要 Dry-run 的語句會在背景執行，完成後卡片會更新。",
-	larkTicketActionStmtPause:   "已要求暫停，工具會在目前這一批資料複製完後停下。",
-	larkTicketActionStmtResume:  "已恢復執行。",
-	larkTicketActionStmtCancel:  "已要求取消；結果確認後卡片會更新。",
-	larkTicketActionStmtRetry:   "已重新執行這一句；成功後會自動接續剩下的語句。",
+	larkTicketActionConfirmPlan:     "計畫已確認；需要 Dry-run 的語句會在背景執行，完成後卡片會更新。",
+	larkTicketActionStmtPause:       "已要求暫停，工具會在目前這一批資料複製完後停下。",
+	larkTicketActionStmtResume:      "已恢復執行。",
+	larkTicketActionStmtCancel:      "已要求取消；結果確認後卡片會更新。",
+	larkTicketActionStmtRetry:       "已重新執行這一句；成功後會自動接續剩下的語句。",
+	larkTicketActionStmtRetryDryRun: "已重試這一句：會先重新跑 Dry-run，通過後執行；整單執行會接著跑剩下的語句。",
 }
 
 func uintFromAny(value any) uint64 {

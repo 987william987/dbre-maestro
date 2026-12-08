@@ -755,6 +755,35 @@ describe('UsersPage', () => {
     })
   })
 
+  // Ticket execution and workflow rules depend on the DBA group and the backend refuses to delete it, so
+  // the page must not offer a delete it cannot perform. Other groups keep their delete control.
+  it.each([
+    { name: '一般群組可刪除', label: 'developer', group: 'developer', deletable: true },
+    { name: 'DBA 群組不提供刪除', label: 'dba', group: 'dba', deletable: false },
+  ])('auth group 編輯：$name', async ({ label, group, deletable }) => {
+    mockedGetAuthGroup.mockImplementation(async (name) => ({
+      id: 4, name: String(name), label: String(name), description: '', system_defined: true, protected: false,
+      users: [], permissions: ['tickets.execute'], db_connection_ids: [], created_at: '2026-06-10T00:00:00Z', updated_at: '2026-06-11T00:00:00Z',
+    }))
+
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Auth Groups' }))
+    await screen.findAllByRole('button', { name: 'Manage' })
+    // The list is sorted by name, so the row is found by its group key rather than by position.
+    const manage = screen.getAllByRole('button', { name: 'Manage' }).find((button) => (button.parentElement?.parentElement?.textContent || '').startsWith(label))
+    expect(manage).toBeDefined()
+    mockedGetAuthGroup.mockClear()
+    fireEvent.click(manage!)
+    expect(await screen.findByRole('button', { name: 'Save Auth Group' })).toBeInTheDocument()
+    expect(mockedGetAuthGroup).toHaveBeenLastCalledWith(group)
+    if (deletable) {
+      expect(screen.getByText('Confirm Delete Auth Group')).toBeInTheDocument()
+    } else {
+      expect(screen.queryByText('Confirm Delete Auth Group')).not.toBeInTheDocument()
+    }
+  })
+
   it('auth group 編輯新增 DB scope 後會送出 patch', async () => {
     mockedListUserDBConnections.mockResolvedValue({
       connections: [

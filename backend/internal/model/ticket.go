@@ -39,6 +39,9 @@ const (
 	// TicketExecutionInterruptionLockWaitTimeout marks a native DDL that gave up waiting for the
 	// metadata lock (MySQL 1205); the statement made no change and the executor may retry it.
 	TicketExecutionInterruptionLockWaitTimeout = "lock_wait_timeout"
+	// TicketExecutionInterruptionDryRunFailed: the dry-run run right before the statement failed, so the
+	// statement was never sent to the database and can be retried once the cause is fixed.
+	TicketExecutionInterruptionDryRunFailed = "dry_run_failed"
 )
 
 type TicketType string

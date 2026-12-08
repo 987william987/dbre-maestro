@@ -90,13 +90,13 @@ func (r *TicketRepo) UpdateExecutionPlanChoice(ctx context.Context, id uint64, v
 	return affected == 1, nil
 }
 
-// ConfirmExecutionPlanNative confirms a native item; no dry-run is involved. confirmedBy is nil when the
-// platform confirms on its own (automatic execution).
-func (r *TicketRepo) ConfirmExecutionPlanNative(ctx context.Context, id uint64, version int, confirmedBy *uint64) (bool, error) {
+// ConfirmExecutionPlanItem confirms an item waiting for confirmation. An external tool is dry-run later,
+// right before its statement runs. confirmedBy is nil when the platform confirms on its own.
+func (r *TicketRepo) ConfirmExecutionPlanItem(ctx context.Context, id uint64, version int, confirmedBy *uint64) (bool, error) {
 	result, err := r.db.ExecContext(ctx,
 		`UPDATE ticket_execution_plans
 		    SET status = 'confirmed', confirmed_by = ?, confirmed_at = NOW(3), version = version + 1
-		  WHERE id = ? AND version = ? AND status = 'needs_confirm' AND mode = 'native'`, confirmedBy, id, version)
+		  WHERE id = ? AND version = ? AND status = 'needs_confirm' AND mode IN ('native', 'gh-ost', 'pt-osc')`, confirmedBy, id, version)
 	if err != nil {
 		return false, fmt.Errorf("confirm native ticket execution plan: %w", err)
 	}
@@ -104,11 +104,12 @@ func (r *TicketRepo) ConfirmExecutionPlanNative(ctx context.Context, id uint64, 
 	return affected == 1, nil
 }
 
-// StartExecutionPlanDryRun moves an external tool item to confirming so only one dry-run runs for it.
+// StartExecutionPlanDryRun moves a confirmed external tool item to confirming while its statement is about
+// to run, so the plan shows the dry-run and nobody changes the item meanwhile.
 func (r *TicketRepo) StartExecutionPlanDryRun(ctx context.Context, id uint64, version int) (bool, error) {
 	result, err := r.db.ExecContext(ctx,
 		`UPDATE ticket_execution_plans SET status = 'confirming', version = version + 1
-		  WHERE id = ? AND version = ? AND status = 'needs_confirm' AND mode IN ('gh-ost', 'pt-osc')`, id, version)
+		  WHERE id = ? AND version = ? AND status = 'confirmed' AND mode IN ('gh-ost', 'pt-osc')`, id, version)
 	if err != nil {
 		return false, fmt.Errorf("start ticket execution plan dry-run: %w", err)
 	}
@@ -116,15 +117,16 @@ func (r *TicketRepo) StartExecutionPlanDryRun(ctx context.Context, id uint64, ve
 	return affected == 1, nil
 }
 
-// FinishExecutionPlanDryRun records the outcome of a dry-run. confirmedBy is nil when the item was not
-// confirmed (the dry-run failed) or when the platform confirmed it without a person.
-func (r *TicketRepo) FinishExecutionPlanDryRun(ctx context.Context, id uint64, status, mode string, parameters, dryRunResult []byte, confirmedBy *uint64) error {
+// FinishExecutionPlanDryRun records the outcome of a dry-run. A passed dry-run keeps the item confirmed (by
+// whoever confirmed it); a failed one moves it to needs_manual so a person decides what to do.
+func (r *TicketRepo) FinishExecutionPlanDryRun(ctx context.Context, id uint64, status string, dryRunResult []byte) error {
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE ticket_execution_plans
-		    SET status = ?, mode = ?, parameters = ?, dry_run_at = NOW(3), dry_run_result = ?,
-		        confirmed_by = ?, confirmed_at = IF(? = 'confirmed', NOW(3), NULL), version = version + 1
+		    SET status = ?, dry_run_at = NOW(3), dry_run_result = ?,
+		        confirmed_by = IF(? = 'confirmed', confirmed_by, NULL), confirmed_at = IF(? = 'confirmed', confirmed_at, NULL),
+		        version = version + 1
 		  WHERE id = ? AND status = 'confirming'`,
-		status, mode, nullableJSON(parameters), nullableJSON(dryRunResult), confirmedBy, status, id)
+		status, nullableJSON(dryRunResult), status, status, id)
 	if err != nil {
 		return fmt.Errorf("finish ticket execution plan dry-run: %w", err)
 	}
@@ -132,10 +134,10 @@ func (r *TicketRepo) FinishExecutionPlanDryRun(ctx context.Context, id uint64, s
 }
 
 // ResetStaleExecutionPlanDryRuns returns items stuck in confirming (the app restarted during a dry-run)
-// to needs_confirm so they can be confirmed again.
+// to confirmed; the dry-run runs again when the statement is executed or retried.
 func (r *TicketRepo) ResetStaleExecutionPlanDryRuns(ctx context.Context, ticketID uint64, olderThanSeconds int) error {
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE ticket_execution_plans SET status = 'needs_confirm', version = version + 1
+		`UPDATE ticket_execution_plans SET status = 'confirmed', version = version + 1
 		  WHERE ticket_id = ? AND status = 'confirming' AND updated_at < NOW(3) - INTERVAL ? SECOND`, ticketID, olderThanSeconds)
 	if err != nil {
 		return fmt.Errorf("reset stale ticket execution plan dry-runs: %w", err)
@@ -143,16 +145,52 @@ func (r *TicketRepo) ResetStaleExecutionPlanDryRuns(ctx context.Context, ticketI
 	return nil
 }
 
-// ExpireExecutionPlanDryRuns moves confirmed external tool items whose dry-run is too old back to
-// needs_confirm, so confirming the plan again re-runs the dry-run.
-func (r *TicketRepo) ExpireExecutionPlanDryRuns(ctx context.Context, ticketID uint64, olderThanSeconds int) error {
+// ReconfirmExecutionPlanItem puts an item whose dry-run failed back to confirmed, for a retry of the same
+// choice: the dry-run runs again when the statement is retried.
+func (r *TicketRepo) ReconfirmExecutionPlanItem(ctx context.Context, ticketID, executionID uint64, confirmedBy uint64) error {
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE ticket_execution_plans
-		    SET status = 'needs_confirm', confirmed_by = NULL, confirmed_at = NULL, version = version + 1
-		  WHERE ticket_id = ? AND status = 'confirmed' AND mode IN ('gh-ost', 'pt-osc')
-		    AND (dry_run_at IS NULL OR dry_run_at < NOW(3) - INTERVAL ? SECOND)`, ticketID, olderThanSeconds)
+		    SET status = 'confirmed', confirmed_by = ?, confirmed_at = NOW(3), version = version + 1
+		  WHERE ticket_id = ? AND execution_id = ? AND status = 'needs_manual' AND mode IN ('native', 'gh-ost', 'pt-osc')`,
+		confirmedBy, ticketID, executionID)
 	if err != nil {
-		return fmt.Errorf("expire ticket execution plan dry-runs: %w", err)
+		return fmt.Errorf("reconfirm ticket execution plan item: %w", err)
 	}
 	return nil
+}
+
+// ReopenDryRunFailedExecution puts a statement whose dry-run failed (it was never sent to the database) back
+// to pending and the ticket back to executing, keeping how the ticket runs (by plan or statement by
+// statement). It returns false when the statement or the ticket is no longer in that state.
+func (r *TicketRepo) ReopenDryRunFailedExecution(ctx context.Context, ticketID, executionID uint64) (bool, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin reopen dry-run failed execution tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE tickets SET status = 'executing', completed_at = NULL, updated_at = UTC_TIMESTAMP(6)
+		  WHERE id = ? AND status IN ('failed', 'executing')
+		    AND NOT EXISTS (SELECT 1 FROM ticket_executions WHERE ticket_id = ? AND status = 'running')`, ticketID, ticketID)
+	if err != nil {
+		return false, fmt.Errorf("reopen ticket after dry-run failure: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	res, err = tx.ExecContext(ctx,
+		`UPDATE ticket_executions
+		    SET status = 'pending', error_msg = NULL, interruption_reason = NULL, outcome_confidence = NULL, completed_at = NULL, duration_ms = NULL
+		  WHERE id = ? AND ticket_id = ? AND status = 'failed' AND interruption_reason = ?`,
+		executionID, ticketID, model.TicketExecutionInterruptionDryRunFailed)
+	if err != nil {
+		return false, fmt.Errorf("reopen dry-run failed execution: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit reopen dry-run failed execution: %w", err)
+	}
+	return true, nil
 }

@@ -64,6 +64,10 @@ type onlineDDLDryRunResult struct {
 	Stderr          string `json:"stderr,omitempty"`
 	OutputTruncated bool   `json:"output_truncated"`
 	ErrorCode       string `json:"error_code,omitempty"`
+	// CleanedTables are tool tables this failed dry-run created and the platform removed again.
+	CleanedTables []string `json:"cleaned_tables,omitempty"`
+	// BlockingTables are tool tables that existed before the dry-run; they are never touched.
+	BlockingTables []string `json:"blocking_tables,omitempty"`
 }
 
 func (c *ticketOnlineDDLCoordinator) DryRun(ctx context.Context, ticket *model.Ticket, execution *model.TicketExecution, actorID uint64, mode string, parameters onlineddl.Parameters) (any, error) {
@@ -84,14 +88,35 @@ func (c *ticketOnlineDDLCoordinator) DryRun(ctx context.Context, ticket *model.T
 		return nil, onlineddl.ErrConflict
 	}
 	defer release()
+	// Note which tool tables exist before the dry-run, so only the ones this dry-run creates are ever removed.
+	// Tables that were already there may belong to an earlier execution and are left to a DBA.
+	artifacts := dryRunArtifactTables(mode, statement.Table)
+	targetDB, closeTarget, openErr := openResolvedSQLDB(ctx, resolved, password)
+	before := map[string]bool{}
+	// Cleanup is only safe when we know exactly what existed before; otherwise nothing is ever dropped.
+	canClean := false
+	if openErr == nil {
+		defer closeTarget()
+		var listErr error
+		before, listErr = existingTables(ctx, targetDB, statement.Database, artifacts)
+		canClean = listErr == nil
+	}
 	process, err := adapter.Start(ctx, onlineddl.ToolRequest{Statement: statement, Parameters: parameters, Host: resolved.Host, Port: resolved.Port, Username: resolved.Username, Password: password, Timeout: 5 * time.Minute, DryRun: true})
 	if err != nil {
 		return nil, err
 	}
 	output, waitErr := process.Wait()
 	result := onlineDDLDryRunResult{Success: waitErr == nil, Stdout: output.Stdout, Stderr: output.Stderr, OutputTruncated: output.OutputTruncated}
+	for _, name := range artifacts {
+		if before[name] {
+			result.BlockingTables = append(result.BlockingTables, name)
+		}
+	}
 	if waitErr != nil {
 		result.ErrorCode = waitErr.Error()
+		if canClean {
+			result.CleanedTables = removeDryRunArtifacts(context.WithoutCancel(ctx), targetDB, statement.Database, artifacts, before)
+		}
 	}
 	if c.handler.audit != nil {
 		_ = c.handler.audit.Log(ctx, repository.AuditEntry{ActorID: &actorID, ActorName: c.handler.auditActorName(ctx, &actorID, ""), ActionType: "ticket_online_ddl_dry_run", ResourceType: "ticket", ResourceID: &ticket.ID, Details: map[string]any{"execution_id": execution.ID, "mode": mode, "success": result.Success}})
@@ -470,4 +495,68 @@ func onlineDDLFailureMessage(mode, code, detail string) string {
 		message += ": " + detail
 	}
 	return message + ". " + hint
+}
+
+// dryRunArtifactTables names the tables gh-ost / pt-osc create next to the target table.
+func dryRunArtifactTables(mode, table string) []string {
+	switch mode {
+	case onlineddl.ModeGhost:
+		return []string{"_" + table + "_gho", "_" + table + "_ghc"}
+	case onlineddl.ModePTOSC:
+		return []string{"_" + table + "_new", "__" + table + "_new"}
+	}
+	return nil
+}
+
+type tableQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func existingTables(ctx context.Context, db tableQuerier, database string, names []string) (map[string]bool, error) {
+	found := map[string]bool{}
+	if len(names) == 0 {
+		return found, nil
+	}
+	args := []any{database}
+	placeholders := make([]string, 0, len(names))
+	for _, name := range names {
+		args = append(args, name)
+		placeholders = append(placeholders, "?")
+	}
+	rows, err := db.QueryContext(ctx, `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	if err != nil {
+		return found, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return found, err
+		}
+		found[name] = true
+	}
+	return found, rows.Err()
+}
+
+// removeDryRunArtifacts drops the tool tables that appeared during a failed dry-run and returns their names.
+// A table that existed before the dry-run is never dropped.
+func removeDryRunArtifacts(ctx context.Context, db tableQuerier, database string, names []string, before map[string]bool) []string {
+	after, err := existingTables(ctx, db, database, names)
+	if err != nil {
+		slog.Warn("online ddl dry-run cleanup: list tables failed", "database", database, "err", err)
+		return nil
+	}
+	var removed []string
+	for _, name := range names {
+		if before[name] || !after[name] {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+quoteMySQLIdentifier(database)+"."+quoteMySQLIdentifier(name)); err != nil {
+			slog.Warn("online ddl dry-run cleanup: drop table failed", "database", database, "table", name, "err", err)
+			continue
+		}
+		removed = append(removed, name)
+	}
+	return removed
 }
