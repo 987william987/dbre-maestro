@@ -554,3 +554,35 @@ func TestAuthGroupHandlerDeleteProtectedGroupReturnsConflict(t *testing.T) {
 		t.Fatalf("sql expectations: %v", err)
 	}
 }
+
+// Ticket execution and workflow rules depend on the DBA group, so deleting it must be refused with the reason
+// and what to do instead, even though it is not a protected group (whose assignment rules are stricter).
+func TestAuthGroupHandlerDeleteDBAGroupReturnsConflict(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := NewAuthGroupHandler(repository.NewAuthGroupRepo(sqlxDB), repository.NewUserRepo(sqlxDB), nil)
+
+	mock.ExpectQuery(`SELECT id, group_key, name, description, is_system, is_protected`).
+		WithArgs("dba").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "group_key", "name", "description", "is_system", "is_protected"}).
+			AddRow(3, "dba", "DBA", "", 1, 0))
+
+	req := withURLParam(routeRequest(http.MethodDelete, "/auth-groups/dba"), "group", "dba")
+	rec := httptest.NewRecorder()
+	handler.Delete(rec, req)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusConflict)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "DBA auth group cannot be deleted") || !strings.Contains(body, "Remove members or permissions") {
+		t.Fatalf("body = %s", body)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("no delete statement may run: %v", err)
+	}
+}

@@ -394,7 +394,7 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `POST /api/auth-groups` | `requireUsersWrite` |
 | `GET /api/auth-groups/{group}` | `requireUsersRead` |
 | `PATCH /api/auth-groups/{group}` | `requireUsersWrite` |
-| `DELETE /api/auth-groups/{group}` | `requireUsersWrite` |
+| `DELETE /api/auth-groups/{group}` | `requireUsersWrite`；受保護群組（admin）回 409。DBA 群組（`dba`）因工單執行與工作流程規則依賴它，同樣回 409 並說明改為移除成員或權限；DBA 不是受保護群組，指派成員與修改權限的規則不變。網頁不顯示 DBA 群組的刪除按鈕 |
 | `POST /api/auth-groups/{group}/permissions` | `requireUsersWrite` |
 | `DELETE /api/auth-groups/{group}/permissions/{permissionKey}` | `requireUsersWrite` |
 | `POST /api/auth-groups/{group}/db-connections` | `requireUsersWrite` |
