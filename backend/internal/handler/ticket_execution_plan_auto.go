@@ -72,8 +72,8 @@ func (h *TicketHandler) runWorkflowAutoExecutionByPlan(ctx context.Context, tick
 }
 
 // confirmPlanForAutoExecution confirms every item the platform can confirm on its own and returns a block
-// when one still needs a person. All dry-runs finish here, before the first statement runs, so a ticket
-// never stops half-way because a later statement turned out to be impossible.
+// when one still needs a person. External tools are dry-run when their statement's turn comes, after the
+// statements before it ran, the same order the SQL review used on the shadow table.
 func (h *TicketHandler) confirmPlanForAutoExecution(ctx context.Context, ticket *model.Ticket) (*workflowAutoBlock, error) {
 	if err := h.tickets.ResetStaleExecutionPlanDryRuns(ctx, ticket.ID, executionPlanStaleDryRunSeconds); err != nil {
 		return nil, err
@@ -82,28 +82,14 @@ func (h *TicketHandler) confirmPlanForAutoExecution(ctx context.Context, ticket 
 	if err != nil {
 		return nil, err
 	}
-	var dryRuns []model.TicketExecutionPlan
 	for _, plan := range plans {
 		if plan.Status != onlineddl.PlanStatusNeedsConfirm {
 			continue
 		}
-		if plan.Mode == onlineddl.ModeNative {
-			if _, err := h.tickets.ConfirmExecutionPlanNative(ctx, plan.ID, plan.Version, nil); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		started, err := h.tickets.StartExecutionPlanDryRun(ctx, plan.ID, plan.Version)
-		if err != nil {
+		// External tools are dry-run right before their statement runs, like a manual run.
+		if _, err := h.tickets.ConfirmExecutionPlanItem(ctx, plan.ID, plan.Version, nil); err != nil {
 			return nil, err
 		}
-		if started {
-			dryRuns = append(dryRuns, plan)
-		}
-	}
-	if len(dryRuns) > 0 {
-		// Actor 0: nobody started these dry-runs, the platform did.
-		h.runExecutionPlanConfirmations(ctx, ticket, dryRuns, nil, 0)
 	}
 
 	plans, err = h.tickets.ListExecutionPlans(ctx, ticket.ID)

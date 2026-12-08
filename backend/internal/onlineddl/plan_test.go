@@ -99,9 +99,9 @@ func TestSuggestPlan(t *testing.T) {
 		{name: "add index on a small table runs natively", sql: "ALTER TABLE t ADD INDEX i (c)", rows: small,
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild")},
 			category: PlanCategoryAddIndex, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonAddIndex},
-		{name: "add index on a large table uses gh-ost with pt-osc as fallback", sql: "ALTER TABLE t ADD INDEX i (c)", rows: large,
+		{name: "add index on a large table uses gh-ost", sql: "ALTER TABLE t ADD INDEX i (c)", rows: large,
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild", "over_threshold")},
-			category: PlanCategoryAddIndex, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonAddIndex, fallbacks: []string{ModePTOSC}},
+			category: PlanCategoryAddIndex, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonAddIndex},
 		{name: "add index mixed with a metadata change stays an add index", sql: "ALTER TABLE t ADD INDEX i (c), DROP INDEX old", rows: small,
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild")},
 			category: PlanCategoryAddIndex, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonAddIndex},
@@ -118,17 +118,17 @@ func TestSuggestPlan(t *testing.T) {
 			category: PlanCategoryInplaceRebuild, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonInplaceRebuild},
 		{name: "inplace rebuild above the threshold uses a tool", sql: "ALTER TABLE t ADD COLUMN c INT AFTER a", rows: large,
 			issues:   []PlanIssue{inplace("NONE", "rebuild", "over_threshold")},
-			category: PlanCategoryInplaceRebuild, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonInplaceRebuild, fallbacks: []string{ModePTOSC}},
+			category: PlanCategoryInplaceRebuild, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonInplaceRebuild},
 		{name: "instant limit reached uses a tool even on a small table", sql: "ALTER TABLE t ADD COLUMN c INT", rows: small,
 			issues:   []PlanIssue{inplace("DEFAULT", "instant_limit")},
-			category: PlanCategoryInplaceRebuild, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonInstantLimit, fallbacks: []string{ModePTOSC}},
+			category: PlanCategoryInplaceRebuild, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonInstantLimit},
 
 		{name: "COPY uses a tool even on a small table", sql: "ALTER TABLE t ENGINE=InnoDB, ALGORITHM=COPY", rows: small,
 			issues:   []PlanIssue{copyIssue},
-			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonBlocksWrites, fallbacks: []string{ModePTOSC}},
+			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonBlocksWrites},
 		{name: "LOCK=SHARED blocks writes and uses a tool", sql: "ALTER TABLE t ADD FULLTEXT INDEX ft (c)", rows: small,
 			issues:   []PlanIssue{inplace("SHARED", "no_rebuild")},
-			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonBlocksWrites, fallbacks: []string{ModePTOSC}},
+			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonBlocksWrites},
 		{name: "COPY without tools waits for a person instead of blocking writes natively", sql: "ALTER TABLE t ENGINE=InnoDB", rows: small, noGhost: true, noPTOSC: true,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolsUnavailable},
@@ -152,9 +152,6 @@ func TestSuggestPlan(t *testing.T) {
 			if got.Category != tc.category || got.Mode != tc.mode || got.Status != tc.status || got.Reason != tc.reason || got.Detail != tc.detail {
 				t.Fatalf("got category=%d mode=%q status=%q reason=%q detail=%q, want category=%d mode=%q status=%q reason=%q detail=%q",
 					got.Category, got.Mode, got.Status, got.Reason, got.Detail, tc.category, tc.mode, tc.status, tc.reason, tc.detail)
-			}
-			if len(got.Fallbacks) != len(tc.fallbacks) || (len(tc.fallbacks) > 0 && got.Fallbacks[0] != tc.fallbacks[0]) {
-				t.Fatalf("fallbacks = %v, want %v", got.Fallbacks, tc.fallbacks)
 			}
 		})
 	}

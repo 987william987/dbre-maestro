@@ -54,7 +54,7 @@ func TestApplyLarkPlanToCardButtonsFollowThePlan(t *testing.T) {
 		{"all confirmed and native keeps Execute and adds nothing", planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusConfirmed),
 			"ticket_execute,ticket_reject,ticket_view_details", ""},
 		{"waiting for confirmation offers Confirm plan instead of Execute", planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusNeedsConfirm),
-			"ticket_plan_confirm,ticket_reject,ticket_view_details", "有 1 句等待確認，按「確認計畫」後才能執行；點「查看詳情」看細節"},
+			"ticket_plan_confirm,ticket_reject,ticket_view_details", "有 1 句等待確認，按「確認計畫」後才能執行；外部工具會在輪到該句時先跑 Dry-run"},
 		{"needs a decision removes Execute and sends the executor to the platform", planView(onlineddl.PlanStatusConfirmed, onlineddl.PlanStatusNeedsManual),
 			"ticket_reject,ticket_view_details", "有 1 句需要人工選擇執行方式"},
 		{"needs a decision and confirmation still lets the suggestions be confirmed", planView(onlineddl.PlanStatusNeedsConfirm, onlineddl.PlanStatusNeedsManual),

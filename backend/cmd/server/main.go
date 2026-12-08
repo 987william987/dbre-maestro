@@ -836,6 +836,7 @@ func main() {
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/execute", ticketH.ExecuteStatement)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/stop", ticketH.StopStatement)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/retry-lock-wait", ticketH.RetryStatementLockWait)
+				r.With(requireTicketsExecute).Post("/executions/{executionID}/retry", ticketH.RetryStatement)
 				r.With(requireTicketsExecute).Post("/ddl-precheck", ticketH.DDLPrecheck)
 				r.With(requireTicketsExecute).Post("/ddl-stats-warmup", ticketH.DDLStatsWarmup)
 				r.With(requireTicketsApply).Get("/rollbacks/preview", ticketH.PreviewRollbackTicket)

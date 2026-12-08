@@ -18,6 +18,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -342,6 +343,16 @@ def create_ticket(title, ticket_type, sql):
     return call("POST", "/tickets/", {"title": f"{TITLE} {title}", "ticket_type": ticket_type, "db_connection_id": connection_id, "database_name": DB, "sql_content": sql})
 
 
+def target_tables(pattern):
+    """目標庫中名稱符合 LIKE pattern 的表（直接查 e2e 目標容器，不經過平台）。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    sql = f"SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME LIKE '{pattern}'"
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", sql],
+                         capture_output=True, text=True, timeout=30)
+    return [line for line in out.stdout.split() if line]
+
+
 def persisted_review(ticket_id):
     return ticket_detail(ticket_id).get("review_results") or []
 
@@ -380,6 +391,9 @@ def group_d():
                 still = (call("GET", base)[1].get("items") or [{}])[0]
                 check("D1c2 需確認的語句不能直接逐句執行，並說明要先確認計畫",
                       [] if rs == 422 and rb.get("code") == "plan_item_not_confirmed" and "Confirm plan" in rb.get("error", "") and ticket_status(b["ticket_no"]) == "pending_execution" and still.get("status") == "needs_confirm" else [f"HTTP {rs} {rb}"])
+                es, eb = call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
+                check("D1j 計畫未確認時整單執行被擋下，並指出哪一句與下一步",
+                      [] if es == 422 and eb.get("code") == "plan_not_confirmed" and "#1" in eb.get("error", "") and "Confirm plan" in eb.get("error", "") else [f"HTTP {es} {eb}"])
                 # 過期的 version 不可覆蓋別人剛改的計畫。
                 stale, stale_body = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": item["version"] + 5})
                 check("D1d 修改計畫帶過期 version 被拒絕，並說明原因與下一步",
@@ -397,47 +411,27 @@ def group_d():
                 bad, bad_body = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "inplace", "version": again.get("version")})
                 check("D1g 不認得的執行方式被拒絕，並列出可用的方式",
                       [] if bad == 422 and bad_body.get("code") == "invalid_mode" and "native, gh-ost or pt-osc" in bad_body.get("error", "") else [f"HTTP {bad} {bad_body}"])
-                # 選外部工具後，確認時要真的跑 Dry-run：成功才算確認，失敗要變成需人工並留下原因。
-                def dry_run_done():
+                # 選外部工具並儲存就是確認：不在這時跑 Dry-run，因為前面的語句可能還沒執行（例如在同一張單新加的欄位上建索引），
+                # Dry-run 要等輪到這一句時才跑。平台也不會自己把 gh-ost 換成 pt-osc。
+                for label, mode in (("D1h", "pt-osc"), ("D1i", "gh-ost")):
                     current = (call("GET", base)[1].get("items") or [{}])[0]
-                    return current if current.get("status") != "confirming" else None
-
-                def choose_and_confirm(mode, version):
-                    # 儲存外部工具的選擇會自動跑 Dry-run，不需要另外呼叫確認。
-                    status, _ = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": mode, "version": version})
-                    if status == 422:
-                        return None
-                    return wait_for(dry_run_done, 360) or {}
-
-                final = choose_and_confirm("pt-osc", again.get("version"))
-                if final is None:
-                    check("D1h 外部工具 Dry-run（本機 Settings 未啟用 pt-osc，略過）", [])
-                else:
-                    attempts = (final.get("dry_run_result") or {}).get("attempts") or []
-                    ok = final.get("status") == "confirmed" and final.get("mode") == "pt-osc" and attempts and attempts[-1].get("success") and final.get("confirmed_by")
-                    check("D1h 選 pt-osc 後確認計畫：Dry-run 成功才變成已確認", [] if ok else [f"item={json.dumps(final, ensure_ascii=False)[:900]}"])
-                    # e2e 目標庫經 Docker 連接埠對應，gh-ost 會因連接埠檢查而失敗；不論成敗，結果都要與 Dry-run 一致。
-                    final = choose_and_confirm("gh-ost", final.get("version"))
-                    if final is not None:
-                        attempts = (final.get("dry_run_result") or {}).get("attempts") or []
-                        succeeded = bool(attempts) and attempts[-1].get("success")
-                        message = (final.get("dry_run_result") or {}).get("message") or ""
-                        consistent = attempts and message and ((final.get("status") == "confirmed") == bool(succeeded)) and (succeeded or (final.get("status") == "needs_manual" and attempts[-1].get("output") and "choose another mode" in message))
-                        check("D1i 選 gh-ost：Dry-run 失敗時變成需人工並保留失敗原因，不會被當成已確認", [] if consistent else [f"item={json.dumps(final, ensure_ascii=False)[:900]}"])
-                        if final.get("status") == "needs_manual":
-                            # 計畫沒確認完就不能整單執行，而且要說清楚是哪一句、該怎麼做。
-                            es, eb = call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
-                            check("D1j 計畫未確認時整單執行被擋下，並指出哪一句與下一步",
-                                  [] if es == 422 and eb.get("code") == "plan_not_confirmed" and "#1" in eb.get("error", "") and "choose" in eb.get("error", "").lower() else [f"HTTP {es} {eb}"])
-                            # 目標庫的 sql_mode 是空的（與 prod／testnet 相同）：原生 ALTER 要以嚴格模式執行，
-                            # name 欄有 NULL 時 NULL→NOT NULL 必須報錯失敗、資料不動，而不是默默把 NULL 改成空字串。
-                            call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": final.get("version")})
-                            call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
-                            ended = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(b["ticket_no"])), 120)
-                            rows = ticket_detail(b["ticket_no"]).get("executions") or [{}]
-                            error_text = rows[0].get("error_msg") or ""
-                            check("D1k 原生 ALTER 以嚴格模式執行：資料無法轉換時報錯失敗，不默默改資料",
-                                  [] if ended == "failed" and ("NULL" in error_text or "truncated" in error_text.lower()) else [f"ticket={ended} error={error_text}"])
+                    ss, saved = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": mode, "version": current.get("version")})
+                    if ss == 422:
+                        check(f"{label} 選 {mode}（本機 Settings 未啟用，略過）", [])
+                        continue
+                    chosen = (saved.get("items") or [{}])[0] if ss == 200 else {}
+                    check(f"{label} 選 {mode} 並儲存後立即為已確認，不在儲存時跑 Dry-run，也不換成其他工具",
+                          [] if chosen.get("status") == "confirmed" and chosen.get("mode") == mode and chosen.get("confirmed_by") and not chosen.get("dry_run_at") else [f"HTTP {ss} item={json.dumps(chosen, ensure_ascii=False)[:600]}"])
+                # 目標庫的 sql_mode 是空的（與 prod／testnet 相同）：原生 ALTER 要以嚴格模式執行，
+                # name 欄有 NULL 時 NULL→NOT NULL 必須報錯失敗、資料不動，而不是默默把 NULL 改成空字串。
+                current = (call("GET", base)[1].get("items") or [{}])[0]
+                call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": current.get("version")})
+                call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
+                ended = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(b["ticket_no"])), 120)
+                rows = ticket_detail(b["ticket_no"]).get("executions") or [{}]
+                error_text = rows[0].get("error_msg") or ""
+                check("D1k 原生 ALTER 以嚴格模式執行：資料無法轉換時報錯失敗，不默默改資料",
+                      [] if ended == "failed" and ("NULL" in error_text or "truncated" in error_text.lower()) else [f"ticket={ended} error={error_text}"])
 
     s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
     check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])
@@ -500,7 +494,8 @@ def group_d():
 
 
 def auto_execution_by_plan():
-    """審批後自動執行依計畫：沒有人在場，平台自己確認計畫（含 Dry-run）後執行；不能自動執行時要停在第一句之前並說明原因。"""
+    """審批後自動執行依計畫：沒有人在場，平台自己確認計畫後執行；外部工具輪到該句時才跑 Dry-run，失敗就停在那一句並說明原因，
+    之後由人換方式並重試。不能自動執行時要停在第一句之前並說明原因。"""
     original = must(*call("GET", "/settings/workflow-rules"), "list workflow rules")["workflow_rules"]
     auto_rule = {"rule_name": "sql-review-e2e auto ddl", "ticket_type": "ddl", "db_connection_id": connection_id,
                  "approval_enabled": False, "execution_mode": "auto_after_approval", "approval_auth_groups": [],
@@ -511,8 +506,9 @@ def auto_execution_by_plan():
         return
     done = lambda no: wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 420)
     try:
-        # 第 1 句 INSTANT（原生），第 2 句 INT→BIGINT 會整段擋寫入（平台建議外部工具）。
-        # e2e 目標庫經 Docker 連接埠對應，gh-ost 的 Dry-run 會失敗，平台要自動改用 pt-osc 並跑完。
+        # 第 1 句 INSTANT（原生），第 2 句 INT→BIGINT 會整段擋寫入（平台建議 gh-ost）。
+        # e2e 目標庫經 Docker 連接埠對應，gh-ost 的 Dry-run 會失敗：平台不可自己換成 pt-osc，要停在第 2 句；
+        # 人在網頁把第 2 句改成 pt-osc 再按重試，剩下的部分要跑完。
         sql = ("ALTER TABLE t_small ADD COLUMN e2e_auto_col INT NOT NULL DEFAULT 0 COMMENT 'auto';\n"
                "ALTER TABLE t_small MODIFY v BIGINT NOT NULL DEFAULT 0 COMMENT 'v'")
         s, b = create_ticket("D7 auto execution", "ddl", sql)
@@ -529,25 +525,55 @@ def auto_execution_by_plan():
             if (tool_item.get("reasons") or {}).get("detail") == "tools_unavailable":
                 check("D7 審批後自動執行依計畫（本機 Settings 未啟用 gh-ost／pt-osc，略過）", [])
             else:
+                ticket_info = detail.get("ticket") or {}
                 problems = []
-                if final != "completed":
-                    problems.append(f"ticket status={final}")
-                if (detail.get("ticket") or {}).get("execution_run_mode") != "plan_batch":
-                    problems.append(f"run mode={(detail.get('ticket') or {}).get('execution_run_mode')}")
-                if [e.get("status") for e in executions] != ["completed", "completed"]:
-                    problems.append(f"statements={[(e.get('status'), e.get('error_msg')) for e in executions]}")
-                if any(i.get("status") != "confirmed" or i.get("confirmed_by") for i in items):
-                    problems.append(f"plan items must be confirmed by the platform (no confirmer): {[(i.get('mode'), i.get('status'), i.get('confirmed_by')) for i in items]}")
-                if tool_item.get("mode") not in ("gh-ost", "pt-osc") or not any(r.get("mode") == tool_item.get("mode") and r.get("status") == "completed" for r in runs):
-                    problems.append(f"statement 2 must run with the tool of its plan: plan={tool_item.get('mode')} runs={[(r.get('mode'), r.get('status')) for r in runs]}")
+                if ticket_info.get("execution_run_mode") != "plan_batch":
+                    problems.append(f"run mode={ticket_info.get('execution_run_mode')}")
                 # 自動執行沒有執行人：工單與外部工具的執行記錄都不可掛在任何使用者身上。
-                if (detail.get("ticket") or {}).get("executor_id") or any(r.get("executor_id") for r in runs):
-                    problems.append(f"automatic run must have no executor: ticket={(detail.get('ticket') or {}).get('executor_id')} runs={[r.get('executor_id') for r in runs]}")
-                check("D7 審批後自動執行依計畫：原生接外部工具，平台自行確認並跑完", problems, json.dumps(items, ensure_ascii=False)[:900])
-                attempts = (tool_item.get("dry_run_result") or {}).get("attempts") or []
-                if attempts and not attempts[0].get("success"):
-                    check("D7a gh-ost Dry-run 失敗時自動改用 pt-osc",
-                          [] if tool_item.get("mode") == "pt-osc" and attempts[-1].get("mode") == "pt-osc" and attempts[-1].get("success") else [f"item={json.dumps(tool_item, ensure_ascii=False)[:600]}"])
+                if ticket_info.get("executor_id") or any(r.get("executor_id") for r in runs):
+                    problems.append(f"automatic run must have no executor: ticket={ticket_info.get('executor_id')} runs={[r.get('executor_id') for r in runs]}")
+                if tool_item.get("mode") != "gh-ost":
+                    problems.append(f"statement 2 must keep the suggested gh-ost, never swapped by the platform: {tool_item.get('mode')}")
+                stmt2 = executions[1] if len(executions) == 2 else {}
+                if final == "completed":
+                    # gh-ost 在這個環境可用時，整張單直接跑完。
+                    if not any(r.get("mode") == "gh-ost" and r.get("status") == "completed" for r in runs):
+                        problems.append(f"no completed gh-ost run: {[(r.get('mode'), r.get('status')) for r in runs]}")
+                    check("D7 審批後自動執行依計畫：原生接外部工具，平台自行確認並跑完", problems, json.dumps(items, ensure_ascii=False)[:900])
+                else:
+                    error_text = stmt2.get("error_msg") or ""
+                    if final != "failed" or executions[0].get("status") != "completed":
+                        problems.append(f"ticket={final} statements={[(e.get('status'), (e.get('error_msg') or '')[:80]) for e in executions]}")
+                    if stmt2.get("status") != "failed" or stmt2.get("interruption_reason") != "dry_run_failed" or "was not run" not in error_text or "retry" not in error_text:
+                        problems.append(f"statement 2 must fail on its dry-run, as not sent, with the next step: {stmt2.get('status')} {stmt2.get('interruption_reason')} {error_text[:300]}")
+                    if tool_item.get("status") != "needs_manual":
+                        problems.append(f"plan item must wait for a person: {tool_item.get('status')}")
+                    if any(r.get("execution_id") == stmt2.get("id") for r in runs):
+                        problems.append("a statement whose dry-run failed must not start the tool")
+                    leftovers = target_tables("\\_t\\_small\\_gh%")
+                    if leftovers:
+                        problems.append(f"the failed dry-run left tool tables behind: {leftovers}")
+                    check("D7 審批後自動執行：Dry-run 在輪到第 2 句時才跑，失敗就停在那一句，不換工具、不留暫存表，並說明下一步", problems, json.dumps(items, ensure_ascii=False)[:900])
+
+                    # 人接手：Dry-run 失敗的那一句即使是整單執行也可以改方式，改完按重試，剩下的部分接著跑完。
+                    ps2, pb2 = call("PUT", f"/tickets/{no}/execution-plan/items/{stmt2.get('id')}", {"mode": "pt-osc", "version": tool_item.get("version")})
+                    if ps2 == 422:
+                        check("D7a 換方式後重試（本機 Settings 未啟用 pt-osc，略過）", [])
+                    else:
+                        rs, rb = call("POST", f"/tickets/{no}/executions/{stmt2.get('id')}/retry", {})
+                        retried = done(no)
+                        after = ticket_detail(no)
+                        runs_after = after.get("online_ddl_runs") or []
+                        problems = []
+                        if ps2 != 200:
+                            problems.append(f"change mode HTTP {ps2} {pb2}")
+                        if rs != 200:
+                            problems.append(f"retry HTTP {rs} {rb}")
+                        if retried != "completed" or [e.get("status") for e in after.get("executions") or []] != ["completed", "completed"]:
+                            problems.append(f"ticket={retried} statements={[(e.get('status'), (e.get('error_msg') or '')[:80]) for e in after.get('executions') or []]}")
+                        if not any(r.get("mode") == "pt-osc" and r.get("execution_id") == stmt2.get("id") and r.get("status") == "completed" for r in runs_after):
+                            problems.append(f"no completed pt-osc run for statement 2: {[(r.get('mode'), r.get('status')) for r in runs_after]}")
+                        check("D7a Dry-run 失敗的那一句在網頁換成 pt-osc 後重試：重新跑 Dry-run 並接著完成整張單", problems)
 
         # 關掉探測規則後平台無法判斷執行方式：規則沒有執行人，工單要直接失敗、一句都不執行，並說明原因與下一步。
         set_rule("ddl_table_rebuild", RULE_BASELINE["ddl_table_rebuild"][0], RULE_BASELINE["ddl_table_rebuild"][1], enabled=False)
@@ -577,9 +603,11 @@ def auto_execution_by_plan():
 
 
 def plan_driven_execution():
-    """整單執行依計畫：第 1 句 Native、第 2 句 pt-osc，要依序完成且工單在工具跑完後才算完成。"""
+    """整單執行依計畫：第 1 句 Native 加欄位、第 2 句用 pt-osc 在這個新欄位上建索引。
+    第 2 句依賴第 1 句，所以 Dry-run 必須等第 1 句跑完、輪到第 2 句時才跑（與審查在影子表上的順序相同）；
+    提前跑一定會因為欄位不存在而失敗。"""
     sql = ("ALTER TABLE t_small ADD COLUMN e2e_plan_col INT NOT NULL DEFAULT 0 COMMENT 'plan';\n"
-           "ALTER TABLE t_small ADD INDEX idx_e2e_plan_v (v)")
+           "ALTER TABLE t_small ADD INDEX idx_e2e_plan_col (e2e_plan_col)")
     s, b = create_ticket("D6 plan execution", "ddl", sql)
     if s >= 300:
         check("D6 依計畫整單執行", [f"create HTTP {s} {b}"])
@@ -596,9 +624,9 @@ def plan_driven_execution():
     if us == 422:
         check("D6 依計畫整單執行（本機 Settings 未啟用 pt-osc，略過）", [])
         return
-    confirmed = wait_for(lambda: (lambda cur: cur if all(i.get("status") != "confirming" for i in cur) else None)(call("GET", base)[1].get("items") or []), 360) or []
-    if not confirmed or confirmed[1].get("status") != "confirmed":
-        check("D6 依計畫整單執行（pt-osc Dry-run 應通過）", [f"items={confirmed}"])
+    confirmed = call("GET", base)[1].get("items") or []
+    if len(confirmed) != 2 or confirmed[1].get("status") != "confirmed" or confirmed[1].get("dry_run_at"):
+        check("D6 依計畫整單執行（儲存 pt-osc 後應立即確認，Dry-run 留到執行時）", [f"items={confirmed}"])
         return
     # 定時執行沒有人在場，計畫含外部工具時不可排定，並要說明原因與替代做法。
     ss, sb = call("POST", f"/tickets/{no}/execute", {"scheduled_at": "2099-01-01T00:00:00Z"})
@@ -621,7 +649,11 @@ def plan_driven_execution():
         problems.append(f"statements={[e.get('status') for e in executions]}")
     if not any(r.get("mode") == "pt-osc" and r.get("execution_id") == items[1]["execution_id"] and r.get("status") == "completed" for r in runs):
         problems.append(f"no completed pt-osc run for statement 2: {[(r.get('mode'), r.get('status')) for r in runs]}")
-    check("D6 依計畫整單執行：Native 接 pt-osc 依序完成，工具跑完後工單才完成", problems, json.dumps(executions, ensure_ascii=False)[:600])
+    tool_item = (detail.get("execution_plan") or [{}, {}])[1]
+    attempts = (tool_item.get("dry_run_result") or {}).get("attempts") or []
+    if not (tool_item.get("dry_run_at") and attempts and attempts[-1].get("mode") == "pt-osc" and attempts[-1].get("success")):
+        problems.append(f"statement 2 must be dry-run with pt-osc when its turn came: {json.dumps(tool_item, ensure_ascii=False)[:400]}")
+    check("D6 依計畫整單執行：第 2 句在第 1 句新加的欄位上建索引，輪到它時才跑 Dry-run，依序完成", problems, json.dumps(executions, ensure_ascii=False)[:600])
 
 
 def check_issue_codes():

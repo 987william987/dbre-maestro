@@ -264,6 +264,8 @@ export type TicketCapabilities = {
   can_execute: boolean
   can_stop?: boolean
   can_retry_lock_wait?: boolean
+  /** May retry a statement whose dry-run failed and change its plan (ticket executors and DBA / admin). */
+  can_retry_statement?: boolean
   lock_wait_max_retries?: number
   lock_wait_timeout_seconds?: number
   can_retry_workflow_resolution?: boolean

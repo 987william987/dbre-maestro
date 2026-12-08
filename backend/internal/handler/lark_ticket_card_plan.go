@@ -143,7 +143,7 @@ func (v larkPlanCardView) summary() string {
 	case v.confirming > 0:
 		return fmt.Sprintf("**執行計畫**：有 %d 句正在跑 Dry-run（每個工具最長 5 分鐘），完成後這張卡片會自動更新。", v.confirming)
 	case v.needsConfirm > 0:
-		return fmt.Sprintf("**執行計畫**：有 %d 句等待確認，按「確認計畫」後才能執行；點「查看詳情」看細節，要改執行方式請到平台。", v.needsConfirm)
+		return fmt.Sprintf("**執行計畫**：有 %d 句等待確認，按「確認計畫」後才能執行；外部工具會在輪到該句時先跑 Dry-run。點「查看詳情」看細節，要改執行方式請到平台。", v.needsConfirm)
 	case len(v.tools) > 0:
 		return "**執行計畫**：已全部確認，" + strings.Join(v.tools, "、") + "，其餘用原生執行。"
 	}

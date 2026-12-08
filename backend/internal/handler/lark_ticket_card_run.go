@@ -14,19 +14,21 @@ import (
 )
 
 const (
-	larkTicketActionStmtPause    = "ticket_stmt_pause"
-	larkTicketActionStmtResume   = "ticket_stmt_resume"
-	larkTicketActionStmtCancel   = "ticket_stmt_cancel"
-	larkTicketActionStmtRetry    = "ticket_stmt_retry_lock_wait"
-	larkTicketActionRefresh      = "ticket_refresh"
-	larkRunCardProgressInterval  = 30 * time.Second
-	larkRunCardProgressMaxWatch  = 48 * time.Hour
-	larkRunCardStatementErrorLen = 160
+	larkTicketActionStmtPause  = "ticket_stmt_pause"
+	larkTicketActionStmtResume = "ticket_stmt_resume"
+	larkTicketActionStmtCancel = "ticket_stmt_cancel"
+	larkTicketActionStmtRetry  = "ticket_stmt_retry_lock_wait"
+	// larkTicketActionStmtRetryDryRun retries a statement whose dry-run failed (never sent to the database).
+	larkTicketActionStmtRetryDryRun = "ticket_stmt_retry"
+	larkTicketActionRefresh         = "ticket_refresh"
+	larkRunCardProgressInterval     = 30 * time.Second
+	larkRunCardProgressMaxWatch     = 48 * time.Hour
+	larkRunCardStatementErrorLen    = 160
 )
 
 func isLarkStatementAction(action string) bool {
 	switch action {
-	case larkTicketActionStmtPause, larkTicketActionStmtResume, larkTicketActionStmtCancel, larkTicketActionStmtRetry:
+	case larkTicketActionStmtPause, larkTicketActionStmtResume, larkTicketActionStmtCancel, larkTicketActionStmtRetry, larkTicketActionStmtRetryDryRun:
 		return true
 	}
 	return false
@@ -131,6 +133,13 @@ func buildLarkRunCardView(ticket *model.Ticket, executions []model.TicketExecuti
 		if retryable {
 			view.actions = append(view.actions, notification.CardAction{Action: larkTicketActionStmtRetry, Type: "primary", Value: valueFor(execution, nil),
 				Text: fmt.Sprintf("重試 #%d（%d/%d）", execution.Seq, execution.LockWaitRetryCount, lockWaitMaxRetries)})
+		}
+		// A failed dry-run sent nothing to the database: retrying runs the dry-run again (the cause may be
+		// gone, e.g. the statement it depended on has run). Changing the mode is done on the platform.
+		dryRunFailed := execution.Status == "failed" && execution.InterruptionReason != nil && *execution.InterruptionReason == model.TicketExecutionInterruptionDryRunFailed
+		if dryRunFailed && (ticket.Status == model.TicketStatusFailed || ticket.Status == model.TicketStatusExecuting) {
+			view.actions = append(view.actions, notification.CardAction{Action: larkTicketActionStmtRetryDryRun, Type: "primary", Value: valueFor(execution, nil),
+				Text: fmt.Sprintf("重試 #%d", execution.Seq)})
 		}
 		if execution.Status == "completed" {
 			view.completed++

@@ -204,7 +204,8 @@
 - gh-ost 的 Dry-run 與實際執行（含審批後自動執行由 gh-ost 完成一句）。
 - Lark Execution 卡：計畫區塊排版、「確認計畫」、執行中的進度更新，以及暫停、恢復、取消（確認框）、重試、重新整理。
 - 審批後自動執行：目標表被鎖時每分鐘重新檢查、原生語句等鎖逾時自動重試。
-- Dry-run 在目標庫留下的物件與連線（pt-osc `--dry-run` 會建立並 ALTER 新表；gh-ost 會以 replica 身分連 binlog）。
+- Dry-run 在目標庫留下的物件與連線（pt-osc `--dry-run` 會建立並 ALTER 新表；gh-ost 會以 replica 身分連 binlog）。Dry-run 失敗後平台會刪除該次新建的 `_gho`／`_ghc`／`_new`，本機 gh-ost 在連接埠檢查就失敗、不會建表，所以清理只有單元測試，需在 Testnet 實測。
+- 執行時才跑 Dry-run：Dry-run 進行中服務重啟時，計畫項目會在下次讀取時回到 `confirmed`，但語句仍是待執行、工單仍在執行中，需要有人按執行或重試才會繼續。
 - 欄位縮小時 gh-ost／pt-osc 的實際行為（是否靜默截斷或轉換），據此修正風險提示的文案（`executionPlan.risk.narrowing`）。
 - migration `110`、`111` 在 Testnet 套用。
 

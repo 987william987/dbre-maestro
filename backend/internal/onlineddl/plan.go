@@ -100,8 +100,6 @@ type PlanSuggestion struct {
 	Status string
 	Reason string
 	Detail string
-	// Fallbacks are the external tools to try, in order, when the dry-run of Mode fails.
-	Fallbacks []string
 }
 
 // SuggestPlan picks how an approved DDL statement should run: natively when that is quick and safe, with
@@ -202,7 +200,8 @@ func nativeOrTool(in PlanInput, stmt planStatement, category int, reason string)
 	return toolOnly(in, stmt, category, reason)
 }
 
-// toolOnly suggests gh-ost first and pt-osc second. Without a usable tool the executor decides.
+// toolOnly suggests gh-ost, or pt-osc when gh-ost cannot be used. The platform never swaps the tool on
+// its own later: if the dry-run of the suggested tool fails, a person chooses another mode on the platform.
 func toolOnly(in PlanInput, stmt planStatement, category int, reason string) PlanSuggestion {
 	if stmt.toolUnsupported {
 		return needsManual(category, reason, PlanDetailToolUnsupported)
@@ -217,7 +216,7 @@ func toolOnly(in PlanInput, stmt planStatement, category int, reason string) Pla
 	if len(tools) == 0 {
 		return needsManual(category, reason, PlanDetailToolsUnavailable)
 	}
-	return PlanSuggestion{Category: category, Mode: tools[0], Status: PlanStatusNeedsConfirm, Reason: reason, Fallbacks: tools[1:]}
+	return PlanSuggestion{Category: category, Mode: tools[0], Status: PlanStatusNeedsConfirm, Reason: reason}
 }
 
 type planProbe struct {

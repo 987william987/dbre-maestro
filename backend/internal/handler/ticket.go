@@ -1825,6 +1825,10 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "ticket capability check failed")
 		return
 	}
+	canRetryStatement := false
+	if ticket.TicketType == model.TicketTypeDDL && (ticket.Status == model.TicketStatusFailed || ticket.Status == model.TicketStatusExecuting) {
+		canRetryStatement, _ = h.canChangeExecutionPlan(r.Context(), ticket, userID)
+	}
 	canRetryLockWait, err := h.canRetryTicketLockWait(r.Context(), ticket, userID)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "ticket capability check failed")
@@ -1934,6 +1938,7 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 			"can_stop":     canStop,
 			// Per-statement eligibility (failed on lock_wait_timeout, under the limit) is decided by the client from the execution row.
 			"can_retry_lock_wait":   canRetryLockWait,
+			"can_retry_statement":   canRetryStatement,
 			"lock_wait_max_retries": lockWaitMaxRetries,
 			// Lets the client tell a fast MDL acquisition failure from a rolled-back INPLACE/COPY rebuild.
 			"lock_wait_timeout_seconds": lockWaitTimeoutSeconds,
@@ -3096,6 +3101,15 @@ func (h *TicketHandler) ExecuteStatement(w http.ResponseWriter, r *http.Request)
 	h.queueLarkTicketCardSync(ticket.ID)
 	mode := model.TicketExecutionRunModeManualStatement
 	ticket.ExecutionRunMode = &mode
+	if request.Mode != "native" && h.statementHasExecutionPlan(r.Context(), ticket, execRow) {
+		// Dry-run first, now that the statements before this one have run; it takes up to 5 minutes, so it
+		// runs in the background and the statement shows "Dry-run" meanwhile.
+		go h.runPlannedToolStatementSafely(ticket, *execRow, userID, onlineddl.Parameters{})
+		h.publishTicketUpdateByID(r.Context(), ticket.ID, ticket, &userID)
+		updated, _ := h.tickets.GetByID(r.Context(), ticket.ID)
+		jsonOK(w, updated)
+		return
+	}
 	if request.Mode != "native" {
 		queued, queueErr := h.queueOnlineDDL(r.Context(), ticket, execRow, userID, request.Mode, request.Parameters)
 		if queueErr != nil {
@@ -3560,6 +3574,13 @@ func (h *TicketHandler) runTicketSQL(ticket *model.Ticket, executorID uint64, op
 		}
 
 		if plan, ok := plansByExecution[execRow.ID]; planBatch && ok && (plan.Mode == onlineddl.ModeGhost || plan.Mode == onlineddl.ModePTOSC) {
+			// Dry-run now, after the statements before this one ran: a statement may depend on them (an
+			// index on a column added earlier in the same ticket), exactly as the SQL review replayed them.
+			if passed, failure := h.dryRunBeforeStatement(ctx, ticket, execRow, executorID); !passed {
+				executedStatements = append(executedStatements, map[string]any{"seq": execRow.Seq, "sql": ticketStatementAuditSQL(stmt), "mode": plan.Mode, "error": failure})
+				finalStatus = model.TicketStatusFailed
+				break
+			}
 			if queueErr := h.queuePlannedOnlineDDL(ctx, ticket, &execRow, executorID, plan); queueErr != nil {
 				message := "queue " + plan.Mode + " failed: " + queueErr.Error()
 				executedStatements = append(executedStatements, map[string]any{"seq": execRow.Seq, "sql": ticketStatementAuditSQL(stmt), "mode": plan.Mode, "error": message})

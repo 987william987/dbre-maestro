@@ -163,3 +163,33 @@ func TestUintFromAny(t *testing.T) {
 		t.Error("nil must be 0")
 	}
 }
+
+// A statement stopped by a failed dry-run was never sent to the database, so the card offers a retry: it
+// runs the dry-run again (the cause may be gone, e.g. the statement it depended on has run). Without it the
+// executor would have to open the platform just to try again.
+func TestBuildLarkRunCardViewOffersRetryAfterFailedDryRun(t *testing.T) {
+	dryRunFailed := model.TicketExecutionInterruptionDryRunFailed
+	message := "Statement #4 was not run: The gh-ost dry-run failed"
+	executions := []model.TicketExecution{
+		{ID: 41, Seq: 3, SQLStmt: "ALTER TABLE t ADD COLUMN c INT", Status: "completed"},
+		{ID: 42, Seq: 4, SQLStmt: "ALTER TABLE t ADD INDEX i (c)", Status: "failed", InterruptionReason: &dryRunFailed, ErrorMsg: &message},
+	}
+	for _, status := range []model.TicketStatus{model.TicketStatusFailed, model.TicketStatusExecuting} {
+		view := buildLarkRunCardView(&model.Ticket{ID: 3, Status: status}, executions, nil, nil, 3, runCardBaseValue())
+		var retry *notification.CardAction
+		for i := range view.actions {
+			if view.actions[i].Action == larkTicketActionStmtRetryDryRun {
+				retry = &view.actions[i]
+			}
+		}
+		if retry == nil || retry.Text != "重試 #4" || retry.Value["execution_id"] != uint64(42) {
+			t.Fatalf("ticket %s: actions = %+v, want a retry for statement #4", status, view.actions)
+		}
+	}
+	done := buildLarkRunCardView(&model.Ticket{ID: 3, Status: model.TicketStatusCompleted}, executions, nil, nil, 3, runCardBaseValue())
+	for _, action := range done.actions {
+		if action.Action == larkTicketActionStmtRetryDryRun {
+			t.Fatal("a finished ticket offers no retry")
+		}
+	}
+}

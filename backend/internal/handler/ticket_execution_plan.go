@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -158,7 +157,7 @@ func buildExecutionPlanItem(execution model.TicketExecution, input onlineddl.Pla
 		Source:      model.TicketExecutionPlanSourceSuggested,
 	}
 	reasons, _ := json.Marshal(model.TicketExecutionPlanReasons{
-		Reason: suggestion.Reason, Detail: suggestion.Detail, Rows: input.Rows, Threshold: input.Threshold, Fallbacks: suggestion.Fallbacks,
+		Reason: suggestion.Reason, Detail: suggestion.Detail, Rows: input.Rows, Threshold: input.Threshold,
 	})
 	plan.Reasons = reasons
 	if suggestion.Mode == onlineddl.ModeGhost || suggestion.Mode == onlineddl.ModePTOSC {
@@ -228,59 +227,10 @@ type executionPlanDryRunAttempt struct {
 	Output    string `json:"output,omitempty"`
 }
 
-type executionPlanDryRunOutcome struct {
-	// Mode is the tool whose dry-run succeeded; empty when none did.
-	Mode string
-	// Busy is true when another tool run holds the target connection; the item can be confirmed again later.
-	Busy     bool
-	Attempts []executionPlanDryRunAttempt
-}
-
-// runExecutionPlanDryRuns tries the tools in order and stops at the first dry-run that succeeds, so a
-// statement gh-ost cannot handle (foreign keys, triggers...) falls back to pt-osc before a person is asked.
-func runExecutionPlanDryRuns(modes []string, run func(mode string) (onlineDDLDryRunResult, error)) executionPlanDryRunOutcome {
-	outcome := executionPlanDryRunOutcome{}
-	for _, mode := range modes {
-		result, err := run(mode)
-		if errors.Is(err, onlineddl.ErrConflict) {
-			outcome.Busy = true
-			outcome.Attempts = append(outcome.Attempts, executionPlanDryRunAttempt{Mode: mode, ErrorCode: err.Error()})
-			return outcome
-		}
-		attempt := executionPlanDryRunAttempt{Mode: mode, Success: err == nil && result.Success, ErrorCode: result.ErrorCode}
-		if err != nil {
-			attempt.ErrorCode = err.Error()
-		}
-		attempt.Output = truncate(strings.TrimSpace(result.Stderr+"\n"+result.Stdout), 4000)
-		outcome.Attempts = append(outcome.Attempts, attempt)
-		if attempt.Success {
-			outcome.Mode = mode
-			return outcome
-		}
-	}
-	return outcome
-}
-
-// executionPlanDryRunModes lists the tools to try for an item: the chosen one, then, for a suggestion the
-// executor has not changed, the fallbacks the suggestion named. A manual choice is never swapped.
-func executionPlanDryRunModes(plan model.TicketExecutionPlan) []string {
-	modes := []string{plan.Mode}
-	if plan.Source != model.TicketExecutionPlanSourceSuggested {
-		return modes
-	}
-	var reasons model.TicketExecutionPlanReasons
-	if json.Unmarshal(plan.Reasons, &reasons) == nil {
-		for _, fallback := range reasons.Fallbacks {
-			if fallback != plan.Mode && (fallback == onlineddl.ModeGhost || fallback == onlineddl.ModePTOSC) {
-				modes = append(modes, fallback)
-			}
-		}
-	}
-	return modes
-}
-
-// executionPlanAccess loads the ticket for a plan change and checks the caller may execute it. Plans can
-// only be changed while the ticket waits for execution; once a run started the plan is frozen.
+// executionPlanAccess loads the ticket for a plan change and checks the caller may change it: while the
+// ticket waits for execution, an executor of the ticket; once statements have run, also the DBA / admin
+// groups, who take over tickets that run without executors. Whether a given item may still change is
+// decided per statement (executionPlanItemLocked).
 func (h *TicketHandler) executionPlanAccess(w http.ResponseWriter, r *http.Request, action string) (*model.Ticket, uint64, bool) {
 	ticket, resolved := h.resolveTicketRef(w, r)
 	if !resolved || ticket == nil {
@@ -290,7 +240,7 @@ func (h *TicketHandler) executionPlanAccess(w http.ResponseWriter, r *http.Reque
 		return nil, 0, false
 	}
 	actor := middleware.UserIDFromCtx(r.Context())
-	allowed, err := h.canExecuteTicket(r.Context(), ticket, actor)
+	allowed, err := h.canChangeExecutionPlan(r.Context(), ticket, actor)
 	if err != nil {
 		planError(w, http.StatusInternalServerError, "authorization_check_failed", "Could not check whether you may execute this ticket because of a server error."+planRetryHint)
 		return nil, 0, false
@@ -299,11 +249,41 @@ func (h *TicketHandler) executionPlanAccess(w http.ResponseWriter, r *http.Reque
 		h.forbidExecutionPlanChange(w, r, ticket, action)
 		return nil, 0, false
 	}
-	if ticket.Status != model.TicketStatusPendingExecution {
-		planError(w, http.StatusConflict, "plan_locked", fmt.Sprintf("The execution plan can only be changed while the ticket is pending execution; this ticket is %s. A plan is locked once execution starts. To run the remaining work differently, submit a new ticket.", ticket.Status))
-		return nil, 0, false
-	}
 	return ticket, actor, true
+}
+
+func (h *TicketHandler) canChangeExecutionPlan(ctx context.Context, ticket *model.Ticket, actor uint64) (bool, error) {
+	if ticket.Status == model.TicketStatusPendingExecution {
+		return h.canExecuteTicket(ctx, ticket, actor)
+	}
+	// After execution started the ticket is executing or failed; check as for a running ticket.
+	probe := *ticket
+	probe.Status = model.TicketStatusExecuting
+	return h.canStopTicket(ctx, &probe, actor)
+}
+
+// executionPlanItemLocked says why the plan of one statement can no longer change, or "" when it can.
+// Run statement by statement, every statement that has not run yet stays open. A whole-ticket run follows
+// the plan as it was when it started; only a statement whose dry-run failed (and which was therefore never
+// sent to the database) opens up again so another mode can be chosen before it is retried.
+func executionPlanItemLocked(ticket *model.Ticket, execution *model.TicketExecution) string {
+	dryRunFailed := execution.Status == "failed" && execution.InterruptionReason != nil && *execution.InterruptionReason == model.TicketExecutionInterruptionDryRunFailed
+	runMode := ""
+	if ticket.ExecutionRunMode != nil {
+		runMode = *ticket.ExecutionRunMode
+	}
+	switch {
+	case ticket.Status == model.TicketStatusPendingExecution:
+		return ""
+	case runMode == model.TicketExecutionRunModeManualStatement && (ticket.Status == model.TicketStatusExecuting || ticket.Status == model.TicketStatusFailed) &&
+		(execution.Status == "pending" || dryRunFailed):
+		return ""
+	case runMode == model.TicketExecutionRunModePlanBatch && ticket.Status == model.TicketStatusFailed && dryRunFailed:
+		return ""
+	case execution.Status != "pending" && !dryRunFailed:
+		return fmt.Sprintf("Statement #%d has already run (%s), so its plan can no longer change.", execution.Seq, execution.Status)
+	}
+	return fmt.Sprintf("The plan is locked while the ticket runs as a whole (ticket status %s). It opens again for a statement whose dry-run failed; otherwise wait for the run to finish.", ticket.Status)
 }
 
 func (h *TicketHandler) writeExecutionPlan(w http.ResponseWriter, r *http.Request, ticketID uint64, extra map[string]any) {
@@ -323,7 +303,7 @@ func (h *TicketHandler) writeExecutionPlan(w http.ResponseWriter, r *http.Reques
 }
 
 // UpdateExecutionPlanItem lets an executor pick the mode and parameters of one statement. Saving the choice
-// is the confirmation: native is confirmed at once, an external tool after a dry-run started here passes.
+// is the confirmation; an external tool is dry-run right before its statement runs.
 func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.Request) {
 	executionID, err := strconv.ParseUint(chi.URLParam(r, "executionID"), 10, 64)
 	if err != nil || executionID == 0 {
@@ -362,6 +342,10 @@ func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.R
 	sum := sha256.Sum256([]byte(execution.SQLStmt))
 	if hex.EncodeToString(sum[:]) != plan.SQLSHA256 {
 		planError(w, http.StatusConflict, "plan_outdated", "The plan no longer matches the approved SQL of this statement, so it cannot be used. Reject this ticket and submit the SQL again to get a new plan.")
+		return
+	}
+	if locked := executionPlanItemLocked(ticket, execution); locked != "" {
+		planError(w, http.StatusConflict, "plan_locked", locked)
 		return
 	}
 
@@ -430,8 +414,7 @@ func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.R
 			},
 		})
 	}
-	// The executor just decided how this statement runs, so the choice needs no second confirmation:
-	// native is confirmed at once, an external tool as soon as its dry-run passes.
+	// The executor just decided how this statement runs, so the choice needs no second confirmation.
 	if err := h.confirmChosenPlanItem(r.Context(), ticket, executionID, actor); err != nil {
 		planError(w, http.StatusInternalServerError, "plan_confirm_failed", "The choice was saved, but it could not be confirmed because of a server error. Reload the plan and press \"Confirm plan\".")
 		return
@@ -441,28 +424,19 @@ func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.R
 	h.writeExecutionPlan(w, r, ticket.ID, nil)
 }
 
-// confirmChosenPlanItem confirms the item an executor just saved: a native choice immediately, an external
-// tool by starting its dry-run in the background (the item shows as confirming until it finishes).
+// confirmChosenPlanItem confirms the item an executor just saved.
 func (h *TicketHandler) confirmChosenPlanItem(ctx context.Context, ticket *model.Ticket, executionID, actor uint64) error {
 	plan, err := h.tickets.GetExecutionPlan(ctx, ticket.ID, executionID)
 	if err != nil || plan == nil || plan.Status != onlineddl.PlanStatusNeedsConfirm {
 		return err
 	}
-	if plan.Mode == onlineddl.ModeNative {
-		_, err = h.tickets.ConfirmExecutionPlanNative(ctx, plan.ID, plan.Version, &actor)
-		return err
-	}
-	started, err := h.tickets.StartExecutionPlanDryRun(ctx, plan.ID, plan.Version)
-	if err != nil || !started {
-		return err
-	}
-	go h.runExecutionPlanConfirmations(context.WithoutCancel(ctx), ticket, []model.TicketExecutionPlan{*plan}, &actor, actor)
-	return nil
+	_, err = h.tickets.ConfirmExecutionPlanItem(ctx, plan.ID, plan.Version, &actor)
+	return err
 }
 
-// ConfirmExecutionPlan confirms the plan items waiting for confirmation: native items at once, external
-// tool items after a dry-run that runs in the background (the response shows them as confirming). Items
-// that still need a person to pick a mode are skipped and reported back.
+// ConfirmExecutionPlan confirms the plan items waiting for confirmation. External tools are dry-run later,
+// right before their statement runs, so a statement that depends on an earlier one of the same ticket is
+// checked against the table as it will be. Items that still need a person to pick a mode are skipped.
 func (h *TicketHandler) ConfirmExecutionPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ExecutionIDs []uint64 `json:"execution_ids"`
@@ -485,56 +459,49 @@ func (h *TicketHandler) ConfirmExecutionPlan(w http.ResponseWriter, r *http.Requ
 		planError(w, http.StatusInternalServerError, "plan_load_failed", "Could not load the execution plan because of a server error."+planRetryHint)
 		return
 	}
+	executions, err := h.tickets.ListExecutions(r.Context(), ticket.ID)
+	if err != nil {
+		planError(w, http.StatusInternalServerError, "statement_load_failed", "Could not load the statements because of a server error."+planRetryHint)
+		return
+	}
+	executionByID := map[uint64]model.TicketExecution{}
+	for _, execution := range executions {
+		executionByID[execution.ID] = execution
+	}
 	selected := map[uint64]bool{}
 	for _, id := range req.ExecutionIDs {
 		selected[id] = true
 	}
 
 	skipped := []uint64{}
-	confirmedNative := []uint64{}
-	var dryRuns []model.TicketExecutionPlan
+	confirmed := []uint64{}
 	for _, plan := range plans {
 		if len(selected) > 0 && !selected[plan.ExecutionID] {
 			continue
 		}
-		switch {
-		case plan.Status == onlineddl.PlanStatusNeedsManual:
+		execution := executionByID[plan.ExecutionID]
+		if executionPlanItemLocked(ticket, &execution) != "" {
+			continue // already run, or frozen by a whole-ticket run
+		}
+		switch plan.Status {
+		case onlineddl.PlanStatusNeedsManual:
 			skipped = append(skipped, plan.ExecutionID)
-		case plan.Status != onlineddl.PlanStatusNeedsConfirm:
-			// confirmed or already confirming
-		case plan.Mode == onlineddl.ModeNative:
-			done, confirmErr := h.tickets.ConfirmExecutionPlanNative(r.Context(), plan.ID, plan.Version, &actor)
+		case onlineddl.PlanStatusNeedsConfirm:
+			done, confirmErr := h.tickets.ConfirmExecutionPlanItem(r.Context(), plan.ID, plan.Version, &actor)
 			if confirmErr != nil {
 				planError(w, http.StatusInternalServerError, "plan_confirm_failed", "Could not confirm the plan because of a server error. Some items may already be confirmed; reload the plan to see its current state, then confirm again.")
 				return
 			}
 			if done {
-				confirmedNative = append(confirmedNative, plan.ExecutionID)
-			}
-		default:
-			started, startErr := h.tickets.StartExecutionPlanDryRun(r.Context(), plan.ID, plan.Version)
-			if startErr != nil {
-				planError(w, http.StatusInternalServerError, "plan_confirm_failed", "Could not confirm the plan because of a server error. Some items may already be confirmed; reload the plan to see its current state, then confirm again.")
-				return
-			}
-			if started {
-				dryRuns = append(dryRuns, plan)
+				confirmed = append(confirmed, plan.ExecutionID)
 			}
 		}
-	}
-	if len(dryRuns) > 0 {
-		// The dry-runs outlive the request: each takes up to 5 minutes per tool.
-		go h.runExecutionPlanConfirmations(context.WithoutCancel(r.Context()), ticket, dryRuns, &actor, actor)
 	}
 	if h.audit != nil {
-		dryRunIDs := make([]uint64, 0, len(dryRuns))
-		for _, plan := range dryRuns {
-			dryRunIDs = append(dryRunIDs, plan.ExecutionID)
-		}
 		_ = h.audit.Log(r.Context(), repository.AuditEntry{
 			ActorID: &actor, ActorName: h.auditActorName(r.Context(), &actor, ""), ActionType: "ticket_execution_plan_confirm",
 			ResourceType: "ticket", ResourceID: &ticket.ID,
-			Details: map[string]any{"confirmed_native": confirmedNative, "dry_run_started": dryRunIDs, "skipped_needs_manual": skipped},
+			Details: map[string]any{"confirmed": confirmed, "skipped_needs_manual": skipped},
 		})
 	}
 	extra := map[string]any{"skipped_execution_ids": skipped}
@@ -544,61 +511,6 @@ func (h *TicketHandler) ConfirmExecutionPlan(w http.ResponseWriter, r *http.Requ
 	h.publishTicketUpdateByID(r.Context(), ticket.ID, ticket, &actor)
 	h.queueLarkTicketCardSync(ticket.ID)
 	h.writeExecutionPlan(w, r, ticket.ID, extra)
-}
-
-// runExecutionPlanConfirmations dry-runs the external tool items one after another and stores each result.
-// confirmedBy is nil when the platform confirms on its own (auto execution); actor is the user the tool runs
-// are attributed to.
-func (h *TicketHandler) runExecutionPlanConfirmations(ctx context.Context, ticket *model.Ticket, plans []model.TicketExecutionPlan, confirmedBy *uint64, actor uint64) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			slog.Error("execution plan dry-run panicked", "ticket_id", ticket.ID, "panic", recovered)
-		}
-	}()
-	for _, plan := range plans {
-		status, mode, parameters := onlineddl.PlanStatusNeedsManual, plan.Mode, []byte(plan.Parameters)
-		outcome := executionPlanDryRunOutcome{}
-		execution, err := h.tickets.GetExecution(ctx, ticket.ID, plan.ExecutionID)
-		switch {
-		case err != nil || execution == nil || h.onlineDDL == nil:
-			outcome.Attempts = []executionPlanDryRunAttempt{{Mode: plan.Mode, ErrorCode: onlineddl.ErrToolUnavailable.Error()}}
-		default:
-			outcome = runExecutionPlanDryRuns(executionPlanDryRunModes(plan), func(tool string) (onlineDDLDryRunResult, error) {
-				toolParameters := onlineddl.DefaultParameters(tool)
-				if tool == plan.Mode && len(plan.Parameters) > 0 {
-					if json.Unmarshal(plan.Parameters, &toolParameters) != nil {
-						return onlineDDLDryRunResult{}, onlineddl.ErrInvalidParameters
-					}
-				}
-				result, runErr := h.onlineDDL.DryRun(ctx, ticket, execution, actor, tool, toolParameters)
-				if runErr != nil {
-					return onlineDDLDryRunResult{}, runErr
-				}
-				typed, _ := result.(onlineDDLDryRunResult)
-				return typed, nil
-			})
-		}
-		var confirmer *uint64
-		switch {
-		case outcome.Mode != "":
-			status, confirmer = onlineddl.PlanStatusConfirmed, confirmedBy
-			if outcome.Mode != plan.Mode {
-				mode = outcome.Mode
-				parameters, _ = json.Marshal(onlineddl.DefaultParameters(outcome.Mode))
-			}
-		case outcome.Busy:
-			status = onlineddl.PlanStatusNeedsConfirm
-		}
-		dryRunResult, _ := json.Marshal(map[string]any{"attempts": outcome.Attempts, "busy": outcome.Busy, "message": executionPlanDryRunMessage(outcome, plan.Mode)})
-		if err := h.tickets.FinishExecutionPlanDryRun(ctx, plan.ID, status, mode, parameters, dryRunResult, confirmer); err != nil {
-			slog.Warn("store execution plan dry-run failed", "ticket_id", ticket.ID, "execution_id", plan.ExecutionID, "err", err)
-		}
-		// Open ticket pages reload, so the executor sees the dry-run result without refreshing.
-		h.publishTicketUpdateByID(ctx, ticket.ID, ticket, confirmedBy)
-	}
-	if len(plans) > 0 {
-		h.queueLarkTicketCardSync(ticket.ID)
-	}
 }
 
 const planRetryHint = " Try again; if it keeps failing, contact the platform administrator."
@@ -622,16 +534,14 @@ func planInvalidParametersMessage(mode string) string {
 }
 
 // executionPlanDryRunMessage tells the executor what a dry-run outcome means and what to do next.
-func executionPlanDryRunMessage(outcome executionPlanDryRunOutcome, chosenMode string) string {
+func executionPlanDryRunMessage(mode string, passed, busy bool) string {
 	switch {
-	case outcome.Mode != "" && outcome.Mode != chosenMode:
-		return fmt.Sprintf("The %s dry-run failed, so the plan was switched to %s, whose dry-run passed. Review the %s output if you want to know why.", chosenMode, outcome.Mode, chosenMode)
-	case outcome.Mode != "":
-		return fmt.Sprintf("The %s dry-run passed.", outcome.Mode)
-	case outcome.Busy:
-		return "Another gh-ost / pt-osc run is using this database instance, so the dry-run did not start. Confirm the plan again after that run has finished."
+	case passed:
+		return fmt.Sprintf("The %s dry-run passed.", mode)
+	case busy:
+		return "Another gh-ost / pt-osc run is using this database instance, so the dry-run did not start and the statement was not run. Retry the statement after that run has finished."
 	}
-	return "Every dry-run failed, so this statement cannot run with this choice. Read the tool output of each attempt, then fix the cause and save the choice again, or choose another mode."
+	return fmt.Sprintf("The %s dry-run failed, so the statement was not run. Read the tool output, fix the cause and retry the statement, or choose another mode on the platform and retry.", mode)
 }
 
 // forbidExecutionPlanChange rejects a caller who may not execute the ticket, with the same audit record and

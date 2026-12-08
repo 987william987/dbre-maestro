@@ -59,7 +59,7 @@ func TestBuildExecutionPlanItem(t *testing.T) {
 			t.Fatalf("parameters %s are not valid gh-ost parameters: %v", plan.Parameters, err)
 		}
 		var reasons model.TicketExecutionPlanReasons
-		if err := json.Unmarshal(plan.Reasons, &reasons); err != nil || reasons.Reason != onlineddl.PlanReasonAddIndex || len(reasons.Fallbacks) != 1 || reasons.Fallbacks[0] != onlineddl.ModePTOSC {
+		if err := json.Unmarshal(plan.Reasons, &reasons); err != nil || reasons.Reason != onlineddl.PlanReasonAddIndex {
 			t.Fatalf("reasons = %s", plan.Reasons)
 		}
 		if len(plan.SQLSHA256) != 64 || plan.ExecutionID != 9 || plan.TicketID != 3 {
@@ -87,87 +87,19 @@ func TestBuildExecutionPlanItem(t *testing.T) {
 	})
 }
 
-// The dry-run order decides which tool ends up running the statement. Stopping at the first success keeps
-// gh-ost as the default; trying pt-osc only after gh-ost failed is what lets tables with triggers or
-// foreign keys still get a tool; and a busy connection must not be mistaken for "no tool works".
-func TestRunExecutionPlanDryRuns(t *testing.T) {
-	t.Run("first tool succeeds and the fallback is not tried", func(t *testing.T) {
-		var tried []string
-		outcome := runExecutionPlanDryRuns([]string{onlineddl.ModeGhost, onlineddl.ModePTOSC}, func(mode string) (onlineDDLDryRunResult, error) {
-			tried = append(tried, mode)
-			return onlineDDLDryRunResult{Success: true}, nil
-		})
-		if outcome.Mode != onlineddl.ModeGhost || len(tried) != 1 || outcome.Busy {
-			t.Fatalf("outcome = %+v tried = %v", outcome, tried)
-		}
-	})
-	t.Run("gh-ost fails and pt-osc takes over", func(t *testing.T) {
-		outcome := runExecutionPlanDryRuns([]string{onlineddl.ModeGhost, onlineddl.ModePTOSC}, func(mode string) (onlineDDLDryRunResult, error) {
-			if mode == onlineddl.ModeGhost {
-				return onlineDDLDryRunResult{Success: false, ErrorCode: "exit status 1", Stderr: "FATAL triggers exist"}, nil
-			}
-			return onlineDDLDryRunResult{Success: true}, nil
-		})
-		if outcome.Mode != onlineddl.ModePTOSC || len(outcome.Attempts) != 2 || outcome.Attempts[0].Success || outcome.Attempts[0].Output != "FATAL triggers exist" {
-			t.Fatalf("outcome = %+v", outcome)
-		}
-	})
-	t.Run("both tools fail and both reasons are kept for the executor", func(t *testing.T) {
-		outcome := runExecutionPlanDryRuns([]string{onlineddl.ModeGhost, onlineddl.ModePTOSC}, func(mode string) (onlineDDLDryRunResult, error) {
-			if mode == onlineddl.ModeGhost {
-				return onlineDDLDryRunResult{}, onlineddl.ErrToolUnavailable
-			}
-			return onlineDDLDryRunResult{Success: false, ErrorCode: "exit status 2"}, nil
-		})
-		if outcome.Mode != "" || outcome.Busy || len(outcome.Attempts) != 2 ||
-			outcome.Attempts[0].ErrorCode != onlineddl.ErrToolUnavailable.Error() || outcome.Attempts[1].ErrorCode != "exit status 2" {
-			t.Fatalf("outcome = %+v", outcome)
-		}
-	})
-	t.Run("busy connection stops without trying the fallback", func(t *testing.T) {
-		var tried []string
-		outcome := runExecutionPlanDryRuns([]string{onlineddl.ModeGhost, onlineddl.ModePTOSC}, func(mode string) (onlineDDLDryRunResult, error) {
-			tried = append(tried, mode)
-			return onlineDDLDryRunResult{}, onlineddl.ErrConflict
-		})
-		if !outcome.Busy || outcome.Mode != "" || len(tried) != 1 {
-			t.Fatalf("outcome = %+v tried = %v", outcome, tried)
-		}
-	})
-}
-
-// An executor who picked a tool by hand must get exactly that tool or an error, never a silent swap.
-func TestExecutionPlanDryRunModes(t *testing.T) {
-	reasons, _ := json.Marshal(model.TicketExecutionPlanReasons{Reason: onlineddl.PlanReasonAddIndex, Fallbacks: []string{onlineddl.ModePTOSC}})
-	suggested := model.TicketExecutionPlan{Mode: onlineddl.ModeGhost, Source: model.TicketExecutionPlanSourceSuggested, Reasons: reasons}
-	if modes := executionPlanDryRunModes(suggested); len(modes) != 2 || modes[0] != onlineddl.ModeGhost || modes[1] != onlineddl.ModePTOSC {
-		t.Fatalf("suggested modes = %v", modes)
-	}
-	manual := suggested
-	manual.Source = model.TicketExecutionPlanSourceManual
-	if modes := executionPlanDryRunModes(manual); len(modes) != 1 || modes[0] != onlineddl.ModeGhost {
-		t.Fatalf("manual modes = %v", modes)
-	}
-}
-
-// Every dry-run outcome must tell the executor what happened and what to do next; a bare status would
-// leave them guessing whether to wait, retry or pick another tool.
+// Every dry-run outcome must tell the executor what happened to the statement and what to do next.
 func TestExecutionPlanDryRunMessage(t *testing.T) {
 	cases := []struct {
-		name    string
-		outcome executionPlanDryRunOutcome
-		want    string
+		passed, busy bool
+		want         string
 	}{
-		{"chosen tool passed", executionPlanDryRunOutcome{Mode: onlineddl.ModeGhost}, "gh-ost dry-run passed"},
-		{"switched to the fallback", executionPlanDryRunOutcome{Mode: onlineddl.ModePTOSC}, "switched to pt-osc"},
-		{"connection busy", executionPlanDryRunOutcome{Busy: true}, "Confirm the plan again after that run has finished"},
-		{"all failed", executionPlanDryRunOutcome{}, "choose another mode"},
+		{true, false, "gh-ost dry-run passed"},
+		{false, true, "Retry the statement after that run has finished"},
+		{false, false, "choose another mode on the platform and retry"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := executionPlanDryRunMessage(tc.outcome, onlineddl.ModeGhost); !strings.Contains(got, tc.want) {
-				t.Fatalf("message = %q, want it to contain %q", got, tc.want)
-			}
-		})
+		if got := executionPlanDryRunMessage(onlineddl.ModeGhost, tc.passed, tc.busy); !strings.Contains(got, tc.want) {
+			t.Errorf("message = %q, want it to contain %q", got, tc.want)
+		}
 	}
 }
