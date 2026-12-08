@@ -497,15 +497,36 @@ def auto_execution_by_plan():
     """審批後自動執行依計畫：沒有人在場，平台自己確認計畫後執行；外部工具輪到該句時才跑 Dry-run，失敗就停在那一句並說明原因，
     之後由人換方式並重試。不能自動執行時要停在第一句之前並說明原因。"""
     original = must(*call("GET", "/settings/workflow-rules"), "list workflow rules")["workflow_rules"]
+    # 自動執行的規則可以列出執行人（停下來時接手）；自動執行順利時不該通知他們「請執行此工單」。
+    notify_rule = {"rule_name": "sql-review-e2e auto dml", "ticket_type": "dml", "db_connection_id": connection_id,
+                   "approval_enabled": False, "execution_mode": "auto_after_approval", "approval_auth_groups": [],
+                   "executor_auth_groups": ["admin", "dba"], "priority": min([r.get("priority", 0) for r in original] + [0]) - 2, "enabled": True}
     auto_rule = {"rule_name": "sql-review-e2e auto ddl", "ticket_type": "ddl", "db_connection_id": connection_id,
                  "approval_enabled": False, "execution_mode": "auto_after_approval", "approval_auth_groups": [],
                  "executor_auth_groups": [], "priority": min([r.get("priority", 0) for r in original] + [0]) - 1, "enabled": True}
-    ps, pb = call("PUT", "/settings/workflow-rules", {"workflow_rules": original + [auto_rule]})
+    ps, pb = call("PUT", "/settings/workflow-rules", {"workflow_rules": original + [auto_rule, notify_rule]})
     if ps >= 300:
         check("D7 審批後自動執行依計畫（無法建立自動執行規則）", [f"HTTP {ps} {pb}"])
         return
     done = lambda no: wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 420)
     try:
+        s, b = create_ticket("D9 auto execution notifications", "dml", "UPDATE t_order SET amount = amount WHERE user_id = 1")
+        if s >= 300:
+            check("D9 自動執行不通知執行人「待執行」", [f"create HTTP {s} {b}"])
+        else:
+            final = done(b["ticket_no"])
+            time.sleep(3)  # 通知是非同步寫入稽核紀錄
+            logs = ticket_detail(b["ticket_no"]).get("activity_logs") or []
+            sent = [(a.get("details") or {}).get("type") for a in logs if a.get("action_type") == "notification_delivery"]
+            problems = []
+            if final != "completed":
+                problems.append(f"ticket={final}")
+            if "ticket_pending_execution" in sent:
+                problems.append("executors were told to execute a ticket the platform runs by itself")
+            if "ticket_executed" not in sent:
+                problems.append(f"the submitter must still be told the result: {sent}")
+            check("D9 自動執行順利時不通知規則上的執行人「待執行」，只通知提交者結果", problems, f"notifications={sent}")
+
         # 第 1 句 INSTANT（原生），第 2 句 INT→BIGINT 會整段擋寫入（平台建議 gh-ost）。
         # e2e 目標庫經 Docker 連接埠對應，gh-ost 的 Dry-run 會失敗：平台不可自己換成 pt-osc，要停在第 2 句；
         # 人在網頁把第 2 句改成 pt-osc 再按重試，剩下的部分要跑完。

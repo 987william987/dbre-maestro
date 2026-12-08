@@ -2628,7 +2628,9 @@ func (h *TicketHandler) beginWorkflowAutoRun(ctx context.Context, ticket *model.
 		ResourceID:   &ticket.ID,
 		Details:      details,
 	})
-	h.dispatchTicketNotification(ctx, ticket, ticketEventPendingExecution, actorID, notification)
+	// No "pending execution" notification here: the platform is running the ticket and nobody has to act.
+	// The executors a rule names are only told when the automatic run cannot start or fails, and the
+	// submitter when it completes. (Sending it here once notified every executor of every automatic ticket.)
 	go h.runTicketExecutionSafely(ticket, 0, ticketExecutionRunOptions{
 		Automated:        true,
 		ReviewerID:       optionalUint64Value(actorID),
