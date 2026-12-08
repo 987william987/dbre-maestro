@@ -13,11 +13,12 @@
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
   E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
-  E2E_GROUPS             要跑的組別，預設 A,B,C,D
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F（F：管理模式終止語句、DBA 群組不可刪等平台行為）
 """
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -73,15 +74,17 @@ results = []
 seen_issues = []  # 所有審查 API 回傳的 issues，最後檢查代碼與前端翻譯
 
 
-def call(method, path, body=None):
+def call(method, path, body=None, timeout=180):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json"})
     if token:
         req.add_header("Authorization", "Bearer " + token)
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode()
             return resp.status, (json.loads(raw) if raw else None)
+    except (TimeoutError, socket.timeout):
+        return 0, "client gave up"
     except urllib.error.HTTPError as e:
         raw = e.read().decode()
         try:
@@ -675,6 +678,61 @@ def plan_driven_execution():
     if not (tool_item.get("dry_run_at") and attempts and attempts[-1].get("mode") == "pt-osc" and attempts[-1].get("success")):
         problems.append(f"statement 2 must be dry-run with pt-osc when its turn came: {json.dumps(tool_item, ensure_ascii=False)[:400]}")
     check("D6 依計畫整單執行：第 2 句在第 1 句新加的欄位上建索引，輪到它時才跑 Dry-run，依序完成", problems, json.dumps(executions, ensure_ascii=False)[:600])
+    statement_by_statement_plan()
+
+
+def statement_by_statement_plan():
+    """逐句執行：第 1 句跑完後，還沒執行的第 2 句仍可改方式；已執行的語句不能改也不能用「重試」重跑。
+    第 2 句改成 pt-osc 後逐句執行，按下執行時才跑 Dry-run（此時第 1 句新加的欄位已存在）。"""
+    sql = ("ALTER TABLE t_small ADD COLUMN e2e_step_col INT NOT NULL DEFAULT 0 COMMENT 'step';\n"
+           "ALTER TABLE t_small ADD INDEX idx_e2e_step_col (e2e_step_col)")
+    s, b = create_ticket("D6b statement by statement", "ddl", sql)
+    if s >= 300:
+        check("D6b 逐句執行時改計畫", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    base = f"/tickets/{no}/execution-plan"
+    items = call("GET", base)[1].get("items") or []
+    if len(items) != 2:
+        check("D6b 逐句執行時改計畫", [f"items={items}"])
+        return
+    first, second = items[0]["execution_id"], items[1]["execution_id"]
+    statement = lambda execution_id: next((e for e in ticket_detail(no).get("executions") or [] if e.get("id") == execution_id), {})
+    es, eb = call("POST", f"/tickets/{no}/executions/{first}/execute", {"mode": "native"})
+    wait_for(lambda: statement(first).get("status") in ("completed", "failed") or None, 120)
+    problems = []
+    if es >= 300 or statement(first).get("status") != "completed":
+        problems.append(f"statement 1: HTTP {es} {eb} status={statement(first).get('status')}")
+    current = {i["execution_id"]: i for i in call("GET", base)[1].get("items") or []}
+    us, ub = call("PUT", f"{base}/items/{second}", {"mode": "pt-osc", "version": current[second]["version"]})
+    if us == 422:
+        check("D6b 逐句執行時改計畫（本機 Settings 未啟用 pt-osc，略過）", [])
+        return
+    if us != 200:
+        problems.append(f"a statement that has not run must stay editable after the first one ran: HTTP {us} {ub}")
+    ls, lb = call("PUT", f"{base}/items/{first}", {"mode": "pt-osc", "version": current[first]["version"]})
+    if ls != 409 or lb.get("code") != "plan_locked" or "already run" not in lb.get("error", ""):
+        problems.append(f"a statement that already ran must be locked with the reason: HTTP {ls} {lb}")
+    rs, rb = call("POST", f"/tickets/{no}/executions/{first}/retry", {})
+    if rs != 409 or rb.get("code") != "statement_not_retryable":
+        problems.append(f"only a statement whose dry-run failed can be retried: HTTP {rs} {rb}")
+    check("D6b 逐句執行：未執行的語句仍可改方式，已執行的語句不能改也不能重試，並說明原因", problems)
+
+    xs, xb = call("POST", f"/tickets/{no}/executions/{second}/execute", {"mode": "pt-osc"})
+    final = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 300)
+    detail = ticket_detail(no)
+    tool_item = (detail.get("execution_plan") or [{}, {}])[1]
+    attempts = (tool_item.get("dry_run_result") or {}).get("attempts") or []
+    problems = []
+    if xs >= 300 or final != "completed":
+        problems.append(f"execute HTTP {xs} {xb} ticket={final} statements={[(e.get('status'), (e.get('error_msg') or '')[:120]) for e in detail.get('executions') or []]}")
+    if not (attempts and attempts[-1].get("mode") == "pt-osc" and attempts[-1].get("success")):
+        problems.append(f"statement 2 must be dry-run when it is executed: {json.dumps(tool_item, ensure_ascii=False)[:300]}")
+    if not any(r.get("mode") == "pt-osc" and r.get("execution_id") == second and r.get("status") == "completed" for r in detail.get("online_ddl_runs") or []):
+        problems.append("no completed pt-osc run for statement 2")
+    check("D6c 逐句執行外部工具：按下執行時才跑 Dry-run，通過後由工具完成", problems)
 
 
 def check_issue_codes():
@@ -698,7 +756,48 @@ def check_issue_codes():
     check(f"E1 規則結果都有代碼且 en／zh-TW／zh-CN 都有翻譯（{len(codes)} 種代碼）", problems if codes else ["no coded issues seen"])
 
 
-GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d}
+def target_running(fragment):
+    """目標庫上正在執行、內容包含 fragment 的語句數。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    sql = f"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE '{fragment}%'"
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", sql], capture_output=True, text=True, timeout=30)
+    return int((out.stdout.strip() or "0").split()[0])
+
+
+def group_f():
+    """SQL 審查以外、曾在 Testnet 出過問題而需要鎖住的平台行為。"""
+    # F1：DBA 群組不可刪除（工單執行與工作流程規則依賴它），並說明原因與替代做法。
+    ds, db_ = call("DELETE", "/auth-groups/dba")
+    gs, _ = call("GET", "/auth-groups/dba")
+    check("F1 DBA 群組不可刪除，並說明原因與替代做法",
+          [] if ds == 409 and "cannot be deleted" in (db_ or {}).get("error", "") and "Remove members or permissions" in db_.get("error", "") and gs == 200 else [f"DELETE HTTP {ds} {db_}; GET HTTP {gs}"])
+
+    # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
+    # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。
+    settings = call("GET", "/settings")[1] or {}
+    timeout_seconds = int(settings.get("sql_editor_admin_app_timeout_seconds") or 0)
+    acts, actb = call("POST", "/query/admin/activate", {"db_connection_id": connection_id, "password": os.environ.get("MAESTRO_E2E_PASSWORD")})
+    if acts != 200:
+        check("F2 管理模式（無法啟用，略過）", [] if acts in (403, 404) else [f"activate HTTP {acts} {actb}"])
+        return
+    if timeout_seconds >= 5:
+        # 用戶端在平台逾時之前放棄，等同負載平衡器的閒置逾時或關掉瀏覽器分頁。
+        cs, _ = call("POST", "/query/admin/execute", {"db_connection_id": connection_id, "sql": "DO SLEEP(61)", "query_execution_id": f"e2e-cut-{int(time.time())}"}, timeout=max(2, min(3, timeout_seconds - 2)))
+        gone = wait_for(lambda: target_running("DO SLEEP(61)") == 0 or None, 4)
+        check("F2 管理模式：請求被切斷時終止資料庫端的語句", [] if cs == 0 and gone else [f"client status={cs}, statements still running={target_running('DO SLEEP(61)')}"])
+    else:
+        check("F2 管理模式：請求被切斷（本機管理模式逾時小於 5 秒，略過）", [])
+    if 0 < timeout_seconds <= 30:
+        ts, tb = call("POST", "/query/admin/execute", {"db_connection_id": connection_id, "sql": "DO SLEEP(62)", "query_execution_id": f"e2e-timeout-{int(time.time())}"}, timeout=timeout_seconds + 30)
+        gone = wait_for(lambda: target_running("DO SLEEP(62)") == 0 or None, 4)
+        ok = ts == 408 and isinstance(tb, dict) and tb.get("code") == "admin_statement_timeout" and tb.get("timeout_seconds") == timeout_seconds and "may still have completed" in tb.get("error", "") and gone
+        check("F3 管理模式逾時：終止語句，並以代碼與秒數說明結果不確定和下一步", [] if ok else [f"HTTP {ts} {tb}; still running={target_running('DO SLEEP(62)')}"])
+    else:
+        check(f"F3 管理模式逾時（本機逾時設定為 {timeout_seconds} 秒，超過 30 秒不等待，略過）", [])
+
+
+GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f}
 
 
 def main():
@@ -706,7 +805,7 @@ def main():
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

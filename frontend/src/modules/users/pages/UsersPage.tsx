@@ -2108,7 +2108,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                   </CardSection>
 
                   {/* The DBA group cannot be deleted (ticket execution and workflow rules depend on it). */}
-                  {drawerState.mode === 'edit-auth-group' && canWrite && !selectedAuthGroupIsProtected && selectedAuthGroup?.name !== 'dba' ? (
+                  {drawerState.mode === 'edit-auth-group' && canWrite && !selectedAuthGroupIsProtected && drawerState.authGroupKey !== 'dba' ? (
                     <CardSection title={t('usersPage.accountControls')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">

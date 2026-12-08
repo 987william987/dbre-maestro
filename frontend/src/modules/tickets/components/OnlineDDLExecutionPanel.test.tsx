@@ -210,6 +210,35 @@ describe('OnlineDDLExecutionPanel', () => {
       expect(onPlanSave).not.toHaveBeenCalled()
     })
 
+    // A failed dry-run sent nothing to the database, so another mode can still be chosen and saved; the
+    // statement is then retried from the row, not executed again from this panel. Any other failure may
+    // have changed the table and must stay locked.
+    it('lets a statement whose dry-run failed switch mode, but offers no Execute', async () => {
+      const onPlanSave = vi.fn(async () => undefined)
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={{ ...execution, status: 'failed', interruption_reason: 'dry_run_failed' }} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: 'gh-ost', status: 'needs_manual' })} onPlanSave={onPlanSave} />)
+
+      expect(screen.queryByRole('button', { name: 'Execute' })).not.toBeInTheDocument()
+      chooseMode('Statement 1 execution mode', 'pt-osc')
+      fireEvent.click(await screen.findByRole('button', { name: 'Save to plan' }))
+      await waitFor(() => expect(onPlanSave).toHaveBeenCalledWith('pt-osc', expect.anything(), 'standard'))
+    })
+
+    it('keeps a statement that failed for another reason locked', () => {
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={{ ...execution, status: 'failed', interruption_reason: 'lock_wait_timeout' }} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: 'native' })} onPlanSave={vi.fn(async () => undefined)} />)
+
+      expect(screen.getByRole('button', { name: 'Statement 1 execution mode' })).toBeDisabled()
+    })
+
+    // The dialog must describe what really happens: the dry-run is not run on save any more.
+    it('tells the executor that the dry-run runs when the statement\'s turn comes', async () => {
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks} plan={plan({})} onPlanSave={vi.fn(async () => undefined)} />)
+
+      chooseMode('Statement 1 execution mode', 'gh-ost')
+      expect(await screen.findByRole('dialog')).toHaveTextContent('dry-run when this statement\'s turn comes')
+    })
+
     it('saves Native at once because it has nothing to configure', async () => {
       const onPlanSave = vi.fn(async () => undefined)
       render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}

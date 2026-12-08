@@ -18,6 +18,7 @@ vi.mock('@/modules/tickets/api', () => ({
   executeTicketStatement: vi.fn(),
   stopTicketStatement: vi.fn(),
   retryTicketStatementLockWait: vi.fn(),
+  retryTicketStatement: vi.fn(),
   precheckTicketDDL: vi.fn(),
   warmUpTicketDDLStats: vi.fn(),
   downloadTicketExport: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock('@/shared/ui/ToastContext', () => ({
 }))
 
 import { useAuth } from '@/shared/auth/AuthContext'
-import { confirmExecutionPlan, downloadTicketExport, executeTicket, getOnlineDDLReadiness, getTicket, precheckTicketDDL, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
+import { confirmExecutionPlan, downloadTicketExport, executeTicket, getOnlineDDLReadiness, getTicket, precheckTicketDDL, retryTicketStatement, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
 import type { DDLPrecheckResult } from '@/shared/types/ticket'
 
 const mockedUseAuth = vi.mocked(useAuth)
@@ -1241,6 +1242,46 @@ describe('TicketDetailPage role visibility', () => {
     expect(retryTicketStatementLockWait).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Execute' }))
     await waitFor(() => expect(retryTicketStatementLockWait).toHaveBeenCalledWith('T-012', 21))
+  })
+
+  // A statement whose dry-run failed was never sent to the database. Whoever may take the ticket over (its
+  // executors, DBA, admin) must be able to try again from the page, and to choose another mode first even
+  // though the whole-ticket run has started; anyone else must not see the button.
+  it.each([
+    { name: '可重試的人看得到「重試」並呼叫 API，該句可改方式', canRetry: true },
+    { name: '不可重試的人看不到「重試」，該句也不能改方式', canRetry: false },
+  ])('Dry-run 失敗的語句：$name', async ({ canRetry }) => {
+    mockDDLExecutor()
+    const failedTicket = { ...baseTicket, ticket_type: 'ddl' as TicketType, status: 'failed' as TicketStatus, execution_run_mode: 'plan_batch' }
+    mockedGetTicket.mockResolvedValue(buildDetail(failedTicket, {
+      executions: [
+        { id: 7, ticket_id: 12, seq: 1, sql_stmt: 'ALTER TABLE users ADD COLUMN note text', status: 'completed' },
+        { id: 8, ticket_id: 12, seq: 2, sql_stmt: 'ALTER TABLE users ADD INDEX idx_note (note)', status: 'failed', interruption_reason: 'dry_run_failed', outcome_confidence: 'not_sent',
+          error_msg: 'Statement #2 was not run: The gh-ost dry-run failed, so the statement was not run.' },
+      ],
+      execution_plan: [
+        { id: 1, ticket_id: 12, execution_id: 7, mode: 'native', preset: '', category: 5, reasons: { reason: 'instant' }, status: 'confirmed', source: 'suggested', version: 1 },
+        { id: 2, ticket_id: 12, execution_id: 8, mode: 'gh-ost', preset: 'standard', category: 6, reasons: { reason: 'add_index' }, status: 'needs_manual', source: 'suggested', version: 3 },
+      ],
+      online_ddl_modes: { 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true } },
+      online_ddl_eligible_execution_ids: [7, 8],
+      capabilities: { can_review: false, can_reject: false, can_withdraw: false, can_revoke: false, can_execute: false, can_retry_statement: canRetry, can_download_export: false },
+    }))
+    vi.mocked(retryTicketStatement).mockResolvedValue(failedTicket as Ticket)
+
+    renderPage()
+
+    expect(await screen.findByText('Statement Results')).toBeInTheDocument()
+    const failedMode = screen.getByRole('button', { name: 'Statement 2 execution mode' })
+    // The statement that already ran can never change, whoever looks at it.
+    expect(screen.getByRole('button', { name: 'Statement 1 execution mode' })).toBeDisabled()
+    if (!canRetry) {
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+      return
+    }
+    expect(failedMode).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(retryTicketStatement).toHaveBeenCalledWith('T-012', 8))
   })
 
   function mockDDLExecutor() {
