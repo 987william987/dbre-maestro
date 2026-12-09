@@ -2250,6 +2250,8 @@ func buildParserReviewItems(statements []sqlparse.ParsedStatement) []ticketRevie
 }
 
 func buildStaticValidationItems(statements []sqlparse.ParsedStatement, ruleMap map[string]bool, ruleSeverity map[string]string) []ticketReviewItem {
+	// Tables created by earlier statements of this ticket: nothing uses them yet, so DDL on them blocks nobody.
+	postgresCreated := map[string]bool{}
 	staticRuleNames := []string{"dml_no_where", "ddl_no_comment", "require_utf8mb4", "require_innodb", "require_primary_key", "prohibit_foreign_key", "prohibit_stored_procedure", "prohibit_view", "prohibit_reserved_column_name"}
 	items := make([]ticketReviewItem, 0, len(statements))
 	for _, stmt := range statements {
@@ -2281,6 +2283,20 @@ func buildStaticValidationItems(statements []sqlparse.ParsedStatement, ruleMap m
 					issues = append(issues, withReviewSeverity(ruleSeverity[ruleName], issue))
 				}
 				status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[ruleName]))
+			}
+		}
+		if node, ok := stmt.AST.(*pg_query.Node); ok && node != nil {
+			if ruleMap[sqlreview.PostgresBlockingDDLRule] {
+				ruleIssues := sqlreview.PostgresBlockingDDLIssues(node, postgresCreated)
+				for _, issue := range ruleIssues {
+					issues = append(issues, withReviewSeverity(ruleSeverity[sqlreview.PostgresBlockingDDLRule], issue))
+				}
+				if len(ruleIssues) > 0 {
+					status = strongestReviewStatus(status, configuredReviewStatus(ruleSeverity[sqlreview.PostgresBlockingDDLRule]))
+				}
+			}
+			if created := sqlreview.PostgresCreatedTable(node); created != "" {
+				postgresCreated[created] = true
 			}
 		}
 		items = append(items, buildValidationReviewItemWithStatus(stmt.Seq, stmt.RawSQL, validationMethodStaticRule, nil, string(stmt.Kind), inferReviewObjectType(stmt), 0, status, issues))

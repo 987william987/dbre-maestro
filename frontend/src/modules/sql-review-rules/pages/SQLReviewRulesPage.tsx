@@ -76,6 +76,7 @@ const RULE_METADATA: Record<string, { description: string; thresholdEditable: bo
   prohibit_event: { description: 'Prohibit MySQL scheduled events.', thresholdEditable: false, category: 'system' },
   prohibit_reserved_column_name: { description: 'Prohibit MySQL reserved words as column names.', thresholdEditable: false, category: 'naming' },
   prohibit_ddl_algorithm_lock: { description: 'DDL must not specify ALGORITHM or LOCK; DBAs choose how to execute.', thresholdEditable: false, category: 'statement' },
+  pg_blocking_ddl: { description: 'PostgreSQL: report DDL that blocks writes or reads on an existing table for its whole run (CREATE INDEX without CONCURRENTLY, constraints without NOT VALID, ALTER COLUMN TYPE, SET NOT NULL, REINDEX / REFRESH MATERIALIZED VIEW without CONCURRENTLY) and suggest the non-blocking form.', thresholdEditable: false, category: 'statement' },
   ddl_table_rebuild: { description: 'Report DDL that MySQL will not run INSTANT (INPLACE/COPY); suggest gh-ost / pt-osc for COPY and for INPLACE above the row threshold.', thresholdEditable: true, category: 'statement' },
   alter_add_not_null_without_default: { description: 'Columns added to existing tables must not be NOT NULL without a DEFAULT.', thresholdEditable: false, category: 'column' },
   require_standard_columns: { description: 'CREATE TABLE must include id, db_created_at, db_updated_at and is_deleted.', thresholdEditable: false, category: 'table' },

@@ -435,9 +435,15 @@ PostgreSQL 的語句分類採明確清單（`sqlparse.classifyPostgresStatement`
 
 **執行：** DDL 工單逐句執行、不包交易，所以 `CONCURRENTLY` 系列（建索引、刪索引、`REINDEX`、`REFRESH MATERIALIZED VIEW`、`DETACH PARTITION`）可以執行，同一張工單也可以有多句。`CREATE INDEX CONCURRENTLY` 失敗會留下 `INVALID` 的索引，需以 `DROP INDEX` 或 `REINDEX CONCURRENTLY` 處理。
 
-**已知限制：** PostgreSQL 的 DDL 執行時沒有設定 `lock_timeout`（MySQL 有對應的 `lock_wait_timeout`），拿不到鎖時會一直等並擋住後面的查詢；審查也不會提醒「在既有的表上建索引沒有加 `CONCURRENTLY`」。見 [工程待辦](../TODOS.md)。
+**等鎖上限：** 執行 DDL 前在該連線設定 `lock_timeout`，秒數沿用 Settings 的「DDL 原生等鎖秒數」。拿不到鎖時語句在上限後放棄（SQLSTATE `55P03`），標為 `lock_wait_timeout`；PostgreSQL 的 DDL 有交易保護，逾時代表沒有任何改動，可用既有的「重試（n/3）」重跑，審批後自動執行也會自動重試。帶 `CONCURRENTLY` 的語句（建索引、刪索引、`REINDEX`、`REFRESH MATERIALIZED VIEW`、`DETACH PARTITION`）不設上限：它們不擋別人、需要等其他交易結束，套用上限會在有長交易時逾時並留下 `INVALID` 的索引。
 
-測試：`sqlparse` 與 `sqlpolicy` 的單元測試鎖住分類清單與拒絕訊息；真實提交測試的 P 組（`make test-sql-review-e2e`）對 PostgreSQL 16 實際建單、執行並核對資料庫。
+**INVALID 索引提示：** `CREATE INDEX CONCURRENTLY` 失敗後，平台查詢該表上 `indisvalid = false` 的索引，在語句的錯誤訊息後附上索引名稱與處理方式（提 DDL 工單 `DROP INDEX CONCURRENTLY` 後重建，或 `REINDEX INDEX CONCURRENTLY`）。
+
+**審查提醒（規則 `pg_blocking_ddl`，預設 warning）：** 對既有的表會整段擋住讀寫的寫法給出替代做法：`CREATE INDEX` 未加 `CONCURRENTLY`、`REINDEX`／`REFRESH MATERIALIZED VIEW` 未加 `CONCURRENTLY`、`ALTER COLUMN TYPE`、`SET NOT NULL`、新增外鍵或 CHECK 約束未加 `NOT VALID`。同一張工單前面新建的表不提醒。
+
+**已知限制：** PostgreSQL 沒有影子表驗證，語句引用不存在的表或欄位要到執行時才會失敗；DML 沒有 EXPLAIN 掃描列數的檢查，也沒有回滾語句。
+
+測試：`sqlparse`、`sqlpolicy`、`sqlreview` 的單元測試鎖住分類清單、拒絕訊息與審查提醒；真實提交測試的 P 組（`make test-sql-review-e2e`）對 PostgreSQL 16 實際建單、執行並核對資料庫，並以真實的鎖驗證等鎖上限、`CONCURRENTLY` 不受上限影響與 INVALID 索引提示。
 
 ## Ticket Number
 

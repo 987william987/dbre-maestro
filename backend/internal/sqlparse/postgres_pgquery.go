@@ -163,3 +163,51 @@ func PostgresUnsupportedStatementHint(ast any) string {
 	}
 	return ""
 }
+
+// PostgresDDLTraits describes what the platform needs to know to run and review one PostgreSQL DDL statement.
+type PostgresDDLTraits struct {
+	// Concurrently: the statement was written with CONCURRENTLY. It waits for other transactions without
+	// blocking them, so it must not get a lock timeout: timing out a CREATE INDEX CONCURRENTLY leaves an
+	// INVALID index behind.
+	Concurrently bool
+	// CreatesIndexConcurrently, with the index (may be empty when PostgreSQL picks the name) and its table.
+	CreatesIndexConcurrently bool
+	IndexName                string
+	TableSchema              string
+	TableName                string
+}
+
+// PostgresDDLTraitsOf parses one statement; ok is false when it is not a single PostgreSQL statement.
+func PostgresDDLTraitsOf(sql string) (traits PostgresDDLTraits, ok bool) {
+	tree, err := pg_query.Parse(sql)
+	if err != nil || len(tree.Stmts) != 1 {
+		return traits, false
+	}
+	node := tree.Stmts[0].Stmt
+	switch {
+	case node.GetIndexStmt() != nil:
+		index := node.GetIndexStmt()
+		traits.Concurrently = index.Concurrent
+		traits.CreatesIndexConcurrently = index.Concurrent
+		traits.IndexName = index.Idxname
+		traits.TableSchema = index.GetRelation().GetSchemaname()
+		traits.TableName = index.GetRelation().GetRelname()
+	case node.GetDropStmt() != nil:
+		traits.Concurrently = node.GetDropStmt().Concurrent
+	case node.GetRefreshMatViewStmt() != nil:
+		traits.Concurrently = node.GetRefreshMatViewStmt().Concurrent
+	case node.GetReindexStmt() != nil:
+		for _, param := range node.GetReindexStmt().Params {
+			if strings.EqualFold(param.GetDefElem().GetDefname(), "concurrently") {
+				traits.Concurrently = true
+			}
+		}
+	case node.GetAlterTableStmt() != nil:
+		for _, cmd := range node.GetAlterTableStmt().Cmds {
+			if cmd.GetAlterTableCmd().GetDef().GetPartitionCmd().GetConcurrent() {
+				traits.Concurrently = true
+			}
+		}
+	}
+	return traits, true
+}

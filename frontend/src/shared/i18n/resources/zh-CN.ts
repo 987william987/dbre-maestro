@@ -347,6 +347,14 @@ export const zhCN = {
     collapseAria: '收起审核信息',
   },
   reviewIssues: {
+    pg_blocking_ddl: {
+      create_index: 'CREATE INDEX 没有加 CONCURRENTLY，建索引期间会挡住表 {{table}} 的写入；请改用 CREATE INDEX CONCURRENTLY',
+      reindex: 'REINDEX 没有加 CONCURRENTLY，重建期间会挡住写入与使用该索引的查询；请改用 REINDEX ... CONCURRENTLY',
+      refresh_matview: 'REFRESH MATERIALIZED VIEW 没有加 CONCURRENTLY，刷新期间无法查询 {{view}}；有唯一索引时请改用 REFRESH MATERIALIZED VIEW CONCURRENTLY',
+      alter_column_type: 'ALTER COLUMN {{column}} TYPE 多数情况会重写整张表 {{table}}，期间读写都被挡住；请确认表的大小，或改用新增字段、回填、再切换的方式',
+      set_not_null: 'SET NOT NULL 会在挡住读写的情况下扫描整张表 {{table}}；大表请先加 CHECK ({{column}} IS NOT NULL) NOT VALID 并 VALIDATE CONSTRAINT，再 SET NOT NULL',
+      add_constraint: '新增约束 {{constraint}} 没有加 NOT VALID，会在持有锁的情况下检查表 {{table}} 的所有数据；请先以 NOT VALID 新增，再用 VALIDATE CONSTRAINT 验证',
+    },
     dml_no_where: 'UPDATE/DELETE 缺少 WHERE 条件',
     ddl_no_comment: 'CREATE TABLE 缺少表注释 (COMMENT)',
     require_utf8mb4: 'CREATE TABLE 必须使用 utf8mb4 字符集',

@@ -136,3 +136,44 @@ func TestClassifyPostgresStatementRefusesTheRestWithAReason(t *testing.T) {
 		}
 	}
 }
+
+// Statements written with CONCURRENTLY wait for other transactions instead of blocking them. The platform
+// must recognise every form, because it gives all other DDL a lock timeout and a timed-out CREATE INDEX
+// CONCURRENTLY leaves an INVALID index behind.
+func TestPostgresDDLTraitsOf(t *testing.T) {
+	concurrent := []string{
+		"CREATE INDEX CONCURRENTLY idx ON orders (user_id)",
+		"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uk ON public.users (email)",
+		"DROP INDEX CONCURRENTLY IF EXISTS idx",
+		"REINDEX INDEX CONCURRENTLY idx",
+		"REINDEX (CONCURRENTLY) TABLE orders",
+		"REFRESH MATERIALIZED VIEW CONCURRENTLY mv",
+		"ALTER TABLE t DETACH PARTITION t_2026 CONCURRENTLY",
+	}
+	for _, sql := range concurrent {
+		if traits, ok := PostgresDDLTraitsOf(sql); !ok || !traits.Concurrently {
+			t.Errorf("%s: must be recognised as CONCURRENTLY (ok=%v traits=%+v)", sql, ok, traits)
+		}
+	}
+	blocking := []string{
+		"CREATE INDEX idx ON orders (user_id)",
+		"DROP INDEX idx",
+		"REINDEX INDEX idx",
+		"REFRESH MATERIALIZED VIEW mv",
+		"ALTER TABLE t DETACH PARTITION t_2026",
+		"ALTER TABLE orders ADD COLUMN note text",
+	}
+	for _, sql := range blocking {
+		if traits, ok := PostgresDDLTraitsOf(sql); !ok || traits.Concurrently {
+			t.Errorf("%s: takes its locks directly and must get a lock timeout (ok=%v traits=%+v)", sql, ok, traits)
+		}
+	}
+
+	traits, _ := PostgresDDLTraitsOf("CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uk ON reporting.users (email)")
+	if !traits.CreatesIndexConcurrently || traits.IndexName != "uk" || traits.TableSchema != "reporting" || traits.TableName != "users" {
+		t.Errorf("index target = %+v", traits)
+	}
+	if unnamed, _ := PostgresDDLTraitsOf("CREATE INDEX CONCURRENTLY ON orders (user_id)"); !unnamed.CreatesIndexConcurrently || unnamed.IndexName != "" || unnamed.TableName != "orders" {
+		t.Errorf("unnamed index target = %+v", unnamed)
+	}
+}

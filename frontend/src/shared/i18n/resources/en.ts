@@ -351,6 +351,14 @@ export const en = {
     collapseAria: 'Collapse review messages',
   },
   reviewIssues: {
+    pg_blocking_ddl: {
+      create_index: 'CREATE INDEX without CONCURRENTLY blocks writes on table {{table}} while the index is built; use CREATE INDEX CONCURRENTLY',
+      reindex: 'REINDEX without CONCURRENTLY blocks writes, and queries that use the index, while it rebuilds; use REINDEX ... CONCURRENTLY',
+      refresh_matview: 'REFRESH MATERIALIZED VIEW without CONCURRENTLY makes {{view}} unreadable while it refreshes; with a unique index, use REFRESH MATERIALIZED VIEW CONCURRENTLY',
+      alter_column_type: 'ALTER COLUMN {{column}} TYPE usually rewrites the whole table {{table}} and blocks reads and writes meanwhile; check the table size, or add a new column, backfill and switch',
+      set_not_null: 'SET NOT NULL scans the whole table {{table}} while blocking reads and writes; on a large table add CHECK ({{column}} IS NOT NULL) NOT VALID, VALIDATE CONSTRAINT, then SET NOT NULL',
+      add_constraint: 'Constraint {{constraint}} is added without NOT VALID, so every row of {{table}} is checked while the lock is held; add it NOT VALID first, then VALIDATE CONSTRAINT',
+    },
     dml_no_where: 'UPDATE/DELETE is missing a WHERE clause',
     ddl_no_comment: 'CREATE TABLE is missing a table COMMENT',
     require_utf8mb4: 'CREATE TABLE must use the utf8mb4 character set',

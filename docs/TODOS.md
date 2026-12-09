@@ -240,15 +240,13 @@
 
 ---
 
-## 14. PostgreSQL DDL 的執行保護與審查提醒
+## 14. PostgreSQL 工單與 MySQL 的差距
 
-**What：** PostgreSQL 工單已支援常用的 DDL／DML（2026-12-09），但執行保護與審查深度仍不如 MySQL。
-
-**Why：** PostgreSQL 的 DDL 多數需要 `ACCESS EXCLUSIVE` 鎖；拿不到鎖時會排隊，並擋住之後所有對該表的查詢。MySQL 工單執行時會設 `lock_wait_timeout`，PostgreSQL 沒有對應的設定。
+**What：** PostgreSQL 工單已支援常用的 DDL／DML，並有等鎖上限、INVALID 索引提示與擋讀寫寫法的審查提醒（2026-12-09）。以下仍不如 MySQL。
 
 **待辦：**
-- 執行 PostgreSQL DDL 前設定 `lock_timeout`（可沿用 DDL 原生等鎖秒數的設定），逾時視為未生效、可重試。
-- 審查提醒：在既有的表上 `CREATE INDEX` 沒有加 `CONCURRENTLY`（會擋寫入）；`ALTER TABLE ... ADD CONSTRAINT` 沒有 `NOT VALID`；`ALTER COLUMN TYPE` 會重寫整張表；`SET NOT NULL` 會掃描整張表。
-- `CREATE INDEX CONCURRENTLY` 失敗後留下 `INVALID` 索引，工單頁面應提示並給出處理方式。
-- PostgreSQL 沒有影子表驗證：語句引用不存在的表或欄位要到執行時才會失敗。
-- PostgreSQL DML 沒有 EXPLAIN 掃描列數的檢查，也沒有回滾語句。
+- 沒有影子表驗證：語句引用不存在的表或欄位要到執行時才會失敗（2026-12-09 William 決定不處理）。
+- DML 沒有 EXPLAIN 掃描列數的檢查，也沒有回滾語句。
+- 審查提醒只看語句寫法，不看表的大小；小表上的 `CREATE INDEX` 也會提醒。
+- MySQL 專用的靜態規則（命名、欄位型別、必備欄位等）沒有 PostgreSQL 版本。
+- 網頁在重試等鎖逾時的語句前會呼叫 MySQL 的執行前檢查；對 PostgreSQL 沒有對應的檢查內容。
