@@ -9,9 +9,14 @@ container="$E2E_TARGET_CONTAINER"
 export E2E_TARGET_PORT="${E2E_TARGET_PORT:-13330}"
 export E2E_TARGET_PASSWORD="${E2E_TARGET_PASSWORD:-e2e_root}"
 
+# PostgreSQL target for group P (PostgreSQL DDL / DML support).
+export E2E_PG_CONTAINER="${E2E_PG_CONTAINER:-maestro-sql-review-e2e-pg}"
+export E2E_PG_PORT="${E2E_PG_PORT:-15440}"
+export E2E_PG_PASSWORD="${E2E_PG_PASSWORD:-e2e_pg}"
+
 cleanup() {
   if [ "${E2E_KEEP_TARGET:-0}" != "1" ]; then
-    docker rm -f "$container" >/dev/null 2>&1 || true
+    docker rm -f "$container" "$E2E_PG_CONTAINER" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
@@ -26,5 +31,16 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 docker exec -i "$container" mysql -uroot -p"$E2E_TARGET_PASSWORD" 2>/dev/null < "$here/fixture.sql"
+
+docker rm -f "$E2E_PG_CONTAINER" >/dev/null 2>&1 || true
+docker run -d --name "$E2E_PG_CONTAINER" -p "${E2E_PG_PORT}:5432" -e POSTGRES_PASSWORD="$E2E_PG_PASSWORD" -e POSTGRES_DB=e2e_app \
+  postgres:16 >/dev/null
+for _ in $(seq 1 60); do
+  if docker exec "$E2E_PG_CONTAINER" psql -U postgres -d e2e_app -c "SELECT 1" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+docker exec -i "$E2E_PG_CONTAINER" psql -U postgres -d e2e_app -q < "$here/fixture_pg.sql"
 
 python3 -I "$here/sql_review_e2e.py"

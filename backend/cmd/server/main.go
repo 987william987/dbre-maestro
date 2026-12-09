@@ -377,7 +377,7 @@ func main() {
 	requireAuth := middleware.RequireAuth(cfg.JWTSecret, bearerAuth)
 
 	frontendReloadH := handler.NewFrontendReloadHandler()
-	slowQueryH := handler.NewSlowQueryHandler(slowQueryRepo, userRepo, auditRepo)
+	slowQueryH := handler.NewSlowQueryHandler(slowQueryRepo, userRepo, auditRepo).WithExclusions(settingsRepo)
 	slowQueryJobs := handler.NewSlowQueryJobs(slowQueryRepo, repository.NewSlowQueryJobRunRepo(metaDB), settingsRepo, auditRepo, larkDispatcher, cfg.AppBaseURL)
 	ticketH := handler.NewTicketHandler(ticketRepo, queryAccessRepo, exportRepo, auditRepo, settingsRepo, dbConnRepo, userRepo, authGroupRepo, maskingRuleRepo, whitelistRepo, maskingEngine, sqlReviewRuleRepo, shadowValidationDB, larkDispatcher, notifRepo, eventBroker, cfg.AppBaseURL, handler.WithTicketHandlerAppEnv(cfg.AppEnv), handler.WithTicketHandlerDBMetadata(dbMetadataRepo), handler.WithTicketHandlerRollbacks(ticketRollbackRepo), handler.WithTicketHandlerShadowReadonlyPool(pool.ShadowValidationPools(), cfg.ShadowReadonlyPoolEnabled), handler.WithTicketHandlerSlowQuery(slowQueryH))
 	changePlanH := handler.NewChangePlanHandler(changePlanRepo, userRepo, dbConnRepo, sqlReviewRuleRepo, auditRepo, ticketH, handler.WithChangePlanSettings(settingsRepo))

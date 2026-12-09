@@ -146,7 +146,7 @@ func mysqlDDLNamesOtherDatabase(statement sqlparse.ParsedStatement, database str
 }
 
 func isChangePlanDML(kind sqlparse.StatementKind) bool {
-	return kind == sqlparse.StatementKindInsert || kind == sqlparse.StatementKindUpdate || kind == sqlparse.StatementKindDelete
+	return kind == sqlparse.StatementKindInsert || kind == sqlparse.StatementKindUpdate || kind == sqlparse.StatementKindDelete || kind == sqlparse.StatementKindMerge
 }
 
 func isChangePlanDDL(kind sqlparse.StatementKind) bool {

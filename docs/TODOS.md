@@ -237,3 +237,16 @@
 **Context：** `db_connections` 的唯一索引 `uq_conn_name` 涵蓋已刪除的資料列。可行做法：刪除時改寫名稱、唯一索引納入刪除狀態，或至少回 409 並說明名稱被已刪除的連線佔用。e2e 目前以 `E2E_CONNECTION_NAME` 指定其他名稱繞過。
 
 **Depends on / blocked by：** 無。
+
+---
+
+## 14. PostgreSQL 工單與 MySQL 的差距
+
+**What：** PostgreSQL 工單已支援常用的 DDL／DML，並有等鎖上限、INVALID 索引提示與擋讀寫寫法的審查提醒（2026-12-09）。以下仍不如 MySQL。
+
+**待辦：**
+- 沒有影子表驗證：語句引用不存在的表或欄位要到執行時才會失敗（2026-12-09 William 決定不處理）。
+- DML 沒有 EXPLAIN 掃描列數的檢查，也沒有回滾語句。
+- 審查提醒只看語句寫法，不看表的大小；小表上的 `CREATE INDEX` 也會提醒。
+- MySQL 專用的靜態規則（命名、欄位型別、必備欄位等）沒有 PostgreSQL 版本。
+- 網頁在重試等鎖逾時的語句前會呼叫 MySQL 的執行前檢查；對 PostgreSQL 沒有對應的檢查內容。

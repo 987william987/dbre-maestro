@@ -4005,7 +4005,7 @@ func (h *TicketHandler) runTicketStatementExecution(ticket *model.Ticket, execRo
 		msg := execErr.Error()
 		result.errMsg = &msg
 		result.interruptionReason, result.outcomeConfidence = classifyTicketStatementExecutionError(execErr, sentToDB)
-		if ticket.TicketType == model.TicketTypeDDL && isMySQLLockWaitTimeout(execErr) {
+		if ticket.TicketType == model.TicketTypeDDL && (isMySQLLockWaitTimeout(execErr) || isPostgresLockTimeout(execErr)) {
 			result.interruptionReason = model.TicketExecutionInterruptionLockWaitTimeout
 		}
 	}
@@ -4101,7 +4101,18 @@ func (h *TicketHandler) executeTicketStatementSQL(ctx context.Context, ticket *m
 		if backendPID != 0 {
 			_ = h.tickets.MarkExecutionSentToDB(ctx, execRow.ID, "postgres_pid", backendPID)
 		}
-		return h.execRegisteredTicketStatement(ctx, pinnedConn, execRow, activeSQLQuery{
+		traits, _ := sqlparse.PostgresDDLTraitsOf(execRow.SQLStmt)
+		if ticket.TicketType == model.TicketTypeDDL && !traits.Concurrently {
+			// Most DDL needs an ACCESS EXCLUSIVE lock. While it waits for one, every later query on the table
+			// queues behind it, so it gives up quickly instead (the same setting as MySQL native DDL). DDL is
+			// transactional: a statement that times out changed nothing and can be retried.
+			// CONCURRENTLY statements are left alone: they wait without blocking anyone, and timing out a
+			// CREATE INDEX CONCURRENTLY would leave an INVALID index behind.
+			if _, err := pinnedConn.ExecContext(ctx, fmt.Sprintf("SET lock_timeout = '%ds'", h.ddlNativeLockWaitTimeoutSeconds(ctx))); err != nil {
+				return nil, nil, false, fmt.Errorf("set lock_timeout: %w", err)
+			}
+		}
+		rowsAffected, durationMs, sentToDB, execErr := h.execRegisteredTicketStatement(ctx, pinnedConn, execRow, activeSQLQuery{
 			UserID:         executorID,
 			ConnectionID:   resolvedConn.ID,
 			TicketID:       ticket.ID,
@@ -4112,6 +4123,12 @@ func (h *TicketHandler) executeTicketStatementSQL(ctx context.Context, ticket *m
 			CancelDBOpener: cancelOpener,
 			RegisteredAt:   time.Now(),
 		})
+		if execErr != nil && traits.CreatesIndexConcurrently {
+			if hint := postgresInvalidIndexHint(pinnedConn, traits); hint != "" {
+				execErr = fmt.Errorf("%w\n%s", execErr, hint)
+			}
+		}
+		return rowsAffected, durationMs, sentToDB, execErr
 	}
 
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -4214,6 +4231,52 @@ func (h *TicketHandler) ddlNativeLockWaitMaxRetries(ctx context.Context) int {
 		}
 	}
 	return model.DefaultDDLNativeLockWaitMaxRetries
+}
+
+// isPostgresLockTimeout: SQLSTATE 55P03 (lock_not_available), raised when lock_timeout expires.
+func isPostgresLockTimeout(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
+}
+
+// postgresInvalidIndexHint looks for the INVALID index a failed CREATE INDEX CONCURRENTLY leaves behind and
+// says how to deal with it. Such an index is never used by queries but is still maintained on every write,
+// and running the same statement again fails because the name is taken. Empty when there is none.
+func postgresInvalidIndexHint(conn *sql.Conn, traits sqlparse.PostgresDDLTraits) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rows, err := conn.QueryContext(ctx, `SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname)
+		FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_class t ON t.oid = i.indrelid
+		JOIN pg_namespace tn ON tn.oid = t.relnamespace
+		WHERE NOT i.indisvalid AND t.relname = $1
+		  AND ($2 = '' OR tn.nspname = $2) AND ($3 = '' OR c.relname = $3)
+		ORDER BY c.relname`, traits.TableName, traits.TableSchema, traits.IndexName)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) != nil {
+			return ""
+		}
+		names = append(names, name)
+	}
+	return postgresInvalidIndexMessage(names)
+}
+
+func postgresInvalidIndexMessage(indexes []string) string {
+	if len(indexes) == 0 {
+		return ""
+	}
+	first := indexes[0]
+	return fmt.Sprintf("CREATE INDEX CONCURRENTLY failed and left an INVALID index behind: %s. Queries never use it, but every write still maintains it, "+
+		"and running this statement again fails because the name is taken. Submit a DDL ticket to remove it (DROP INDEX CONCURRENTLY %s) and then create the index again, "+
+		"or to rebuild it in place (REINDEX INDEX CONCURRENTLY %s).", strings.Join(indexes, ", "), first, first)
 }
 
 func isMySQLLockWaitTimeout(err error) bool {

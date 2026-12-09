@@ -13,7 +13,7 @@
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
   E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
-  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F（F：管理模式終止語句、DBA 群組不可刪等平台行為）
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P（P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
 """
 
 import json
@@ -44,6 +44,7 @@ RULE_BASELINE = {
     "max_composite_index_columns": ("warning", 5),
     "max_index_count": ("warning", 6),
     "max_text_index_prefix_length": ("warning", 20),
+    "pg_blocking_ddl": ("warning", None),
     "prohibit_column_charset": ("warning", None),
     "prohibit_ddl_algorithm_lock": ("error", None),
     "prohibit_redundant_index": ("warning", None),
@@ -801,7 +802,222 @@ def group_f():
         check(f"F3 管理模式逾時（本機逾時設定為 {timeout_seconds} 秒，超過 30 秒不等待，略過）", [])
 
 
-GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f}
+PG_ACCEPTED = [
+    # (ticket type, statements separated by ";", verification query on the target, expected output)
+    ("ddl", "CREATE INDEX idx_orders_user ON orders (user_id)", "SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_orders_user'::regclass", "t"),
+    # CONCURRENTLY cannot run inside a transaction block: each statement of a DDL ticket must run on its own.
+    ("ddl", "CREATE INDEX CONCURRENTLY idx_o_status ON orders (status); CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uk_users_email ON users (email)",
+     "SELECT count(*) FROM pg_index WHERE indexrelid IN ('idx_o_status'::regclass, 'uk_users_email'::regclass) AND indisvalid", "2"),
+    ("ddl", "REINDEX INDEX CONCURRENTLY idx_orders_user; ALTER INDEX idx_orders_user RENAME TO idx_orders_user_id; DROP INDEX CONCURRENTLY IF EXISTS idx_o_status",
+     "SELECT coalesce(to_regclass('idx_orders_user_id')::text, '-') || ' ' || coalesce(to_regclass('idx_o_status')::text, 'gone')", "idx_orders_user_id gone"),
+    ("ddl", "ALTER TABLE orders ADD COLUMN note text; ALTER TABLE users RENAME COLUMN name TO full_name; COMMENT ON COLUMN orders.note IS 'free text'",
+     "SELECT count(*) FROM information_schema.columns WHERE (table_name, column_name) IN (('orders', 'note'), ('users', 'full_name'))", "2"),
+    ("ddl", "CREATE SEQUENCE seq_order_no START 1000; ALTER SEQUENCE seq_order_no RESTART WITH 5000", "SELECT nextval('seq_order_no')", "5000"),
+    ("ddl", "CREATE VIEW v_orders AS SELECT id, user_id FROM orders; CREATE OR REPLACE VIEW v_orders AS SELECT id, user_id, amount FROM orders",
+     "SELECT count(*) FROM information_schema.columns WHERE table_name = 'v_orders'", "3"),
+    ("ddl", "CREATE MATERIALIZED VIEW mv_user_total AS SELECT user_id, sum(amount) AS total FROM orders GROUP BY user_id; CREATE UNIQUE INDEX uk_mv_user ON mv_user_total (user_id); REFRESH MATERIALIZED VIEW CONCURRENTLY mv_user_total",
+     "SELECT count(*) > 0 FROM mv_user_total", "t"),
+    ("ddl", "CREATE TYPE order_status AS ENUM ('new', 'paid'); ALTER TYPE order_status ADD VALUE 'cancelled'; CREATE SCHEMA reporting; CREATE TABLE reporting.daily (d date PRIMARY KEY, n bigint)",
+     "SELECT (SELECT count(*) FROM pg_enum WHERE enumtypid = 'order_status'::regtype) || ' ' || to_regclass('reporting.daily')", "3 reporting.daily"),
+    ("ddl", "CREATE FUNCTION f_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.created_at := now(); RETURN NEW; END $$; CREATE TRIGGER trg_touch BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION f_touch()",
+     "SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_touch'", "1"),
+    ("ddl", "CREATE TABLE orders_copy AS SELECT * FROM orders WHERE id <= 10", "SELECT count(*) FROM orders_copy", "10"),
+    ("dml", "INSERT INTO users (id, email) VALUES (1, 'c@x.io') ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email", "SELECT email FROM users WHERE id = 1", "c@x.io"),
+    ("dml", "UPDATE orders o SET status = 'vip' FROM users u WHERE u.id = o.user_id AND u.id = 5", "SELECT count(*) > 0 FROM orders WHERE status = 'vip'", "t"),
+    # Reads as a SELECT but deletes a row: it is a data change and belongs in a DML ticket.
+    ("dml", "WITH gone AS (DELETE FROM orders WHERE id = 7 RETURNING *) SELECT count(*) FROM gone", "SELECT count(*) FROM orders WHERE id = 7", "0"),
+    ("dml", "MERGE INTO users u USING (SELECT 2001 AS id, 'm@x.io' AS email) s ON u.id = s.id WHEN MATCHED THEN UPDATE SET email = s.email WHEN NOT MATCHED THEN INSERT (id, email) VALUES (s.id, s.email)",
+     "SELECT email FROM users WHERE id = 2001", "m@x.io"),
+]
+
+PG_REFUSED = [
+    # (ticket type, sql, what the refusal must say)
+    ("ddl", "GRANT SELECT ON orders TO PUBLIC", "Ask a DBA to apply them"),
+    ("ddl", "VACUUM (ANALYZE) orders", "SQL Editor admin mode"),
+    ("ddl", "CREATE DATABASE other", "managed by DBAs outside tickets"),
+    ("ddl", "UPDATE orders SET status = 'x' WHERE id = 1", "submit it in a DML ticket"),
+    ("dml", "TRUNCATE orders", "submit it in a DDL ticket"),
+    ("dml", "DO $$ BEGIN UPDATE orders SET status = 'done' WHERE id = 9; END $$", "plain SQL statements"),
+    ("dml", "BEGIN; UPDATE orders SET status = 'paid' WHERE id = 11; COMMIT", "Remove BEGIN / COMMIT / ROLLBACK"),
+    ("dml", "SELECT setval('seq_order_no', 9000)", "ALTER SEQUENCE ... RESTART WITH n in a DDL ticket"),
+    ("dml", "COPY users (id, email) FROM STDIN", "Use INSERT statements"),
+]
+
+
+def pg_query(sql):
+    container = os.environ.get("E2E_PG_CONTAINER", "maestro-sql-review-e2e-pg")
+    out = subprocess.run(["docker", "exec", container, "psql", "-U", "postgres", "-d", "e2e_app", "-At", "-c", sql], capture_output=True, text=True, timeout=30)
+    return out.stdout.strip()
+
+
+def pg_hold(statements, seconds):
+    """在目標庫另開一條連線執行 statements 後睡 seconds 秒才提交，模擬佔住鎖或未提交的交易。"""
+    container = os.environ.get("E2E_PG_CONTAINER", "maestro-sql-review-e2e-pg")
+    args = ["docker", "exec", container, "psql", "-U", "postgres", "-d", "e2e_app", "-q", "-c", "BEGIN"]
+    for statement in statements:
+        args += ["-c", statement]
+    args += ["-c", f"SELECT pg_sleep({seconds})", "-c", "COMMIT"]
+    holder = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)  # 等它真的拿到鎖
+    return holder
+
+
+def pg_safety(pg_id):
+    """PostgreSQL DDL 的保護：審查提醒會擋住讀寫的寫法、執行時等鎖有上限且可重試、
+    CONCURRENTLY 不受等鎖上限影響、CREATE INDEX CONCURRENTLY 失敗後提示殘留的 INVALID 索引。"""
+    def review(sql):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
+        results = b.get("results", []) if isinstance(b, dict) else []
+        seen_issues.extend(i for r in results for i in r.get("issues") or [])
+        return s, [(r.get("seq"), i.get("code"), i.get("level")) for r in results for i in r.get("issues") or [] if (i.get("code") or "").startswith("pg_blocking_ddl")]
+
+    advice = [
+        ("CREATE INDEX idx_w1 ON orders (amount)", "pg_blocking_ddl.create_index"),
+        ("REINDEX INDEX orders_pkey", "pg_blocking_ddl.reindex"),
+        ("REFRESH MATERIALIZED VIEW mv_user_total", "pg_blocking_ddl.refresh_matview"),
+        ("ALTER TABLE orders ALTER COLUMN status TYPE varchar(64)", "pg_blocking_ddl.alter_column_type"),
+        ("ALTER TABLE users ALTER COLUMN full_name SET NOT NULL", "pg_blocking_ddl.set_not_null"),
+        ("ALTER TABLE orders ADD CONSTRAINT ck_w CHECK (amount >= 0)", "pg_blocking_ddl.add_constraint"),
+    ]
+    problems = []
+    for sql, code in advice:
+        s, found = review(sql)
+        if s != 200 or [(c, level) for _, c, level in found] != [(code, "warn")]:
+            problems.append(f"{sql}: HTTP {s} {found}, want a warning {code}")
+    quiet = ["CREATE INDEX CONCURRENTLY idx_w2 ON orders (amount)", "ALTER TABLE orders ADD CONSTRAINT ck_w2 CHECK (amount >= 0) NOT VALID",
+             "ALTER TABLE orders ADD COLUMN w3 text", "REINDEX INDEX CONCURRENTLY orders_pkey",
+             # 同一張單新建的表還沒有人在用，在它上面建索引不必加 CONCURRENTLY。
+             "CREATE TABLE fresh (id bigint PRIMARY KEY, v text); CREATE INDEX idx_fresh_v ON fresh (v)"]
+    for sql in quiet:
+        s, found = review(sql)
+        if s != 200 or found:
+            problems.append(f"{sql}: HTTP {s} must not be reported, got {found}")
+    check("PS1 審查提醒會擋住讀寫的 DDL 寫法並給出替代做法；不擋的寫法與本單新建的表不提醒", problems)
+
+    settings = call("GET", "/settings")[1] or {}
+    wait_seconds = int(settings.get("ddl_native_lock_wait_timeout_seconds") or 0)
+    if not 0 < wait_seconds <= 10:
+        check(f"PS2 等鎖上限（本機 DDL 等鎖秒數為 {wait_seconds}，超過 10 秒不等待，略過）", [])
+        return
+
+    def file_and_run(title, sql):
+        s, b = call("POST", "/tickets/", {"title": f"{TITLE} pg {title}", "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app", "sql_content": sql})
+        if s >= 300:
+            return None, f"create HTTP {s} {b}"
+        no = b["ticket_no"]
+        if ticket_status(no) == "pending_review":
+            call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+        if ticket_status(no) == "pending_execution":
+            call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+        return no, ""
+    done = lambda no, seconds=60: wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), seconds)
+
+    # PS2：表被別的連線鎖住時，ALTER 在等鎖上限後放棄（沒有改到任何東西），鎖放開後可以重試成功。
+    holder = pg_hold(["LOCK TABLE users IN ACCESS EXCLUSIVE MODE"], wait_seconds + 6)
+    started = time.time()
+    no, err = file_and_run("lock timeout", "ALTER TABLE users ADD COLUMN lock_probe int")
+    problems = [err] if err else []
+    if no:
+        final = done(no)
+        waited = time.time() - started
+        row = (ticket_detail(no).get("executions") or [{}])[0]
+        if final != "failed" or row.get("interruption_reason") != "lock_wait_timeout":
+            problems.append(f"ticket={final} reason={row.get('interruption_reason')} error={(row.get('error_msg') or '')[:160]}")
+        if waited > wait_seconds + 5:
+            problems.append(f"gave up after {waited:.1f}s, want about {wait_seconds}s")
+        if pg_query("SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'lock_probe'") != "0":
+            problems.append("the timed-out statement must not have changed the table")
+        holder.wait(timeout=wait_seconds + 20)
+        rs, rb = call("POST", f"/tickets/{no}/executions/{row.get('id')}/retry-lock-wait")
+        retried = done(no)
+        if rs != 200 or retried != "completed" or pg_query("SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'lock_probe'") != "1":
+            problems.append(f"retry HTTP {rs} {str(rb)[:160]} ticket={retried}")
+    else:
+        holder.wait(timeout=wait_seconds + 20)
+    check("PS2 PostgreSQL DDL 等鎖有上限：逾時後標為等鎖逾時、表未被改動，鎖放開後重試成功", problems)
+
+    # PS3：CONCURRENTLY 的語句本來就是慢慢等、不擋別人，不能套用等鎖上限；
+    # 否則一有未提交的交易就會逾時，而且留下 INVALID 的索引。
+    holder = pg_hold(["UPDATE orders SET status = status WHERE id = 1"], wait_seconds + 3)
+    started = time.time()
+    no, err = file_and_run("concurrently waits", "CREATE INDEX CONCURRENTLY idx_orders_wait ON orders (created_at)")
+    problems = [err] if err else []
+    if no:
+        final = done(no, wait_seconds + 60)
+        waited = time.time() - started
+        valid = pg_query("SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_orders_wait'::regclass")
+        if final != "completed" or valid != "t":
+            problems.append(f"ticket={final} index valid={valid!r} {[(e.get('error_msg') or '')[:200] for e in ticket_detail(no).get('executions') or []]}")
+        if waited < wait_seconds:
+            problems.append(f"finished in {waited:.1f}s: the open transaction did not make it wait, so the case proves nothing")
+    holder.wait(timeout=wait_seconds + 30)
+    check("PS3 CREATE INDEX CONCURRENTLY 不套用等鎖上限：等未提交的交易結束後照常完成", problems)
+
+    # PS4：CREATE INDEX CONCURRENTLY 失敗會留下 INVALID 的索引；工單要指出索引名稱與處理方式。
+    no, err = file_and_run("invalid index", "CREATE UNIQUE INDEX CONCURRENTLY uk_orders_status ON orders (status)")
+    problems = [err] if err else []
+    if no:
+        final = done(no)
+        message = (ticket_detail(no).get("executions") or [{}])[0].get("error_msg") or ""
+        invalid = pg_query("SELECT count(*) FROM pg_index WHERE indexrelid = 'uk_orders_status'::regclass AND NOT indisvalid")
+        if final != "failed" or invalid != "1":
+            problems.append(f"ticket={final} invalid indexes={invalid} (the case needs duplicate values in orders.status)")
+        for want in ("INVALID index", "uk_orders_status", "DROP INDEX CONCURRENTLY", "REINDEX INDEX CONCURRENTLY"):
+            if want not in message:
+                problems.append(f"error message lacks {want!r}: {message[:300]}")
+    check("PS4 CREATE INDEX CONCURRENTLY 失敗後指出殘留的 INVALID 索引與處理方式", problems)
+
+
+def group_p():
+    """PostgreSQL 工單：常用的 DDL／DML 都要能審查並實際執行；不接受的語句要說明原因與下一步。"""
+    name = os.environ.get("E2E_PG_CONNECTION_NAME", "sql-review-e2e pg")
+    connections = must(*call("GET", "/db-connections"), "list connections").get("connections", [])
+    pg_id = next((c["id"] for c in connections if c["name"] == name), None)
+    if pg_id is None:
+        s, b = call("POST", "/db-connections", {
+            "name": name, "db_type": "postgres", "host": os.environ.get("E2E_TARGET_HOST", "host.docker.internal"),
+            "port": int(os.environ.get("E2E_PG_PORT", "15440")), "username": "postgres",
+            "password": os.environ.get("E2E_PG_PASSWORD", "e2e_pg"), "ssl_mode": "disable", "database_name": "e2e_app",
+        })
+        if s >= 300:
+            check("P0 建立 PostgreSQL 連線", [f"HTTP {s} {b}"])
+            return
+        pg_id = b["id"]
+    if pg_query("SELECT 1") != "1":
+        check("P0 PostgreSQL 目標庫（未啟動，略過 P 組；請用 run.sh 執行）", [])
+        return
+
+    for index, (ticket_type, sql, verify, want) in enumerate(PG_ACCEPTED, 1):
+        label = f"P{index} {ticket_type.upper()} {sql[:58]}"
+        s, b = call("POST", "/tickets/", {"title": f"{TITLE} pg {index}", "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app", "sql_content": sql})
+        if s >= 300:
+            check(label, [f"not accepted: HTTP {s} {json.dumps(b, ensure_ascii=False)[:300]}"])
+            continue
+        no = b["ticket_no"]
+        if ticket_status(no) == "pending_review":
+            call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+        if ticket_status(no) == "pending_execution":
+            call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+        final = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 120)
+        got = pg_query(verify)
+        problems = []
+        if final != "completed":
+            problems.append(f"ticket={final} {[(e.get('seq'), e.get('status'), (e.get('error_msg') or '')[:160]) for e in ticket_detail(no).get('executions') or [] if e.get('status') != 'completed']}")
+        if got != want:
+            problems.append(f"target shows {got!r}, want {want!r}")
+        check(label, problems)
+
+    pg_safety(pg_id)
+
+    for index, (ticket_type, sql, want) in enumerate(PG_REFUSED, 1):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})
+        text = json.dumps(b, ensure_ascii=False)
+        s2, _ = call("POST", "/tickets/", {"title": f"{TITLE} pg refused {index}", "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app", "sql_content": sql})
+        check(f"PR{index} {ticket_type.upper()} 不接受並說明原因與下一步：{sql[:44]}",
+              [] if want in text and s2 >= 400 else [f"review HTTP {s} {text[:300]}; create HTTP {s2}"])
+
+
+GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f, "P": group_p}
 
 
 def main():
@@ -809,7 +1025,7 @@ def main():
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

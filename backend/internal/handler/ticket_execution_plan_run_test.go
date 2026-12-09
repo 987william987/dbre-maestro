@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/http"
 	"strings"
 	"testing"
@@ -355,5 +358,35 @@ func TestQueryOnlineDDLTargetReadiness(t *testing.T) {
 	mock.ExpectQuery("SHOW VARIABLES WHERE Variable_name IN").WillReturnError(context.DeadlineExceeded)
 	if got := queryOnlineDDLTargetReadiness(context.Background(), db); got.Checked {
 		t.Fatalf("an unreadable target must be reported as not checked: %+v", got)
+	}
+}
+
+// PostgreSQL reports an expired lock_timeout as SQLSTATE 55P03. Only that is a lock wait timeout: the
+// statement changed nothing and may be retried. Other errors (a cancelled statement, a real DDL error) are not.
+func TestIsPostgresLockTimeout(t *testing.T) {
+	if !isPostgresLockTimeout(fmt.Errorf("exec: %w", &pgconn.PgError{Code: "55P03", Message: "canceling statement due to lock timeout"})) {
+		t.Error("55P03 must be recognised, also when wrapped")
+	}
+	for _, code := range []string{"57014", "23505", "42P07"} {
+		if isPostgresLockTimeout(&pgconn.PgError{Code: code}) {
+			t.Errorf("%s is not a lock timeout", code)
+		}
+	}
+	if isPostgresLockTimeout(errors.New("lock timeout")) {
+		t.Error("a plain error is not a PostgreSQL lock timeout")
+	}
+}
+
+// A failed CREATE INDEX CONCURRENTLY leaves an INVALID index that still costs writes and blocks a retry by
+// name. The message must name it and give both ways out; without one there is nothing to say.
+func TestPostgresInvalidIndexMessage(t *testing.T) {
+	if postgresInvalidIndexMessage(nil) != "" {
+		t.Error("no invalid index, no message")
+	}
+	message := postgresInvalidIndexMessage([]string{"public.uk_orders_status"})
+	for _, want := range []string{"INVALID index", "public.uk_orders_status", "DROP INDEX CONCURRENTLY public.uk_orders_status", "REINDEX INDEX CONCURRENTLY public.uk_orders_status", "Submit a DDL ticket"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("message %q does not contain %q", message, want)
+		}
 	}
 }

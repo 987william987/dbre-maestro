@@ -405,6 +405,46 @@ MySQL DML 工單不使用 shadow，而是以工單選擇的 database 為預設 d
 
 若平台 validation database 權限未配置，review result 會回報 shadow validation unavailable，而不是直接把底層錯誤細節暴露到前端。
 
+## PostgreSQL 工單支援的語句
+
+PostgreSQL 的語句分類採明確清單（`sqlparse.classifyPostgresStatement`），清單以外一律拒絕；新增的語句類型要先加進清單才會被接受。PostgreSQL 工單沒有影子表驗證與 EXPLAIN 驗證，只做語法解析、工單類型檢查與靜態規則。
+
+**DDL 工單接受：**
+
+| 類別 | 語句 |
+|---|---|
+| 表 | `CREATE TABLE`（含 `PARTITION BY`、`PARTITION OF`、`UNLOGGED`）、`CREATE TABLE AS`、`ALTER TABLE`（加減欄位、改型別、預設值、約束含 `NOT VALID`／`VALIDATE`、`ATTACH`／`DETACH PARTITION`、RLS、`SET SCHEMA`、`OWNER TO`）、改名（表、欄位、約束）、`DROP TABLE`、`TRUNCATE` |
+| 索引 | `CREATE [UNIQUE] INDEX [CONCURRENTLY]`（含 partial、expression、`USING gin` 等）、`ALTER INDEX`、`REINDEX [CONCURRENTLY]`、`DROP INDEX [CONCURRENTLY]` |
+| 其他物件 | 序列、view、materialized view（含 `REFRESH ... [CONCURRENTLY]`）、type（enum、composite、range、domain，含 `ALTER TYPE ... ADD VALUE`）、function／procedure、trigger、policy、statistics、rule、extension、schema 的 `CREATE`／`ALTER`／`DROP` |
+| 說明 | `COMMENT ON` |
+
+**DML 工單接受：** `INSERT`（含 `ON CONFLICT`、`RETURNING`、`INSERT ... SELECT`）、`UPDATE`（含 `FROM`）、`DELETE`（含 `USING`）、`MERGE`，以及帶資料修改型 CTE 的語句（`WITH x AS (DELETE ... RETURNING *) SELECT ...` 依其中第一個修改型 CTE 歸類）。
+
+**不接受，拒絕訊息會說明語句是什麼與下一步：**
+
+| 語句 | 訊息的方向 |
+|---|---|
+| `GRANT`／`REVOKE`、`CREATE`／`ALTER`／`DROP ROLE`、預設權限 | 權限不由工單處理，請 DBA 執行 |
+| `VACUUM`、`ANALYZE`、`CLUSTER` | 維護指令，請 DBA 在 SQL Editor 管理模式執行；重建索引改用 `REINDEX` |
+| `DO`、`CALL` | 程序化程式碼無法逐句審查，改寫成一般 SQL |
+| `COPY` | 工單無法提供資料流，改用 `INSERT` 或請 DBA 匯入 |
+| `SET`、`BEGIN`／`COMMIT`／`ROLLBACK`、`LOCK TABLE` | 由平台管理；DML 工單可選整單交易模式 |
+| `CREATE`／`DROP`／`ALTER DATABASE`、`ALTER SYSTEM`、tablespace | 由 DBA 在工單之外處理 |
+| DML 工單裡的 `SELECT`（例如 `SELECT setval(...)`） | 改用 DDL 工單的 `ALTER SEQUENCE ... RESTART WITH n` |
+| DDL 寫在 DML 工單、DML 寫在 DDL 工單 | 改提對應類型的工單 |
+
+**執行：** DDL 工單逐句執行、不包交易，所以 `CONCURRENTLY` 系列（建索引、刪索引、`REINDEX`、`REFRESH MATERIALIZED VIEW`、`DETACH PARTITION`）可以執行，同一張工單也可以有多句。`CREATE INDEX CONCURRENTLY` 失敗會留下 `INVALID` 的索引，需以 `DROP INDEX` 或 `REINDEX CONCURRENTLY` 處理。
+
+**等鎖上限：** 執行 DDL 前在該連線設定 `lock_timeout`，秒數沿用 Settings 的「DDL 原生等鎖秒數」。拿不到鎖時語句在上限後放棄（SQLSTATE `55P03`），標為 `lock_wait_timeout`；PostgreSQL 的 DDL 有交易保護，逾時代表沒有任何改動，可用既有的「重試（n/3）」重跑，審批後自動執行也會自動重試。帶 `CONCURRENTLY` 的語句（建索引、刪索引、`REINDEX`、`REFRESH MATERIALIZED VIEW`、`DETACH PARTITION`）不設上限：它們不擋別人、需要等其他交易結束，套用上限會在有長交易時逾時並留下 `INVALID` 的索引。
+
+**INVALID 索引提示：** `CREATE INDEX CONCURRENTLY` 失敗後，平台查詢該表上 `indisvalid = false` 的索引，在語句的錯誤訊息後附上索引名稱與處理方式（提 DDL 工單 `DROP INDEX CONCURRENTLY` 後重建，或 `REINDEX INDEX CONCURRENTLY`）。
+
+**審查提醒（規則 `pg_blocking_ddl`，預設 warning）：** 對既有的表會整段擋住讀寫的寫法給出替代做法：`CREATE INDEX` 未加 `CONCURRENTLY`、`REINDEX`／`REFRESH MATERIALIZED VIEW` 未加 `CONCURRENTLY`、`ALTER COLUMN TYPE`、`SET NOT NULL`、新增外鍵或 CHECK 約束未加 `NOT VALID`。同一張工單前面新建的表不提醒。
+
+**已知限制：** PostgreSQL 沒有影子表驗證，語句引用不存在的表或欄位要到執行時才會失敗；DML 沒有 EXPLAIN 掃描列數的檢查，也沒有回滾語句。
+
+測試：`sqlparse`、`sqlpolicy`、`sqlreview` 的單元測試鎖住分類清單、拒絕訊息與審查提醒；真實提交測試的 P 組（`make test-sql-review-e2e`）對 PostgreSQL 16 實際建單、執行並核對資料庫，並以真實的鎖驗證等鎖上限、`CONCURRENTLY` 不受上限影響與 INVALID 索引提示。
+
 ## Ticket Number
 
 Ticket number 不使用單純 auto increment 流水號，而改成較不易碰撞、也較不易被猜測的格式。
