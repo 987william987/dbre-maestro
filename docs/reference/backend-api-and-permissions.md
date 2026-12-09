@@ -413,7 +413,7 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `GET /api/settings/approval-resolution` | `requireSettingsRead` |
 | `GET /api/settings/workflow-rules` | `requireSettingsRead` |
 | `PUT /api/settings/workflow-rules` | `requireSettingsWrite` |
-| `GET /api/settings/slow-query` | `requireSettingsRead` | 慢查詢治理排程開關（`platform_settings`，獨立於 `GET /api/settings`）：`enabled`（是否設定 `SLOW_QUERY_DSN`）、`rollup_enabled`（每 10 分鐘彙總 + 復發判定）、`daily_digest_enabled`／`weekly_digest_enabled`（每天 10:00／週一 09:00 台北發摘要）、`daily_chat_id`／`weekly_chat_id`、`excluded_users`／`excluded_clusters`（不計入摘要）、`grafana_datasource_uid`（卡片 Grafana 連結），開關預設 false；見 [搬遷規格](../specs/active/20261126-slow-query-governance-migration-spec.md) |
+| `GET /api/settings/slow-query` | `requireSettingsRead` | 慢查詢治理排程開關（`platform_settings`，獨立於 `GET /api/settings`）：`enabled`（是否設定 `SLOW_QUERY_DSN`）、`rollup_enabled`（每 10 分鐘彙總 + 復發判定）、`daily_digest_enabled`／`weekly_digest_enabled`（每天 10:00／週一 09:00 台北發摘要）、`daily_chat_id`／`weekly_chat_id`、`excluded_users`／`excluded_clusters`（不計入摘要）、`grafana_datasource_uid`（卡片 Grafana 連結），開關預設 false；見 [搬遷規格](../specs/active/20261126-slow-query-governance-migration-spec.md)。`excluded_users`、`excluded_clusters` 同時作用於每日／每週摘要與治理頁：`/api/dba-tools/slow-queries` 的 summary、trend、daily-new、clusters、patterns（列表、詳情、趨勢）都會略過這些帳號與 cluster 的慢查詢；`optimizing`／`regressed` 的 pattern 仍會列出但統計為 0。設定讀取失敗時治理頁不過濾（記 warn log），不回錯誤 |
 | `PUT /api/settings/slow-query` | `requireSettingsWrite` | 整包更新上述設定（未帶的欄位會被清空），寫 `slow_query_job_settings_update` audit（新舊值）；下一次排程輪詢即生效 |
 | `POST /api/settings/workflow-rules/preview` | `requireSettingsRead` |
 | `POST /api/settings/workflow-rules/effective-preview` | `requireSettingsRead` |

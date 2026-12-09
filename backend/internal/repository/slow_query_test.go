@@ -225,3 +225,53 @@ func TestSlowQueryTrendAndDailyNewScanRows(t *testing.T) {
 }
 
 const slowQueryTestHash = "44c48623c8fc2a41bf642668cf010878"
+
+// Excluded accounts and clusters must be dropped from the hourly rows every page query reads, so their
+// slow queries disappear from the list, the counts, the trends, the cluster filter and the new-pattern
+// chart alike; with nothing configured the queries stay exactly as before.
+func TestSlowQueryRangeExcludesConfiguredUsersAndClusters(t *testing.T) {
+	repo, _ := newSlowQueryTestRepo(t)
+	plain := slowQueryTestRange()
+	excluded := plain
+	excluded.ExcludedUsers = []string{"dbadmin", "db_readonly_prod"}
+	excluded.ExcludedClusters = []string{"aws-tyo-middleware-mysql-prod"}
+
+	where, args := repo.hourlyRangeWhere("h", excluded)
+	if !strings.Contains(where, "h.db_user NOT IN (?, ?)") || !strings.Contains(where, "h.cluster_identifier NOT IN (?)") {
+		t.Fatalf("where = %s", where)
+	}
+	if strings.Count(where, "?") != len(args) || len(args) != 5 || args[2] != "dbadmin" || args[4] != "aws-tyo-middleware-mysql-prod" {
+		t.Fatalf("args = %v for %s", args, where)
+	}
+	if plainWhere, plainArgs := repo.hourlyRangeWhere("h", plain); strings.Contains(plainWhere, "NOT IN") || len(plainArgs) != 2 {
+		t.Fatalf("without exclusions the range must stay unfiltered: %s %v", plainWhere, plainArgs)
+	}
+
+	// The list: placeholders still match, with and without the other filters.
+	for _, f := range []SlowQueryPatternFilter{{Limit: 50}, {Cluster: "aws-tyo-v2-share-mysql-prod", Query: "44c48623", DisplayStatuses: []string{"new"}, Limit: 10}} {
+		countSQL, listSQL, listArgs, pageArgs := repo.buildPatternListSQL(excluded, f)
+		if !strings.Contains(listSQL, "h.db_user NOT IN (?, ?)") || !strings.Contains(listSQL, "h.cluster_identifier NOT IN (?)") {
+			t.Fatalf("list SQL does not exclude: %s", listSQL)
+		}
+		if strings.Count(countSQL, "?") != len(listArgs) || strings.Count(listSQL, "?") != len(listArgs)+len(pageArgs) {
+			t.Fatalf("placeholders do not match args (filter %+v)", f)
+		}
+	}
+}
+
+func TestSlowQueryDailyNewIgnoresPatternsOnlyExcludedSourcesProduced(t *testing.T) {
+	repo, mock := newSlowQueryTestRepo(t)
+	rng := slowQueryTestRange()
+	rng.ExcludedUsers = []string{"dbadmin"}
+	rng.ExcludedClusters = []string{"aws-tyo-middleware-mysql-prod"}
+	mock.ExpectQuery(`AND EXISTS \(SELECT 1 FROM slow_query_hourly h WHERE h.pattern_hash = p.pattern_hash AND h.db_user NOT IN \(\?\) AND h.cluster_identifier NOT IN \(\?\)\)`).
+		WithArgs(rng.From, rng.To, "dbadmin", "aws-tyo-middleware-mysql-prod").
+		WillReturnRows(sqlmock.NewRows([]string{"day", "count"}).AddRow("2026-11-16", 3))
+	daily, err := repo.DailyNew(context.Background(), rng)
+	if err != nil || len(daily) != 1 || daily[0].Count != 3 {
+		t.Fatalf("DailyNew = %+v, %v", daily, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

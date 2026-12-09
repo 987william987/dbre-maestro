@@ -40,6 +40,11 @@ type SlowQueryRange struct {
 	From time.Time
 	To   time.Time
 	Now  time.Time
+	// ExcludedUsers and ExcludedClusters are the DB accounts and clusters the governance settings leave out
+	// (maintenance accounts, clusters nobody triages). Slow queries from them are ignored everywhere the
+	// range is used: the list, the counts, the trends and the cluster filter, the same as in the digests.
+	ExcludedUsers    []string
+	ExcludedClusters []string
 }
 
 type SlowQueryPatternFilter struct {
@@ -83,7 +88,18 @@ func displayStatusArgs(rng SlowQueryRange) []any {
 }
 
 func (r *SlowQueryRepo) hourlyRangeWhere(alias string, rng SlowQueryRange) (string, []any) {
-	return alias + ".bucket_hour >= ? AND " + alias + ".bucket_hour < ?", []any{rng.From.UTC(), rng.To.UTC()}
+	where := alias + ".bucket_hour >= ? AND " + alias + ".bucket_hour < ?"
+	args := []any{rng.From.UTC(), rng.To.UTC()}
+	exclusion, exclusionArgs := slowQueryExclusionWhere(alias, rng)
+	return where + exclusion, append(args, exclusionArgs...)
+}
+
+// slowQueryExclusionWhere returns " AND ..." clauses that drop the hourly rows of excluded accounts and
+// clusters, or nothing when none are configured.
+func slowQueryExclusionWhere(alias string, rng SlowQueryRange) (string, []any) {
+	userClause, userArgs := notInClause(alias+".db_user", rng.ExcludedUsers)
+	clusterClause, clusterArgs := notInClause(alias+".cluster_identifier", rng.ExcludedClusters)
+	return userClause + clusterClause, append(userArgs, clusterArgs...)
 }
 
 // Summary counts patterns per display_status. new/untriaged/mute_expired only
@@ -158,12 +174,18 @@ func (r *SlowQueryRepo) Trend(ctx context.Context, rng SlowQueryRange, hashPrefi
 
 // DailyNew counts patterns first seen per UTC+8 day within the range.
 func (r *SlowQueryRepo) DailyNew(ctx context.Context, rng SlowQueryRange) ([]model.SlowQueryDailyNew, error) {
+	// A pattern that only excluded accounts or clusters produced is not a new pattern anyone has to look at.
+	exclusion, exclusionArgs := slowQueryExclusionWhere("h", rng)
+	seenElsewhere := ""
+	if exclusion != "" {
+		seenElsewhere = ` AND EXISTS (SELECT 1 FROM slow_query_hourly h WHERE h.pattern_hash = p.pattern_hash` + exclusion + `)`
+	}
 	query := `SELECT DATE_FORMAT(p.first_seen + INTERVAL 8 HOUR, '%Y-%m-%d') AS day, COUNT(*) AS count
 		FROM slow_query_patterns p
-		WHERE p.first_seen >= ? AND p.first_seen < ?
+		WHERE p.first_seen >= ? AND p.first_seen < ?` + seenElsewhere + `
 		GROUP BY day ORDER BY day`
 	var items []model.SlowQueryDailyNew
-	if err := r.db.SelectContext(ctx, &items, query, rng.From.UTC(), rng.To.UTC()); err != nil {
+	if err := r.db.SelectContext(ctx, &items, query, append([]any{rng.From.UTC(), rng.To.UTC()}, exclusionArgs...)...); err != nil {
 		return nil, err
 	}
 	return nonNilSlice(items), nil
