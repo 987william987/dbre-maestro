@@ -1,0 +1,138 @@
+package sqlparse
+
+import (
+	"strings"
+	"testing"
+)
+
+// PostgreSQL tickets once accepted only CREATE TABLE, ALTER TABLE, DROP and TRUNCATE: CREATE INDEX, views,
+// sequences, renames and COMMENT ON were all refused as "unknown". Every common schema statement must be
+// recognised as DDL, and every data change as DML, including the ones that do not start with their verb.
+func TestClassifyPostgresStatementAcceptsCommonDDLAndDML(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want StatementKind
+	}{
+		// tables
+		{"CREATE TABLE t (id bigint PRIMARY KEY, v text)", StatementKindCreate},
+		{"CREATE TABLE IF NOT EXISTS t (id bigint)", StatementKindCreate},
+		{"CREATE UNLOGGED TABLE t (id bigint)", StatementKindCreate},
+		{"CREATE TABLE t (id bigint, d date) PARTITION BY RANGE (d)", StatementKindCreate},
+		{"CREATE TABLE t_2026 PARTITION OF t FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')", StatementKindCreate},
+		{"CREATE TABLE t_copy AS SELECT * FROM t", StatementKindCreate},
+		{"ALTER TABLE t ADD COLUMN IF NOT EXISTS note text", StatementKindAlter},
+		{"ALTER TABLE t ALTER COLUMN v TYPE varchar(32)", StatementKindAlter},
+		{"ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (u) REFERENCES users(id) NOT VALID", StatementKindAlter},
+		{"ALTER TABLE t VALIDATE CONSTRAINT fk", StatementKindAlter},
+		{"ALTER TABLE t ATTACH PARTITION t_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')", StatementKindAlter},
+		{"ALTER TABLE t DETACH PARTITION t_2026 CONCURRENTLY", StatementKindAlter},
+		{"ALTER TABLE t RENAME COLUMN v TO value", StatementKindAlter},
+		{"ALTER TABLE t RENAME TO t2", StatementKindAlter},
+		{"ALTER TABLE t SET SCHEMA archive", StatementKindAlter},
+		{"ALTER TABLE t OWNER TO app", StatementKindAlter},
+		{"ALTER TABLE t ENABLE ROW LEVEL SECURITY", StatementKindAlter},
+		{"DROP TABLE IF EXISTS t", StatementKindDrop},
+		{"TRUNCATE TABLE t", StatementKindTruncate},
+		// indexes
+		{"CREATE INDEX idx ON t (v)", StatementKindCreate},
+		{"CREATE INDEX CONCURRENTLY idx ON t (v)", StatementKindCreate},
+		{"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uk ON t (v)", StatementKindCreate},
+		{"CREATE INDEX idx ON t (lower(v)) WHERE v <> 'x'", StatementKindCreate},
+		{"CREATE INDEX idx ON t USING gin (to_tsvector('simple', v))", StatementKindCreate},
+		{"ALTER INDEX idx RENAME TO idx2", StatementKindAlter},
+		{"REINDEX INDEX CONCURRENTLY idx", StatementKindAlter},
+		{"DROP INDEX CONCURRENTLY IF EXISTS idx", StatementKindDrop},
+		// other schema objects
+		{"CREATE SEQUENCE s START 1000", StatementKindCreate},
+		{"ALTER SEQUENCE s RESTART WITH 5000", StatementKindAlter},
+		{"DROP SEQUENCE s", StatementKindDrop},
+		{"CREATE VIEW v AS SELECT * FROM t", StatementKindCreate},
+		{"CREATE OR REPLACE VIEW v AS SELECT id FROM t", StatementKindCreate},
+		{"CREATE MATERIALIZED VIEW mv AS SELECT count(*) FROM t", StatementKindCreate},
+		{"REFRESH MATERIALIZED VIEW CONCURRENTLY mv", StatementKindAlter},
+		{"DROP VIEW v", StatementKindDrop},
+		{"CREATE TYPE st AS ENUM ('a', 'b')", StatementKindCreate},
+		{"ALTER TYPE st ADD VALUE 'c'", StatementKindAlter},
+		{"CREATE TYPE pair AS (a int, b int)", StatementKindCreate},
+		{"CREATE DOMAIN positive AS int CHECK (VALUE > 0)", StatementKindCreate},
+		{"CREATE EXTENSION IF NOT EXISTS pg_trgm", StatementKindCreate},
+		{"CREATE SCHEMA reporting", StatementKindCreate},
+		{"DROP SCHEMA reporting", StatementKindDrop},
+		{"COMMENT ON TABLE t IS 'x'", StatementKindAlter},
+		{"COMMENT ON COLUMN t.v IS 'x'", StatementKindAlter},
+		{"CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$", StatementKindCreate},
+		{"CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$", StatementKindCreate},
+		{"DROP FUNCTION f()", StatementKindDrop},
+		{"CREATE TRIGGER trg BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f()", StatementKindCreate},
+		{"DROP TRIGGER trg ON t", StatementKindDrop},
+		{"CREATE POLICY p ON t USING (id = 1)", StatementKindCreate},
+		{"CREATE STATISTICS s1 ON a, b FROM t", StatementKindCreate},
+		// data changes
+		{"INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET v = EXCLUDED.v", StatementKindInsert},
+		{"INSERT INTO t SELECT * FROM t2 RETURNING id", StatementKindInsert},
+		{"UPDATE t SET v = u.name FROM users u WHERE u.id = t.id", StatementKindUpdate},
+		{"DELETE FROM t USING users u WHERE u.id = t.id", StatementKindDelete},
+		{"WITH picked AS (SELECT id FROM t) UPDATE t SET v = 'x' WHERE id IN (SELECT id FROM picked)", StatementKindUpdate},
+		// Reads as a SELECT, but deletes rows.
+		{"WITH gone AS (DELETE FROM t WHERE id = 7 RETURNING *) SELECT count(*) FROM gone", StatementKindDelete},
+		{"WITH added AS (INSERT INTO t (id) VALUES (1) RETURNING id) SELECT * FROM added", StatementKindInsert},
+		{"MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, s.v)", StatementKindMerge},
+		// A plain read stays a read.
+		{"WITH x AS (SELECT 1) SELECT * FROM x", StatementKindSelect},
+		{"SELECT setval('s', 9000)", StatementKindSelect},
+	}
+	for _, tc := range cases {
+		result, err := ParseSQL(DialectPostgres, tc.sql)
+		if err != nil || len(result.Statements) != 1 {
+			t.Errorf("%s: parse failed: %v", tc.sql, err)
+			continue
+		}
+		if got := result.Statements[0].Kind; got != tc.want {
+			t.Errorf("%s: kind = %s, want %s", tc.sql, got, tc.want)
+		}
+	}
+}
+
+// Statements outside schema and data changes stay refused, and each refusal must say what the statement
+// is and what to do instead. The list is explicit on purpose: privileges, databases, server settings,
+// maintenance and procedural code must not become runnable because of how a statement is named.
+func TestClassifyPostgresStatementRefusesTheRestWithAReason(t *testing.T) {
+	cases := []struct {
+		sql  string
+		hint string
+	}{
+		{"GRANT SELECT ON t TO PUBLIC", "Ask a DBA to apply them"},
+		{"REVOKE SELECT ON t FROM PUBLIC", "manage privileges"},
+		{"CREATE ROLE app LOGIN", "manage privileges"},
+		{"ALTER ROLE app SET statement_timeout = 0", "manage privileges"},
+		{"DROP ROLE app", "manage privileges"},
+		{"VACUUM (ANALYZE) t", "SQL Editor admin mode"},
+		{"ANALYZE t", "SQL Editor admin mode"},
+		{"CLUSTER t USING t_pkey", "REINDEX [CONCURRENTLY]"},
+		{"DO $$ BEGIN UPDATE t SET v = 'x'; END $$", "plain SQL statements"},
+		{"CALL cleanup()", "plain SQL statements"},
+		{"COPY t (id) FROM STDIN", "Use INSERT statements"},
+		{"SET search_path TO other", "Choose the database and schema on the ticket"},
+		{"SET ROLE postgres", "SET is not run by tickets"},
+		{"BEGIN", "Remove BEGIN / COMMIT / ROLLBACK"},
+		{"COMMIT", "whole-ticket execution mode"},
+		{"CREATE DATABASE other", "managed by DBAs outside tickets"},
+		{"DROP DATABASE other", "managed by DBAs outside tickets"},
+		{"ALTER SYSTEM SET work_mem = '1GB'", "managed by DBAs outside tickets"},
+		{"LOCK TABLE t IN ACCESS EXCLUSIVE MODE", "Remove it"},
+	}
+	for _, tc := range cases {
+		result, err := ParseSQL(DialectPostgres, tc.sql)
+		if err != nil || len(result.Statements) != 1 {
+			t.Errorf("%s: parse failed: %v", tc.sql, err)
+			continue
+		}
+		stmt := result.Statements[0]
+		if stmt.Kind != StatementKindUnknown {
+			t.Errorf("%s: kind = %s, must stay unknown so tickets refuse it", tc.sql, stmt.Kind)
+		}
+		if hint := PostgresUnsupportedStatementHint(stmt.AST); !strings.Contains(hint, tc.hint) {
+			t.Errorf("%s: hint %q does not contain %q", tc.sql, hint, tc.hint)
+		}
+	}
+}

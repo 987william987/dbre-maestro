@@ -237,3 +237,18 @@
 **Context：** `db_connections` 的唯一索引 `uq_conn_name` 涵蓋已刪除的資料列。可行做法：刪除時改寫名稱、唯一索引納入刪除狀態，或至少回 409 並說明名稱被已刪除的連線佔用。e2e 目前以 `E2E_CONNECTION_NAME` 指定其他名稱繞過。
 
 **Depends on / blocked by：** 無。
+
+---
+
+## 14. PostgreSQL DDL 的執行保護與審查提醒
+
+**What：** PostgreSQL 工單已支援常用的 DDL／DML（2026-12-09），但執行保護與審查深度仍不如 MySQL。
+
+**Why：** PostgreSQL 的 DDL 多數需要 `ACCESS EXCLUSIVE` 鎖；拿不到鎖時會排隊，並擋住之後所有對該表的查詢。MySQL 工單執行時會設 `lock_wait_timeout`，PostgreSQL 沒有對應的設定。
+
+**待辦：**
+- 執行 PostgreSQL DDL 前設定 `lock_timeout`（可沿用 DDL 原生等鎖秒數的設定），逾時視為未生效、可重試。
+- 審查提醒：在既有的表上 `CREATE INDEX` 沒有加 `CONCURRENTLY`（會擋寫入）；`ALTER TABLE ... ADD CONSTRAINT` 沒有 `NOT VALID`；`ALTER COLUMN TYPE` 會重寫整張表；`SET NOT NULL` 會掃描整張表。
+- `CREATE INDEX CONCURRENTLY` 失敗後留下 `INVALID` 索引，工單頁面應提示並給出處理方式。
+- PostgreSQL 沒有影子表驗證：語句引用不存在的表或欄位要到執行時才會失敗。
+- PostgreSQL DML 沒有 EXPLAIN 掃描列數的檢查，也沒有回滾語句。

@@ -519,10 +519,26 @@ func postgresReviewTableTargets(stmt sqlparse.ParsedStatement, selectedDatabase 
 		relations = append(relations, node.GetUpdateStmt().Relation)
 	case node.GetDeleteStmt() != nil:
 		relations = append(relations, node.GetDeleteStmt().Relation)
+	case node.GetMergeStmt() != nil:
+		relations = append(relations, node.GetMergeStmt().Relation)
 	case node.GetCreateStmt() != nil:
 		relations = append(relations, node.GetCreateStmt().Relation)
 	case node.GetAlterTableStmt() != nil:
 		relations = append(relations, node.GetAlterTableStmt().Relation)
+	// The table a statement works on, so the review shows its row count and size: building an index or
+	// refreshing a view on a large table is a different decision than on a small one.
+	case node.GetIndexStmt() != nil:
+		relations = append(relations, node.GetIndexStmt().Relation)
+	case node.GetRenameStmt() != nil:
+		relations = append(relations, node.GetRenameStmt().Relation)
+	case node.GetCreateTrigStmt() != nil:
+		relations = append(relations, node.GetCreateTrigStmt().Relation)
+	case node.GetCreatePolicyStmt() != nil:
+		relations = append(relations, node.GetCreatePolicyStmt().Table)
+	case node.GetRefreshMatViewStmt() != nil:
+		relations = append(relations, node.GetRefreshMatViewStmt().Relation)
+	case node.GetReindexStmt() != nil:
+		relations = append(relations, node.GetReindexStmt().Relation)
 	case node.GetTruncateStmt() != nil:
 		for _, relation := range node.GetTruncateStmt().Relations {
 			relations = append(relations, relation.GetRangeVar())
@@ -1871,7 +1887,7 @@ func inferDDLObjectType(stmt sqlparse.ParsedStatement) string {
 
 func inferReviewObjectType(stmt sqlparse.ParsedStatement) string {
 	switch stmt.Kind {
-	case sqlparse.StatementKindInsert, sqlparse.StatementKindUpdate, sqlparse.StatementKindDelete:
+	case sqlparse.StatementKindInsert, sqlparse.StatementKindUpdate, sqlparse.StatementKindDelete, sqlparse.StatementKindMerge:
 		return "table"
 	default:
 		return inferDDLObjectType(stmt)

@@ -13,7 +13,7 @@
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
   E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
-  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F（F：管理模式終止語句、DBA 群組不可刪等平台行為）
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P（P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
 """
 
 import json
@@ -801,7 +801,102 @@ def group_f():
         check(f"F3 管理模式逾時（本機逾時設定為 {timeout_seconds} 秒，超過 30 秒不等待，略過）", [])
 
 
-GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f}
+PG_ACCEPTED = [
+    # (ticket type, statements separated by ";", verification query on the target, expected output)
+    ("ddl", "CREATE INDEX idx_orders_user ON orders (user_id)", "SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_orders_user'::regclass", "t"),
+    # CONCURRENTLY cannot run inside a transaction block: each statement of a DDL ticket must run on its own.
+    ("ddl", "CREATE INDEX CONCURRENTLY idx_o_status ON orders (status); CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uk_users_email ON users (email)",
+     "SELECT count(*) FROM pg_index WHERE indexrelid IN ('idx_o_status'::regclass, 'uk_users_email'::regclass) AND indisvalid", "2"),
+    ("ddl", "REINDEX INDEX CONCURRENTLY idx_orders_user; ALTER INDEX idx_orders_user RENAME TO idx_orders_user_id; DROP INDEX CONCURRENTLY IF EXISTS idx_o_status",
+     "SELECT coalesce(to_regclass('idx_orders_user_id')::text, '-') || ' ' || coalesce(to_regclass('idx_o_status')::text, 'gone')", "idx_orders_user_id gone"),
+    ("ddl", "ALTER TABLE orders ADD COLUMN note text; ALTER TABLE users RENAME COLUMN name TO full_name; COMMENT ON COLUMN orders.note IS 'free text'",
+     "SELECT count(*) FROM information_schema.columns WHERE (table_name, column_name) IN (('orders', 'note'), ('users', 'full_name'))", "2"),
+    ("ddl", "CREATE SEQUENCE seq_order_no START 1000; ALTER SEQUENCE seq_order_no RESTART WITH 5000", "SELECT nextval('seq_order_no')", "5000"),
+    ("ddl", "CREATE VIEW v_orders AS SELECT id, user_id FROM orders; CREATE OR REPLACE VIEW v_orders AS SELECT id, user_id, amount FROM orders",
+     "SELECT count(*) FROM information_schema.columns WHERE table_name = 'v_orders'", "3"),
+    ("ddl", "CREATE MATERIALIZED VIEW mv_user_total AS SELECT user_id, sum(amount) AS total FROM orders GROUP BY user_id; CREATE UNIQUE INDEX uk_mv_user ON mv_user_total (user_id); REFRESH MATERIALIZED VIEW CONCURRENTLY mv_user_total",
+     "SELECT count(*) > 0 FROM mv_user_total", "t"),
+    ("ddl", "CREATE TYPE order_status AS ENUM ('new', 'paid'); ALTER TYPE order_status ADD VALUE 'cancelled'; CREATE SCHEMA reporting; CREATE TABLE reporting.daily (d date PRIMARY KEY, n bigint)",
+     "SELECT (SELECT count(*) FROM pg_enum WHERE enumtypid = 'order_status'::regtype) || ' ' || to_regclass('reporting.daily')", "3 reporting.daily"),
+    ("ddl", "CREATE FUNCTION f_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.created_at := now(); RETURN NEW; END $$; CREATE TRIGGER trg_touch BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION f_touch()",
+     "SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_touch'", "1"),
+    ("ddl", "CREATE TABLE orders_copy AS SELECT * FROM orders WHERE id <= 10", "SELECT count(*) FROM orders_copy", "10"),
+    ("dml", "INSERT INTO users (id, email) VALUES (1, 'c@x.io') ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email", "SELECT email FROM users WHERE id = 1", "c@x.io"),
+    ("dml", "UPDATE orders o SET status = 'vip' FROM users u WHERE u.id = o.user_id AND u.id = 5", "SELECT count(*) > 0 FROM orders WHERE status = 'vip'", "t"),
+    # Reads as a SELECT but deletes a row: it is a data change and belongs in a DML ticket.
+    ("dml", "WITH gone AS (DELETE FROM orders WHERE id = 7 RETURNING *) SELECT count(*) FROM gone", "SELECT count(*) FROM orders WHERE id = 7", "0"),
+    ("dml", "MERGE INTO users u USING (SELECT 2001 AS id, 'm@x.io' AS email) s ON u.id = s.id WHEN MATCHED THEN UPDATE SET email = s.email WHEN NOT MATCHED THEN INSERT (id, email) VALUES (s.id, s.email)",
+     "SELECT email FROM users WHERE id = 2001", "m@x.io"),
+]
+
+PG_REFUSED = [
+    # (ticket type, sql, what the refusal must say)
+    ("ddl", "GRANT SELECT ON orders TO PUBLIC", "Ask a DBA to apply them"),
+    ("ddl", "VACUUM (ANALYZE) orders", "SQL Editor admin mode"),
+    ("ddl", "CREATE DATABASE other", "managed by DBAs outside tickets"),
+    ("ddl", "UPDATE orders SET status = 'x' WHERE id = 1", "submit it in a DML ticket"),
+    ("dml", "TRUNCATE orders", "submit it in a DDL ticket"),
+    ("dml", "DO $$ BEGIN UPDATE orders SET status = 'done' WHERE id = 9; END $$", "plain SQL statements"),
+    ("dml", "BEGIN; UPDATE orders SET status = 'paid' WHERE id = 11; COMMIT", "Remove BEGIN / COMMIT / ROLLBACK"),
+    ("dml", "SELECT setval('seq_order_no', 9000)", "ALTER SEQUENCE ... RESTART WITH n in a DDL ticket"),
+    ("dml", "COPY users (id, email) FROM STDIN", "Use INSERT statements"),
+]
+
+
+def pg_query(sql):
+    container = os.environ.get("E2E_PG_CONTAINER", "maestro-sql-review-e2e-pg")
+    out = subprocess.run(["docker", "exec", container, "psql", "-U", "postgres", "-d", "e2e_app", "-At", "-c", sql], capture_output=True, text=True, timeout=30)
+    return out.stdout.strip()
+
+
+def group_p():
+    """PostgreSQL 工單：常用的 DDL／DML 都要能審查並實際執行；不接受的語句要說明原因與下一步。"""
+    name = os.environ.get("E2E_PG_CONNECTION_NAME", "sql-review-e2e pg")
+    connections = must(*call("GET", "/db-connections"), "list connections").get("connections", [])
+    pg_id = next((c["id"] for c in connections if c["name"] == name), None)
+    if pg_id is None:
+        s, b = call("POST", "/db-connections", {
+            "name": name, "db_type": "postgres", "host": os.environ.get("E2E_TARGET_HOST", "host.docker.internal"),
+            "port": int(os.environ.get("E2E_PG_PORT", "15440")), "username": "postgres",
+            "password": os.environ.get("E2E_PG_PASSWORD", "e2e_pg"), "ssl_mode": "disable", "database_name": "e2e_app",
+        })
+        if s >= 300:
+            check("P0 建立 PostgreSQL 連線", [f"HTTP {s} {b}"])
+            return
+        pg_id = b["id"]
+    if pg_query("SELECT 1") != "1":
+        check("P0 PostgreSQL 目標庫（未啟動，略過 P 組；請用 run.sh 執行）", [])
+        return
+
+    for index, (ticket_type, sql, verify, want) in enumerate(PG_ACCEPTED, 1):
+        label = f"P{index} {ticket_type.upper()} {sql[:58]}"
+        s, b = call("POST", "/tickets/", {"title": f"{TITLE} pg {index}", "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app", "sql_content": sql})
+        if s >= 300:
+            check(label, [f"not accepted: HTTP {s} {json.dumps(b, ensure_ascii=False)[:300]}"])
+            continue
+        no = b["ticket_no"]
+        if ticket_status(no) == "pending_review":
+            call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+        if ticket_status(no) == "pending_execution":
+            call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+        final = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 120)
+        got = pg_query(verify)
+        problems = []
+        if final != "completed":
+            problems.append(f"ticket={final} {[(e.get('seq'), e.get('status'), (e.get('error_msg') or '')[:160]) for e in ticket_detail(no).get('executions') or [] if e.get('status') != 'completed']}")
+        if got != want:
+            problems.append(f"target shows {got!r}, want {want!r}")
+        check(label, problems)
+
+    for index, (ticket_type, sql, want) in enumerate(PG_REFUSED, 1):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})
+        text = json.dumps(b, ensure_ascii=False)
+        s2, _ = call("POST", "/tickets/", {"title": f"{TITLE} pg refused {index}", "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app", "sql_content": sql})
+        check(f"PR{index} {ticket_type.upper()} 不接受並說明原因與下一步：{sql[:44]}",
+              [] if want in text and s2 >= 400 else [f"review HTTP {s} {text[:300]}; create HTTP {s2}"])
+
+
+GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f, "P": group_p}
 
 
 def main():
@@ -809,7 +904,7 @@ def main():
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

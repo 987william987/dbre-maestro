@@ -19,6 +19,8 @@ const (
 	StatementKindInsert   StatementKind = "insert"
 	StatementKindUpdate   StatementKind = "update"
 	StatementKindDelete   StatementKind = "delete"
+	// StatementKindMerge is PostgreSQL MERGE: one statement that inserts, updates and deletes.
+	StatementKindMerge    StatementKind = "merge"
 	StatementKindSet      StatementKind = "set"
 	StatementKindCreate   StatementKind = "create"
 	StatementKindAlter    StatementKind = "alter"
