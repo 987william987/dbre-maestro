@@ -180,6 +180,7 @@ export const zhCN = {
       },
     },
     errors: {
+      ptosc_triggers_not_allowed: '这个数据库无法使用 pt-osc：pt-osc 需要创建 trigger，而数据库开着 binlog 时必须把 log_bin_trust_function_creators 设为 ON 才允许，这个数据库没有开。这一句请改用 gh-ost 或原生，或请 DBA 在参数组开启这个参数。',
       statement_not_retryable: '这一句不是因为 Dry-run 失败而停下，不能用这个方式重试。等锁超时请用该句自己的重试；其他情况请刷新查看最新状态。',
       statement_not_found: '这一句不属于这张工单，请刷新后再操作。',
       retry_failed: '重试失败，请再试一次；持续失败请联系平台管理员。',
@@ -210,7 +211,7 @@ export const zhCN = {
     },
   },
   onlineDDLPanel: {
-    native: '原生', disabledSuffix: '（已停用）', executionMode: '语句 {{seq}} 执行方式', configure: '配置语句 {{seq}} {{mode}}', manage: '管理语句 {{seq}} {{mode}}', statement: '语句 {{seq}}', closeSettings: '关闭 Online DDL 设置', foreignKeyMethod: '外键处理方式', foreignKeyMethods: { none: '不处理', auto: '自动', rebuild: '重建约束', dropSwap: 'Drop swap' }, ptoscReadOnly: 'pt-osc 开始执行后参数为只读。',
+    native: '原生', unavailableSuffix: { 'gh-ost': '（需 ROW binlog 与 FULL row image）', 'pt-osc': '（此数据库不允许创建 trigger）' }, disabledSuffix: '（已停用）', executionMode: '语句 {{seq}} 执行方式', configure: '配置语句 {{seq}} {{mode}}', manage: '管理语句 {{seq}} {{mode}}', statement: '语句 {{seq}}', closeSettings: '关闭 Online DDL 设置', foreignKeyMethod: '外键处理方式', foreignKeyMethods: { none: '不处理', auto: '自动', rebuild: '重建约束', dropSwap: 'Drop swap' }, ptoscReadOnly: 'pt-osc 开始执行后参数为只读。',
     descriptions: { native: '直接通过 MySQL 执行已批准的 SQL；设置最快，但不提供进度和暂停。', 'gh-ost': '适合使用 ROW／FULL binlog 的大型繁忙表；不支持 trigger 或外键。', 'pt-osc': '以 trigger 为基础进行在线复制，并明确处理外键；执行期间参数固定。' },
     actions: { execute: '执行', pause: '暂停', resume: '继续', cancel: '取消', close: '关闭', dryRun: '模拟执行' }, dryRun: { succeeded: '模拟执行成功', failed: '模拟执行失败', truncated: '（输出已截断）' },
     parameters: { maxLoad: '最大负载（Threads_running）', criticalLoad: '临界负载（Threads_running）', chunkSize: 'Chunk size', dmlBatchSize: 'DML batch size', niceRatio: 'Nice ratio', maxLagMs: '最大延迟（毫秒）', cutoverTimeout: '切换锁定超时（秒）', maxLagSeconds: '最大延迟（秒）', checkInterval: '检查间隔（秒）', initialEffective: '初始与有效参数', initial: '初始值', effective: '有效值' },

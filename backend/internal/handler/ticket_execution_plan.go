@@ -72,10 +72,11 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 		}
 		ghostAvailable, ptoscAvailable = platformSettings.DDLGhostEnabled, platformSettings.DDLPTOSCEnabled
 	}
-	if ghostAvailable {
-		// Unreadable binlog variables do not rule gh-ost out; its dry-run decides.
-		if checked, ready := h.readGhostBinlogReady(ctx, conn); checked && !ready {
-			ghostAvailable = false
+	if ghostAvailable || ptoscAvailable {
+		// What the target cannot run is not suggested. An unreadable target rules nothing out; the dry-run decides.
+		if readiness := h.readOnlineDDLTargetReadiness(ctx, conn); readiness.Checked {
+			ghostAvailable = ghostAvailable && readiness.GhostReady
+			ptoscAvailable = ptoscAvailable && readiness.PTOSCReady
 		}
 	}
 
@@ -388,6 +389,15 @@ func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.R
 		if _, parseErr := onlineddl.ParseApprovedAlter(execution.SQLStmt, nullableStringValue(ticket.DatabaseName)); parseErr != nil {
 			planError(w, http.StatusUnprocessableEntity, "unsupported_statement", fmt.Sprintf("%s can only run a single-table ALTER TABLE; this statement is something else. Choose native for it.", req.Mode))
 			return
+		}
+		if req.Mode == onlineddl.ModePTOSC && ticket.DBConnectionID != nil && h.dbConns != nil {
+			// The pt-osc dry-run cannot catch a database that refuses triggers, so it is refused here, with the reason.
+			if conn, connErr := h.dbConns.GetByID(r.Context(), *ticket.DBConnectionID); connErr == nil && conn != nil {
+				if readiness := h.readOnlineDDLTargetReadiness(r.Context(), conn); readiness.Checked && !readiness.PTOSCReady {
+					planError(w, http.StatusUnprocessableEntity, "ptosc_triggers_not_allowed", ptoscTriggersNotAllowedMessage)
+					return
+				}
+			}
 		}
 		chosen := onlineddl.DefaultParameters(req.Mode)
 		preset = executionPlanPresetStandard

@@ -184,6 +184,7 @@ export const en = {
       },
     },
     errors: {
+      ptosc_triggers_not_allowed: 'pt-osc cannot run on this database: it needs to create triggers, and with binary logging on that requires log_bin_trust_function_creators = ON, which this database does not have. Use gh-ost or native for this statement, or ask a DBA to turn the setting on in the parameter group.',
       statement_not_retryable: 'This statement did not stop on a failed dry-run, so it cannot be retried this way. For a lock wait timeout use its own retry; otherwise reload to see the current state.',
       statement_not_found: 'This statement does not belong to the ticket. Reload and try again.',
       retry_failed: 'The retry failed. Try again; if it keeps failing, contact the platform administrator.',
@@ -214,7 +215,7 @@ export const en = {
     },
   },
   onlineDDLPanel: {
-    native: 'Native', disabledSuffix: ' (disabled)', executionMode: 'Statement {{seq}} execution mode', configure: 'Configure statement {{seq}} {{mode}}', manage: 'Manage statement {{seq}} {{mode}}', statement: 'Statement {{seq}}', closeSettings: 'Close Online DDL settings', foreignKeyMethod: 'Foreign key method', foreignKeyMethods: { none: 'None', auto: 'Auto', rebuild: 'Rebuild constraints', dropSwap: 'Drop swap' }, ptoscReadOnly: 'pt-osc parameters are read-only after execution starts.',
+    native: 'Native', unavailableSuffix: { 'gh-ost': ' (needs ROW binlog with FULL row image)', 'pt-osc': ' (this database refuses triggers)' }, disabledSuffix: ' (disabled)', executionMode: 'Statement {{seq}} execution mode', configure: 'Configure statement {{seq}} {{mode}}', manage: 'Manage statement {{seq}} {{mode}}', statement: 'Statement {{seq}}', closeSettings: 'Close Online DDL settings', foreignKeyMethod: 'Foreign key method', foreignKeyMethods: { none: 'None', auto: 'Auto', rebuild: 'Rebuild constraints', dropSwap: 'Drop swap' }, ptoscReadOnly: 'pt-osc parameters are read-only after execution starts.',
     descriptions: { native: 'Runs the approved SQL directly through MySQL. Fastest setup, but progress and pause are unavailable.', 'gh-ost': 'Best for large, busy tables with ROW/FULL binlog; does not support triggers or foreign keys.', 'pt-osc': 'Trigger-based online copy with explicit foreign-key handling; runtime parameters stay fixed.' },
     actions: { execute: 'Execute', pause: 'Pause', resume: 'Resume', cancel: 'Cancel', close: 'Close', dryRun: 'Dry run' }, dryRun: { succeeded: 'Dry run succeeded', failed: 'Dry run failed', truncated: ' (output truncated)' },
     parameters: { maxLoad: 'Max load (Threads_running)', criticalLoad: 'Critical load (Threads_running)', chunkSize: 'Chunk size', dmlBatchSize: 'DML batch size', niceRatio: 'Nice ratio', maxLagMs: 'Max lag (ms)', cutoverTimeout: 'Cut-over lock timeout (s)', maxLagSeconds: 'Max lag (s)', checkInterval: 'Check interval (s)', initialEffective: 'Initial and effective parameters', initial: 'Initial', effective: 'Effective' },

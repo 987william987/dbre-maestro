@@ -259,6 +259,8 @@ type onlineDDLReadinessResponse struct {
 	// gh-ost selectable and lets gh-ost's own preflight report the problem.
 	Checked          bool `json:"checked"`
 	GhostBinlogReady bool `json:"ghost_binlog_ready"`
+	// PTOSCTriggerReady: the target lets pt-osc create its triggers.
+	PTOSCTriggerReady bool `json:"ptosc_trigger_ready"`
 }
 
 // OnlineDDLReadiness reports whether the target cluster can run gh-ost, which tails
@@ -290,43 +292,95 @@ func (h *TicketHandler) OnlineDDLReadiness(w http.ResponseWriter, r *http.Reques
 		jsonOK(w, onlineDDLReadinessResponse{})
 		return
 	}
-	checked, ready := h.readGhostBinlogReady(r.Context(), conn)
-	jsonOK(w, onlineDDLReadinessResponse{Checked: checked, GhostBinlogReady: ready})
+	readiness := h.readOnlineDDLTargetReadiness(r.Context(), conn)
+	jsonOK(w, onlineDDLReadinessResponse{Checked: readiness.Checked, GhostBinlogReady: readiness.GhostReady, PTOSCTriggerReady: readiness.PTOSCReady})
 }
 
-// readGhostBinlogReady reads the binlog variables gh-ost depends on from the target. checked is false when
-// they could not be read (connection or permission problem); callers then leave the decision to the gh-ost
-// dry-run instead of ruling the tool out.
-func (h *TicketHandler) readGhostBinlogReady(ctx context.Context, conn *model.DBConnection) (checked, ready bool) {
+// onlineDDLTargetReadiness says whether the target database can run each external tool. Checked is false when
+// the target could not be read (connection or permission problem); callers then do not rule a tool out and
+// leave the decision to its dry-run.
+type onlineDDLTargetReadiness struct {
+	Checked bool
+	// GhostReady: binary logging is on, in ROW format with a FULL row image.
+	GhostReady bool
+	// PTOSCReady: the account may create triggers. pt-osc keeps the copy in sync with triggers, and with
+	// binary logging on MySQL only lets an account without SUPER create them when
+	// log_bin_trust_function_creators is ON. The pt-osc dry-run creates no trigger, so it cannot catch this:
+	// without the check the tool fails seconds into the real run and leaves its new table behind.
+	PTOSCReady bool
+}
+
+func (h *TicketHandler) readOnlineDDLTargetReadiness(ctx context.Context, conn *model.DBConnection) onlineDDLTargetReadiness {
 	resolvedConn, password, err := h.dbConns.ResolveCredential(conn, model.DBCredentialRoleReadwrite)
 	if err != nil {
-		return false, false
+		return onlineDDLTargetReadiness{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	db, cleanup, err := openResolvedSQLDB(ctx, resolvedConn, password)
 	if err != nil {
-		return false, false
+		return onlineDDLTargetReadiness{}
 	}
 	defer cleanup()
+	return queryOnlineDDLTargetReadiness(ctx, db)
+}
+
+func queryOnlineDDLTargetReadiness(ctx context.Context, db tableQuerier) onlineDDLTargetReadiness {
 	values := map[string]string{}
-	rows, err := db.QueryContext(ctx, `SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format', 'binlog_row_image')`)
+	rows, err := db.QueryContext(ctx, `SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format', 'binlog_row_image', 'log_bin_trust_function_creators')`)
 	if err != nil {
-		return false, false
+		return onlineDDLTargetReadiness{}
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var name, value string
 		if err := rows.Scan(&name, &value); err != nil {
-			return false, false
+			return onlineDDLTargetReadiness{}
 		}
 		values[strings.ToLower(name)] = value
 	}
 	if rows.Err() != nil {
-		return false, false
+		return onlineDDLTargetReadiness{}
 	}
-	return true, ghostBinlogReady(values)
+	readiness := onlineDDLTargetReadiness{Checked: true, GhostReady: ghostBinlogReady(values)}
+	readiness.PTOSCReady = ptoscTriggersAllowed(values, func() bool { return currentUserHasSuper(ctx, db) })
+	return readiness
 }
+
+// ptoscTriggersAllowed: triggers can be created when binary logging is off, when
+// log_bin_trust_function_creators is ON, or when the account has SUPER (asked only when needed).
+func ptoscTriggersAllowed(values map[string]string, hasSuper func() bool) bool {
+	on := func(name string) bool {
+		value := strings.ToUpper(strings.TrimSpace(values[name]))
+		return value == "ON" || value == "1"
+	}
+	return !on("log_bin") || on("log_bin_trust_function_creators") || hasSuper()
+}
+
+// currentUserHasSuper reads SHOW GRANTS; an unreadable grant list counts as no SUPER.
+func currentUserHasSuper(ctx context.Context, db tableQuerier) bool {
+	rows, err := db.QueryContext(ctx, `SHOW GRANTS`)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var grant string
+		if rows.Scan(&grant) != nil {
+			return false
+		}
+		upper := strings.ToUpper(grant)
+		if strings.Contains(upper, " ON *.*") && (strings.Contains(upper, "SUPER") || strings.Contains(upper, "ALL PRIVILEGES")) {
+			return true
+		}
+	}
+	return false
+}
+
+// ptoscTriggersNotAllowedMessage explains why pt-osc cannot be used on a target and what to do.
+const ptoscTriggersNotAllowedMessage = "pt-osc cannot run on this database: it needs to create triggers, and with binary logging on that requires " +
+	"log_bin_trust_function_creators = ON (or the SUPER privilege), which this database does not have. " +
+	"Use gh-ost or native for this statement, or ask a DBA to turn log_bin_trust_function_creators on in the parameter group."
 
 func ghostBinlogReady(values map[string]string) bool {
 	logBin := strings.ToUpper(strings.TrimSpace(values["log_bin"]))

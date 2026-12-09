@@ -1182,6 +1182,8 @@ export function TicketDetailPage() {
   const [debugTraceOpen, setDebugTraceOpen] = useState(false)
   const [statusTransitioning, setStatusTransitioning] = useState(false)
   const [ghostBinlogReady, setGhostBinlogReady] = useState<boolean | null>(null)
+  // false when the target refuses the triggers pt-osc needs (binary logging on without log_bin_trust_function_creators).
+  const [ptoscTriggerReady, setPTOSCTriggerReady] = useState<boolean | null>(null)
   const [expandedStatementSQLs, setExpandedStatementSQLs] = useState<Set<string>>(() => new Set())
   const [executeMode, setExecuteMode] = useState<DMLExecutionMode>('per_statement')
   const previousStatusRef = useRef<string | null>(null)
@@ -1317,8 +1319,12 @@ export function TicketDetailPage() {
     let active = true
     // An unreadable state (null) keeps gh-ost selectable; gh-ost's own preflight then reports the problem.
     getOnlineDDLReadiness(probeTicketNo)
-      .then((result) => { if (active) setGhostBinlogReady(result.checked ? result.ghost_binlog_ready : null) })
-      .catch(() => { if (active) setGhostBinlogReady(null) })
+      .then((result) => {
+        if (!active) return
+        setGhostBinlogReady(result.checked ? result.ghost_binlog_ready : null)
+        setPTOSCTriggerReady(result.checked && typeof result.ptosc_trigger_ready === 'boolean' ? result.ptosc_trigger_ready : null)
+      })
+      .catch(() => { if (active) { setGhostBinlogReady(null); setPTOSCTriggerReady(null) } })
     return () => { active = false }
   }, [probeTicketNo])
 
@@ -1336,9 +1342,12 @@ export function TicketDetailPage() {
   const canRetryStatement = detail?.capabilities?.can_retry_statement ?? false
   const lockWaitMaxRetries = detail?.capabilities?.lock_wait_max_retries ?? 0
   const baseOnlineDDLModes = detail?.online_ddl_modes ?? { 'gh-ost': { enabled: false }, 'pt-osc': { enabled: false } }
-  const onlineDDLModes = probeTicketNo && ghostBinlogReady === false && baseOnlineDDLModes['gh-ost']
-    ? { ...baseOnlineDDLModes, 'gh-ost': { ...baseOnlineDDLModes['gh-ost'], unavailable: true } }
-    : baseOnlineDDLModes
+  // A tool the target database cannot run is shown but cannot be chosen; the option says why.
+  const onlineDDLModes = {
+    ...baseOnlineDDLModes,
+    ...(probeTicketNo && ghostBinlogReady === false && baseOnlineDDLModes['gh-ost'] ? { 'gh-ost': { ...baseOnlineDDLModes['gh-ost'], unavailable: true } } : {}),
+    ...(probeTicketNo && ptoscTriggerReady === false && baseOnlineDDLModes['pt-osc'] ? { 'pt-osc': { ...baseOnlineDDLModes['pt-osc'], unavailable: true } } : {}),
+  }
   const canRevoke = detail?.capabilities?.can_revoke ?? false
   const canRetryWorkflow = detail?.capabilities?.can_retry_workflow_resolution ?? false
   const exportDownloadURL = detail?.export_request?.download_url ?? null

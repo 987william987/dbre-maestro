@@ -180,6 +180,7 @@ export const zhTW = {
       },
     },
     errors: {
+      ptosc_triggers_not_allowed: '這個資料庫無法使用 pt-osc：pt-osc 需要建立 trigger，而資料庫開著 binlog 時必須把 log_bin_trust_function_creators 設為 ON 才允許，這個資料庫沒有開。這一句請改用 gh-ost 或原生，或請 DBA 在參數組開啟這個參數。',
       statement_not_retryable: '這一句不是因為 Dry-run 失敗而停下，不能用這個方式重試。等鎖逾時請用該句自己的重試；其他情況請重新整理查看最新狀態。',
       statement_not_found: '這一句不屬於這張工單，請重新整理後再操作。',
       retry_failed: '重試失敗，請再試一次；持續失敗請聯絡平台管理員。',
@@ -210,7 +211,7 @@ export const zhTW = {
     },
   },
   onlineDDLPanel: {
-    native: '原生', disabledSuffix: '（已停用）', executionMode: '語句 {{seq}} 執行方式', configure: '設定語句 {{seq}} {{mode}}', manage: '管理語句 {{seq}} {{mode}}', statement: '語句 {{seq}}', closeSettings: '關閉 Online DDL 設定', foreignKeyMethod: '外鍵處理方式', foreignKeyMethods: { none: '不處理', auto: '自動', rebuild: '重建約束', dropSwap: 'Drop swap' }, ptoscReadOnly: 'pt-osc 開始執行後參數為唯讀。',
+    native: '原生', unavailableSuffix: { 'gh-ost': '（需 ROW binlog 與 FULL row image）', 'pt-osc': '（此資料庫不允許建立 trigger）' }, disabledSuffix: '（已停用）', executionMode: '語句 {{seq}} 執行方式', configure: '設定語句 {{seq}} {{mode}}', manage: '管理語句 {{seq}} {{mode}}', statement: '語句 {{seq}}', closeSettings: '關閉 Online DDL 設定', foreignKeyMethod: '外鍵處理方式', foreignKeyMethods: { none: '不處理', auto: '自動', rebuild: '重建約束', dropSwap: 'Drop swap' }, ptoscReadOnly: 'pt-osc 開始執行後參數為唯讀。',
     descriptions: { native: '直接透過 MySQL 執行已核准的 SQL；設定最快，但不提供進度與暫停。', 'gh-ost': '適合使用 ROW／FULL binlog 的大型繁忙資料表；不支援 trigger 或外鍵。', 'pt-osc': '以 trigger 為基礎進行線上複製，並明確處理外鍵；執行期間參數固定。' },
     actions: { execute: '執行', pause: '暫停', resume: '繼續', cancel: '取消', close: '關閉', dryRun: '模擬執行' }, dryRun: { succeeded: '模擬執行成功', failed: '模擬執行失敗', truncated: '（輸出已截斷）' },
     parameters: { maxLoad: '最大負載（Threads_running）', criticalLoad: '臨界負載（Threads_running）', chunkSize: 'Chunk size', dmlBatchSize: 'DML batch size', niceRatio: 'Nice ratio', maxLagMs: '最大延遲（毫秒）', cutoverTimeout: '切換鎖定逾時（秒）', maxLagSeconds: '最大延遲（秒）', checkInterval: '檢查間隔（秒）', initialEffective: '初始與有效參數', initial: '初始值', effective: '有效值' },

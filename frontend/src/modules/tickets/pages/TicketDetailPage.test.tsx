@@ -1686,7 +1686,14 @@ describe('TicketDetailPage role visibility', () => {
 
   // gh-ost tails row events from the binlog; on a cluster without ROW binlog it would fail, so
   // the executor must not be able to pick it, while pt-osc (trigger based) stays available.
-  it('目標叢集未開 ROW binlog 時，待執行的 ALTER 語句不能選 gh-ost，但 pt-osc 仍可選', async () => {
+  // A tool the target database cannot run must not be selectable, and the option must say why. gh-ost needs
+  // ROW binlog; pt-osc needs to create triggers and otherwise passes its dry-run only to fail in the real run.
+  it.each([
+    { name: '未開 ROW binlog 時不能選 gh-ost，但 pt-osc 仍可選', readiness: { checked: true, ghost_binlog_ready: false, ptosc_trigger_ready: true },
+      blocked: 'gh-ost (needs ROW binlog with FULL row image)', usable: 'pt-osc' },
+    { name: '不允許建立 trigger 時不能選 pt-osc，但 gh-ost 仍可選', readiness: { checked: true, ghost_binlog_ready: true, ptosc_trigger_ready: false },
+      blocked: 'pt-osc (this database refuses triggers)', usable: 'gh-ost' },
+  ])('目標叢集$name', async ({ readiness, blocked, usable }) => {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',
       isAuthenticated: true,
@@ -1696,7 +1703,7 @@ describe('TicketDetailPage role visibility', () => {
       logout: vi.fn(),
       clearAuth: vi.fn(),
     })
-    vi.mocked(getOnlineDDLReadiness).mockResolvedValue({ checked: true, ghost_binlog_ready: false })
+    vi.mocked(getOnlineDDLReadiness).mockResolvedValue(readiness)
     mockedGetTicket.mockResolvedValue(buildDetail({
       ...baseTicket,
       ticket_type: 'ddl',
@@ -1713,8 +1720,8 @@ describe('TicketDetailPage role visibility', () => {
 
     await waitFor(() => expect(getOnlineDDLReadiness).toHaveBeenCalledWith('T-012'))
     fireEvent.click(await screen.findByRole('button', { name: 'Statement 1 execution mode' }))
-    await waitFor(() => expect(screen.getByRole('option', { name: 'gh-ost' })).toBeDisabled())
-    expect(screen.getByRole('option', { name: 'pt-osc' })).toBeEnabled()
+    await waitFor(() => expect(screen.getByRole('option', { name: blocked })).toBeDisabled())
+    expect(screen.getByRole('option', { name: usable })).toBeEnabled()
   })
 
   // Whole-ticket execution follows the plan. Starting it while a statement still waits for a decision

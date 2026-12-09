@@ -55,6 +55,16 @@ describe('OnlineDDLExecutionPanel', () => {
     expect(screen.getByRole('option', { name: 'Native' })).toBeEnabled()
   })
 
+  // pt-osc passes its dry-run on a database that refuses triggers and then fails seconds into the real run,
+  // leaving its new table behind. The option must not be selectable there, and must say why.
+  it('shows a tool the target database cannot run as unavailable, with the reason', () => {
+    render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={{ 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true, unavailable: true } }} canExecute canStop busy={false} {...callbacks} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Statement 1 execution mode' }))
+    expect(screen.getByRole('option', { name: 'pt-osc (this database refuses triggers)' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('option', { name: 'gh-ost' })).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
   it('does not offer MySQL-only tools when the API returns no supported modes', () => {
 	renderNativeOnlyPanel()
 	fireEvent.click(screen.getByRole('button', { name: 'Statement 1 execution mode' }))
