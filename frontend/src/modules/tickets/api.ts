@@ -436,7 +436,7 @@ export async function stopTicketStatement(ticketRef: string | number, executionI
 
 // Read-only probe: gh-ost needs binlog on in ROW format on the target cluster.
 export function getOnlineDDLReadiness(ticketRef: string | number) {
-  return apiClient.get<{ checked: boolean; ghost_binlog_ready: boolean }>(`/tickets/${ticketRef}/online-ddl/readiness`)
+  return apiClient.get<{ checked: boolean; ghost_binlog_ready: boolean; ptosc_trigger_ready?: boolean }>(`/tickets/${ticketRef}/online-ddl/readiness`)
 }
 
 export function dryRunOnlineDDL(ticketRef: string | number, executionID: number, mode: OnlineDDLMode, parameters: OnlineDDLParameters) {

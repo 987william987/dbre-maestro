@@ -51,9 +51,9 @@ func TestBuildExecutionPlanItem(t *testing.T) {
 		Rows:   &large, Threshold: 5_000_000, GhostAvailable: true, PTOSCAvailable: true,
 	}
 
-	t.Run("external tool item waits for confirmation and carries standard parameters", func(t *testing.T) {
+	t.Run("suggested external tool is confirmed by the platform and carries standard parameters", func(t *testing.T) {
 		plan := buildExecutionPlanItem(execution, input, now)
-		if plan.Mode != onlineddl.ModeGhost || plan.Status != onlineddl.PlanStatusNeedsConfirm || plan.ConfirmedAt != nil || plan.Preset != executionPlanPresetStandard {
+		if plan.Mode != onlineddl.ModeGhost || plan.Status != onlineddl.PlanStatusConfirmed || plan.ConfirmedAt == nil || plan.ConfirmedBy != nil || plan.Preset != executionPlanPresetStandard {
 			t.Fatalf("plan = %+v", plan)
 		}
 		var parameters onlineddl.Parameters

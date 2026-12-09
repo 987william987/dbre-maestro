@@ -661,7 +661,7 @@ func (h *TicketHandler) runMySQLDMLExplainValidation(
 	return items
 }
 
-func (h *TicketHandler) runMySQLDDLShadowValidation(
+func (h *TicketHandler) runMySQLDDLShadowValidationUncached(
 	ctx context.Context,
 	dbConnID uint64,
 	statements []sqlparse.ParsedStatement,

@@ -53,9 +53,9 @@ func TestSuggestPlan(t *testing.T) {
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild", "rows_unknown")},
 			category: PlanCategoryNotProbed, status: PlanStatusNeedsManual, reason: PlanReasonNotProbed, detail: PlanDetailRowsUnknown},
 
-		{name: "unique key on a small table runs natively", sql: "ALTER TABLE t ADD UNIQUE KEY uk (c)", rows: small,
+		{name: "unique key on a small table runs natively but waits for a person", sql: "ALTER TABLE t ADD UNIQUE KEY uk (c)", rows: small,
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild")},
-			category: PlanCategoryUniqueKey, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonUniqueKeyChange},
+			category: PlanCategoryUniqueKey, mode: ModeNative, status: PlanStatusNeedsConfirm, reason: PlanReasonUniqueKeyChange},
 		{name: "unique key on a large table is never given to a tool", sql: "ALTER TABLE t ADD UNIQUE KEY uk (c)", rows: large,
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild", "over_threshold")},
 			category: PlanCategoryUniqueKey, status: PlanStatusNeedsManual, reason: PlanReasonUniqueKeyChange, detail: PlanDetailOverThreshold},
@@ -101,12 +101,12 @@ func TestSuggestPlan(t *testing.T) {
 			category: PlanCategoryAddIndex, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonAddIndex},
 		{name: "add index on a large table uses gh-ost", sql: "ALTER TABLE t ADD INDEX i (c)", rows: large,
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild", "over_threshold")},
-			category: PlanCategoryAddIndex, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonAddIndex},
+			category: PlanCategoryAddIndex, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonAddIndex},
 		{name: "add index mixed with a metadata change stays an add index", sql: "ALTER TABLE t ADD INDEX i (c), DROP INDEX old", rows: small,
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild")},
 			category: PlanCategoryAddIndex, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonAddIndex},
 		{name: "CREATE INDEX on a large table uses a tool", sql: "CREATE INDEX i ON t (c)", rows: large, noGhost: true,
-			category: PlanCategoryAddIndex, mode: ModePTOSC, status: PlanStatusNeedsConfirm, reason: PlanReasonAddIndex},
+			category: PlanCategoryAddIndex, mode: ModePTOSC, status: PlanStatusConfirmed, reason: PlanReasonAddIndex},
 		{name: "CREATE INDEX with unknown rows waits for a person", sql: "CREATE INDEX i ON t (c)",
 			category: PlanCategoryNotProbed, status: PlanStatusNeedsManual, reason: PlanReasonNotProbed, detail: PlanDetailRowsUnknown},
 		{name: "add index on a large table without tools waits for a person", sql: "ALTER TABLE t ADD INDEX i (c)", rows: large, noGhost: true, noPTOSC: true,
@@ -118,17 +118,17 @@ func TestSuggestPlan(t *testing.T) {
 			category: PlanCategoryInplaceRebuild, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonInplaceRebuild},
 		{name: "inplace rebuild above the threshold uses a tool", sql: "ALTER TABLE t ADD COLUMN c INT AFTER a", rows: large,
 			issues:   []PlanIssue{inplace("NONE", "rebuild", "over_threshold")},
-			category: PlanCategoryInplaceRebuild, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonInplaceRebuild},
+			category: PlanCategoryInplaceRebuild, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonInplaceRebuild},
 		{name: "instant limit reached uses a tool even on a small table", sql: "ALTER TABLE t ADD COLUMN c INT", rows: small,
 			issues:   []PlanIssue{inplace("DEFAULT", "instant_limit")},
-			category: PlanCategoryInplaceRebuild, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonInstantLimit},
+			category: PlanCategoryInplaceRebuild, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonInstantLimit},
 
 		{name: "COPY uses a tool even on a small table", sql: "ALTER TABLE t ENGINE=InnoDB, ALGORITHM=COPY", rows: small,
 			issues:   []PlanIssue{copyIssue},
-			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonBlocksWrites},
+			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonBlocksWrites},
 		{name: "LOCK=SHARED blocks writes and uses a tool", sql: "ALTER TABLE t ADD FULLTEXT INDEX ft (c)", rows: small,
 			issues:   []PlanIssue{inplace("SHARED", "no_rebuild")},
-			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusNeedsConfirm, reason: PlanReasonBlocksWrites},
+			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonBlocksWrites},
 		{name: "COPY without tools waits for a person instead of blocking writes natively", sql: "ALTER TABLE t ENGINE=InnoDB", rows: small, noGhost: true, noPTOSC: true,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolsUnavailable},
@@ -191,5 +191,27 @@ func TestSuggestPlanIgnoresVersionMismatch(t *testing.T) {
 	with.Issues = append([]PlanIssue{{Code: "ddl_algorithm.version_mismatch"}}, base.Issues...)
 	if a, b := SuggestPlan(base), SuggestPlan(with); a.Status != b.Status || a.Mode != b.Mode || a.Category != b.Category {
 		t.Fatalf("version mismatch changed the suggestion: %+v vs %+v", a, b)
+	}
+}
+
+// Confirmation is kept for the statements that can affect data: a narrowing column change and a new unique
+// key. A tool the platform suggests for any other reason (it only avoids blocking writes or a long native
+// run) is confirmed by the platform, so the executor is not asked to press a button that decides nothing.
+func TestSuggestPlanAsksForConfirmationOnlyWhenDataIsAtRisk(t *testing.T) {
+	small := int64(100)
+	suggest := func(sql string, issues ...PlanIssue) PlanSuggestion {
+		return SuggestPlan(PlanInput{SQL: sql, Issues: issues, Rows: &small, Threshold: 5_000_000, GhostAvailable: true, PTOSCAvailable: true})
+	}
+	copyIssue := PlanIssue{Code: IssueCodeRebuildCopy, Params: map[string]any{"lock": "SHARED"}}
+	safe := PlanIssue{Code: IssueCodeRebuildCopy, Params: map[string]any{"lock": "SHARED", IssueParamColumnChange: ColumnChangeSafe}}
+
+	if got := suggest("ALTER TABLE t MODIFY c BIGINT NOT NULL", safe); got.Mode != ModeGhost || got.Status != PlanStatusConfirmed {
+		t.Errorf("a safe widening that blocks writes: gh-ost confirmed by the platform, got %+v", got)
+	}
+	if got := suggest("ALTER TABLE t MODIFY c VARCHAR(5) NOT NULL", copyIssue, PlanIssue{Code: IssueCodeColumnChangeUnsafe}); got.Status != PlanStatusNeedsConfirm {
+		t.Errorf("a narrowing change must wait for a person, got %+v", got)
+	}
+	if got := suggest("ALTER TABLE t ADD UNIQUE KEY uk (c)", PlanIssue{Code: IssueCodeRebuildInplace, Params: map[string]any{"lock": "NONE", "detail": "no_rebuild"}}); got.Status != PlanStatusNeedsConfirm {
+		t.Errorf("a new unique key must wait for a person, got %+v", got)
 	}
 }

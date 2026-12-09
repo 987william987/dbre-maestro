@@ -153,11 +153,12 @@ func (v larkPlanCardView) summary() string {
 	return ""
 }
 
-// larkPlanSQLBudget keeps the SQL section of the expanded card within what the card showed before the plan
-// was added (3,000 characters of SQL), so a long ticket cannot push the card over Lark's size limit.
+// Lark rejects a card whose content exceeds about 30KB, counted in bytes, so the SQL listing is budgeted
+// in bytes too (a Chinese comment takes 3 bytes per character). 12KB for the SQL leaves room for the
+// fields, the description (up to 1,000 characters) and the progress section.
 const (
-	larkPlanSQLBudget       = 3000
-	larkPlanStatementSQLMax = 800
+	larkPlanSQLBudgetBytes  = 12000
+	larkPlanStatementSQLMax = 2000 // characters shown of one statement
 )
 
 // sqlWithPlan renders the SQL of the ticket once, statement by statement, with the mode each statement will
@@ -169,22 +170,24 @@ func (v larkPlanCardView) sqlWithPlan() string {
 	used, shown := 0, 0
 	for _, statement := range v.statements {
 		sqlText := larkCardCodeBlock(statement.sql, larkPlanStatementSQLMax)
-		if shown > 0 && used+len([]rune(sqlText)) > larkPlanSQLBudget {
+		if shown > 0 && used+len(sqlText) > larkPlanSQLBudgetBytes {
 			break
 		}
-		used += len([]rune(sqlText))
+		used += len(sqlText)
 		shown++
+		// One header line per statement: which statement, how it runs, the target table and its size, and,
+		// for a statement that still needs someone, why.
 		mode := larkPlanModeLabel(statement.mode)
 		if statement.status == onlineddl.PlanStatusConfirmed {
 			fmt.Fprintf(&b, "\n**第 %d 句**｜%s", statement.seq, mode)
 		} else {
 			fmt.Fprintf(&b, "\n<font color='red'>**第 %d 句｜%s｜%s**</font>", statement.seq, mode, larkPlanStatusLabels[statement.status])
-			if statement.reason != "" {
-				b.WriteString("　" + statement.reason)
-			}
 		}
 		if statement.size != "" {
-			b.WriteString("\n目標表 " + statement.size)
+			b.WriteString("｜" + statement.size)
+		}
+		if statement.reason != "" {
+			b.WriteString("　" + statement.reason)
 		}
 		b.WriteString("\n```sql\n" + sqlText + "\n```")
 	}

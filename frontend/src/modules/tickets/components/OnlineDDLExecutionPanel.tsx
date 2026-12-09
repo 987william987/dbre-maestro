@@ -210,7 +210,7 @@ export function OnlineDDLExecutionPanel(props: Props) {
           { value: 'native', label: t('onlineDDLPanel.native') },
           ...(['gh-ost', 'pt-osc'] as const).flatMap((tool) => props.modes[tool] ? [{
             value: tool,
-            label: `${tool}${!eligible || props.modes[tool].enabled ? '' : t('onlineDDLPanel.disabledSuffix')}`,
+            label: `${tool}${!eligible || props.modes[tool].enabled ? (eligible && props.modes[tool].unavailable ? t(`onlineDDLPanel.unavailableSuffix.${tool}`) : '') : t('onlineDDLPanel.disabledSuffix')}`,
             disabled: !eligible || !props.modes[tool].enabled || props.modes[tool].unavailable === true,
           }] : []),
         ]}

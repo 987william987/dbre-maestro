@@ -305,3 +305,55 @@ func TestRemoveDryRunArtifactsDropsOnlyTablesTheDryRunCreated(t *testing.T) {
 		t.Fatalf("the pre-existing _t_order_ghc must not be dropped: %v", err)
 	}
 }
+
+// pt-osc keeps the copy in sync with triggers. With binary logging on, an account without SUPER may only
+// create them when log_bin_trust_function_creators is ON. The pt-osc dry-run creates no trigger, so on a
+// database without that setting the tool passed its dry-run and then failed seconds into the real run,
+// leaving its new table behind. The platform must know before suggesting or accepting pt-osc.
+func TestPTOSCTriggersAllowed(t *testing.T) {
+	noSuper, super := func() bool { return false }, func() bool { return true }
+	cases := []struct {
+		name   string
+		values map[string]string
+		super  func() bool
+		want   bool
+	}{
+		{"binlog on, trust off, no SUPER: triggers refused", map[string]string{"log_bin": "ON", "log_bin_trust_function_creators": "OFF"}, noSuper, false},
+		{"binlog on, trust on", map[string]string{"log_bin": "ON", "log_bin_trust_function_creators": "ON"}, noSuper, true},
+		{"binlog on, trust off, SUPER", map[string]string{"log_bin": "ON", "log_bin_trust_function_creators": "OFF"}, super, true},
+		{"binlog off", map[string]string{"log_bin": "OFF", "log_bin_trust_function_creators": "OFF"}, noSuper, true},
+		{"numeric values as some versions report them", map[string]string{"log_bin": "1", "log_bin_trust_function_creators": "1"}, noSuper, true},
+	}
+	for _, tc := range cases {
+		if got := ptoscTriggersAllowed(tc.values, tc.super); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	for _, want := range []string{"log_bin_trust_function_creators", "Use gh-ost or native", "ask a DBA"} {
+		if !strings.Contains(ptoscTriggersNotAllowedMessage, want) {
+			t.Errorf("the refusal must give the reason and the next step: missing %q", want)
+		}
+	}
+}
+
+// One read of the target answers for both tools; a target that cannot be read rules nothing out.
+func TestQueryOnlineDDLTargetReadiness(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("SHOW VARIABLES WHERE Variable_name IN").WillReturnRows(sqlmock.NewRows([]string{"Variable_name", "Value"}).
+		AddRow("log_bin", "ON").AddRow("binlog_format", "ROW").AddRow("binlog_row_image", "FULL").AddRow("log_bin_trust_function_creators", "OFF"))
+	mock.ExpectQuery("SHOW GRANTS").WillReturnRows(sqlmock.NewRows([]string{"Grants"}).
+		AddRow("GRANT SELECT, INSERT, ALTER, TRIGGER ON *.* TO `db_migrator`@`%`"))
+	got := queryOnlineDDLTargetReadiness(context.Background(), db)
+	if !got.Checked || !got.GhostReady || got.PTOSCReady {
+		t.Fatalf("Aurora with binlog on and the trust setting off: gh-ost ready, pt-osc not; got %+v", got)
+	}
+
+	mock.ExpectQuery("SHOW VARIABLES WHERE Variable_name IN").WillReturnError(context.DeadlineExceeded)
+	if got := queryOnlineDDLTargetReadiness(context.Background(), db); got.Checked {
+		t.Fatalf("an unreadable target must be reported as not checked: %+v", got)
+	}
+}

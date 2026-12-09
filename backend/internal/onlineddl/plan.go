@@ -128,7 +128,9 @@ func SuggestPlan(in PlanInput) PlanSuggestion {
 	}
 
 	if stmt.addsUniqueKey {
-		return bySize(in, PlanCategoryUniqueKey, PlanReasonUniqueKeyChange, PlanStatusConfirmed)
+		// A new unique or primary key changes which data the table accepts, so a person confirms it even on a
+		// small table, where the native ALTER is safe for existing rows (it fails on a duplicate).
+		return bySize(in, PlanCategoryUniqueKey, PlanReasonUniqueKeyChange, PlanStatusNeedsConfirm)
 	}
 
 	instant := probe.found && probe.algorithm == "INSTANT"
@@ -200,8 +202,11 @@ func nativeOrTool(in PlanInput, stmt planStatement, category int, reason string)
 	return toolOnly(in, stmt, category, reason)
 }
 
-// toolOnly suggests gh-ost, or pt-osc when gh-ost cannot be used. The platform never swaps the tool on
-// its own later: if the dry-run of the suggested tool fails, a person chooses another mode on the platform.
+// toolOnly suggests gh-ost, or pt-osc when gh-ost cannot be used, and confirms the suggestion itself: the
+// statements that reach here cannot lose or change data (narrowing column changes and new unique keys are
+// handled before), the plan shows which statement uses which tool before anyone presses Execute, and the
+// tool's dry-run runs right before the statement. Only statements that can affect data wait for a person.
+// The platform never swaps the tool later: if the dry-run fails, a person chooses another mode.
 func toolOnly(in PlanInput, stmt planStatement, category int, reason string) PlanSuggestion {
 	if stmt.toolUnsupported {
 		return needsManual(category, reason, PlanDetailToolUnsupported)
@@ -216,7 +221,7 @@ func toolOnly(in PlanInput, stmt planStatement, category int, reason string) Pla
 	if len(tools) == 0 {
 		return needsManual(category, reason, PlanDetailToolsUnavailable)
 	}
-	return PlanSuggestion{Category: category, Mode: tools[0], Status: PlanStatusNeedsConfirm, Reason: reason}
+	return PlanSuggestion{Category: category, Mode: tools[0], Status: PlanStatusConfirmed, Reason: reason}
 }
 
 type planProbe struct {
