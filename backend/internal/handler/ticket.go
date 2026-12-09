@@ -36,21 +36,24 @@ import (
 )
 
 type TicketHandler struct {
-	tickets                 *repository.TicketRepo
-	rollbacks               *repository.TicketRollbackRepo
-	queryAccess             *repository.QueryAccessRepo
-	exports                 *repository.ExportRepo
-	audit                   *repository.AuditRepo
-	settings                *repository.SettingsRepo
-	dbConns                 *repository.DBConnectionRepo
-	dbMetadata              *repository.DBMetadataRepo
-	users                   *repository.UserRepo
-	authGroups              *repository.AuthGroupRepo
-	masking                 *maskingRuntime
-	sqlReviewRules          *repository.SQLReviewRuleRepo
-	shadowValidationDB      *sqlx.DB
-	shadowReadonlyPool      *pool.CredentialPoolManager
-	shadowPoolEnabled       bool
+	tickets            *repository.TicketRepo
+	rollbacks          *repository.TicketRollbackRepo
+	queryAccess        *repository.QueryAccessRepo
+	exports            *repository.ExportRepo
+	audit              *repository.AuditRepo
+	settings           *repository.SettingsRepo
+	dbConns            *repository.DBConnectionRepo
+	dbMetadata         *repository.DBMetadataRepo
+	users              *repository.UserRepo
+	authGroups         *repository.AuthGroupRepo
+	masking            *maskingRuntime
+	sqlReviewRules     *repository.SQLReviewRuleRepo
+	shadowValidationDB *sqlx.DB
+	shadowReadonlyPool *pool.CredentialPoolManager
+	shadowPoolEnabled  bool
+	// ddlShadowReviews keeps recent DDL shadow validation results so submitting right after a review does not
+	// repeat it; nil (handlers built directly in tests) means every review runs.
+	ddlShadowReviews        *ddlShadowReviewCache
 	notifRepo               *repository.NotificationRepo
 	broker                  *realtime.Broker
 	lark                    *notification.Dispatcher
@@ -376,6 +379,7 @@ func NewTicketHandler(
 		sqlReviewRules:     sqlReviewRules,
 		shadowValidationDB: shadowValidationDB,
 		shadowReadonlyPool: pool.ShadowValidationPools(),
+		ddlShadowReviews:   newDDLShadowReviewCache(),
 		notifRepo:          notifRepo,
 		broker:             broker,
 		lark:               lark,

@@ -106,7 +106,7 @@
 | `GET /api/tickets/{id}` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；DDL detail 同時回傳 `online_ddl_runs`、不含 secret 的 mode enablement，以及 `online_ddl_eligible_execution_ids`（可用 gh-ost／pt-osc 的語句，僅單句 `ALTER TABLE`，與 dry run／執行共用 parser） |
 | `GET /api/tickets/connections` | `requireTicketsApply` | DB 清單再受 DB Scope 過濾 |
 | `GET /api/tickets/connections/{id}/databases` | `requireTicketsApply` | 目標 DB 或 Redis DB index 選單 |
-| `POST /api/tickets/review` | `requireTicketsApply` | SQL / Redis review、parser、policy、validation |
+| `POST /api/tickets/review` | `requireTicketsApply` | SQL / Redis review、parser、policy、validation。MySQL DDL 的影子表驗證結果會保留 5 分鐘（最多 200 筆，存在單一 app 行程的記憶體中）：審查後直接送單、或重複審查相同內容時重用，不再重建影子表（分區多的表建影子表需數秒）。只有連線、資料庫、語句、審查規則、metadata 快照中的表統計，以及目標資料庫各表的定義時間（`information_schema.TABLES.CREATE_TIME`）都相同時才重用；含錯誤的結果、跨資料庫的語句、讀不到目標庫時不重用。重用時 log `mysql ddl shadow validation reused` |
 | `POST /api/tickets/retry-workflow-resolution-batch` | `requireSettingsWrite` | 批次重試需要管理員處理的 workflow resolution |
 | `POST /api/tickets` | `requireTicketsApply` | 建立 DDL / DML / Redis / Query Access 工單；不接受 `sql_export` 與 `sensitive_query_access` |
 | `POST /api/tickets/{id}/approve` | `requireTicketWorkflowReview` | 依 ticket type 二次檢查 reviewer 權限 |
