@@ -143,22 +143,37 @@ func TestLarkPlanCardExpandedShowsSQLOnceWithThePlan(t *testing.T) {
 	}
 }
 
-// A ticket with many long statements must not push the card past Lark's size limit: the listing stays
-// within the SQL budget the card had before and says how many statements were left out.
+// Lark rejects a card above about 30KB (bytes). A ticket with many long statements, Chinese comments
+// included, must stay well below that: the listing keeps to its byte budget and says how many statements
+// were left out, while an ordinary long ticket is shown in full.
 func TestLarkPlanCardSQLListingStaysWithinTheBudget(t *testing.T) {
-	var plans []model.TicketExecutionPlan
-	var executions []model.TicketExecution
-	for i := 1; i <= 40; i++ {
-		plans = append(plans, model.TicketExecutionPlan{ExecutionID: uint64(i), Mode: onlineddl.ModeGhost, Status: onlineddl.PlanStatusNeedsConfirm})
-		executions = append(executions, model.TicketExecution{ID: uint64(i), Seq: i, SQLStmt: "ALTER TABLE t MODIFY v BIGINT COMMENT '" + strings.Repeat("x", 300) + "'"})
+	build := func(count int, comment string) string {
+		var plans []model.TicketExecutionPlan
+		var executions []model.TicketExecution
+		for i := 1; i <= count; i++ {
+			plans = append(plans, model.TicketExecutionPlan{ExecutionID: uint64(i), Mode: onlineddl.ModeGhost, Status: onlineddl.PlanStatusConfirmed})
+			executions = append(executions, model.TicketExecution{ID: uint64(i), Seq: i, SQLStmt: "ALTER TABLE t MODIFY v BIGINT COMMENT '" + comment + "'"})
+		}
+		return buildLarkPlanCardView(plans, executions).sqlWithPlan()
 	}
-	listing := buildLarkPlanCardView(plans, executions).sqlWithPlan()
-	shown := strings.Count(listing, "```sql")
-	if shown == 0 || shown >= 40 || len([]rune(listing)) > larkPlanSQLBudget+shown*120+200 {
-		t.Fatalf("listing shows %d statements in %d characters", shown, len([]rune(listing)))
+
+	// 20 statements of about 340 characters: 6.8KB, shown in full (the old 3,000-character limit cut it off).
+	full := build(20, strings.Repeat("x", 300))
+	if strings.Count(full, "```sql") != 20 || strings.Contains(full, "句未顯示") {
+		t.Fatalf("an ordinary long ticket must be shown in full: %d statements", strings.Count(full, "```sql"))
 	}
-	if !strings.Contains(listing, "句未顯示，請到平台查看完整內容") {
-		t.Fatalf("the listing must say that statements were left out: %q", listing[len(listing)-80:])
+
+	// 40 statements with Chinese comments: about 37KB of SQL, far over what a card can hold.
+	long := build(40, strings.Repeat("註", 300))
+	shown := strings.Count(long, "```sql")
+	if shown == 0 || shown >= 40 || len(long) > larkPlanSQLBudgetBytes+shown*200+300 {
+		t.Fatalf("listing shows %d statements in %d bytes", shown, len(long))
+	}
+	if len(long) > 20000 {
+		t.Fatalf("listing is %d bytes; with the fields and description the card would approach Lark's 30KB limit", len(long))
+	}
+	if !strings.Contains(long, "句未顯示，請到平台查看完整內容") {
+		t.Fatalf("the listing must say that statements were left out: %q", long[len(long)-90:])
 	}
 }
 
@@ -176,13 +191,14 @@ func TestLarkPlanCardShowsTargetTableSize(t *testing.T) {
 		{ExecutionID: 2, Mode: onlineddl.ModeNative, Status: onlineddl.PlanStatusConfirmed, Reasons: model.NullableJSON(`{"reason":"instant","table":"t_small"}`)},
 	}, executions)
 	listing := view.sqlWithPlan()
-	if !strings.Contains(listing, "目標表 t_order：12.3 GB，約 17,793,146 列\n```sql\nALTER TABLE t_order ADD COLUMN c INT") {
-		t.Errorf("the size must sit between the statement header and its SQL: %q", listing)
+	// Statement, mode, table size and the reason share one line so three statements do not take six lines.
+	if !strings.Contains(listing, "<font color='red'>**第 1 句｜gh-ost｜需確認**</font>｜t_order：12.3 GB，約 17,793,146 列　原生執行會整段擋住寫入\n```sql\nALTER TABLE t_order ADD COLUMN c INT") {
+		t.Errorf("the size must follow the statement header on the same line: %q", listing)
 	}
-	if strings.Count(listing, "目標表") != 1 {
-		t.Errorf("a statement without a recorded size shows no size line: %q", listing)
+	if !strings.Contains(listing, "**第 2 句**｜原生\n```sql") || strings.Count(listing, "約 ") != 1 {
+		t.Errorf("a statement without a recorded size shows no size: %q", listing)
 	}
-	if strings.Contains(view.summary(), "目標表") {
+	if strings.Contains(view.summary(), "t_order") {
 		t.Errorf("the summary card stays one sentence: %q", view.summary())
 	}
 }
