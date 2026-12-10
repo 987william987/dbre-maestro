@@ -894,6 +894,20 @@ def pg_safety(pg_id):
             problems.append(f"{sql}: HTTP {s} must not be reported, got {found}")
     check("PS1 審查提醒會擋住讀寫的 DDL 寫法並給出替代做法；不擋的寫法與本單新建的表不提醒", problems)
 
+    # PS5：對索引操作的語句（REINDEX INDEX、DROP INDEX、ALTER INDEX）SQL 裡沒有表名，
+    # 審查要到目標庫查出索引所屬的表並顯示；不能把索引名稱當成表名。
+    def review_tables(sql):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
+        results = b.get("results", []) if isinstance(b, dict) else []
+        return sorted({t.get("table_name") for r in results for t in r.get("tables") or []})
+    problems = []
+    for sql, want in (("REINDEX INDEX CONCURRENTLY orders_pkey", ["orders"]), ("DROP INDEX CONCURRENTLY uk_users_email", ["users"]),
+                      ("ALTER INDEX orders_pkey RENAME TO orders_pk", ["orders"]), ("DROP VIEW v_orders", []), ("DROP INDEX no_such_index", [])):
+        got = review_tables(sql)
+        if got != want:
+            problems.append(f"{sql}: tables={got}, want {want}")
+    check("PS5 對索引操作的語句顯示索引所屬的表，不把索引或 view 名稱當成表名", problems)
+
     settings = call("GET", "/settings")[1] or {}
     wait_seconds = int(settings.get("ddl_native_lock_wait_timeout_seconds") or 0)
     if not 0 < wait_seconds <= 10:

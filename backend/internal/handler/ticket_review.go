@@ -244,8 +244,14 @@ func (h *TicketHandler) loadReviewTableMetadata(ctx context.Context, dbConnID ui
 	keys := make([]repository.DBObjectSnapshotKey, 0)
 	keyIndexes := make(map[reviewTableTarget]int)
 	statementTargets := make([]statementTarget, 0)
+	// PostgreSQL statements on an index (REINDEX INDEX, DROP INDEX, ALTER INDEX) do not name the table.
+	indexTables := h.resolvePostgresIndexTables(ctx, dbConnID, dialect, statements, selectedDatabase)
 	for _, stmt := range statements {
-		for _, target := range reviewTableTargetsForStatement(dialect, stmt, selectedDatabase) {
+		targets := reviewTableTargetsForStatement(dialect, stmt, selectedDatabase)
+		if extra := indexTables[stmt.Seq]; len(extra) > 0 {
+			targets = dedupeReviewTableTargets(append(targets, extra...))
+		}
+		for _, target := range targets {
 			if strings.TrimSpace(target.database) == "" || strings.TrimSpace(target.schema) == "" || strings.TrimSpace(target.table) == "" {
 				continue
 			}
@@ -511,43 +517,7 @@ func postgresReviewTableTargets(stmt sqlparse.ParsedStatement, selectedDatabase 
 	if !ok || node == nil {
 		return nil
 	}
-	relations := make([]*pg_query.RangeVar, 0, 1)
-	switch {
-	case node.GetInsertStmt() != nil:
-		relations = append(relations, node.GetInsertStmt().Relation)
-	case node.GetUpdateStmt() != nil:
-		relations = append(relations, node.GetUpdateStmt().Relation)
-	case node.GetDeleteStmt() != nil:
-		relations = append(relations, node.GetDeleteStmt().Relation)
-	case node.GetMergeStmt() != nil:
-		relations = append(relations, node.GetMergeStmt().Relation)
-	case node.GetCreateStmt() != nil:
-		relations = append(relations, node.GetCreateStmt().Relation)
-	case node.GetAlterTableStmt() != nil:
-		relations = append(relations, node.GetAlterTableStmt().Relation)
-	// The table a statement works on, so the review shows its row count and size: building an index or
-	// refreshing a view on a large table is a different decision than on a small one.
-	case node.GetIndexStmt() != nil:
-		relations = append(relations, node.GetIndexStmt().Relation)
-	case node.GetRenameStmt() != nil:
-		relations = append(relations, node.GetRenameStmt().Relation)
-	case node.GetCreateTrigStmt() != nil:
-		relations = append(relations, node.GetCreateTrigStmt().Relation)
-	case node.GetCreatePolicyStmt() != nil:
-		relations = append(relations, node.GetCreatePolicyStmt().Table)
-	case node.GetRefreshMatViewStmt() != nil:
-		relations = append(relations, node.GetRefreshMatViewStmt().Relation)
-	case node.GetReindexStmt() != nil:
-		relations = append(relations, node.GetReindexStmt().Relation)
-	case node.GetTruncateStmt() != nil:
-		for _, relation := range node.GetTruncateStmt().Relations {
-			relations = append(relations, relation.GetRangeVar())
-		}
-	case node.GetDropStmt() != nil:
-		relations = append(relations, postgresDropRelations(node.GetDropStmt())...)
-	default:
-		return nil
-	}
+	relations := postgresStatementTables(node)
 	targets := make([]reviewTableTarget, 0, len(relations))
 	for _, relation := range relations {
 		if target := postgresRangeVarReviewTableTarget(relation, selectedDatabase); target != nil {
@@ -555,6 +525,195 @@ func postgresReviewTableTargets(stmt sqlparse.ParsedStatement, selectedDatabase 
 		}
 	}
 	return targets
+}
+
+// postgresStatementTables returns the tables a statement works on, so the review can show their row count
+// and size: building an index on a large table is a different decision than on a small one. Only tables
+// are returned. A statement whose object is an index, a view or a sequence (REINDEX INDEX, DROP INDEX,
+// ALTER INDEX ... RENAME, DROP VIEW) names no table, and showing the object's name in the table column
+// with an empty size would be wrong.
+func postgresStatementTables(node *pg_query.Node) []*pg_query.RangeVar {
+	switch {
+	case node.GetInsertStmt() != nil:
+		return []*pg_query.RangeVar{node.GetInsertStmt().Relation}
+	case node.GetUpdateStmt() != nil:
+		return []*pg_query.RangeVar{node.GetUpdateStmt().Relation}
+	case node.GetDeleteStmt() != nil:
+		return []*pg_query.RangeVar{node.GetDeleteStmt().Relation}
+	case node.GetMergeStmt() != nil:
+		return []*pg_query.RangeVar{node.GetMergeStmt().Relation}
+	case node.GetCreateStmt() != nil:
+		return []*pg_query.RangeVar{node.GetCreateStmt().Relation}
+	case node.GetAlterTableStmt() != nil:
+		// ALTER INDEX / VIEW / SEQUENCE ... SET are AlterTableStmt too.
+		if node.GetAlterTableStmt().GetObjtype() == pg_query.ObjectType_OBJECT_TABLE {
+			return []*pg_query.RangeVar{node.GetAlterTableStmt().Relation}
+		}
+	case node.GetTruncateStmt() != nil:
+		relations := make([]*pg_query.RangeVar, 0, len(node.GetTruncateStmt().Relations))
+		for _, relation := range node.GetTruncateStmt().Relations {
+			relations = append(relations, relation.GetRangeVar())
+		}
+		return relations
+	case node.GetDropStmt() != nil:
+		if node.GetDropStmt().GetRemoveType() == pg_query.ObjectType_OBJECT_TABLE {
+			return postgresDropRelations(node.GetDropStmt())
+		}
+	case node.GetIndexStmt() != nil:
+		return []*pg_query.RangeVar{node.GetIndexStmt().Relation}
+	case node.GetRenameStmt() != nil:
+		rename := node.GetRenameStmt()
+		renamesTable := rename.GetRenameType() == pg_query.ObjectType_OBJECT_TABLE
+		// A column can also belong to a view or a composite type; a table constraint always belongs to a table.
+		renamesPartOfTable := rename.GetRenameType() == pg_query.ObjectType_OBJECT_TABCONSTRAINT ||
+			(rename.GetRenameType() == pg_query.ObjectType_OBJECT_COLUMN && rename.GetRelationType() == pg_query.ObjectType_OBJECT_TABLE)
+		if renamesTable || renamesPartOfTable {
+			return []*pg_query.RangeVar{rename.Relation}
+		}
+	case node.GetCreateTrigStmt() != nil:
+		return []*pg_query.RangeVar{node.GetCreateTrigStmt().Relation}
+	case node.GetCreatePolicyStmt() != nil:
+		return []*pg_query.RangeVar{node.GetCreatePolicyStmt().Table}
+	case node.GetReindexStmt() != nil:
+		// REINDEX TABLE names a table; REINDEX INDEX / SCHEMA / DATABASE do not.
+		if node.GetReindexStmt().GetKind() == pg_query.ReindexObjectType_REINDEX_OBJECT_TABLE {
+			return []*pg_query.RangeVar{node.GetReindexStmt().Relation}
+		}
+	}
+	return nil
+}
+
+// postgresStatementIndexes returns the indexes a statement works on when it names an index instead of a
+// table: REINDEX INDEX, DROP INDEX, ALTER INDEX ... RENAME / SET. In PostgreSQL these do not mention the
+// table (an index name is unique within its schema), unlike MySQL's DROP INDEX idx ON t.
+func postgresStatementIndexes(node *pg_query.Node) []*pg_query.RangeVar {
+	switch {
+	case node.GetReindexStmt() != nil:
+		if node.GetReindexStmt().GetKind() == pg_query.ReindexObjectType_REINDEX_OBJECT_INDEX {
+			return []*pg_query.RangeVar{node.GetReindexStmt().Relation}
+		}
+	case node.GetDropStmt() != nil:
+		if node.GetDropStmt().GetRemoveType() == pg_query.ObjectType_OBJECT_INDEX {
+			return postgresDropRelations(node.GetDropStmt())
+		}
+	case node.GetAlterTableStmt() != nil:
+		if node.GetAlterTableStmt().GetObjtype() == pg_query.ObjectType_OBJECT_INDEX {
+			return []*pg_query.RangeVar{node.GetAlterTableStmt().Relation}
+		}
+	case node.GetRenameStmt() != nil:
+		if node.GetRenameStmt().GetRenameType() == pg_query.ObjectType_OBJECT_INDEX {
+			return []*pg_query.RangeVar{node.GetRenameStmt().Relation}
+		}
+	}
+	return nil
+}
+
+// resolvePostgresIndexTables asks the target database which table each such index belongs to, so the review
+// can show that table's row count and size. Best effort: an index that does not exist yet (created earlier in
+// the same ticket), or a target that cannot be reached within 3 seconds, simply yields no table.
+func (h *TicketHandler) resolvePostgresIndexTables(ctx context.Context, dbConnID uint64, dialect sqlparse.Dialect, statements []sqlparse.ParsedStatement, selectedDatabase string) map[int][]reviewTableTarget {
+	if dialect != sqlparse.DialectPostgres || h.dbConns == nil || strings.TrimSpace(selectedDatabase) == "" {
+		return nil
+	}
+	type wanted struct {
+		seq    int
+		schema string
+		index  string
+	}
+	var lookups []wanted
+	names := map[string]bool{}
+	for _, stmt := range statements {
+		node, ok := stmt.AST.(*pg_query.Node)
+		if !ok || node == nil {
+			continue
+		}
+		for _, index := range postgresStatementIndexes(node) {
+			if name := strings.TrimSpace(index.GetRelname()); name != "" {
+				lookups = append(lookups, wanted{seq: stmt.Seq, schema: strings.TrimSpace(index.GetSchemaname()), index: name})
+				names[name] = true
+			}
+		}
+	}
+	if len(lookups) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	db, cleanup, err := h.openTicketSQLDB(ctx, dbConnID, model.DBCredentialRoleReadonly, &selectedDatabase)
+	if err != nil {
+		return nil
+	}
+	defer cleanup()
+	list := make([]string, 0, len(names))
+	for name := range names {
+		list = append(list, name)
+	}
+	owners, err := queryPostgresIndexOwners(ctx, db, list)
+	if err != nil {
+		slog.Warn("resolve postgres index tables failed", "connection_id", dbConnID, "err", err)
+		return nil
+	}
+	resolved := map[int][]reviewTableTarget{}
+	for _, lookup := range lookups {
+		if owner, ok := pickPostgresIndexOwner(owners[lookup.index], lookup.schema); ok {
+			resolved[lookup.seq] = append(resolved[lookup.seq], reviewTableTarget{database: selectedDatabase, schema: owner.tableSchema, table: owner.table})
+		}
+	}
+	return resolved
+}
+
+type postgresIndexOwner struct {
+	indexSchema string
+	tableSchema string
+	table       string
+}
+
+func queryPostgresIndexOwners(ctx context.Context, db *sql.DB, indexes []string) (map[string][]postgresIndexOwner, error) {
+	placeholders := make([]string, len(indexes))
+	args := make([]any, len(indexes))
+	for i, name := range indexes {
+		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = name
+	}
+	rows, err := db.QueryContext(ctx, `SELECT c.relname, n.nspname, tn.nspname, t.relname
+		FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_class t ON t.oid = i.indrelid
+		JOIN pg_namespace tn ON tn.oid = t.relnamespace
+		WHERE c.relname IN (`+strings.Join(placeholders, ", ")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	owners := map[string][]postgresIndexOwner{}
+	for rows.Next() {
+		var index string
+		var owner postgresIndexOwner
+		if err := rows.Scan(&index, &owner.indexSchema, &owner.tableSchema, &owner.table); err != nil {
+			return nil, err
+		}
+		owners[index] = append(owners[index], owner)
+	}
+	return owners, rows.Err()
+}
+
+// pickPostgresIndexOwner chooses among indexes of the same name in different schemas: the schema the SQL
+// names, else public (the default search path), else the only one there is. An ambiguous name yields none,
+// because showing the size of the wrong table would mislead.
+func pickPostgresIndexOwner(candidates []postgresIndexOwner, schema string) (postgresIndexOwner, bool) {
+	if schema == "" && len(candidates) == 1 {
+		return candidates[0], true
+	}
+	if schema == "" {
+		schema = "public"
+	}
+	for _, candidate := range candidates {
+		if candidate.indexSchema == schema {
+			return candidate, true
+		}
+	}
+	return postgresIndexOwner{}, false
 }
 
 func postgresRangeVarReviewTableTarget(relation *pg_query.RangeVar, selectedDatabase string) *reviewTableTarget {

@@ -433,6 +433,8 @@ PostgreSQL 的語句分類採明確清單（`sqlparse.classifyPostgresStatement`
 | DML 工單裡的 `SELECT`（例如 `SELECT setval(...)`） | 改用 DDL 工單的 `ALTER SEQUENCE ... RESTART WITH n` |
 | DDL 寫在 DML 工單、DML 寫在 DDL 工單 | 改提對應類型的工單 |
 
+**審查結果的表欄位：** 只在語句的對象是表時顯示表名與其列數、大小（建表、`ALTER TABLE`、表或欄位改名、`DROP TABLE`、`TRUNCATE`、`CREATE INDEX ... ON`、`REINDEX TABLE`、建 trigger／policy、DML）。對索引操作的語句（`REINDEX INDEX`、`DROP INDEX`、`ALTER INDEX`）SQL 裡沒有表名，審查會以 readonly 帳號到目標庫的 `pg_index` 查出所屬的表（最多等 3 秒，同名索引存在於多個 schema 而無法判斷、或索引尚不存在時不顯示）。view、序列、materialized view、function 與 `COMMENT ON` 不顯示表。
+
 **執行：** DDL 工單逐句執行、不包交易，所以 `CONCURRENTLY` 系列（建索引、刪索引、`REINDEX`、`REFRESH MATERIALIZED VIEW`、`DETACH PARTITION`）可以執行，同一張工單也可以有多句。`CREATE INDEX CONCURRENTLY` 失敗會留下 `INVALID` 的索引，需以 `DROP INDEX` 或 `REINDEX CONCURRENTLY` 處理。
 
 **等鎖上限：** 執行 DDL 前在該連線設定 `lock_timeout`，秒數沿用 Settings 的「DDL 原生等鎖秒數」。拿不到鎖時語句在上限後放棄（SQLSTATE `55P03`），標為 `lock_wait_timeout`；PostgreSQL 的 DDL 有交易保護，逾時代表沒有任何改動，可用既有的「重試（n/3）」重跑，審批後自動執行也會自動重試。帶 `CONCURRENTLY` 的語句（建索引、刪索引、`REINDEX`、`REFRESH MATERIALIZED VIEW`、`DETACH PARTITION`）不設上限：它們不擋別人、需要等其他交易結束，套用上限會在有長交易時逾時並留下 `INVALID` 的索引。
