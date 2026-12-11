@@ -3573,9 +3573,11 @@ func (h *TicketHandler) runTicketSQL(ticket *model.Ticket, executorID uint64, op
 			continue
 		}
 
-		// Check if ticket was stopped between statements
+		// Check if ticket was stopped between statements. Stop marks a whole-ticket run failed when no
+		// statement is running (for example between statements, or while a dry-run runs), so anything but
+		// executing ends the run here; checking for stopped alone let later statements keep running.
 		current, err := h.tickets.GetByID(ctx, ticket.ID)
-		if err == nil && current != nil && current.Status == model.TicketStatusStopped {
+		if err == nil && current != nil && current.Status != model.TicketStatusExecuting {
 			return
 		}
 
@@ -3586,6 +3588,9 @@ func (h *TicketHandler) runTicketSQL(ticket *model.Ticket, executorID uint64, op
 				executedStatements = append(executedStatements, map[string]any{"seq": execRow.Seq, "sql": ticketStatementAuditSQL(stmt), "mode": plan.Mode, "error": failure})
 				finalStatus = model.TicketStatusFailed
 				break
+			}
+			if h.stoppedBeforeToolStart(ctx, ticket.ID, execRow, executorID) {
+				return
 			}
 			if queueErr := h.queuePlannedOnlineDDL(ctx, ticket, &execRow, executorID, plan); queueErr != nil {
 				message := "queue " + plan.Mode + " failed: " + queueErr.Error()
@@ -4663,11 +4668,10 @@ func (h *TicketHandler) canRetryTicketLockWait(ctx context.Context, ticket *mode
 	return h.canExecuteTicket(ctx, &probe, userID)
 }
 
-func (h *TicketHandler) canExecuteTicket(ctx context.Context, ticket *model.Ticket, userID uint64) (bool, error) {
-	if ticket == nil || !isExecutableTicketType(ticket.TicketType) ||
-		(ticket.Status != model.TicketStatusPendingExecution && ticket.Status != model.TicketStatusExecuting) {
-		return false, nil
-	}
+// workflowSeparationAllows applies the workflow rules that keep one person from carrying a change alone: by
+// default the submitter does not execute their own ticket and the reviewer does not execute what they
+// approved. The workflow safety exceptions (self_execute, multi_step) list who may anyway.
+func (h *TicketHandler) workflowSeparationAllows(ctx context.Context, ticket *model.Ticket, userID uint64) (bool, error) {
 	if ticket.SubmitterID == userID {
 		allowed, err := workflowBypassAllowed(ctx, h.settings, h.users, userID, workflowBypassSelfExecute)
 		if err != nil || !allowed {
@@ -4679,6 +4683,17 @@ func (h *TicketHandler) canExecuteTicket(ctx context.Context, ticket *model.Tick
 		if err != nil || !allowed {
 			return false, err
 		}
+	}
+	return true, nil
+}
+
+func (h *TicketHandler) canExecuteTicket(ctx context.Context, ticket *model.Ticket, userID uint64) (bool, error) {
+	if ticket == nil || !isExecutableTicketType(ticket.TicketType) ||
+		(ticket.Status != model.TicketStatusPendingExecution && ticket.Status != model.TicketStatusExecuting) {
+		return false, nil
+	}
+	if allowed, err := h.workflowSeparationAllows(ctx, ticket, userID); err != nil || !allowed {
+		return false, err
 	}
 	if !middleware.HasPermission(ctx, permissionTicketExecute) {
 		return false, nil

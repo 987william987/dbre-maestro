@@ -84,7 +84,7 @@ func classifyPostgresStatement(node *pg_query.Node) StatementKind {
 		node.GetDefineStmt() != nil, // CREATE TYPE (base), AGGREGATE, OPERATOR, COLLATION, TEXT SEARCH ...
 		node.GetCreateDomainStmt() != nil,
 		node.GetCreateExtensionStmt() != nil,
-		node.GetCreateSchemaStmt() != nil,
+		postgresCreateSchemaWithoutGrant(node),
 		node.GetCreateFunctionStmt() != nil, // CREATE [OR REPLACE] FUNCTION / PROCEDURE
 		node.GetCreateTrigStmt() != nil,
 		node.GetCreatePolicyStmt() != nil,
@@ -93,14 +93,14 @@ func classifyPostgresStatement(node *pg_query.Node) StatementKind {
 		return StatementKindCreate
 
 	case node.GetAlterTableStmt() != nil, // ALTER TABLE / INDEX / VIEW / SEQUENCE ... SET, ATTACH PARTITION
-		node.GetRenameStmt() != nil, // ALTER ... RENAME [COLUMN | CONSTRAINT] ... TO
+		postgresRenamesSchemaObject(node), // ALTER ... RENAME [COLUMN | CONSTRAINT] ... TO, on table-level objects only
 		node.GetAlterSeqStmt() != nil,
 		node.GetAlterEnumStmt() != nil, // ALTER TYPE ... ADD VALUE
 		node.GetAlterTypeStmt() != nil,
 		node.GetAlterDomainStmt() != nil,
 		node.GetAlterFunctionStmt() != nil,
 		node.GetAlterObjectSchemaStmt() != nil, // ALTER ... SET SCHEMA
-		node.GetAlterOwnerStmt() != nil,
+		postgresChangesSchemaObjectOwner(node), // ALTER FUNCTION / TYPE ... OWNER TO; not databases, schemas or roles
 		node.GetAlterExtensionStmt() != nil,
 		node.GetAlterExtensionContentsStmt() != nil,
 		node.GetAlterPolicyStmt() != nil,
@@ -160,6 +160,10 @@ func PostgresUnsupportedStatementHint(ast any) string {
 		return "Databases, tablespaces and server settings are managed by DBAs outside tickets. Ask a DBA to apply this."
 	case node.GetLockStmt() != nil:
 		return "LOCK TABLE only makes sense inside a transaction the ticket does not expose. Remove it; statements take the locks they need."
+	case node.GetRenameStmt() != nil, node.GetAlterOwnerStmt() != nil:
+		return "Tickets rename tables, columns, indexes, views, sequences, types and functions, and change their owner, but not roles, databases, schemas, tablespaces or other server objects: those are managed by DBAs outside tickets (renaming a role, for example, clears its password). Ask a DBA to apply this."
+	case node.GetCreateSchemaStmt() != nil:
+		return "CREATE SCHEMA with a GRANT element changes privileges, which tickets do not do. Create the schema without the GRANT and ask a DBA for the privileges."
 	}
 	return ""
 }
@@ -210,4 +214,55 @@ func PostgresDDLTraitsOf(sql string) (traits PostgresDDLTraits, ok bool) {
 		}
 	}
 	return traits, true
+}
+
+// postgresSchemaObjectTypes are the objects a ticket may rename or hand to another owner: tables and what
+// belongs to them, plus types and routines. Roles, databases, schemas, tablespaces, publications,
+// subscriptions, foreign servers and the like are managed by DBAs outside tickets: renaming a role, for
+// example, clears its MD5 password and locks the application out.
+var postgresSchemaObjectTypes = map[pg_query.ObjectType]bool{
+	pg_query.ObjectType_OBJECT_TABLE:         true,
+	pg_query.ObjectType_OBJECT_COLUMN:        true,
+	pg_query.ObjectType_OBJECT_TABCONSTRAINT: true,
+	pg_query.ObjectType_OBJECT_DOMCONSTRAINT: true,
+	pg_query.ObjectType_OBJECT_INDEX:         true,
+	pg_query.ObjectType_OBJECT_VIEW:          true,
+	pg_query.ObjectType_OBJECT_MATVIEW:       true,
+	pg_query.ObjectType_OBJECT_SEQUENCE:      true,
+	pg_query.ObjectType_OBJECT_TYPE:          true,
+	pg_query.ObjectType_OBJECT_DOMAIN:        true,
+	pg_query.ObjectType_OBJECT_ATTRIBUTE:     true,
+	pg_query.ObjectType_OBJECT_FUNCTION:      true,
+	pg_query.ObjectType_OBJECT_PROCEDURE:     true,
+	pg_query.ObjectType_OBJECT_ROUTINE:       true,
+	pg_query.ObjectType_OBJECT_AGGREGATE:     true,
+	pg_query.ObjectType_OBJECT_TRIGGER:       true,
+	pg_query.ObjectType_OBJECT_POLICY:        true,
+	pg_query.ObjectType_OBJECT_RULE:          true,
+	pg_query.ObjectType_OBJECT_STATISTIC_EXT: true,
+}
+
+func postgresRenamesSchemaObject(node *pg_query.Node) bool {
+	rename := node.GetRenameStmt()
+	return rename != nil && postgresSchemaObjectTypes[rename.GetRenameType()]
+}
+
+func postgresChangesSchemaObjectOwner(node *pg_query.Node) bool {
+	owner := node.GetAlterOwnerStmt()
+	return owner != nil && postgresSchemaObjectTypes[owner.GetObjectType()]
+}
+
+// postgresCreateSchemaWithoutGrant accepts CREATE SCHEMA unless one of its elements is a GRANT: a schema
+// element may grant privileges on any table (CREATE SCHEMA s GRANT ALL ON TABLE public.accounts TO PUBLIC).
+func postgresCreateSchemaWithoutGrant(node *pg_query.Node) bool {
+	schema := node.GetCreateSchemaStmt()
+	if schema == nil {
+		return false
+	}
+	for _, element := range schema.GetSchemaElts() {
+		if element.GetGrantStmt() != nil {
+			return false
+		}
+	}
+	return true
 }

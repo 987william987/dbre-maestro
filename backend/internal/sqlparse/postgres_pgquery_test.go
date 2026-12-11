@@ -67,6 +67,16 @@ func TestClassifyPostgresStatementAcceptsCommonDDLAndDML(t *testing.T) {
 		{"DROP TRIGGER trg ON t", StatementKindDrop},
 		{"CREATE POLICY p ON t USING (id = 1)", StatementKindCreate},
 		{"CREATE STATISTICS s1 ON a, b FROM t", StatementKindCreate},
+		// Renames and owner changes of table-level objects stay accepted.
+		{"ALTER VIEW v RENAME TO v2", StatementKindAlter},
+		{"ALTER SEQUENCE s RENAME TO s2", StatementKindAlter},
+		{"ALTER TYPE st RENAME TO st2", StatementKindAlter},
+		{"ALTER FUNCTION f() RENAME TO g", StatementKindAlter},
+		{"ALTER FUNCTION f() OWNER TO app", StatementKindAlter},
+		{"ALTER TYPE st OWNER TO app", StatementKindAlter},
+		{"ALTER TRIGGER trg ON t RENAME TO trg2", StatementKindAlter},
+		{"CREATE SCHEMA reporting AUTHORIZATION app", StatementKindCreate},
+		{"CREATE SCHEMA reporting CREATE TABLE daily (d date)", StatementKindCreate},
 		// data changes
 		{"INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET v = EXCLUDED.v", StatementKindInsert},
 		{"INSERT INTO t SELECT * FROM t2 RETURNING id", StatementKindInsert},
@@ -120,6 +130,18 @@ func TestClassifyPostgresStatementRefusesTheRestWithAReason(t *testing.T) {
 		{"DROP DATABASE other", "managed by DBAs outside tickets"},
 		{"ALTER SYSTEM SET work_mem = '1GB'", "managed by DBAs outside tickets"},
 		{"LOCK TABLE t IN ACCESS EXCLUSIVE MODE", "Remove it"},
+		// Renames and owner changes are accepted for table-level objects only. Renaming a role clears its MD5
+		// password and locks the application out; databases, schemas and tablespaces are DBA business too.
+		{"ALTER ROLE app RENAME TO app2", "not roles, databases, schemas, tablespaces"},
+		{"ALTER DATABASE app RENAME TO app2", "Ask a DBA to apply this"},
+		{"ALTER DATABASE app OWNER TO someone", "Ask a DBA to apply this"},
+		{"ALTER SCHEMA reporting OWNER TO someone", "Ask a DBA to apply this"},
+		{"ALTER SCHEMA reporting RENAME TO reports", "Ask a DBA to apply this"},
+		{"ALTER TABLESPACE ts RENAME TO ts2", "Ask a DBA to apply this"},
+		{"ALTER PUBLICATION p RENAME TO p2", "Ask a DBA to apply this"},
+		{"ALTER SERVER s OWNER TO someone", "Ask a DBA to apply this"},
+		// A schema element can grant privileges on any table.
+		{"CREATE SCHEMA s GRANT ALL ON TABLE public.accounts TO PUBLIC", "Create the schema without the GRANT"},
 	}
 	for _, tc := range cases {
 		result, err := ParseSQL(DialectPostgres, tc.sql)

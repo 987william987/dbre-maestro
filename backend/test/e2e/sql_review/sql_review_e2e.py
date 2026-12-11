@@ -684,6 +684,65 @@ def plan_driven_execution():
         problems.append(f"statement 2 must be dry-run with pt-osc when its turn came: {json.dumps(tool_item, ensure_ascii=False)[:400]}")
     check("D6 依計畫整單執行：第 2 句在第 1 句新加的欄位上建索引，輪到它時才跑 Dry-run，依序完成", problems, json.dumps(executions, ensure_ascii=False)[:600])
     statement_by_statement_plan()
+    stop_during_dry_run()
+
+
+def stop_during_dry_run():
+    """整單執行時，外部工具的語句在輪到它時先跑 Dry-run；這段期間按「停止」，工具不可以啟動，
+    後面的語句也不可以繼續跑。曾經的行為是：畫面顯示失敗，但 Dry-run 一通過工具照樣在正式表上啟動。"""
+    sql = ("ALTER TABLE t_small ADD COLUMN e2e_stop_col INT NOT NULL DEFAULT 0 COMMENT 'stop';\n"
+           "ALTER TABLE t_small ADD INDEX idx_e2e_stop_col (e2e_stop_col);\n"
+           "ALTER TABLE t_small ADD COLUMN e2e_stop_after INT NOT NULL DEFAULT 0 COMMENT 'must not run'")
+    s, b = create_ticket("D6s stop during dry-run", "ddl", sql)
+    if s >= 300:
+        check("D6s Dry-run 期間停止", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    base = f"/tickets/{no}/execution-plan"
+    items = call("GET", base)[1].get("items") or []
+    if len(items) != 3:
+        check("D6s Dry-run 期間停止", [f"items={items}"])
+        return
+    second = items[1]
+    us, _ = call("PUT", f"{base}/items/{second['execution_id']}", {"mode": "pt-osc", "version": second["version"]})
+    if us == 422:
+        check("D6s Dry-run 期間停止（本機 Settings 未啟用 pt-osc，略過）", [])
+        return
+    call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+    # Press Stop as soon as statement 2 is in its dry-run.
+    caught = None
+    deadline = time.time() + 60
+    while time.time() < deadline and caught is None:
+        current = {i["execution_id"]: i for i in call("GET", base)[1].get("items") or []}
+        if (current.get(second["execution_id"]) or {}).get("status") == "confirming":
+            caught = call("POST", f"/tickets/{no}/stop", {})
+            break
+        if ticket_status(no) in ("completed", "failed", "stopped"):
+            break
+        time.sleep(0.05)
+    if caught is None:
+        check("D6s Dry-run 期間停止（Dry-run 太快，沒有抓到停止的時機，略過）", [])
+        return
+    time.sleep(8)  # long enough for the dry-run to finish and, before the fix, for the tool to start
+    detail = ticket_detail(no)
+    executions = {e["id"]: e for e in detail.get("executions") or []}
+    runs = [r for r in detail.get("online_ddl_runs") or [] if r.get("execution_id") == second["execution_id"]]
+    third = executions.get(items[2]["execution_id"]) or {}
+    stopped = executions.get(second["execution_id"]) or {}
+    problems = []
+    if caught[0] >= 300:
+        problems.append(f"stop HTTP {caught[0]} {caught[1]}")
+    if runs:
+        problems.append(f"the tool started after Stop: {[(r.get('mode'), r.get('status')) for r in runs]}")
+    if stopped.get("status") != "stopped" or "Nothing was sent to the database" not in (stopped.get("error_msg") or ""):
+        problems.append(f"statement 2 = {stopped.get('status')} {(stopped.get('error_msg') or '')[:160]}")
+    if third.get("status") != "pending":
+        problems.append(f"statement 3 must not run after Stop: {third.get('status')}")
+    if ticket_status(no) == "executing":
+        problems.append("the ticket is still executing")
+    check("D6s 整單執行在 Dry-run 期間停止：工具不啟動、該句標為已停止且未送到資料庫、後面的語句不執行", problems)
 
 
 def statement_by_statement_plan():
@@ -830,6 +889,12 @@ PG_ACCEPTED = [
      "SELECT email FROM users WHERE id = 2001", "m@x.io"),
 ]
 
+# 審查要擋下的危險寫法（rule, ticket type, sql）：CTE 裡沒有 WHERE 的 DELETE 看起來像 SELECT，但會刪掉整張表。
+PG_RULE_HITS = [
+    ("dml_no_where", "dml", "WITH gone AS (DELETE FROM orders RETURNING 1) SELECT count(*) FROM gone"),
+    ("dml_no_where", "dml", "WITH changed AS (UPDATE users SET name = 'x' RETURNING id) SELECT * FROM changed"),
+]
+
 PG_REFUSED = [
     # (ticket type, sql, what the refusal must say)
     ("ddl", "GRANT SELECT ON orders TO PUBLIC", "Ask a DBA to apply them"),
@@ -841,6 +906,10 @@ PG_REFUSED = [
     ("dml", "BEGIN; UPDATE orders SET status = 'paid' WHERE id = 11; COMMIT", "Remove BEGIN / COMMIT / ROLLBACK"),
     ("dml", "SELECT setval('seq_order_no', 9000)", "ALTER SEQUENCE ... RESTART WITH n in a DDL ticket"),
     ("dml", "COPY users (id, email) FROM STDIN", "Use INSERT statements"),
+    # 改名與改 owner 只接受表層級的物件；改角色名稱會清掉它的 MD5 密碼，讓應用程式登不進去。
+    ("ddl", "ALTER ROLE postgres RENAME TO app2", "not roles, databases, schemas, tablespaces"),
+    ("ddl", "ALTER DATABASE e2e_app OWNER TO postgres", "Ask a DBA to apply this"),
+    ("ddl", "CREATE SCHEMA s2 GRANT ALL ON TABLE public.users TO PUBLIC", "Create the schema without the GRANT"),
 ]
 
 
@@ -1022,6 +1091,11 @@ def group_p():
         check(label, problems)
 
     pg_safety(pg_id)
+
+    for index, (rule, ticket_type, sql) in enumerate(PG_RULE_HITS, 1):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})
+        codes = [i.get("code") for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or []]
+        check(f"PW{index} 審查擋下 CTE 裡沒有 WHERE 的修改：{sql[:44]}", [] if rule in codes else [f"HTTP {s} codes={codes}"])
 
     for index, (ticket_type, sql, want) in enumerate(PG_REFUSED, 1):
         s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})

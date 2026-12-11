@@ -300,20 +300,46 @@ func checkDMLNoWhereAST(stmt tidbast.StmtNode) error {
 	return nil
 }
 
+// checkDMLNoWherePostgresAST reports an UPDATE or DELETE without WHERE, also when it sits in a WITH clause:
+// WITH gone AS (DELETE FROM users RETURNING 1) SELECT count(*) FROM gone deletes every row although the
+// statement reads as a SELECT. PostgreSQL DML has no EXPLAIN row check and no rollback statements, so this
+// rule is the main guard. MERGE is not checked: it always carries an ON condition that limits the rows.
 func checkDMLNoWherePostgresAST(node *pg_query.Node) error {
-	switch {
-	case node == nil:
-		return nil
-	case node.GetUpdateStmt() != nil:
-		if node.GetUpdateStmt().WhereClause == nil {
-			return issueErr("dml_no_where", "UPDATE/DELETE 缺少 WHERE 條件", nil)
-		}
-	case node.GetDeleteStmt() != nil:
-		if node.GetDeleteStmt().WhereClause == nil {
-			return issueErr("dml_no_where", "UPDATE/DELETE 缺少 WHERE 條件", nil)
-		}
+	if postgresUnboundedModification(node) {
+		return issueErr("dml_no_where", "UPDATE/DELETE 缺少 WHERE 條件", nil)
 	}
 	return nil
+}
+
+func postgresUnboundedModification(node *pg_query.Node) bool {
+	if node == nil {
+		return false
+	}
+	var with *pg_query.WithClause
+	switch {
+	case node.GetUpdateStmt() != nil:
+		if node.GetUpdateStmt().WhereClause == nil {
+			return true
+		}
+		with = node.GetUpdateStmt().GetWithClause()
+	case node.GetDeleteStmt() != nil:
+		if node.GetDeleteStmt().WhereClause == nil {
+			return true
+		}
+		with = node.GetDeleteStmt().GetWithClause()
+	case node.GetInsertStmt() != nil:
+		with = node.GetInsertStmt().GetWithClause()
+	case node.GetSelectStmt() != nil:
+		with = node.GetSelectStmt().GetWithClause()
+	case node.GetMergeStmt() != nil:
+		with = node.GetMergeStmt().GetWithClause()
+	}
+	for _, cte := range with.GetCtes() {
+		if postgresUnboundedModification(cte.GetCommonTableExpr().GetCtequery()) {
+			return true
+		}
+	}
+	return false
 }
 
 func checkDDLTableCommentAST(stmt tidbast.StmtNode) error {

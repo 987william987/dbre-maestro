@@ -275,7 +275,13 @@ func (h *TicketHandler) canChangeExecutionPlan(ctx context.Context, ticket *mode
 	if ticket.Status == model.TicketStatusPendingExecution {
 		return h.canExecuteTicket(ctx, ticket, actor)
 	}
-	// After execution started the ticket is executing or failed; check as for a running ticket.
+	// After execution started, the DBA / admin groups may take over too (a ticket run automatically has no
+	// executor), so the check is the one for stopping a running ticket. Changing the plan or retrying
+	// executes statements, though, so the workflow separation still applies: a DBA who submitted (or
+	// approved) the ticket may not run it this way unless the workflow safety exceptions allow it.
+	if allowed, err := h.workflowSeparationAllows(ctx, ticket, actor); err != nil || !allowed {
+		return false, err
+	}
 	probe := *ticket
 	probe.Status = model.TicketStatusExecuting
 	return h.canStopTicket(ctx, &probe, actor)
@@ -582,7 +588,7 @@ func (h *TicketHandler) forbidExecutionPlanChange(w http.ResponseWriter, r *http
 		return
 	}
 	h.logForbiddenTicketAccess(r, ticket, action, "not_executor")
-	planError(w, http.StatusForbidden, "not_executor", "Only the executors assigned to this ticket by its workflow rule can change or confirm the execution plan, and by default not the person who submitted or reviewed it. Ask one of the executors listed on the ticket, or ask an administrator to add you to the executor group.")
+	planError(w, http.StatusForbidden, "not_executor", "Only the executors assigned to this ticket by its workflow rule (and, once it has started, the DBA and admin groups) can change the execution plan or retry a statement, and by default not the person who submitted or reviewed it. Ask one of them, or ask an administrator to add you to the workflow safety exceptions.")
 }
 
 // ticketDetailExecutionPlan returns the plan items shown on the ticket page: always a list, empty for

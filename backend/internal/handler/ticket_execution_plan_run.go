@@ -409,6 +409,9 @@ func (h *TicketHandler) runPlannedToolStatementSafely(ticket *model.Ticket, exec
 	if passed, _ := h.dryRunBeforeStatement(ctx, ticket, execution, actor); !passed {
 		return
 	}
+	if h.stoppedBeforeToolStart(ctx, ticket.ID, execution, actor) {
+		return
+	}
 	plan, err := h.tickets.GetExecutionPlan(ctx, ticket.ID, execution.ID)
 	if err != nil || plan == nil {
 		return
@@ -514,4 +517,25 @@ func (h *TicketHandler) RetryStatement(w http.ResponseWriter, r *http.Request) {
 	h.publishTicketUpdateByID(r.Context(), ticket.ID, ticket, &actor)
 	updated, _ := h.tickets.GetByID(r.Context(), ticket.ID)
 	jsonOK(w, updated)
+}
+
+// stoppedBeforeToolStart is checked after a dry-run passes and right before the statement is handed to
+// gh-ost / pt-osc. A dry-run takes up to 5 minutes, and Stop during it finds no running statement: it only
+// changes the ticket status. Without this check the tool started on the real table anyway once the dry-run
+// passed. When the ticket is no longer executing, the statement is marked stopped (never sent to the
+// database) and true is returned; the caller must not start the tool.
+func (h *TicketHandler) stoppedBeforeToolStart(ctx context.Context, ticketID uint64, execution model.TicketExecution, actor uint64) bool {
+	current, err := h.tickets.GetByID(ctx, ticketID)
+	if err != nil || current == nil {
+		// Without the current state the safe choice is not to start a tool that rewrites a table.
+		_ = h.tickets.MarkExecutionStopped(ctx, execution.ID, fmt.Sprintf("Statement #%d was not run: the ticket state could not be read after its dry-run, so the tool was not started. Nothing was sent to the database; reload the ticket and retry.", execution.Seq))
+		return true
+	}
+	if current.Status == model.TicketStatusExecuting {
+		return false
+	}
+	_ = h.tickets.MarkExecutionStopped(ctx, execution.ID, fmt.Sprintf("Statement #%d was not run: the ticket was stopped while its dry-run ran, so the tool was not started. Nothing was sent to the database.", execution.Seq))
+	h.publishTicketUpdateByID(ctx, ticketID, current, &actor)
+	h.queueLarkTicketCardSync(ticketID)
+	return true
 }

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jmoiron/sqlx"
 	"net/http"
 	"strings"
 	"testing"
@@ -387,6 +389,62 @@ func TestPostgresInvalidIndexMessage(t *testing.T) {
 	for _, want := range []string{"INVALID index", "public.uk_orders_status", "DROP INDEX CONCURRENTLY public.uk_orders_status", "REINDEX INDEX CONCURRENTLY public.uk_orders_status", "Submit a DDL ticket"} {
 		if !strings.Contains(message, want) {
 			t.Errorf("message %q does not contain %q", message, want)
+		}
+	}
+}
+
+// After a ticket starts, changing a statement's plan or retrying it executes statements, so the workflow
+// separation must hold there too: by default the submitter may not run their own ticket and the reviewer
+// may not run what they approved, even as a DBA. Retrying used the "may stop" check alone, which lets any
+// DBA through, so a DBA who submitted the ticket could run it. Who may anyway is set in the workflow safety
+// exceptions (self_execute for the submitter, multi_step for the reviewer).
+func TestChangingThePlanAfterStartKeepsTheWorkflowSeparation(t *testing.T) {
+	db, _, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := &TicketHandler{users: repository.NewUserRepo(sqlxDB), settings: repository.NewSettingsRepo(sqlxDB, nil), tickets: repository.NewTicketRepo(sqlxDB)}
+
+	submitter, reviewer, otherDBA := uint64(7), uint64(8), uint64(9)
+	planBatch := model.TicketExecutionRunModePlanBatch
+	ticket := &model.Ticket{ID: 1, TicketType: model.TicketTypeDDL, Status: model.TicketStatusFailed, ExecutionRunMode: &planBatch,
+		SubmitterID: submitter, ReviewerID: &reviewer}
+
+	// Every actor is a DBA (not an all-permissions admin); the exceptions are what each case configures.
+	request := func(selfExecute, multiStep []model.AuthGroup) context.Context {
+		ctx := withAccessCache(context.WithValue(context.Background(), middleware.CtxPermissions, []string{permissionTicketExecute}))
+		cache := accessCacheFrom(ctx)
+		for _, id := range []uint64{submitter, reviewer, otherDBA} {
+			cache.allPermissions[id] = false
+			cache.authGroups[id] = []model.AuthGroup{model.AuthGroupDBA}
+		}
+		cache.bypass[workflowBypassSelfExecute] = accessCacheBypass{groups: selfExecute}
+		cache.bypass[workflowBypassMultiStep] = accessCacheBypass{groups: multiStep}
+		cache.bypass[workflowBypassSelfReview] = accessCacheBypass{}
+		// The workflow rule names no executor: only the DBA group can take over, as on an automatic run.
+		cache.snapshots[ticket.ID] = &model.TicketWorkflowSnapshot{TicketID: ticket.ID}
+		return ctx
+	}
+	none := []model.AuthGroup{}
+	dbaException := []model.AuthGroup{model.AuthGroupDBA}
+	cases := []struct {
+		name                   string
+		actor                  uint64
+		selfExecute, multiStep []model.AuthGroup
+		want                   bool
+	}{
+		{"a DBA who submitted the ticket is refused by default", submitter, none, none, false},
+		{"a DBA who approved the ticket is refused by default", reviewer, none, none, false},
+		{"another DBA may take the ticket over", otherDBA, none, none, true},
+		{"the submitter may when the self-execute exception lists the DBA group", submitter, dbaException, none, true},
+		{"the reviewer may when the multi-step exception lists the DBA group", reviewer, none, dbaException, true},
+	}
+	for _, tc := range cases {
+		allowed, err := handler.canChangeExecutionPlan(request(tc.selfExecute, tc.multiStep), ticket, tc.actor)
+		if err != nil || allowed != tc.want {
+			t.Errorf("%s: allowed=%v err=%v, want %v", tc.name, allowed, err, tc.want)
 		}
 	}
 }
