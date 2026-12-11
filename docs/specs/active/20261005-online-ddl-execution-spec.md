@@ -3,6 +3,17 @@
 > 狀態：In progress；O1-O7 已完成，O8 尚未完成
 > 適用範圍：MySQL／Aurora MySQL DDL Ticket execution
 
+## 2026-12 之後的延伸：執行計畫
+
+本文件描述 2026-10 的第一版：外部工具（gh-ost／pt-osc）只能在逐句執行時由人選擇，整單執行、定時執行與審批後自動執行一律原生。2026-12 加入「執行計畫」後，以下幾點已不同，細節以 Lark 的《DDL 自動選擇執行方式與執行計畫 規格 v6》與 [`docs/reference/backend-api-and-permissions.md`](../../reference/backend-api-and-permissions.md) 為準，本文件其餘內容仍是工具執行層（runner、參數、控制、結果核對）的設計基線。
+
+- **平台自動建議執行方式：** MySQL DDL 工單進入待執行時，平台為每一句建議 Native／gh-ost／pt-osc 並存成計畫（`ticket_execution_plans`）；執行者可在網頁逐句修改，儲存即確認。
+- **新增執行模式 `plan_batch`（依計畫整單執行）：** 工單的 `execution_run_mode` 原有 `batch`（整單、全部原生）與 `manual_statement`（逐句）。有執行計畫的 DDL 工單整單執行時改用 `plan_batch`：依計畫逐句進行，原生的直接執行，gh-ost／pt-osc 的交給工具，工具結束後自動接續下一句；任一句失敗即停。審批後自動執行同樣依計畫進行（「已確認決策」第 7 點的「batch、scheduled 與 `auto_after_approval` 維持既有 Native 行為」只剩定時執行仍限全部原生）。
+- **Dry-run 的時機：** 不再是可選的手動步驟。外部工具的語句在輪到它執行時由平台先跑 Dry-run，通過才交給工具；失敗則該句標為未送到資料庫，可換方式後重試。平台不會自行替換工具。
+- **Lark 卡片：** 本文件將卡片列為不在範圍內；現在待執行卡會顯示計畫與目標表大小，並提供確認計畫、執行、暫停、恢復、取消與重試。
+- **Change Plan 子工單：** 目前不產生執行計畫、維持原生執行；已決定要納入，設計待定（見 [工程待辦](../../TODOS.md) 第 12 項）。
+- **API token 不能開始執行：** 執行、逐句執行與兩種重試只接受登入平台的 session，以身分提供者 token 呼叫（腳本、AI skill）回 403 `interactive_session_required`。
+
 ## 目標
 
 在不改變既有審批、executor resolution、通知與 Native DDL 行為的前提下，讓 DBA 對每一筆合格的 MySQL `ALTER TABLE` statement 選擇 `Native Online DDL`、`gh-ost` 或 `pt-osc`。執行前可使用工具原生 dry-run 並保存參數；執行中提供持久化進度、Pause、Resume、Cancel，並在 gh-ost 原生支援範圍內調整節流參數。

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OnlineDDLExecutionPanel } from './OnlineDDLExecutionPanel'
 import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
-import type { OnlineDDLRun, TicketExecution } from '@/shared/types/ticket'
+import type { ExecutionPlanItem, OnlineDDLRun, TicketExecution } from '@/shared/types/ticket'
 
 vi.mock('@/modules/tickets/api', () => ({
   dryRunOnlineDDL: vi.fn(),
@@ -53,6 +53,16 @@ describe('OnlineDDLExecutionPanel', () => {
     expect(screen.getByRole('option', { name: 'gh-ost' })).toBeDisabled()
     expect(screen.getByRole('option', { name: 'pt-osc' })).toBeDisabled()
     expect(screen.getByRole('option', { name: 'Native' })).toBeEnabled()
+  })
+
+  // pt-osc passes its dry-run on a database that refuses triggers and then fails seconds into the real run,
+  // leaving its new table behind. The option must not be selectable there, and must say why.
+  it('shows a tool the target database cannot run as unavailable, with the reason', () => {
+    render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={{ 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true, unavailable: true } }} canExecute canStop busy={false} {...callbacks} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Statement 1 execution mode' }))
+    expect(screen.getByRole('option', { name: 'pt-osc (this database refuses triggers)' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('option', { name: 'gh-ost' })).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('does not offer MySQL-only tools when the API returns no supported modes', () => {
@@ -162,6 +172,178 @@ describe('OnlineDDLExecutionPanel', () => {
 	renderPanel(run)
 	fireEvent.click(screen.getByRole('button', { name: 'Manage statement 1 gh-ost' }))
 	expect(screen.getAllByText('None')).toHaveLength(6)
+  })
+
+  describe('with an execution plan', () => {
+    const bothModes = { 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true } }
+    const plan = (overrides: Partial<ExecutionPlanItem>): ExecutionPlanItem => ({
+      id: 1, ticket_id: 3, execution_id: 7, mode: 'native', preset: '', category: 5, reasons: { reason: 'instant' }, status: 'confirmed', source: 'suggested', version: 4, ...overrides,
+    })
+
+    // The whole point of the plan: the executor starts from what the platform suggested, not from Native.
+    it('starts from the suggested mode and shows why it was suggested', () => {
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: 'gh-ost', status: 'needs_confirm', category: 6, reasons: { reason: 'add_index', rows: 9000000, threshold: 5000000 } })} onPlanSave={vi.fn(async () => undefined)} />)
+
+      const dropdown = screen.getByRole('button', { name: 'Statement 1 execution mode' })
+      expect(dropdown).toHaveTextContent('gh-ost')
+      expect(dropdown.closest('[title]')).toHaveAttribute('title', expect.stringContaining('Adds an index without rebuilding the table'))
+    })
+
+    // A choice made in the row must reach the plan, otherwise whole-ticket execution would ignore it.
+    // An external tool is saved only when the executor says so, after seeing its parameters.
+    it('saves an external tool into the plan only after "Save to plan"', async () => {
+      const onPlanSave = vi.fn(async () => undefined)
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks} plan={plan({})} onPlanSave={onPlanSave} />)
+
+      chooseMode('Statement 1 execution mode', 'pt-osc')
+      expect(await screen.findByRole('dialog')).toHaveTextContent('only after you press "Save to plan"')
+      expect(onPlanSave).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save to plan' }))
+      await waitFor(() => expect(onPlanSave).toHaveBeenCalledWith('pt-osc', expect.objectContaining({ ptosc: expect.objectContaining({ chunk_size: 1000 }) }), 'standard'))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+
+    // Closing the dialog must not leave the row looking as if the tool had been chosen: the row would
+    // then execute with a mode the plan does not hold.
+    it('goes back to the planned mode when the settings dialog is closed without saving', async () => {
+      const onPlanSave = vi.fn(async () => undefined)
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks} plan={plan({})} onPlanSave={onPlanSave} />)
+
+      chooseMode('Statement 1 execution mode', 'gh-ost')
+      await screen.findByRole('dialog')
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Statement 1 execution mode' })).toHaveTextContent('Native')
+      expect(onPlanSave).not.toHaveBeenCalled()
+    })
+
+    // A failed dry-run sent nothing to the database, so another mode can still be chosen and saved; the
+    // statement is then retried from the row, not executed again from this panel. Any other failure may
+    // have changed the table and must stay locked.
+    it('lets a statement whose dry-run failed switch mode, but offers no Execute', async () => {
+      const onPlanSave = vi.fn(async () => undefined)
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={{ ...execution, status: 'failed', interruption_reason: 'dry_run_failed' }} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: 'gh-ost', status: 'needs_manual' })} onPlanSave={onPlanSave} />)
+
+      expect(screen.queryByRole('button', { name: 'Execute' })).not.toBeInTheDocument()
+      chooseMode('Statement 1 execution mode', 'pt-osc')
+      fireEvent.click(await screen.findByRole('button', { name: 'Save to plan' }))
+      await waitFor(() => expect(onPlanSave).toHaveBeenCalledWith('pt-osc', expect.anything(), 'standard'))
+    })
+
+    it('keeps a statement that failed for another reason locked', () => {
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={{ ...execution, status: 'failed', interruption_reason: 'lock_wait_timeout' }} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: 'native' })} onPlanSave={vi.fn(async () => undefined)} />)
+
+      expect(screen.getByRole('button', { name: 'Statement 1 execution mode' })).toBeDisabled()
+    })
+
+    // The dialog must describe what really happens: the dry-run is not run on save any more.
+    it('tells the executor that the dry-run runs when the statement\'s turn comes', async () => {
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks} plan={plan({})} onPlanSave={vi.fn(async () => undefined)} />)
+
+      chooseMode('Statement 1 execution mode', 'gh-ost')
+      expect(await screen.findByRole('dialog')).toHaveTextContent('dry-run when this statement\'s turn comes')
+    })
+
+    it('saves Native at once because it has nothing to configure', async () => {
+      const onPlanSave = vi.fn(async () => undefined)
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: 'gh-ost', status: 'needs_confirm' })} onPlanSave={onPlanSave} />)
+
+      chooseMode('Statement 1 execution mode', 'Native')
+
+      await waitFor(() => expect(onPlanSave).toHaveBeenCalledWith('native'))
+    })
+
+    // For statements the platform refuses to decide, the executor must see what each mode risks first.
+    it('shows the risk of every mode before saving a choice for a statement that needs a decision', async () => {
+      const onPlanSave = vi.fn(async () => undefined)
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: '', status: 'needs_manual', category: 3, reasons: { reason: 'unique_key_change', detail: 'over_threshold', rows: 9000000, threshold: 5000000 } })} onPlanSave={onPlanSave} />)
+
+      expect(screen.getByRole('button', { name: 'Execute' })).toBeDisabled()
+      chooseMode('Statement 1 execution mode', 'gh-ost')
+
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog).toHaveTextContent('duplicate rows are skipped without an error')
+      expect(dialog).toHaveTextContent('Fails and leaves the data untouched')
+      expect(dialog).toHaveTextContent('By default it refuses to add a unique key')
+      expect(onPlanSave).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Choose gh-ost' }))
+      expect(onPlanSave).not.toHaveBeenCalled()
+      fireEvent.click(await screen.findByRole('button', { name: 'Save to plan' }))
+      await waitFor(() => expect(onPlanSave).toHaveBeenCalledWith('gh-ost', expect.anything(), 'standard'))
+    })
+
+    it('does not save anything when the risk dialog is cancelled', async () => {
+      const onPlanSave = vi.fn(async () => undefined)
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: '', status: 'needs_manual', category: 4, reasons: { reason: 'narrowing_change', detail: 'over_threshold' } })} onPlanSave={onPlanSave} />)
+
+      chooseMode('Statement 1 execution mode', 'pt-osc')
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(onPlanSave).not.toHaveBeenCalled()
+    })
+
+    // Running a statement from its row must not bypass the plan: one that still waits for a person is
+    // blocked with the reason, one the platform confirmed on its own runs right away.
+    it('blocks the row Execute until a statement that needs confirmation is confirmed', () => {
+      const { rerender } = render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ status: 'needs_confirm', category: 4, reasons: { reason: 'narrowing_change' } })} onPlanSave={vi.fn(async () => undefined)} />)
+
+      const blocked = screen.getByRole('button', { name: 'Execute' })
+      expect(blocked).toBeDisabled()
+      expect(blocked).toHaveAttribute('title', expect.stringContaining('Press "Confirm plan" below'))
+
+      rerender(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ status: 'confirmed', version: 5 })} onPlanSave={vi.fn(async () => undefined)} />)
+      expect(screen.getByRole('button', { name: 'Execute' })).toBeEnabled()
+    })
+
+    // "Needs a decision" alone does not say what went wrong. With the probe rule off, the fix is on another
+    // page and by another role, so the disabled button must say so.
+    it('says why the platform could not choose when the probe rule is off', () => {
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: '', status: 'needs_manual', category: 2, reasons: { reason: 'not_probed', detail: 'rule_disabled' } })} onPlanSave={vi.fn(async () => undefined)} />)
+
+      const blocked = screen.getByRole('button', { name: 'Execute' })
+      expect(blocked).toBeDisabled()
+      expect(blocked).toHaveAttribute('title', expect.stringContaining('The SQL review rule ddl_table_rebuild is off'))
+      expect(blocked).toHaveAttribute('title', expect.stringContaining('ask an administrator to enable the rule'))
+    })
+
+    // When the dry-run of the chosen tool failed, the executor needs to know the mode is unusable and
+    // where to read why, not just that "a decision is needed".
+    it('explains a failed dry-run on the disabled Execute button', () => {
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={execution} modes={bothModes} canExecute canStop busy={false} {...callbacks}
+        plan={plan({ mode: 'gh-ost', status: 'needs_manual', source: 'manual', dry_run_result: { attempts: [{ mode: 'gh-ost', success: false, error_code: 'tool_process_failed', output: 'FATAL' }] } })} onPlanSave={vi.fn(async () => undefined)} />)
+
+      const blocked = screen.getByRole('button', { name: 'Execute' })
+      expect(blocked).toBeDisabled()
+      expect(blocked).toHaveAttribute('title', expect.stringContaining('The dry-run failed'))
+    })
+
+    // While the ticket runs by its plan a statement must not be started on its own, but a DBA who may
+    // stop the run must still be able to resume a paused tool even without the execute capability.
+    it('locks the row during a plan-driven run and lets whoever can stop it resume a paused tool', async () => {
+      const paused = { id: 5, ticket_id: 3, execution_id: 7, connection_id: 1, executor_id: 9, mode: 'gh-ost', status: 'paused', version: 6, initial_parameters: { schema_version: 'v1' }, effective_parameters: { schema_version: 'v1' } } as unknown as OnlineDDLRun
+      vi.mocked(getOnlineDDLRun).mockResolvedValue(paused)
+      vi.mocked(controlOnlineDDL).mockResolvedValue({ ...paused, status: 'running' })
+      render(<OnlineDDLExecutionPanel ticketRef="TK-3" execution={{ ...execution, status: 'running' }} run={paused} modes={bothModes} canExecute={false} canStop busy={false} {...callbacks} plan={plan({ mode: 'gh-ost' })} planLocked />)
+
+      expect(screen.queryByRole('button', { name: 'Execute' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /Manage/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+
+      await waitFor(() => expect(controlOnlineDDL).toHaveBeenCalledWith('TK-3', 7, 'resume', 6))
+    })
   })
 })
 

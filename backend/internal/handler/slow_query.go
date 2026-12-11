@@ -50,6 +50,26 @@ type SlowQueryHandler struct {
 	getPermissions func(context.Context, uint64) ([]string, error)
 	logAudit       func(context.Context, repository.AuditEntry) error
 	now            func() time.Time
+	// loadExclusions returns the DB accounts and clusters the governance settings leave out; nil means none.
+	loadExclusions func(context.Context) (users, clusters []string)
+}
+
+// WithExclusions makes the governance page ignore the accounts and clusters configured in the slow query
+// settings, the same ones the digests leave out. Without it nothing is excluded.
+func (h *SlowQueryHandler) WithExclusions(settings *repository.SettingsRepo) *SlowQueryHandler {
+	if h == nil || settings == nil {
+		return h
+	}
+	h.loadExclusions = func(ctx context.Context) ([]string, []string) {
+		jobSettings, err := settings.GetSlowQueryJobSettings(ctx)
+		if err != nil || jobSettings == nil {
+			// Showing everything is better than failing the page; the digests keep their own filter.
+			slog.Warn("slow query exclusions could not be loaded; nothing is excluded", "err", err)
+			return nil, nil
+		}
+		return jobSettings.ExcludedUsers, jobSettings.ExcludedClusters
+	}
+	return h
 }
 
 func NewSlowQueryHandler(store *repository.SlowQueryRepo, users *repository.UserRepo, audit *repository.AuditRepo) *SlowQueryHandler {
@@ -116,6 +136,9 @@ func (h *SlowQueryHandler) rangeOrError(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return rng, false
+	}
+	if h.loadExclusions != nil {
+		rng.ExcludedUsers, rng.ExcludedClusters = h.loadExclusions(r.Context())
 	}
 	return rng, true
 }

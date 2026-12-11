@@ -199,7 +199,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
         setEntries((current) => [...current, { id: entryID, sql: statement, result: null, error: i18n.t('sqlEditorPage.admin.stopped') }])
         return
       }
-      const message = error instanceof ApiError || error instanceof Error ? error.message : i18n.t('sqlEditorPage.admin.failed')
+      const message = adminTimeoutText(error) || (error instanceof ApiError || error instanceof Error ? error.message : i18n.t('sqlEditorPage.admin.failed'))
       setEntries((current) => [...current, { id: entryID, sql: statement, result: null, error: message }])
     } finally {
       runningControllerRef.current = null
@@ -323,4 +323,14 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
       </div>
     </div>
   )
+}
+
+// The backend marks an admin timeout with a code so it can be shown in the viewer's language. The outcome is
+// uncertain on purpose: the database was asked to stop the statement, but a DDL may still have completed.
+function adminTimeoutText(error: unknown): string {
+  if (!(error instanceof ApiError)) return ''
+  const data = error.data
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.code !== 'admin_statement_timeout') return ''
+  const seconds = typeof data.timeout_seconds === 'number' ? data.timeout_seconds : 0
+  return i18n.t('sqlEditorPage.admin.timedOut', { seconds })
 }

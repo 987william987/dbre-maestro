@@ -251,3 +251,29 @@ func TestRegisterStaticFilesDoesNotFallbackForAPIRoutes(t *testing.T) {
 		t.Fatal("api route should not receive SPA fallback")
 	}
 }
+
+// The routes that start running a ticket on a database must refuse API-token callers (scripts, AI skills):
+// executing is a person's decision made on the ticket page or the Lark card, where the pre-flight check is
+// shown. The router is assembled inside main(), so this reads the source: a route that loses the guard, or
+// a new execution route added without it, fails here.
+func TestExecutionRoutesRequireAnInteractiveSession(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guarded := 0
+	for _, line := range strings.Split(string(source), "\n") {
+		startsExecution := strings.Contains(line, "ticketH.Execute)") || strings.Contains(line, "ticketH.ExecuteStatement)") ||
+			strings.Contains(line, "ticketH.RetryStatementLockWait)") || strings.Contains(line, "ticketH.RetryStatement)")
+		if !startsExecution {
+			continue
+		}
+		if !strings.Contains(line, "middleware.RequireInteractiveSession(") {
+			t.Errorf("route starts ticket execution without RequireInteractiveSession: %s", strings.TrimSpace(line))
+		}
+		guarded++
+	}
+	if guarded != 4 {
+		t.Fatalf("found %d execution routes, want 4 (execute, statement execute, lock-wait retry, dry-run retry); update this test when adding one", guarded)
+	}
+}

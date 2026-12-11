@@ -83,16 +83,14 @@ func (h *TicketHandler) CancelOnlineDDL(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *TicketHandler) TuneOnlineDDL(w http.ResponseWriter, r *http.Request) {
-	_, execution, actor, ok := h.onlineDDLExecution(w, r, true, false, false)
+	// Tuning controls a run that is already in progress, so it follows the stop permission (the executors
+	// of the ticket and the DBA / admin groups) rather than the stricter "may start an execution" check.
+	_, execution, actor, ok := h.onlineDDLExecution(w, r, false, true, false)
 	if !ok {
 		return
 	}
 	run, ok := h.loadOnlineDDLRun(w, r, execution)
 	if !ok {
-		return
-	}
-	if run.ExecutorID != actor {
-		h.forbidTicketAccess(w, r, nil, "online_ddl_tune", "not_execution_owner")
 		return
 	}
 	var req struct {
@@ -112,17 +110,15 @@ func (h *TicketHandler) TuneOnlineDDL(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TicketHandler) onlineDDLControl(w http.ResponseWriter, r *http.Request, action string) {
-	requireExecute := action == "resume"
-	_, execution, actor, ok := h.onlineDDLExecution(w, r, requireExecute, !requireExecute, false)
+	// Pause, resume and cancel all control a run that is already in progress and share the stop
+	// permission: whoever may pause a tool (ticket executors, DBA / admin groups) may also resume it,
+	// otherwise a run paused by a DBA on a ticket without executors could never continue.
+	_, execution, actor, ok := h.onlineDDLExecution(w, r, false, true, false)
 	if !ok {
 		return
 	}
 	run, ok := h.loadOnlineDDLRun(w, r, execution)
 	if !ok {
-		return
-	}
-	if action == "resume" && run.ExecutorID != actor {
-		h.forbidTicketAccess(w, r, nil, "online_ddl_resume", "not_execution_owner")
 		return
 	}
 	var req struct {
@@ -231,17 +227,31 @@ func (h *TicketHandler) onlineDDLExecutionByID(w http.ResponseWriter, r *http.Re
 	return ticket, execution, actor, true
 }
 
+// writeOnlineDDLError answers with the error code and a message saying what happened and what to do next.
 func writeOnlineDDLError(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	switch {
-	case errors.Is(err, onlineddl.ErrStaleVersion), errors.Is(err, onlineddl.ErrConflict), errors.Is(err, onlineddl.ErrInvalidTransition):
-		status = http.StatusConflict
-	case errors.Is(err, onlineddl.ErrInvalidParameters), errors.Is(err, onlineddl.ErrUnsupportedStatement), errors.Is(err, onlineddl.ErrPreflightChanged), errors.Is(err, onlineddl.ErrModeDisabled), errors.Is(err, onlineddl.ErrControlNotSupported):
-		status = http.StatusUnprocessableEntity
-	case errors.Is(err, onlineddl.ErrToolUnavailable):
-		status = http.StatusServiceUnavailable
+	status, code, message := http.StatusInternalServerError, "online_ddl_failed",
+		"The request failed because of a server error."+planRetryHint
+	for _, known := range []struct {
+		err     error
+		status  int
+		message string
+	}{
+		{onlineddl.ErrStaleVersion, http.StatusConflict, "This tool run changed after you loaded it (someone paused, resumed, cancelled or tuned it, or it finished). Nothing was changed. Reload the ticket to see the current state, then try again."},
+		{onlineddl.ErrConflict, http.StatusConflict, "Another gh-ost / pt-osc run is using this database instance, and only one may run per instance. Wait for it to finish, then try again."},
+		{onlineddl.ErrInvalidTransition, http.StatusConflict, "This action is not possible in the run's current state (for example pausing a run that has already finished). Reload the ticket to see the current state."},
+		{onlineddl.ErrInvalidParameters, http.StatusUnprocessableEntity, "The request or the tool parameters are not valid. Check each value against its allowed range, or use the standard preset."},
+		{onlineddl.ErrUnsupportedStatement, http.StatusUnprocessableEntity, "gh-ost / pt-osc can only run a single-table ALTER TABLE on MySQL, and this is something else. Run this statement natively."},
+		{onlineddl.ErrPreflightChanged, http.StatusUnprocessableEntity, "The table or the tool environment changed since it was last checked. Run the dry-run again, then execute."},
+		{onlineddl.ErrModeDisabled, http.StatusUnprocessableEntity, "This tool is not enabled on this platform. Ask an administrator to enable it in Settings, or choose another mode."},
+		{onlineddl.ErrControlNotSupported, http.StatusUnprocessableEntity, "This run does not support that action: pt-osc parameters cannot be changed while it runs, and native statements cannot be paused. Wait for it to finish, or cancel it."},
+		{onlineddl.ErrToolUnavailable, http.StatusServiceUnavailable, "The tool is not available right now (its binary is missing on this server, or the target database could not be reached). Try again; if it keeps failing, choose another mode or contact the platform administrator."},
+	} {
+		if errors.Is(err, known.err) {
+			status, code, message = known.status, known.err.Error(), known.message
+			break
+		}
 	}
-	jsonErr(w, status, err.Error())
+	planError(w, status, code, message)
 }
 
 type onlineDDLReadinessResponse struct {
@@ -249,10 +259,12 @@ type onlineDDLReadinessResponse struct {
 	// gh-ost selectable and lets gh-ost's own preflight report the problem.
 	Checked          bool `json:"checked"`
 	GhostBinlogReady bool `json:"ghost_binlog_ready"`
+	// PTOSCTriggerReady: the target lets pt-osc create its triggers.
+	PTOSCTriggerReady bool `json:"ptosc_trigger_ready"`
 }
 
 // OnlineDDLReadiness reports whether the target cluster can run gh-ost, which tails
-// the binlog: log_bin must be on and binlog_format must be ROW. It is a read-only
+// the binlog: log_bin must be on, binlog_format must be ROW and binlog_row_image must be FULL. It is a read-only
 // probe for the execution UI, so it writes no audit entry.
 func (h *TicketHandler) OnlineDDLReadiness(w http.ResponseWriter, r *http.Request) {
 	ticket, resolved := h.resolveTicketRef(w, r)
@@ -280,42 +292,99 @@ func (h *TicketHandler) OnlineDDLReadiness(w http.ResponseWriter, r *http.Reques
 		jsonOK(w, onlineDDLReadinessResponse{})
 		return
 	}
+	readiness := h.readOnlineDDLTargetReadiness(r.Context(), conn)
+	jsonOK(w, onlineDDLReadinessResponse{Checked: readiness.Checked, GhostBinlogReady: readiness.GhostReady, PTOSCTriggerReady: readiness.PTOSCReady})
+}
+
+// onlineDDLTargetReadiness says whether the target database can run each external tool. Checked is false when
+// the target could not be read (connection or permission problem); callers then do not rule a tool out and
+// leave the decision to its dry-run.
+type onlineDDLTargetReadiness struct {
+	Checked bool
+	// GhostReady: binary logging is on, in ROW format with a FULL row image.
+	GhostReady bool
+	// PTOSCReady: the account may create triggers. pt-osc keeps the copy in sync with triggers, and with
+	// binary logging on MySQL only lets an account without SUPER create them when
+	// log_bin_trust_function_creators is ON. The pt-osc dry-run creates no trigger, so it cannot catch this:
+	// without the check the tool fails seconds into the real run and leaves its new table behind.
+	PTOSCReady bool
+}
+
+func (h *TicketHandler) readOnlineDDLTargetReadiness(ctx context.Context, conn *model.DBConnection) onlineDDLTargetReadiness {
 	resolvedConn, password, err := h.dbConns.ResolveCredential(conn, model.DBCredentialRoleReadwrite)
 	if err != nil {
-		jsonOK(w, onlineDDLReadinessResponse{})
-		return
+		return onlineDDLTargetReadiness{}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	db, cleanup, err := openResolvedSQLDB(ctx, resolvedConn, password)
 	if err != nil {
-		jsonOK(w, onlineDDLReadinessResponse{})
-		return
+		return onlineDDLTargetReadiness{}
 	}
 	defer cleanup()
+	return queryOnlineDDLTargetReadiness(ctx, db)
+}
+
+func queryOnlineDDLTargetReadiness(ctx context.Context, db tableQuerier) onlineDDLTargetReadiness {
 	values := map[string]string{}
-	rows, err := db.QueryContext(ctx, `SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format')`)
+	rows, err := db.QueryContext(ctx, `SHOW VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format', 'binlog_row_image', 'log_bin_trust_function_creators')`)
 	if err != nil {
-		jsonOK(w, onlineDDLReadinessResponse{})
-		return
+		return onlineDDLTargetReadiness{}
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var name, value string
 		if err := rows.Scan(&name, &value); err != nil {
-			jsonOK(w, onlineDDLReadinessResponse{})
-			return
+			return onlineDDLTargetReadiness{}
 		}
 		values[strings.ToLower(name)] = value
 	}
 	if rows.Err() != nil {
-		jsonOK(w, onlineDDLReadinessResponse{})
-		return
+		return onlineDDLTargetReadiness{}
 	}
-	jsonOK(w, onlineDDLReadinessResponse{Checked: true, GhostBinlogReady: ghostBinlogReady(values)})
+	readiness := onlineDDLTargetReadiness{Checked: true, GhostReady: ghostBinlogReady(values)}
+	readiness.PTOSCReady = ptoscTriggersAllowed(values, func() bool { return currentUserHasSuper(ctx, db) })
+	return readiness
 }
+
+// ptoscTriggersAllowed: triggers can be created when binary logging is off, when
+// log_bin_trust_function_creators is ON, or when the account has SUPER (asked only when needed).
+func ptoscTriggersAllowed(values map[string]string, hasSuper func() bool) bool {
+	on := func(name string) bool {
+		value := strings.ToUpper(strings.TrimSpace(values[name]))
+		return value == "ON" || value == "1"
+	}
+	return !on("log_bin") || on("log_bin_trust_function_creators") || hasSuper()
+}
+
+// currentUserHasSuper reads SHOW GRANTS; an unreadable grant list counts as no SUPER.
+func currentUserHasSuper(ctx context.Context, db tableQuerier) bool {
+	rows, err := db.QueryContext(ctx, `SHOW GRANTS`)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var grant string
+		if rows.Scan(&grant) != nil {
+			return false
+		}
+		upper := strings.ToUpper(grant)
+		if strings.Contains(upper, " ON *.*") && (strings.Contains(upper, "SUPER") || strings.Contains(upper, "ALL PRIVILEGES")) {
+			return true
+		}
+	}
+	return false
+}
+
+// ptoscTriggersNotAllowedMessage explains why pt-osc cannot be used on a target and what to do.
+const ptoscTriggersNotAllowedMessage = "pt-osc cannot run on this database: it needs to create triggers, and with binary logging on that requires " +
+	"log_bin_trust_function_creators = ON (or the SUPER privilege), which this database does not have. " +
+	"Use gh-ost or native for this statement, or ask a DBA to turn log_bin_trust_function_creators on in the parameter group."
 
 func ghostBinlogReady(values map[string]string) bool {
 	logBin := strings.ToUpper(strings.TrimSpace(values["log_bin"]))
-	return (logBin == "ON" || logBin == "1") && strings.EqualFold(strings.TrimSpace(values["binlog_format"]), "ROW")
+	return (logBin == "ON" || logBin == "1") &&
+		strings.EqualFold(strings.TrimSpace(values["binlog_format"]), "ROW") &&
+		strings.EqualFold(strings.TrimSpace(values["binlog_row_image"]), "FULL")
 }

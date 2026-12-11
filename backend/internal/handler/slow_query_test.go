@@ -21,6 +21,8 @@ import (
 const testSlowQueryHash = "44c48623c8fc2a41bf642668cf010878"
 
 type fakeSlowQueryStore struct {
+	// ranges records the range of every list and cluster query, with the exclusions the handler applied.
+	ranges     []repository.SlowQueryRange
 	lastRange  repository.SlowQueryRange
 	lastFilter repository.SlowQueryPatternFilter
 	updates    []repository.SlowQueryStatusUpdate
@@ -38,10 +40,12 @@ func (f *fakeSlowQueryStore) Trend(context.Context, repository.SlowQueryRange, s
 func (f *fakeSlowQueryStore) DailyNew(context.Context, repository.SlowQueryRange) ([]model.SlowQueryDailyNew, error) {
 	return []model.SlowQueryDailyNew{}, nil
 }
-func (f *fakeSlowQueryStore) Clusters(context.Context, repository.SlowQueryRange) ([]string, error) {
+func (f *fakeSlowQueryStore) Clusters(_ context.Context, rng repository.SlowQueryRange) ([]string, error) {
+	f.ranges = append(f.ranges, rng)
 	return []string{}, nil
 }
-func (f *fakeSlowQueryStore) ListPatterns(_ context.Context, _ repository.SlowQueryRange, filter repository.SlowQueryPatternFilter) ([]model.SlowQueryPattern, int64, error) {
+func (f *fakeSlowQueryStore) ListPatterns(_ context.Context, rng repository.SlowQueryRange, filter repository.SlowQueryPatternFilter) ([]model.SlowQueryPattern, int64, error) {
+	f.ranges = append(f.ranges, rng)
 	f.lastFilter = filter
 	return []model.SlowQueryPattern{}, 0, nil
 }
@@ -412,5 +416,35 @@ func TestLarkSlowQueryButtonStatusWinsOverOption(t *testing.T) {
 	}
 	if len(store.updates) != 1 || store.updates[0].Status != "resolved" || store.updates[0].Owner != nil {
 		t.Fatalf("updates = %+v", store.updates)
+	}
+}
+
+// The accounts and clusters excluded in the governance settings (maintenance accounts, clusters nobody
+// triages) were left out of the digests only: the governance page still listed their slow queries, so the
+// DBA kept seeing exactly what the setting was meant to hide. Every query of the page must apply them.
+func TestSlowQueryPageAppliesConfiguredExclusions(t *testing.T) {
+	store := &fakeSlowQueryStore{}
+	h := newTestSlowQueryHandler(store, nil)
+	h.loadExclusions = func(context.Context) ([]string, []string) {
+		return []string{"dbadmin", "db_readonly_prod"}, []string{"aws-tyo-middleware-mysql-prod"}
+	}
+	for _, target := range []string{"/patterns", "/clusters"} {
+		if rec := serveSlowQuery(h, http.MethodGet, target, ""); rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d %s", target, rec.Code, rec.Body.String())
+		}
+	}
+	if len(store.ranges) != 2 {
+		t.Fatalf("ranges = %+v", store.ranges)
+	}
+	for _, rng := range store.ranges {
+		if strings.Join(rng.ExcludedUsers, ",") != "dbadmin,db_readonly_prod" || strings.Join(rng.ExcludedClusters, ",") != "aws-tyo-middleware-mysql-prod" {
+			t.Errorf("the query ran without the configured exclusions: %+v", rng)
+		}
+	}
+
+	// Without the loader (feature built without settings) nothing is excluded and the page still works.
+	plain := &fakeSlowQueryStore{}
+	if rec := serveSlowQuery(newTestSlowQueryHandler(plain, nil), http.MethodGet, "/patterns", ""); rec.Code != http.StatusOK || len(plain.ranges) != 1 || len(plain.ranges[0].ExcludedUsers) != 0 {
+		t.Fatalf("status %d ranges %+v", rec.Code, plain.ranges)
 	}
 }

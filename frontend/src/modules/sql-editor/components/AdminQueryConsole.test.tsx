@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { AdminQueryConsole } from '@/modules/sql-editor/components/AdminQueryConsole'
 import { cancelQueryExecution, executeAdminQuery } from '@/modules/sql-editor/api'
+import { ApiError } from '@/shared/api/client'
 
 const { captureCodeMirrorProps } = vi.hoisted(() => ({
   captureCodeMirrorProps: vi.fn(),
@@ -108,6 +109,20 @@ describe('AdminQueryConsole', () => {
       expect.any(AbortSignal),
     )
     expect(mockedExecuteAdminQuery).toHaveBeenCalledTimes(2)
+  })
+
+  // 逾時後資料庫被要求停止語句，但 DDL 仍可能已完成：畫面要用使用者的語言說明結果不確定與下一步，
+  // 而不是只顯示後端的英文字串或單純的失敗。
+  it('逾時的錯誤依代碼顯示翻譯後的說明，並帶入逾時秒數', async () => {
+    mockedExecuteAdminQuery.mockRejectedValueOnce(new ApiError(408, 'admin command timed out after 55s and the database was asked to stop it.', {
+      code: 'admin_statement_timeout', error: 'admin command timed out after 55s and the database was asked to stop it.', timeout_seconds: 55,
+    }))
+
+    render(<AdminQueryConsole connection={connection} database="maestro" schema="" endpoint="primary.local:3306" credentialRole="readwrite" onExit={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Administrator command'), { target: { value: 'ALTER TABLE t ADD INDEX i (c)' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Execute' }))
+
+    expect(await screen.findByText(/ran longer than 55 seconds.*may still have completed.*Check the table or data before running it again/)).toBeInTheDocument()
   })
 
   it('退出由外層卸載 console，且不會把 session 狀態傳回 SQL Editor', async () => {

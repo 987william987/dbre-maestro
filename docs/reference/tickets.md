@@ -331,6 +331,17 @@ Lark app 成功送出互動卡片後，平台會保存該 message ID，並在工
 - 一個階段有多位收件者時，該階段的所有既有卡片都會同步，不只更新實際點擊者的卡片。
 - 只有此功能上線後成功投遞並取得 message ID 的卡片可主動同步；上線前的既有卡片不具備可回填的 message ID。
 
+#### 有執行計畫的 DDL 工單
+
+MySQL DDL 工單的 Execution 卡會隨執行計畫與執行進度更新，卡片上只提供按鈕型操作；選擇執行方式與調整參數仍在平台進行。
+
+- **待執行**：摘要卡只用一句話說明計畫的狀態與下一步，不列出語句；計畫全部確認且全為原生時不加任何文字。「查看詳情」的卡片只顯示一份 SQL：原本的 SQL 區塊改為「SQL 與執行計畫」，逐句列出並標上該句的執行方式；尚未確認的語句以紅字標示第幾句、方式與狀態，並附原因，已確認的語句只顯示方式。每一句的標題列同時列出目標表在計畫產生時的大小與估計列數（例如「第 2 句｜gh-ost｜t_order：12.3 GB，約 17,793,146 列」），沒有記錄時不顯示。計畫全部確認才有 `Execute`；有語句等待確認時改為「確認計畫」（`ticket_plan_confirm`，只確認方式，外部工具在輪到該句執行時才跑 Dry-run）；有語句需要人工選擇方式時不提供執行，說明需到平台處理。
+- **執行中／失敗**：卡片顯示「已完成 N／M 句」，只列出執行中、失敗或已停止的語句（最多 8 句）；外部工具執行中顯示進度、階段、預計剩餘時間與節流原因，並提供「暫停」「恢復」「取消」（`ticket_stmt_pause`／`_resume`／`_cancel`，取消會先跳出確認）與「重新整理」（`ticket_refresh`）。原生語句因等鎖逾時失敗且未達重試上限時提供「重試」（`ticket_stmt_retry_lock_wait`）；外部工具的語句因 Dry-run 失敗而停下時提供「重試 #N」（`ticket_stmt_retry`），以目前的方式重新跑 Dry-run，通過後執行並接續剩下的語句，要換方式仍需到平台；重試前會先做執行前檢查，目標表仍有 MDL 持有者或長交易時不重試，並提示到平台處理。
+- **卡片大小**：Lark 卡片內容上限約 30KB。詳情卡的 SQL 最多顯示 3,000 字、說明 1,000 字，有執行計畫時逐句顯示的 SQL 改以位元組計算（Lark 的上限是位元組，中文註解一個字佔 3 個位元組）：合計 12KB、單句最多 2,000 字，放不下的語句以數量表示並導向平台；執行中或失敗的語句最多列 8 句、每句 SQL 80 字。所以語句再多也不會超過上限。
+- **更新時機**：計畫被確認或修改、執行時的 Dry-run 開始與結束、工單狀態改變時更新；外部工具執行期間每 30 秒檢查一次，只有狀態、階段、節流原因或進度跨過 5% 時才更新卡片。服務重啟後，執行中的工具不會再定時更新卡片，直到工單狀態改變或有人按「重新整理」。
+- **按鈕的值只是引用**：卡片回傳的工單、語句與 run version 都會在伺服器端重新查詢與檢查權限；過期的 run version 會被拒絕並提示重新整理。
+- **超過 14 天的卡片**：Lark 不允許更新 14 天前送出的訊息。卡片送出超過 13 天且工單仍待審批、待執行、執行中或失敗時，改為對該收件者重新發送一張顯示最新狀態的卡片，之後更新新卡片；工單已結束則不再重發。
+
 ## Ticket Detail
 
 Ticket Detail 頁會展示：
@@ -393,6 +404,50 @@ MySQL DML 工單不使用 shadow，而是以工單選擇的 database 為預設 d
 完整的情境、實際 SQL 與預期結果見 [SQL Review 資料庫解析測試矩陣](sql-review-database-resolution-test-matrix.md)。
 
 若平台 validation database 權限未配置，review result 會回報 shadow validation unavailable，而不是直接把底層錯誤細節暴露到前端。
+
+## PostgreSQL 工單支援的語句
+
+PostgreSQL 的語句分類採明確清單（`sqlparse.classifyPostgresStatement`），清單以外一律拒絕；新增的語句類型要先加進清單才會被接受。PostgreSQL 工單沒有影子表驗證與 EXPLAIN 驗證，只做語法解析、工單類型檢查與靜態規則。
+
+**DDL 工單接受：**
+
+| 類別 | 語句 |
+|---|---|
+| 表 | `CREATE TABLE`（含 `PARTITION BY`、`PARTITION OF`、`UNLOGGED`）、`CREATE TABLE AS`、`ALTER TABLE`（加減欄位、改型別、預設值、約束含 `NOT VALID`／`VALIDATE`、`ATTACH`／`DETACH PARTITION`、RLS、`SET SCHEMA`、`OWNER TO`）、改名（表、欄位、約束）、`DROP TABLE`、`TRUNCATE` |
+| 索引 | `CREATE [UNIQUE] INDEX [CONCURRENTLY]`（含 partial、expression、`USING gin` 等）、`ALTER INDEX`、`REINDEX [CONCURRENTLY]`、`DROP INDEX [CONCURRENTLY]` |
+| 其他物件 | 序列、view、materialized view（含 `REFRESH ... [CONCURRENTLY]`）、type（enum、composite、range、domain，含 `ALTER TYPE ... ADD VALUE`）、function／procedure、trigger、policy、statistics、rule、extension、schema 的 `CREATE`／`ALTER`／`DROP` |
+| 說明 | `COMMENT ON` |
+
+**DML 工單接受：** `INSERT`（含 `ON CONFLICT`、`RETURNING`、`INSERT ... SELECT`）、`UPDATE`（含 `FROM`）、`DELETE`（含 `USING`）、`MERGE`，以及帶資料修改型 CTE 的語句（`WITH x AS (DELETE ... RETURNING *) SELECT ...` 依其中第一個修改型 CTE 歸類）。`dml_no_where` 也檢查 CTE（含巢狀）裡的 `UPDATE`／`DELETE`；`MERGE` 一定帶 `ON` 條件，不檢查。
+
+**不接受，拒絕訊息會說明語句是什麼與下一步：**
+
+| 語句 | 訊息的方向 |
+|---|---|
+| `GRANT`／`REVOKE`、`CREATE`／`ALTER`／`DROP ROLE`、預設權限 | 權限不由工單處理，請 DBA 執行 |
+| 角色、資料庫、schema、tablespace、publication、subscription、foreign server 等的改名或改 owner | 由 DBA 在工單之外處理（改角色名稱會清掉它的 MD5 密碼）；表、欄位、索引、view、序列、type、function、trigger、policy 的改名與改 owner 照常接受 |
+| 含 `GRANT` 元素的 `CREATE SCHEMA` | 會改權限；不帶 `GRANT` 建 schema，權限請 DBA 處理 |
+| `VACUUM`、`ANALYZE`、`CLUSTER` | 維護指令，請 DBA 在 SQL Editor 管理模式執行；重建索引改用 `REINDEX` |
+| `DO`、`CALL` | 程序化程式碼無法逐句審查，改寫成一般 SQL |
+| `COPY` | 工單無法提供資料流，改用 `INSERT` 或請 DBA 匯入 |
+| `SET`、`BEGIN`／`COMMIT`／`ROLLBACK`、`LOCK TABLE` | 由平台管理；DML 工單可選整單交易模式 |
+| `CREATE`／`DROP`／`ALTER DATABASE`、`ALTER SYSTEM`、tablespace | 由 DBA 在工單之外處理 |
+| DML 工單裡的 `SELECT`（例如 `SELECT setval(...)`） | 改用 DDL 工單的 `ALTER SEQUENCE ... RESTART WITH n` |
+| DDL 寫在 DML 工單、DML 寫在 DDL 工單 | 改提對應類型的工單 |
+
+**審查結果的表欄位：** 只在語句的對象是表時顯示表名與其列數、大小（建表、`ALTER TABLE`、表或欄位改名、`DROP TABLE`、`TRUNCATE`、`CREATE INDEX ... ON`、`REINDEX TABLE`、建 trigger／policy、DML）。對索引操作的語句（`REINDEX INDEX`、`DROP INDEX`、`ALTER INDEX`）SQL 裡沒有表名，審查會以 readonly 帳號到目標庫的 `pg_index` 查出所屬的表（最多等 3 秒，同名索引存在於多個 schema 而無法判斷、或索引尚不存在時不顯示）。view、序列、materialized view、function 與 `COMMENT ON` 不顯示表。
+
+**執行：** DDL 工單逐句執行、不包交易，所以 `CONCURRENTLY` 系列（建索引、刪索引、`REINDEX`、`REFRESH MATERIALIZED VIEW`、`DETACH PARTITION`）可以執行，同一張工單也可以有多句。`CREATE INDEX CONCURRENTLY` 失敗會留下 `INVALID` 的索引，需以 `DROP INDEX` 或 `REINDEX CONCURRENTLY` 處理。
+
+**等鎖上限：** 執行 DDL 前在該連線設定 `lock_timeout`，秒數沿用 Settings 的「DDL 原生等鎖秒數」。拿不到鎖時語句在上限後放棄（SQLSTATE `55P03`），標為 `lock_wait_timeout`；PostgreSQL 的 DDL 有交易保護，逾時代表沒有任何改動，可用既有的「重試（n/3）」重跑，審批後自動執行也會自動重試。帶 `CONCURRENTLY` 的語句（建索引、刪索引、`REINDEX`、`REFRESH MATERIALIZED VIEW`、`DETACH PARTITION`）不設上限：它們不擋別人、需要等其他交易結束，套用上限會在有長交易時逾時並留下 `INVALID` 的索引。
+
+**INVALID 索引提示：** `CREATE INDEX CONCURRENTLY` 失敗後，平台查詢該表上 `indisvalid = false` 的索引，在語句的錯誤訊息後附上索引名稱與處理方式（提 DDL 工單 `DROP INDEX CONCURRENTLY` 後重建，或 `REINDEX INDEX CONCURRENTLY`）。
+
+**審查提醒（規則 `pg_blocking_ddl`，預設 warning）：** 對既有的表會整段擋住讀寫的寫法給出替代做法：`CREATE INDEX` 未加 `CONCURRENTLY`、`REINDEX`／`REFRESH MATERIALIZED VIEW` 未加 `CONCURRENTLY`、`ALTER COLUMN TYPE`、`SET NOT NULL`、新增外鍵或 CHECK 約束未加 `NOT VALID`。同一張工單前面新建的表不提醒。
+
+**已知限制：** PostgreSQL 沒有影子表驗證，語句引用不存在的表或欄位要到執行時才會失敗；DML 沒有 EXPLAIN 掃描列數的檢查，也沒有回滾語句。
+
+測試：`sqlparse`、`sqlpolicy`、`sqlreview` 的單元測試鎖住分類清單、拒絕訊息與審查提醒；真實提交測試的 P 組（`make test-sql-review-e2e`）對 PostgreSQL 16 實際建單、執行並核對資料庫，並以真實的鎖驗證等鎖上限、`CONCURRENTLY` 不受上限影響與 INVALID 索引提示。
 
 ## Ticket Number
 

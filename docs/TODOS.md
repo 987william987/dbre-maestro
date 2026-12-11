@@ -39,15 +39,9 @@
 
 ---
 
-## 3. 評估 Lark 卡片顯示 Online DDL 執行摘要
+## 3. 評估 Lark 卡片顯示 Online DDL 執行摘要（已完成）
 
-**What：** 評估是否在執行階段卡片加入 gh-ost／pt-osc mode、status 或 progress 摘要。
-
-**Why：** 第一版刻意維持現有簡單工單狀態，避免 Online DDL UI 導入時同時改動通知內容與既有 reviewer／executor 卡片語意。
-
-**Context：** 2026-10-05 確認不納入 O7 與首版發佈；既有 Lark 收件人、重疊角色兩張卡、stage 與狀態同步邏輯均不得因後續實作改變。
-
-**Depends on / blocked by：** Online DDL O8 真實工具與 Testnet 驗收完成後再評估。
+2026-12-07 隨 DDL 執行計畫完成：Execution 卡顯示每句的執行方式、進度與工具狀態，並提供確認計畫、暫停、恢復、取消、重試。行為見 [工單](reference/tickets.md#有執行計畫的-ddl-工單)；尚待 Testnet 驗收，見第 12 項。
 
 ---
 
@@ -197,3 +191,73 @@
 - 物件掃描已收集分區資訊（`db_partition_snapshots`），可共用判斷「即將不足」的邏輯。
 
 **Depends on / blocked by：** **2027-01 月底前**要上線，或在那之前再手動補一次 `slow_queries` 分區。
+
+---
+
+## 12. DDL 執行計畫的 Testnet 驗收與後續
+
+**What：** 在 Testnet 驗收 2026-12-07 完成的 DDL 執行計畫，並處理驗收前刻意延後的項目。
+
+**Why：** 本機無法驗證 gh-ost（e2e 目標庫經 Docker 連接埠對應，gh-ost 會拒絕）與 Lark 卡片的實際操作；部分文案與規則依工具行為推論，需要實測確認。
+
+**已在 Testnet 驗收（2026-12-07～08）：** migration `110`、`111` 套用；人工流程的計畫產生、確認計畫、gh-ost 實際執行（含分區表）、工具跑完自動接續下一句；Lark Execution 卡的計畫區塊、「確認計畫」、從卡片執行、狀態自動更新。
+
+**驗收清單（尚未驗）：**
+- 2026-12-08 的調整部署後重驗：Dry-run 改在輪到該句時才跑（先加欄位、再在新欄位上建索引的工單要能跑完）、Dry-run 失敗後在網頁換方式與重試、卡片「重試 #N」、卡片新版面。
+- 審批後自動執行由 gh-ost 完成一句；Dry-run 失敗時停在該句並通知。
+- Lark Execution 卡在工具執行中的進度更新，以及暫停、恢復、取消（確認框）、等鎖逾時的重試、重新整理。需要一張資料量夠大的表，讓工具跑數分鐘。
+- 審批後自動執行：目標表被鎖時每分鐘重新檢查、原生語句等鎖逾時自動重試。
+- Dry-run 在目標庫留下的物件與連線（pt-osc `--dry-run` 會建立並 ALTER 新表；gh-ost 會以 replica 身分連 binlog）。Dry-run 失敗後平台會刪除該次新建的 `_gho`／`_ghc`／`_new`，本機 gh-ost 在連接埠檢查就失敗、不會建表，所以清理只有單元測試，需在 Testnet 實測。
+- 欄位縮小時 gh-ost／pt-osc 的實際行為（是否靜默截斷或轉換），據此修正風險提示的文案（`executionPlan.risk.narrowing`）。
+- 卡片超過 13 天改發新卡片。
+
+**延後的項目：**
+- 執行前檢查（MDL 持有者、長交易）維持由網頁與 Lark 卡片在呼叫執行前進行，不搬進 `Execute`（2026-12-08 William 決定）：改為拒絕 API token 呼叫開始執行的 API（`interactive_session_required`），所以不經畫面就執行的途徑已不存在。若日後要讓腳本或 AI skill 執行工單，需先把檢查搬進 `Execute`。
+- 執行時才跑 Dry-run：Dry-run 進行中服務重啟時，計畫項目會在下次讀取時回到 `confirmed`，但語句仍是待執行、工單仍在執行中，需要有人按執行或重試才會繼續。
+- 外部工具執行期間的卡片定時更新在服務重啟後不會接續；可改為啟動時為執行中的 run 重新掛上，或由 runner 的進度更新觸發。
+- Change Plan 子工單要納入執行計畫（2026-12-08 William 決定：子工單的行為應與一般工單相同），目前仍不產生計畫、維持原生執行。需先設計：子工單改用外部工具後一句可能執行數小時，Stage 要正確等待；子工單 Dry-run 失敗或取消時 Change Plan 如何顯示與重試；Change Plan 頁面是否顯示各子工單的計畫。
+- 目標表的大小與估計列數已在計畫產生時記錄並顯示於 Lark 卡片詳情；網頁的語句列尚未顯示。可用磁碟空間與目標庫的全域 `sql_mode` 不做（2026-12-08 William 決定）。「保守」「激進」參數預設也不做。
+- 外部工具的可用性只看 Settings 的啟用開關；image 內缺少執行檔要到 Dry-run 才會失敗。
+- 網頁對非 MySQL 的 DDL 工單仍會呼叫執行前檢查；Lark 卡片回調（HTTP 與長連線兩條路徑）缺少端到端的行為測試，卡片 JSON 沒有快照與大小（30KB）測試。卡片動作對非執行人的拒絕已由 `TestLarkCardActionPermissionsIntegration` 覆蓋（`make test-change-plan-integration`）。
+- 工單卡在執行中而無法在平台收尾時（例如某句已由其他途徑完成），網頁沒有「標記為已完成」或「停止工單」可用；2026-12-08 曾因此直接修改平台資料庫。需要填原因並留稽核紀錄。
+- DBA 成員目前不能把其他人加入 DBA 群組（DBA 群組沒有 `users.write`）；是否開放只管理 DBA 成員的窄權限待決定。
+- SQL Editor 管理模式的逾時（`sql_editor_admin_app_timeout_seconds`）若不小於上游的閒置逾時，使用者看不到平台的逾時說明；可在儲存設定時提示，或由部署文件規定。
+- `onlineddl.SuggestPlan` 保留了 `CREATE INDEX`／`DROP INDEX` 的分類分支，但工單審查不接受這兩種語句（提交時提示改寫成 `ALTER TABLE`），目前走不到；若日後審查開放，需同時讓 `ParseApprovedAlter` 把它們轉成 ALTER 子句才能交給外部工具。
+
+**Depends on / blocked by：** 部署到 Testnet。
+
+---
+
+## 13. 連線名稱不可與已刪除的連線重複
+
+**What：** 建立 DB Connection 時，名稱與已刪除（soft delete）的連線相同會失敗，API 只回 `create failed`（500）。
+
+**Why：** 使用者刪除連線後無法用同名重建，且錯誤沒有說明原因與下一步。2026-12-07 e2e 的測試連線被刪除後重跑測試時發現。
+
+**Context：** `db_connections` 的唯一索引 `uq_conn_name` 涵蓋已刪除的資料列。可行做法：刪除時改寫名稱、唯一索引納入刪除狀態，或至少回 409 並說明名稱被已刪除的連線佔用。e2e 目前以 `E2E_CONNECTION_NAME` 指定其他名稱繞過。
+
+**Depends on / blocked by：** 無。
+
+---
+
+## 14. PostgreSQL 工單與 MySQL 的差距
+
+**What：** PostgreSQL 工單已支援常用的 DDL／DML，並有等鎖上限、INVALID 索引提示與擋讀寫寫法的審查提醒（2026-12-09）。以下仍不如 MySQL。
+
+**待辦：**
+- 沒有影子表驗證：語句引用不存在的表或欄位要到執行時才會失敗（2026-12-09 William 決定不處理）。
+- DML 沒有 EXPLAIN 掃描列數的檢查，也沒有回滾語句。
+- 審查提醒只看語句寫法，不看表的大小；小表上的 `CREATE INDEX` 也會提醒。
+- MySQL 專用的靜態規則（命名、欄位型別、必備欄位等）沒有 PostgreSQL 版本。
+- 網頁在重試等鎖逾時的語句前會呼叫 MySQL 的執行前檢查；對 PostgreSQL 沒有對應的檢查內容。
+
+## 15. MR !166 review 留到下一版的項目（Andy 2026-12-11）
+
+**What：** Andy 審 MR !166 時提出、同意下一版再處理的問題；阻塞項 1–3 與第 5 項已於 2026-12-11 修正。
+
+**待辦：**
+- Lark 卡片「重試」（等鎖逾時）先跑執行前檢查才檢查權限，檢查失敗或無法檢查時直接放行；應先檢查權限，非 clear 一律要求確認，與網頁和卡片的「執行」一致（`lark_card_callback.go`）。
+- 超過 14 天改發新卡片時，新卡片的 `message_id`／`created_at` 要等非同步送出完成才寫回，期間的每次同步都會再發一張並多一則站內通知；送失敗時之後每次同步都會重發。
+- `pg_blocking_ddl` 漏報：`CREATE TABLE IF NOT EXISTS` 被當成本單新建的表（表已存在時不提醒）；不帶 `USING INDEX` 的 `ADD PRIMARY KEY`／`ADD UNIQUE` 會在 ACCESS EXCLUSIVE 鎖下建索引，沒有提醒。
+- `frontend/src/modules/tickets/api.ts` 等鎖重試的註解放錯位置（在 `retryTicketStatement` 上面）。
+- `/online-ddl/resume` 與 `/runtime-parameters` 沒有套用 `RequireInteractiveSession`，API token 可以恢復暫停中的 gh-ost／pt-osc；決定是否也擋，或在文件寫明。

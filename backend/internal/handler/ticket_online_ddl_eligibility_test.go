@@ -24,18 +24,21 @@ func TestOnlineDDLEligibleExecutionsOnlyAllowsAlterTable(t *testing.T) {
 	}
 }
 
-// gh-ost reads row events from the binlog, so it is only offered when binlog is on in ROW format.
+// gh-ost rebuilds rows from binlog events, so it is only offered when binlog is on in ROW format with
+// full row images; with MINIMAL or NOBLOB images it would write incomplete rows to the new table.
 func TestGhostBinlogReadyRequiresBinlogOnInRowFormat(t *testing.T) {
 	cases := []struct {
 		name   string
 		values map[string]string
 		want   bool
 	}{
-		{"on and row", map[string]string{"log_bin": "ON", "binlog_format": "ROW"}, true},
-		{"numeric on", map[string]string{"log_bin": "1", "binlog_format": "row"}, true},
-		{"binlog off", map[string]string{"log_bin": "OFF", "binlog_format": "ROW"}, false},
-		{"mixed format", map[string]string{"log_bin": "ON", "binlog_format": "MIXED"}, false},
-		{"statement format", map[string]string{"log_bin": "ON", "binlog_format": "STATEMENT"}, false},
+		{"on, row and full image", map[string]string{"log_bin": "ON", "binlog_format": "ROW", "binlog_row_image": "FULL"}, true},
+		{"numeric on", map[string]string{"log_bin": "1", "binlog_format": "row", "binlog_row_image": "full"}, true},
+		{"minimal row image", map[string]string{"log_bin": "ON", "binlog_format": "ROW", "binlog_row_image": "MINIMAL"}, false},
+		{"row image missing", map[string]string{"log_bin": "ON", "binlog_format": "ROW"}, false},
+		{"binlog off", map[string]string{"log_bin": "OFF", "binlog_format": "ROW", "binlog_row_image": "FULL"}, false},
+		{"mixed format", map[string]string{"log_bin": "ON", "binlog_format": "MIXED", "binlog_row_image": "FULL"}, false},
+		{"statement format", map[string]string{"log_bin": "ON", "binlog_format": "STATEMENT", "binlog_row_image": "FULL"}, false},
 		{"variables missing", map[string]string{}, false},
 	}
 	for _, tc := range cases {

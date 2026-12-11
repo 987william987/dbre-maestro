@@ -96,7 +96,9 @@ func resolveWorkflowWithMatcher(ctx context.Context, settings workflowRuleMatche
 	resolution.MissingApprovalGroups = missingApprovalGroups
 	resolution.ExcludedApprovalUsers = excludedApprovalUsers
 
-	if resolution.ExecutionMode != workflowExecutionModeAutoApproval {
+	// Executors are optional for an auto-execution rule. When it names some, they take over the tickets
+	// the platform will not run on its own (a statement that needs a decision, a table that stays locked).
+	if resolution.ExecutionMode != workflowExecutionModeAutoApproval || len(rule.ExecutorAuthGroups) > 0 {
 		executorUsers, missingExecutorGroups, excludedExecutorUsers, err := resolveWorkflowUsers(ctx, users, rule.ExecutorAuthGroups, []string{permissionTicketExecute})
 		if err != nil {
 			return nil, err

@@ -11,10 +11,35 @@ type ErrTicketStatementKind struct {
 	StatementSeq int
 	Kind         sqlparse.StatementKind
 	TicketType   model.TicketType
+	// Hint says what the statement is and what to do instead; a refusal must not leave the submitter guessing.
+	Hint string
 }
 
 func (e *ErrTicketStatementKind) Error() string {
-	return fmt.Sprintf("statement %d is %s, but ticket_type=%s only allows %s statements", e.StatementSeq, e.Kind, e.TicketType, expectedTicketKind(e.TicketType))
+	message := fmt.Sprintf("statement %d is %s, but ticket_type=%s only allows %s statements", e.StatementSeq, e.Kind, e.TicketType, expectedTicketKind(e.TicketType))
+	if e.Hint != "" {
+		message += ". " + e.Hint
+	}
+	return message
+}
+
+// statementKindHint explains a refused statement and the way forward.
+func statementKindHint(ticketType model.TicketType, stmt sqlparse.ParsedStatement) string {
+	switch {
+	case ticketType == model.TicketTypeDML && isDDLKind(stmt.Kind):
+		return "This statement changes the schema: submit it in a DDL ticket."
+	case ticketType == model.TicketTypeDDL && isDMLMutationKind(stmt.Kind):
+		return "This statement changes data: submit it in a DML ticket."
+	case stmt.Kind == sqlparse.StatementKindSelect:
+		return "A SELECT does not change anything, so a ticket has nothing to run. To set a sequence, use ALTER SEQUENCE ... RESTART WITH n in a DDL ticket; to read data, use the SQL Editor."
+	}
+	if hint := sqlparse.PostgresUnsupportedStatementHint(stmt.AST); hint != "" {
+		return hint
+	}
+	if stmt.Kind == sqlparse.StatementKindUnknown {
+		return "Tickets do not support this kind of statement. If it is a schema or data change you need, ask a DBA."
+	}
+	return ""
 }
 
 func CheckTicketStatementKinds(ticketType model.TicketType, statements []sqlparse.ParsedStatement) error {
@@ -23,11 +48,11 @@ func CheckTicketStatementKinds(ticketType model.TicketType, statements []sqlpars
 		switch ticketType {
 		case model.TicketTypeDDL:
 			if !isDDLKind(stmt.Kind) {
-				return &ErrTicketStatementKind{StatementSeq: stmt.Seq, Kind: stmt.Kind, TicketType: ticketType}
+				return &ErrTicketStatementKind{StatementSeq: stmt.Seq, Kind: stmt.Kind, TicketType: ticketType, Hint: statementKindHint(ticketType, stmt)}
 			}
 		case model.TicketTypeDML:
 			if !isDMLKind(stmt.Kind) {
-				return &ErrTicketStatementKind{StatementSeq: stmt.Seq, Kind: stmt.Kind, TicketType: ticketType}
+				return &ErrTicketStatementKind{StatementSeq: stmt.Seq, Kind: stmt.Kind, TicketType: ticketType, Hint: statementKindHint(ticketType, stmt)}
 			}
 			if isDMLMutationKind(stmt.Kind) {
 				hasDMLMutation = true
@@ -51,7 +76,7 @@ func isDDLKind(kind sqlparse.StatementKind) bool {
 
 func isDMLKind(kind sqlparse.StatementKind) bool {
 	switch kind {
-	case sqlparse.StatementKindInsert, sqlparse.StatementKindUpdate, sqlparse.StatementKindDelete, sqlparse.StatementKindSet:
+	case sqlparse.StatementKindInsert, sqlparse.StatementKindUpdate, sqlparse.StatementKindDelete, sqlparse.StatementKindMerge, sqlparse.StatementKindSet:
 		return true
 	default:
 		return false
@@ -60,7 +85,7 @@ func isDMLKind(kind sqlparse.StatementKind) bool {
 
 func isDMLMutationKind(kind sqlparse.StatementKind) bool {
 	switch kind {
-	case sqlparse.StatementKindInsert, sqlparse.StatementKindUpdate, sqlparse.StatementKindDelete:
+	case sqlparse.StatementKindInsert, sqlparse.StatementKindUpdate, sqlparse.StatementKindDelete, sqlparse.StatementKindMerge:
 		return true
 	default:
 		return false

@@ -12,11 +12,14 @@
   E2E_TARGET_HOST        Maestro app 連目標庫用的 host，預設 host.docker.internal
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
-  E2E_GROUPS             要跑的組別，預設 A,B,C,D
+  E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P（P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
 """
 
 import json
 import os
+import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -24,7 +27,8 @@ import urllib.request
 
 BASE = os.environ.get("MAESTRO_API_URL", "http://localhost:8080/api").rstrip("/")
 DB = "e2e_app"
-CONNECTION_NAME = "sql-review-e2e target"
+# 平台的連線名稱不可與已刪除的連線重複；連線被刪除後，用 E2E_CONNECTION_NAME 指定新名稱。
+CONNECTION_NAME = os.environ.get("E2E_CONNECTION_NAME", "sql-review-e2e target")
 TITLE = "[sql-review-e2e]"
 
 # 測試依賴的規則設定。除 high_row_count 門檻外與 migration 預設一致：fixture 只有 2 萬列，
@@ -40,6 +44,7 @@ RULE_BASELINE = {
     "max_composite_index_columns": ("warning", 5),
     "max_index_count": ("warning", 6),
     "max_text_index_prefix_length": ("warning", 20),
+    "pg_blocking_ddl": ("warning", None),
     "prohibit_column_charset": ("warning", None),
     "prohibit_ddl_algorithm_lock": ("error", None),
     "prohibit_redundant_index": ("warning", None),
@@ -70,15 +75,17 @@ results = []
 seen_issues = []  # 所有審查 API 回傳的 issues，最後檢查代碼與前端翻譯
 
 
-def call(method, path, body=None):
+def call(method, path, body=None, timeout=180):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json"})
     if token:
         req.add_header("Authorization", "Bearer " + token)
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode()
             return resp.status, (json.loads(raw) if raw else None)
+    except (TimeoutError, socket.timeout):
+        return 0, "client gave up"
     except urllib.error.HTTPError as e:
         raw = e.read().decode()
         try:
@@ -202,10 +209,17 @@ def group_a():
     expect("A3 utf8mb3 建表", *ticket_review("ddl", utf8), "error", ["使用 utf8"])
     expect("A4 ADD COLUMN → INSTANT", *ticket_review("ddl", alter + "ADD COLUMN c1 INT NOT NULL DEFAULT 0 COMMENT 'c1'"), "pass", ["執行方式：INSTANT"])
     expect("A5 INT→BIGINT → COPY", *ticket_review("ddl", alter + "MODIFY amount BIGINT NOT NULL DEFAULT 0 COMMENT 'amount'"), "warn",
-           ["原生預計執行方式：COPY", "gh-ost"])
+           ["原生預計執行方式：COPY", "gh-ost"], ["可能遺失或改變現有資料", "安全放寬"])
     modify_name = alter + "MODIFY name VARCHAR(50) NOT NULL DEFAULT '' COMMENT 'name'"
     expect("A6 NULL→NOT NULL → INPLACE 重建（未超門檻）", *ticket_review("ddl", modify_name), "warn",
-           ["INPLACE", "重建整張表"], ["gh-ost", "無法判斷", "約"])
+           ["INPLACE", "重建整張表", "欄位變更可能遺失或改變現有資料：name"], ["gh-ost", "無法判斷", "約", "安全放寬"])
+    expect("A6b 不改欄位定義的 ALTER 不產生欄位變更判定", *ticket_review("ddl", alter + "ADD INDEX idx_amount (amount)"), None,
+           ["不重建表"], ["欄位變更"])
+    # 工單不接受 CREATE INDEX／DROP INDEX；拒絕時要告訴提交者怎麼改寫，而不是只說不支援。
+    expect("A6c CREATE INDEX 被拒絕並提示改寫成 ALTER TABLE ... ADD INDEX", *ticket_review("ddl", "CREATE INDEX idx_amount ON t_order (amount)"), None,
+           ["CREATE INDEX is not supported in tickets", "ALTER TABLE t_order ADD INDEX idx_amount"])
+    expect("A6d DROP INDEX 被拒絕並提示改寫成 ALTER TABLE ... DROP INDEX", *ticket_review("ddl", "DROP INDEX idx_user ON t_order"), None,
+           ["ALTER TABLE t_order DROP INDEX idx_user"])
     expect("A7 冗餘索引", *ticket_review("ddl", alter + "ADD INDEX idx_a (a)"), "warn", ["不重建表", "idx_a (a) 與 idx_ab (a, b) 重複或冗餘"])
     expect("A8 自帶 ALGORITHM/LOCK", *ticket_review("ddl", alter + "ADD COLUMN c2 INT NOT NULL DEFAULT 0 COMMENT 'c2', ALGORITHM=INPLACE, LOCK=NONE"), "error",
            ["ALGORITHM / LOCK", "執行方式：INSTANT"])
@@ -333,6 +347,16 @@ def create_ticket(title, ticket_type, sql):
     return call("POST", "/tickets/", {"title": f"{TITLE} {title}", "ticket_type": ticket_type, "db_connection_id": connection_id, "database_name": DB, "sql_content": sql})
 
 
+def target_tables(pattern):
+    """目標庫中名稱符合 LIKE pattern 的表（直接查 e2e 目標容器，不經過平台）。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    sql = f"SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME LIKE '{pattern}'"
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", sql],
+                         capture_output=True, text=True, timeout=30)
+    return [line for line in out.stdout.split() if line]
+
+
 def persisted_review(ticket_id):
     return ticket_detail(ticket_id).get("review_results") or []
 
@@ -345,6 +369,73 @@ def group_d():
     tables = next((r.get("tables") for r in reviews if r.get("tables")), None)
     message = "\n".join(r.get("message") or "" for r in reviews)
     check("D1b 沒有快照：工單仍顯示列數／大小", table_stats_problems(tables, message), message)
+    if s < 300:
+        # 工單一進入待執行就要有執行計畫：小表的 NULL→NOT NULL 屬於可能改變資料的欄位變更，
+        # 建議 Native（嚴格模式下資料有問題會報錯），且要人確認，不可交給 gh-ost／pt-osc。
+        _, detail = call("GET", f"/tickets/{b['ticket_no']}")
+        status = (detail.get("ticket") or {}).get("status")
+        if status == "pending_review":
+            call("POST", f"/tickets/{b['ticket_no']}/approve", {"comment": "e2e"})
+            _, detail = call("GET", f"/tickets/{b['ticket_no']}")
+            status = (detail.get("ticket") or {}).get("status")
+        ps, plan = call("GET", f"/tickets/{b['ticket_no']}/execution-plan")
+        items = plan.get("items") if ps == 200 else None
+        if status != "pending_execution":
+            check("D1c 待執行工單產生執行計畫：欄位縮小的小表建議 Native 且需確認", [f"ticket status={status}; the e2e user must be able to approve its own ticket"])
+        else:
+            want = {"mode": "native", "status": "needs_confirm", "category": 4}
+            got = {k: (items[0].get(k) if items else None) for k in want}
+            reason = ((items[0].get("reasons") or {}).get("reason") if items else None)
+            problems = [] if items and len(items) == 1 and got == want and reason == "narrowing_change" else [f"HTTP {ps} items={items}"]
+            check("D1c 待執行工單產生執行計畫：欄位縮小的小表建議 Native 且需確認", problems)
+            if not problems:
+                item, base = items[0], f"/tickets/{b['ticket_no']}/execution-plan"
+                # 逐句執行不能繞過計畫：等待確認的語句要先確認才能執行。
+                rs, rb = call("POST", f"/tickets/{b['ticket_no']}/executions/{item['execution_id']}/execute")
+                still = (call("GET", base)[1].get("items") or [{}])[0]
+                check("D1c2 需確認的語句不能直接逐句執行，並說明要先確認計畫",
+                      [] if rs == 422 and rb.get("code") == "plan_item_not_confirmed" and "Confirm plan" in rb.get("error", "") and ticket_status(b["ticket_no"]) == "pending_execution" and still.get("status") == "needs_confirm" else [f"HTTP {rs} {rb}"])
+                es, eb = call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
+                check("D1j 計畫未確認時整單執行被擋下，並指出哪一句與下一步",
+                      [] if es == 422 and eb.get("code") == "plan_not_confirmed" and "#1" in eb.get("error", "") and "Confirm plan" in eb.get("error", "") else [f"HTTP {es} {eb}"])
+                # 過期的 version 不可覆蓋別人剛改的計畫。
+                stale, stale_body = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": item["version"] + 5})
+                check("D1d 修改計畫帶過期 version 被拒絕，並說明原因與下一步",
+                      [] if stale == 409 and stale_body.get("code") == "stale_version" and "Reload the plan" in stale_body.get("error", "") else [f"HTTP {stale} {stale_body}"])
+                # 確認後才能整單執行；人工確認要記下確認人。
+                cs, confirmed = call("POST", f"{base}/confirm", {})
+                first = (confirmed.get("items") or [{}])[0] if cs == 200 else {}
+                check("D1e 確認計畫：Native 項目立即確認並記錄確認人",
+                      [] if first.get("status") == "confirmed" and first.get("confirmed_by") else [f"HTTP {cs} item={first}"])
+                # 執行者自己選好方式並儲存，就是確認：原生立即可執行，不需要再按一次確認計畫。
+                us, changed = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": first.get("version")})
+                again = (changed.get("items") or [{}])[0] if us == 200 else {}
+                check("D1f 人工選擇原生並儲存後即為已確認，並標記為人工修改與確認人",
+                      [] if again.get("status") == "confirmed" and again.get("source") == "manual" and again.get("confirmed_by") else [f"HTTP {us} item={again}"])
+                bad, bad_body = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "inplace", "version": again.get("version")})
+                check("D1g 不認得的執行方式被拒絕，並列出可用的方式",
+                      [] if bad == 422 and bad_body.get("code") == "invalid_mode" and "native, gh-ost or pt-osc" in bad_body.get("error", "") else [f"HTTP {bad} {bad_body}"])
+                # 選外部工具並儲存就是確認：不在這時跑 Dry-run，因為前面的語句可能還沒執行（例如在同一張單新加的欄位上建索引），
+                # Dry-run 要等輪到這一句時才跑。平台也不會自己把 gh-ost 換成 pt-osc。
+                for label, mode in (("D1h", "pt-osc"), ("D1i", "gh-ost")):
+                    current = (call("GET", base)[1].get("items") or [{}])[0]
+                    ss, saved = call("PUT", f"{base}/items/{item['execution_id']}", {"mode": mode, "version": current.get("version")})
+                    if ss == 422:
+                        check(f"{label} 選 {mode}（本機 Settings 未啟用，略過）", [])
+                        continue
+                    chosen = (saved.get("items") or [{}])[0] if ss == 200 else {}
+                    check(f"{label} 選 {mode} 並儲存後立即為已確認，不在儲存時跑 Dry-run，也不換成其他工具",
+                          [] if chosen.get("status") == "confirmed" and chosen.get("mode") == mode and chosen.get("confirmed_by") and not chosen.get("dry_run_at") else [f"HTTP {ss} item={json.dumps(chosen, ensure_ascii=False)[:600]}"])
+                # 目標庫的 sql_mode 是空的（與 prod／testnet 相同）：原生 ALTER 要以嚴格模式執行，
+                # name 欄有 NULL 時 NULL→NOT NULL 必須報錯失敗、資料不動，而不是默默把 NULL 改成空字串。
+                current = (call("GET", base)[1].get("items") or [{}])[0]
+                call("PUT", f"{base}/items/{item['execution_id']}", {"mode": "native", "version": current.get("version")})
+                call("POST", f"/tickets/{b['ticket_no']}/execute", {"comment": "e2e"})
+                ended = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(b["ticket_no"])), 120)
+                rows = ticket_detail(b["ticket_no"]).get("executions") or [{}]
+                error_text = rows[0].get("error_msg") or ""
+                check("D1k 原生 ALTER 以嚴格模式執行：資料無法轉換時報錯失敗，不默默改資料",
+                      [] if ended == "failed" and ("NULL" in error_text or "truncated" in error_text.lower()) else [f"ticket={ended} error={error_text}"])
 
     s, b = create_ticket("D2 DML error", "dml", "UPDATE t_order SET amount = 1")
     check("D2 DML 工單含 error 被拒絕", [] if s >= 400 else [f"HTTP {s}, want rejection"], json.dumps(b, ensure_ascii=False)[:400])
@@ -402,6 +493,310 @@ def group_d():
         check(f"D5 gate 出現 error 擋下執行（plan {plan_id}）", problems)
     finally:
         set_rule("high_row_count", *RULE_BASELINE["high_row_count"])
+    plan_driven_execution()
+    auto_execution_by_plan()
+
+
+def auto_execution_by_plan():
+    """審批後自動執行依計畫：沒有人在場，平台自己確認計畫後執行；外部工具輪到該句時才跑 Dry-run，失敗就停在那一句並說明原因，
+    之後由人換方式並重試。不能自動執行時要停在第一句之前並說明原因。"""
+    original = must(*call("GET", "/settings/workflow-rules"), "list workflow rules")["workflow_rules"]
+    # 自動執行的規則可以列出執行人（停下來時接手）；自動執行順利時不該通知他們「請執行此工單」。
+    notify_rule = {"rule_name": "sql-review-e2e auto dml", "ticket_type": "dml", "db_connection_id": connection_id,
+                   "approval_enabled": False, "execution_mode": "auto_after_approval", "approval_auth_groups": [],
+                   "executor_auth_groups": ["admin", "dba"], "priority": min([r.get("priority", 0) for r in original] + [0]) - 2, "enabled": True}
+    auto_rule = {"rule_name": "sql-review-e2e auto ddl", "ticket_type": "ddl", "db_connection_id": connection_id,
+                 "approval_enabled": False, "execution_mode": "auto_after_approval", "approval_auth_groups": [],
+                 "executor_auth_groups": [], "priority": min([r.get("priority", 0) for r in original] + [0]) - 1, "enabled": True}
+    ps, pb = call("PUT", "/settings/workflow-rules", {"workflow_rules": original + [auto_rule, notify_rule]})
+    if ps >= 300:
+        check("D7 審批後自動執行依計畫（無法建立自動執行規則）", [f"HTTP {ps} {pb}"])
+        return
+    done = lambda no: wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 420)
+    try:
+        s, b = create_ticket("D9 auto execution notifications", "dml", "UPDATE t_order SET amount = amount WHERE user_id = 1")
+        if s >= 300:
+            check("D9 自動執行不通知執行人「待執行」", [f"create HTTP {s} {b}"])
+        else:
+            final = done(b["ticket_no"])
+            time.sleep(3)  # 通知是非同步寫入稽核紀錄
+            logs = ticket_detail(b["ticket_no"]).get("activity_logs") or []
+            sent = [(a.get("details") or {}).get("type") for a in logs if a.get("action_type") == "notification_delivery"]
+            problems = []
+            if final != "completed":
+                problems.append(f"ticket={final}")
+            if "ticket_pending_execution" in sent:
+                problems.append("executors were told to execute a ticket the platform runs by itself")
+            if "ticket_executed" not in sent:
+                problems.append(f"the submitter must still be told the result: {sent}")
+            check("D9 自動執行順利時不通知規則上的執行人「待執行」，只通知提交者結果", problems, f"notifications={sent}")
+
+        # 第 1 句 INSTANT（原生），第 2 句 INT→BIGINT 會整段擋寫入（平台建議 gh-ost）。
+        # e2e 目標庫經 Docker 連接埠對應，gh-ost 的 Dry-run 會失敗：平台不可自己換成 pt-osc，要停在第 2 句；
+        # 人在網頁把第 2 句改成 pt-osc 再按重試，剩下的部分要跑完。
+        sql = ("ALTER TABLE t_small ADD COLUMN e2e_auto_col INT NOT NULL DEFAULT 0 COMMENT 'auto';\n"
+               "ALTER TABLE t_small MODIFY v BIGINT NOT NULL DEFAULT 0 COMMENT 'v'")
+        s, b = create_ticket("D7 auto execution", "ddl", sql)
+        if s >= 300:
+            check("D7 審批後自動執行依計畫", [f"create HTTP {s} {b}"])
+        else:
+            no = b["ticket_no"]
+            final = done(no)
+            detail = ticket_detail(no)
+            items = detail.get("execution_plan") or []
+            executions = detail.get("executions") or []
+            runs = detail.get("online_ddl_runs") or []
+            tool_item = items[1] if len(items) == 2 else {}
+            if (tool_item.get("reasons") or {}).get("detail") == "tools_unavailable":
+                check("D7 審批後自動執行依計畫（本機 Settings 未啟用 gh-ost／pt-osc，略過）", [])
+            else:
+                ticket_info = detail.get("ticket") or {}
+                problems = []
+                if ticket_info.get("execution_run_mode") != "plan_batch":
+                    problems.append(f"run mode={ticket_info.get('execution_run_mode')}")
+                # 自動執行沒有執行人：工單與外部工具的執行記錄都不可掛在任何使用者身上。
+                if ticket_info.get("executor_id") or any(r.get("executor_id") for r in runs):
+                    problems.append(f"automatic run must have no executor: ticket={ticket_info.get('executor_id')} runs={[r.get('executor_id') for r in runs]}")
+                if tool_item.get("mode") != "gh-ost":
+                    problems.append(f"statement 2 must keep the suggested gh-ost, never swapped by the platform: {tool_item.get('mode')}")
+                stmt2 = executions[1] if len(executions) == 2 else {}
+                if final == "completed":
+                    # gh-ost 在這個環境可用時，整張單直接跑完。
+                    if not any(r.get("mode") == "gh-ost" and r.get("status") == "completed" for r in runs):
+                        problems.append(f"no completed gh-ost run: {[(r.get('mode'), r.get('status')) for r in runs]}")
+                    check("D7 審批後自動執行依計畫：原生接外部工具，平台自行確認並跑完", problems, json.dumps(items, ensure_ascii=False)[:900])
+                else:
+                    error_text = stmt2.get("error_msg") or ""
+                    if final != "failed" or executions[0].get("status") != "completed":
+                        problems.append(f"ticket={final} statements={[(e.get('status'), (e.get('error_msg') or '')[:80]) for e in executions]}")
+                    if stmt2.get("status") != "failed" or stmt2.get("interruption_reason") != "dry_run_failed" or "was not run" not in error_text or "retry" not in error_text:
+                        problems.append(f"statement 2 must fail on its dry-run, as not sent, with the next step: {stmt2.get('status')} {stmt2.get('interruption_reason')} {error_text[:300]}")
+                    if tool_item.get("status") != "needs_manual":
+                        problems.append(f"plan item must wait for a person: {tool_item.get('status')}")
+                    if any(r.get("execution_id") == stmt2.get("id") for r in runs):
+                        problems.append("a statement whose dry-run failed must not start the tool")
+                    leftovers = target_tables("\\_t\\_small\\_gh%")
+                    if leftovers:
+                        problems.append(f"the failed dry-run left tool tables behind: {leftovers}")
+                    check("D7 審批後自動執行：Dry-run 在輪到第 2 句時才跑，失敗就停在那一句，不換工具、不留暫存表，並說明下一步", problems, json.dumps(items, ensure_ascii=False)[:900])
+
+                    # 人接手：Dry-run 失敗的那一句即使是整單執行也可以改方式，改完按重試，剩下的部分接著跑完。
+                    ps2, pb2 = call("PUT", f"/tickets/{no}/execution-plan/items/{stmt2.get('id')}", {"mode": "pt-osc", "version": tool_item.get("version")})
+                    if ps2 == 422:
+                        check("D7a 換方式後重試（本機 Settings 未啟用 pt-osc，略過）", [])
+                    else:
+                        rs, rb = call("POST", f"/tickets/{no}/executions/{stmt2.get('id')}/retry", {})
+                        retried = done(no)
+                        after = ticket_detail(no)
+                        runs_after = after.get("online_ddl_runs") or []
+                        problems = []
+                        if ps2 != 200:
+                            problems.append(f"change mode HTTP {ps2} {pb2}")
+                        if rs != 200:
+                            problems.append(f"retry HTTP {rs} {rb}")
+                        if retried != "completed" or [e.get("status") for e in after.get("executions") or []] != ["completed", "completed"]:
+                            problems.append(f"ticket={retried} statements={[(e.get('status'), (e.get('error_msg') or '')[:80]) for e in after.get('executions') or []]}")
+                        if not any(r.get("mode") == "pt-osc" and r.get("execution_id") == stmt2.get("id") and r.get("status") == "completed" for r in runs_after):
+                            problems.append(f"no completed pt-osc run for statement 2: {[(r.get('mode'), r.get('status')) for r in runs_after]}")
+                        check("D7a Dry-run 失敗的那一句在網頁換成 pt-osc 後重試：重新跑 Dry-run 並接著完成整張單", problems)
+
+        # 關掉探測規則後平台無法判斷執行方式：規則沒有執行人，工單要直接失敗、一句都不執行，並說明原因與下一步。
+        set_rule("ddl_table_rebuild", RULE_BASELINE["ddl_table_rebuild"][0], RULE_BASELINE["ddl_table_rebuild"][1], enabled=False)
+        try:
+            s, b = create_ticket("D8 auto execution blocked", "ddl", "ALTER TABLE t_small ADD COLUMN e2e_blocked_col INT NOT NULL DEFAULT 0 COMMENT 'blocked'")
+        finally:
+            set_rule("ddl_table_rebuild", *RULE_BASELINE["ddl_table_rebuild"])
+        if s >= 300:
+            check("D8 需人工的工單不自動執行", [f"create HTTP {s} {b}"])
+        else:
+            no = b["ticket_no"]
+            final = done(no)
+            detail = ticket_detail(no)
+            rows = detail.get("executions") or [{}]
+            error_text = rows[0].get("error_msg") or ""
+            problems = []
+            if final != "failed":
+                problems.append(f"ticket status={final}")
+            if rows[0].get("status") != "failed" or rows[0].get("sent_to_db_at"):
+                problems.append(f"statement must be marked failed without being sent to the database: {rows[0]}")
+            for want in ("no statement was run", "#1", "has no executors", "submit a new ticket"):
+                if want not in error_text:
+                    problems.append(f"error message lacks {want!r}: {error_text}")
+            check("D8 需人工且規則沒有執行人：一句都不執行，工單失敗並說明原因與下一步", problems)
+    finally:
+        must(*call("PUT", "/settings/workflow-rules", {"workflow_rules": original}), "restore workflow rules")
+
+
+def plan_driven_execution():
+    """整單執行依計畫：第 1 句 Native 加欄位、第 2 句用 pt-osc 在這個新欄位上建索引。
+    第 2 句依賴第 1 句，所以 Dry-run 必須等第 1 句跑完、輪到第 2 句時才跑（與審查在影子表上的順序相同）；
+    提前跑一定會因為欄位不存在而失敗。"""
+    sql = ("ALTER TABLE t_small ADD COLUMN e2e_plan_col INT NOT NULL DEFAULT 0 COMMENT 'plan';\n"
+           "ALTER TABLE t_small ADD INDEX idx_e2e_plan_col (e2e_plan_col)")
+    s, b = create_ticket("D6 plan execution", "ddl", sql)
+    if s >= 300:
+        check("D6 依計畫整單執行", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    base = f"/tickets/{no}/execution-plan"
+    items = call("GET", base)[1].get("items") or []
+    if len(items) != 2 or any(i.get("mode") != "native" or i.get("status") != "confirmed" for i in items):
+        check("D6 依計畫整單執行（小表的加欄位與加索引應自動確認為 Native）", [f"items={items}"])
+        return
+    # 計畫產生時記下目標表的大小與估計列數，卡片詳情據此顯示，不必再查目標庫。
+    sized = [(i.get("reasons") or {}) for i in items]
+    check("D6t 計畫記錄每一句目標表的名稱、大小與估計列數",
+          [] if all(r.get("table") == "t_small" and (r.get("table_bytes") or 0) > 0 and r.get("table_rows") is not None for r in sized) else [f"reasons={sized}"])
+    us, _ = call("PUT", f"{base}/items/{items[1]['execution_id']}", {"mode": "pt-osc", "version": items[1]["version"]})
+    if us == 422:
+        check("D6 依計畫整單執行（本機 Settings 未啟用 pt-osc，略過）", [])
+        return
+    confirmed = call("GET", base)[1].get("items") or []
+    if len(confirmed) != 2 or confirmed[1].get("status") != "confirmed" or confirmed[1].get("dry_run_at"):
+        check("D6 依計畫整單執行（儲存 pt-osc 後應立即確認，Dry-run 留到執行時）", [f"items={confirmed}"])
+        return
+    # 定時執行沒有人在場，計畫含外部工具時不可排定，並要說明原因與替代做法。
+    ss, sb = call("POST", f"/tickets/{no}/execute", {"scheduled_at": "2099-01-01T00:00:00Z"})
+    check("D6a 計畫含 pt-osc 時不能設定定時，並說明原因與下一步",
+          [] if ss == 422 and sb.get("code") == "schedule_requires_native_plan" and "Execute it now" in sb.get("error", "") else [f"HTTP {ss} {sb}"])
+    es, eb = call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+    final = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 300)
+    detail = ticket_detail(no)
+    executions = detail.get("executions") or []
+    runs = detail.get("online_ddl_runs") or []
+    run_mode = (detail.get("ticket") or {}).get("execution_run_mode")
+    problems = []
+    if es >= 300:
+        problems.append(f"execute HTTP {es} {eb}")
+    if final != "completed":
+        problems.append(f"ticket status={final}")
+    if run_mode != "plan_batch":
+        problems.append(f"run mode={run_mode}")
+    if [e.get("status") for e in executions] != ["completed", "completed"]:
+        problems.append(f"statements={[e.get('status') for e in executions]}")
+    if not any(r.get("mode") == "pt-osc" and r.get("execution_id") == items[1]["execution_id"] and r.get("status") == "completed" for r in runs):
+        problems.append(f"no completed pt-osc run for statement 2: {[(r.get('mode'), r.get('status')) for r in runs]}")
+    tool_item = (detail.get("execution_plan") or [{}, {}])[1]
+    attempts = (tool_item.get("dry_run_result") or {}).get("attempts") or []
+    if not (tool_item.get("dry_run_at") and attempts and attempts[-1].get("mode") == "pt-osc" and attempts[-1].get("success")):
+        problems.append(f"statement 2 must be dry-run with pt-osc when its turn came: {json.dumps(tool_item, ensure_ascii=False)[:400]}")
+    check("D6 依計畫整單執行：第 2 句在第 1 句新加的欄位上建索引，輪到它時才跑 Dry-run，依序完成", problems, json.dumps(executions, ensure_ascii=False)[:600])
+    statement_by_statement_plan()
+    stop_during_dry_run()
+
+
+def stop_during_dry_run():
+    """整單執行時，外部工具的語句在輪到它時先跑 Dry-run；這段期間按「停止」，工具不可以啟動，
+    後面的語句也不可以繼續跑。曾經的行為是：畫面顯示失敗，但 Dry-run 一通過工具照樣在正式表上啟動。"""
+    sql = ("ALTER TABLE t_small ADD COLUMN e2e_stop_col INT NOT NULL DEFAULT 0 COMMENT 'stop';\n"
+           "ALTER TABLE t_small ADD INDEX idx_e2e_stop_col (e2e_stop_col);\n"
+           "ALTER TABLE t_small ADD COLUMN e2e_stop_after INT NOT NULL DEFAULT 0 COMMENT 'must not run'")
+    s, b = create_ticket("D6s stop during dry-run", "ddl", sql)
+    if s >= 300:
+        check("D6s Dry-run 期間停止", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    base = f"/tickets/{no}/execution-plan"
+    items = call("GET", base)[1].get("items") or []
+    if len(items) != 3:
+        check("D6s Dry-run 期間停止", [f"items={items}"])
+        return
+    second = items[1]
+    us, _ = call("PUT", f"{base}/items/{second['execution_id']}", {"mode": "pt-osc", "version": second["version"]})
+    if us == 422:
+        check("D6s Dry-run 期間停止（本機 Settings 未啟用 pt-osc，略過）", [])
+        return
+    call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+    # Press Stop as soon as statement 2 is in its dry-run.
+    caught = None
+    deadline = time.time() + 60
+    while time.time() < deadline and caught is None:
+        current = {i["execution_id"]: i for i in call("GET", base)[1].get("items") or []}
+        if (current.get(second["execution_id"]) or {}).get("status") == "confirming":
+            caught = call("POST", f"/tickets/{no}/stop", {})
+            break
+        if ticket_status(no) in ("completed", "failed", "stopped"):
+            break
+        time.sleep(0.05)
+    if caught is None:
+        check("D6s Dry-run 期間停止（Dry-run 太快，沒有抓到停止的時機，略過）", [])
+        return
+    time.sleep(8)  # long enough for the dry-run to finish and, before the fix, for the tool to start
+    detail = ticket_detail(no)
+    executions = {e["id"]: e for e in detail.get("executions") or []}
+    runs = [r for r in detail.get("online_ddl_runs") or [] if r.get("execution_id") == second["execution_id"]]
+    third = executions.get(items[2]["execution_id"]) or {}
+    stopped = executions.get(second["execution_id"]) or {}
+    problems = []
+    if caught[0] >= 300:
+        problems.append(f"stop HTTP {caught[0]} {caught[1]}")
+    if runs:
+        problems.append(f"the tool started after Stop: {[(r.get('mode'), r.get('status')) for r in runs]}")
+    if stopped.get("status") != "stopped" or "Nothing was sent to the database" not in (stopped.get("error_msg") or ""):
+        problems.append(f"statement 2 = {stopped.get('status')} {(stopped.get('error_msg') or '')[:160]}")
+    if third.get("status") != "pending":
+        problems.append(f"statement 3 must not run after Stop: {third.get('status')}")
+    if ticket_status(no) == "executing":
+        problems.append("the ticket is still executing")
+    check("D6s 整單執行在 Dry-run 期間停止：工具不啟動、該句標為已停止且未送到資料庫、後面的語句不執行", problems)
+
+
+def statement_by_statement_plan():
+    """逐句執行：第 1 句跑完後，還沒執行的第 2 句仍可改方式；已執行的語句不能改也不能用「重試」重跑。
+    第 2 句改成 pt-osc 後逐句執行，按下執行時才跑 Dry-run（此時第 1 句新加的欄位已存在）。"""
+    sql = ("ALTER TABLE t_small ADD COLUMN e2e_step_col INT NOT NULL DEFAULT 0 COMMENT 'step';\n"
+           "ALTER TABLE t_small ADD INDEX idx_e2e_step_col (e2e_step_col)")
+    s, b = create_ticket("D6b statement by statement", "ddl", sql)
+    if s >= 300:
+        check("D6b 逐句執行時改計畫", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    base = f"/tickets/{no}/execution-plan"
+    items = call("GET", base)[1].get("items") or []
+    if len(items) != 2:
+        check("D6b 逐句執行時改計畫", [f"items={items}"])
+        return
+    first, second = items[0]["execution_id"], items[1]["execution_id"]
+    statement = lambda execution_id: next((e for e in ticket_detail(no).get("executions") or [] if e.get("id") == execution_id), {})
+    es, eb = call("POST", f"/tickets/{no}/executions/{first}/execute", {"mode": "native"})
+    wait_for(lambda: statement(first).get("status") in ("completed", "failed") or None, 120)
+    problems = []
+    if es >= 300 or statement(first).get("status") != "completed":
+        problems.append(f"statement 1: HTTP {es} {eb} status={statement(first).get('status')}")
+    current = {i["execution_id"]: i for i in call("GET", base)[1].get("items") or []}
+    us, ub = call("PUT", f"{base}/items/{second}", {"mode": "pt-osc", "version": current[second]["version"]})
+    if us == 422:
+        check("D6b 逐句執行時改計畫（本機 Settings 未啟用 pt-osc，略過）", [])
+        return
+    if us != 200:
+        problems.append(f"a statement that has not run must stay editable after the first one ran: HTTP {us} {ub}")
+    ls, lb = call("PUT", f"{base}/items/{first}", {"mode": "pt-osc", "version": current[first]["version"]})
+    if ls != 409 or lb.get("code") != "plan_locked" or "already run" not in lb.get("error", ""):
+        problems.append(f"a statement that already ran must be locked with the reason: HTTP {ls} {lb}")
+    rs, rb = call("POST", f"/tickets/{no}/executions/{first}/retry", {})
+    if rs != 409 or rb.get("code") != "statement_not_retryable":
+        problems.append(f"only a statement whose dry-run failed can be retried: HTTP {rs} {rb}")
+    check("D6b 逐句執行：未執行的語句仍可改方式，已執行的語句不能改也不能重試，並說明原因", problems)
+
+    xs, xb = call("POST", f"/tickets/{no}/executions/{second}/execute", {"mode": "pt-osc"})
+    final = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 300)
+    detail = ticket_detail(no)
+    tool_item = (detail.get("execution_plan") or [{}, {}])[1]
+    attempts = (tool_item.get("dry_run_result") or {}).get("attempts") or []
+    problems = []
+    if xs >= 300 or final != "completed":
+        problems.append(f"execute HTTP {xs} {xb} ticket={final} statements={[(e.get('status'), (e.get('error_msg') or '')[:120]) for e in detail.get('executions') or []]}")
+    if not (attempts and attempts[-1].get("mode") == "pt-osc" and attempts[-1].get("success")):
+        problems.append(f"statement 2 must be dry-run when it is executed: {json.dumps(tool_item, ensure_ascii=False)[:300]}")
+    if not any(r.get("mode") == "pt-osc" and r.get("execution_id") == second and r.get("status") == "completed" for r in detail.get("online_ddl_runs") or []):
+        problems.append("no completed pt-osc run for statement 2")
+    check("D6c 逐句執行外部工具：按下執行時才跑 Dry-run，通過後由工具完成", problems)
 
 
 def check_issue_codes():
@@ -425,7 +820,292 @@ def check_issue_codes():
     check(f"E1 規則結果都有代碼且 en／zh-TW／zh-CN 都有翻譯（{len(codes)} 種代碼）", problems if codes else ["no coded issues seen"])
 
 
-GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d}
+def target_running(fragment):
+    """目標庫上正在執行、內容包含 fragment 的語句數。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    sql = f"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE '{fragment}%'"
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", sql], capture_output=True, text=True, timeout=30)
+    return int((out.stdout.strip() or "0").split()[0])
+
+
+def group_f():
+    """SQL 審查以外、曾在 Testnet 出過問題而需要鎖住的平台行為。"""
+    # F1：DBA 群組不可刪除（工單執行與工作流程規則依賴它），並說明原因與替代做法。
+    ds, db_ = call("DELETE", "/auth-groups/dba")
+    gs, _ = call("GET", "/auth-groups/dba")
+    check("F1 DBA 群組不可刪除，並說明原因與替代做法",
+          [] if ds == 409 and "cannot be deleted" in (db_ or {}).get("error", "") and "Remove members or permissions" in db_.get("error", "") and gs == 200 else [f"DELETE HTTP {ds} {db_}; GET HTTP {gs}"])
+
+    # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
+    # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。
+    settings = call("GET", "/settings")[1] or {}
+    timeout_seconds = int(settings.get("sql_editor_admin_app_timeout_seconds") or 0)
+    acts, actb = call("POST", "/query/admin/activate", {"db_connection_id": connection_id, "password": os.environ.get("MAESTRO_E2E_PASSWORD")})
+    if acts != 200:
+        check("F2 管理模式（無法啟用，略過）", [] if acts in (403, 404) else [f"activate HTTP {acts} {actb}"])
+        return
+    if timeout_seconds >= 5:
+        # 用戶端在平台逾時之前放棄，等同負載平衡器的閒置逾時或關掉瀏覽器分頁。
+        cs, _ = call("POST", "/query/admin/execute", {"db_connection_id": connection_id, "sql": "DO SLEEP(61)", "query_execution_id": f"e2e-cut-{int(time.time())}"}, timeout=max(2, min(3, timeout_seconds - 2)))
+        gone = wait_for(lambda: target_running("DO SLEEP(61)") == 0 or None, 4)
+        check("F2 管理模式：請求被切斷時終止資料庫端的語句", [] if cs == 0 and gone else [f"client status={cs}, statements still running={target_running('DO SLEEP(61)')}"])
+    else:
+        check("F2 管理模式：請求被切斷（本機管理模式逾時小於 5 秒，略過）", [])
+    if 0 < timeout_seconds <= 30:
+        ts, tb = call("POST", "/query/admin/execute", {"db_connection_id": connection_id, "sql": "DO SLEEP(62)", "query_execution_id": f"e2e-timeout-{int(time.time())}"}, timeout=timeout_seconds + 30)
+        gone = wait_for(lambda: target_running("DO SLEEP(62)") == 0 or None, 4)
+        ok = ts == 408 and isinstance(tb, dict) and tb.get("code") == "admin_statement_timeout" and tb.get("timeout_seconds") == timeout_seconds and "may still have completed" in tb.get("error", "") and gone
+        check("F3 管理模式逾時：終止語句，並以代碼與秒數說明結果不確定和下一步", [] if ok else [f"HTTP {ts} {tb}; still running={target_running('DO SLEEP(62)')}"])
+    else:
+        check(f"F3 管理模式逾時（本機逾時設定為 {timeout_seconds} 秒，超過 30 秒不等待，略過）", [])
+
+
+PG_ACCEPTED = [
+    # (ticket type, statements separated by ";", verification query on the target, expected output)
+    ("ddl", "CREATE INDEX idx_orders_user ON orders (user_id)", "SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_orders_user'::regclass", "t"),
+    # CONCURRENTLY cannot run inside a transaction block: each statement of a DDL ticket must run on its own.
+    ("ddl", "CREATE INDEX CONCURRENTLY idx_o_status ON orders (status); CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uk_users_email ON users (email)",
+     "SELECT count(*) FROM pg_index WHERE indexrelid IN ('idx_o_status'::regclass, 'uk_users_email'::regclass) AND indisvalid", "2"),
+    ("ddl", "REINDEX INDEX CONCURRENTLY idx_orders_user; ALTER INDEX idx_orders_user RENAME TO idx_orders_user_id; DROP INDEX CONCURRENTLY IF EXISTS idx_o_status",
+     "SELECT coalesce(to_regclass('idx_orders_user_id')::text, '-') || ' ' || coalesce(to_regclass('idx_o_status')::text, 'gone')", "idx_orders_user_id gone"),
+    ("ddl", "ALTER TABLE orders ADD COLUMN note text; ALTER TABLE users RENAME COLUMN name TO full_name; COMMENT ON COLUMN orders.note IS 'free text'",
+     "SELECT count(*) FROM information_schema.columns WHERE (table_name, column_name) IN (('orders', 'note'), ('users', 'full_name'))", "2"),
+    ("ddl", "CREATE SEQUENCE seq_order_no START 1000; ALTER SEQUENCE seq_order_no RESTART WITH 5000", "SELECT nextval('seq_order_no')", "5000"),
+    ("ddl", "CREATE VIEW v_orders AS SELECT id, user_id FROM orders; CREATE OR REPLACE VIEW v_orders AS SELECT id, user_id, amount FROM orders",
+     "SELECT count(*) FROM information_schema.columns WHERE table_name = 'v_orders'", "3"),
+    ("ddl", "CREATE MATERIALIZED VIEW mv_user_total AS SELECT user_id, sum(amount) AS total FROM orders GROUP BY user_id; CREATE UNIQUE INDEX uk_mv_user ON mv_user_total (user_id); REFRESH MATERIALIZED VIEW CONCURRENTLY mv_user_total",
+     "SELECT count(*) > 0 FROM mv_user_total", "t"),
+    ("ddl", "CREATE TYPE order_status AS ENUM ('new', 'paid'); ALTER TYPE order_status ADD VALUE 'cancelled'; CREATE SCHEMA reporting; CREATE TABLE reporting.daily (d date PRIMARY KEY, n bigint)",
+     "SELECT (SELECT count(*) FROM pg_enum WHERE enumtypid = 'order_status'::regtype) || ' ' || to_regclass('reporting.daily')", "3 reporting.daily"),
+    ("ddl", "CREATE FUNCTION f_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.created_at := now(); RETURN NEW; END $$; CREATE TRIGGER trg_touch BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION f_touch()",
+     "SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_touch'", "1"),
+    ("ddl", "CREATE TABLE orders_copy AS SELECT * FROM orders WHERE id <= 10", "SELECT count(*) FROM orders_copy", "10"),
+    ("dml", "INSERT INTO users (id, email) VALUES (1, 'c@x.io') ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email", "SELECT email FROM users WHERE id = 1", "c@x.io"),
+    ("dml", "UPDATE orders o SET status = 'vip' FROM users u WHERE u.id = o.user_id AND u.id = 5", "SELECT count(*) > 0 FROM orders WHERE status = 'vip'", "t"),
+    # Reads as a SELECT but deletes a row: it is a data change and belongs in a DML ticket.
+    ("dml", "WITH gone AS (DELETE FROM orders WHERE id = 7 RETURNING *) SELECT count(*) FROM gone", "SELECT count(*) FROM orders WHERE id = 7", "0"),
+    ("dml", "MERGE INTO users u USING (SELECT 2001 AS id, 'm@x.io' AS email) s ON u.id = s.id WHEN MATCHED THEN UPDATE SET email = s.email WHEN NOT MATCHED THEN INSERT (id, email) VALUES (s.id, s.email)",
+     "SELECT email FROM users WHERE id = 2001", "m@x.io"),
+]
+
+# 審查要擋下的危險寫法（rule, ticket type, sql）：CTE 裡沒有 WHERE 的 DELETE 看起來像 SELECT，但會刪掉整張表。
+PG_RULE_HITS = [
+    ("dml_no_where", "dml", "WITH gone AS (DELETE FROM orders RETURNING 1) SELECT count(*) FROM gone"),
+    ("dml_no_where", "dml", "WITH changed AS (UPDATE users SET name = 'x' RETURNING id) SELECT * FROM changed"),
+]
+
+PG_REFUSED = [
+    # (ticket type, sql, what the refusal must say)
+    ("ddl", "GRANT SELECT ON orders TO PUBLIC", "Ask a DBA to apply them"),
+    ("ddl", "VACUUM (ANALYZE) orders", "SQL Editor admin mode"),
+    ("ddl", "CREATE DATABASE other", "managed by DBAs outside tickets"),
+    ("ddl", "UPDATE orders SET status = 'x' WHERE id = 1", "submit it in a DML ticket"),
+    ("dml", "TRUNCATE orders", "submit it in a DDL ticket"),
+    ("dml", "DO $$ BEGIN UPDATE orders SET status = 'done' WHERE id = 9; END $$", "plain SQL statements"),
+    ("dml", "BEGIN; UPDATE orders SET status = 'paid' WHERE id = 11; COMMIT", "Remove BEGIN / COMMIT / ROLLBACK"),
+    ("dml", "SELECT setval('seq_order_no', 9000)", "ALTER SEQUENCE ... RESTART WITH n in a DDL ticket"),
+    ("dml", "COPY users (id, email) FROM STDIN", "Use INSERT statements"),
+    # 改名與改 owner 只接受表層級的物件；改角色名稱會清掉它的 MD5 密碼，讓應用程式登不進去。
+    ("ddl", "ALTER ROLE postgres RENAME TO app2", "not roles, databases, schemas, tablespaces"),
+    ("ddl", "ALTER DATABASE e2e_app OWNER TO postgres", "Ask a DBA to apply this"),
+    ("ddl", "CREATE SCHEMA s2 GRANT ALL ON TABLE public.users TO PUBLIC", "Create the schema without the GRANT"),
+]
+
+
+def pg_query(sql):
+    container = os.environ.get("E2E_PG_CONTAINER", "maestro-sql-review-e2e-pg")
+    out = subprocess.run(["docker", "exec", container, "psql", "-U", "postgres", "-d", "e2e_app", "-At", "-c", sql], capture_output=True, text=True, timeout=30)
+    return out.stdout.strip()
+
+
+def pg_hold(statements, seconds):
+    """在目標庫另開一條連線執行 statements 後睡 seconds 秒才提交，模擬佔住鎖或未提交的交易。"""
+    container = os.environ.get("E2E_PG_CONTAINER", "maestro-sql-review-e2e-pg")
+    args = ["docker", "exec", container, "psql", "-U", "postgres", "-d", "e2e_app", "-q", "-c", "BEGIN"]
+    for statement in statements:
+        args += ["-c", statement]
+    args += ["-c", f"SELECT pg_sleep({seconds})", "-c", "COMMIT"]
+    holder = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)  # 等它真的拿到鎖
+    return holder
+
+
+def pg_safety(pg_id):
+    """PostgreSQL DDL 的保護：審查提醒會擋住讀寫的寫法、執行時等鎖有上限且可重試、
+    CONCURRENTLY 不受等鎖上限影響、CREATE INDEX CONCURRENTLY 失敗後提示殘留的 INVALID 索引。"""
+    def review(sql):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
+        results = b.get("results", []) if isinstance(b, dict) else []
+        seen_issues.extend(i for r in results for i in r.get("issues") or [])
+        return s, [(r.get("seq"), i.get("code"), i.get("level")) for r in results for i in r.get("issues") or [] if (i.get("code") or "").startswith("pg_blocking_ddl")]
+
+    advice = [
+        ("CREATE INDEX idx_w1 ON orders (amount)", "pg_blocking_ddl.create_index"),
+        ("REINDEX INDEX orders_pkey", "pg_blocking_ddl.reindex"),
+        ("REFRESH MATERIALIZED VIEW mv_user_total", "pg_blocking_ddl.refresh_matview"),
+        ("ALTER TABLE orders ALTER COLUMN status TYPE varchar(64)", "pg_blocking_ddl.alter_column_type"),
+        ("ALTER TABLE users ALTER COLUMN full_name SET NOT NULL", "pg_blocking_ddl.set_not_null"),
+        ("ALTER TABLE orders ADD CONSTRAINT ck_w CHECK (amount >= 0)", "pg_blocking_ddl.add_constraint"),
+    ]
+    problems = []
+    for sql, code in advice:
+        s, found = review(sql)
+        if s != 200 or [(c, level) for _, c, level in found] != [(code, "warn")]:
+            problems.append(f"{sql}: HTTP {s} {found}, want a warning {code}")
+    quiet = ["CREATE INDEX CONCURRENTLY idx_w2 ON orders (amount)", "ALTER TABLE orders ADD CONSTRAINT ck_w2 CHECK (amount >= 0) NOT VALID",
+             "ALTER TABLE orders ADD COLUMN w3 text", "REINDEX INDEX CONCURRENTLY orders_pkey",
+             # 同一張單新建的表還沒有人在用，在它上面建索引不必加 CONCURRENTLY。
+             "CREATE TABLE fresh (id bigint PRIMARY KEY, v text); CREATE INDEX idx_fresh_v ON fresh (v)"]
+    for sql in quiet:
+        s, found = review(sql)
+        if s != 200 or found:
+            problems.append(f"{sql}: HTTP {s} must not be reported, got {found}")
+    check("PS1 審查提醒會擋住讀寫的 DDL 寫法並給出替代做法；不擋的寫法與本單新建的表不提醒", problems)
+
+    # PS5：對索引操作的語句（REINDEX INDEX、DROP INDEX、ALTER INDEX）SQL 裡沒有表名，
+    # 審查要到目標庫查出索引所屬的表並顯示；不能把索引名稱當成表名。
+    def review_tables(sql):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
+        results = b.get("results", []) if isinstance(b, dict) else []
+        return sorted({t.get("table_name") for r in results for t in r.get("tables") or []})
+    problems = []
+    for sql, want in (("REINDEX INDEX CONCURRENTLY orders_pkey", ["orders"]), ("DROP INDEX CONCURRENTLY uk_users_email", ["users"]),
+                      ("ALTER INDEX orders_pkey RENAME TO orders_pk", ["orders"]), ("DROP VIEW v_orders", []), ("DROP INDEX no_such_index", [])):
+        got = review_tables(sql)
+        if got != want:
+            problems.append(f"{sql}: tables={got}, want {want}")
+    check("PS5 對索引操作的語句顯示索引所屬的表，不把索引或 view 名稱當成表名", problems)
+
+    settings = call("GET", "/settings")[1] or {}
+    wait_seconds = int(settings.get("ddl_native_lock_wait_timeout_seconds") or 0)
+    if not 0 < wait_seconds <= 10:
+        check(f"PS2 等鎖上限（本機 DDL 等鎖秒數為 {wait_seconds}，超過 10 秒不等待，略過）", [])
+        return
+
+    def file_and_run(title, sql):
+        s, b = call("POST", "/tickets/", {"title": f"{TITLE} pg {title}", "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app", "sql_content": sql})
+        if s >= 300:
+            return None, f"create HTTP {s} {b}"
+        no = b["ticket_no"]
+        if ticket_status(no) == "pending_review":
+            call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+        if ticket_status(no) == "pending_execution":
+            call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+        return no, ""
+    done = lambda no, seconds=60: wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), seconds)
+
+    # PS2：表被別的連線鎖住時，ALTER 在等鎖上限後放棄（沒有改到任何東西），鎖放開後可以重試成功。
+    holder = pg_hold(["LOCK TABLE users IN ACCESS EXCLUSIVE MODE"], wait_seconds + 6)
+    started = time.time()
+    no, err = file_and_run("lock timeout", "ALTER TABLE users ADD COLUMN lock_probe int")
+    problems = [err] if err else []
+    if no:
+        final = done(no)
+        waited = time.time() - started
+        row = (ticket_detail(no).get("executions") or [{}])[0]
+        if final != "failed" or row.get("interruption_reason") != "lock_wait_timeout":
+            problems.append(f"ticket={final} reason={row.get('interruption_reason')} error={(row.get('error_msg') or '')[:160]}")
+        if waited > wait_seconds + 5:
+            problems.append(f"gave up after {waited:.1f}s, want about {wait_seconds}s")
+        if pg_query("SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'lock_probe'") != "0":
+            problems.append("the timed-out statement must not have changed the table")
+        holder.wait(timeout=wait_seconds + 20)
+        rs, rb = call("POST", f"/tickets/{no}/executions/{row.get('id')}/retry-lock-wait")
+        retried = done(no)
+        if rs != 200 or retried != "completed" or pg_query("SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'lock_probe'") != "1":
+            problems.append(f"retry HTTP {rs} {str(rb)[:160]} ticket={retried}")
+    else:
+        holder.wait(timeout=wait_seconds + 20)
+    check("PS2 PostgreSQL DDL 等鎖有上限：逾時後標為等鎖逾時、表未被改動，鎖放開後重試成功", problems)
+
+    # PS3：CONCURRENTLY 的語句本來就是慢慢等、不擋別人，不能套用等鎖上限；
+    # 否則一有未提交的交易就會逾時，而且留下 INVALID 的索引。
+    holder = pg_hold(["UPDATE orders SET status = status WHERE id = 1"], wait_seconds + 3)
+    started = time.time()
+    no, err = file_and_run("concurrently waits", "CREATE INDEX CONCURRENTLY idx_orders_wait ON orders (created_at)")
+    problems = [err] if err else []
+    if no:
+        final = done(no, wait_seconds + 60)
+        waited = time.time() - started
+        valid = pg_query("SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_orders_wait'::regclass")
+        if final != "completed" or valid != "t":
+            problems.append(f"ticket={final} index valid={valid!r} {[(e.get('error_msg') or '')[:200] for e in ticket_detail(no).get('executions') or []]}")
+        if waited < wait_seconds:
+            problems.append(f"finished in {waited:.1f}s: the open transaction did not make it wait, so the case proves nothing")
+    holder.wait(timeout=wait_seconds + 30)
+    check("PS3 CREATE INDEX CONCURRENTLY 不套用等鎖上限：等未提交的交易結束後照常完成", problems)
+
+    # PS4：CREATE INDEX CONCURRENTLY 失敗會留下 INVALID 的索引；工單要指出索引名稱與處理方式。
+    no, err = file_and_run("invalid index", "CREATE UNIQUE INDEX CONCURRENTLY uk_orders_status ON orders (status)")
+    problems = [err] if err else []
+    if no:
+        final = done(no)
+        message = (ticket_detail(no).get("executions") or [{}])[0].get("error_msg") or ""
+        invalid = pg_query("SELECT count(*) FROM pg_index WHERE indexrelid = 'uk_orders_status'::regclass AND NOT indisvalid")
+        if final != "failed" or invalid != "1":
+            problems.append(f"ticket={final} invalid indexes={invalid} (the case needs duplicate values in orders.status)")
+        for want in ("INVALID index", "uk_orders_status", "DROP INDEX CONCURRENTLY", "REINDEX INDEX CONCURRENTLY"):
+            if want not in message:
+                problems.append(f"error message lacks {want!r}: {message[:300]}")
+    check("PS4 CREATE INDEX CONCURRENTLY 失敗後指出殘留的 INVALID 索引與處理方式", problems)
+
+
+def group_p():
+    """PostgreSQL 工單：常用的 DDL／DML 都要能審查並實際執行；不接受的語句要說明原因與下一步。"""
+    name = os.environ.get("E2E_PG_CONNECTION_NAME", "sql-review-e2e pg")
+    connections = must(*call("GET", "/db-connections"), "list connections").get("connections", [])
+    pg_id = next((c["id"] for c in connections if c["name"] == name), None)
+    if pg_id is None:
+        s, b = call("POST", "/db-connections", {
+            "name": name, "db_type": "postgres", "host": os.environ.get("E2E_TARGET_HOST", "host.docker.internal"),
+            "port": int(os.environ.get("E2E_PG_PORT", "15440")), "username": "postgres",
+            "password": os.environ.get("E2E_PG_PASSWORD", "e2e_pg"), "ssl_mode": "disable", "database_name": "e2e_app",
+        })
+        if s >= 300:
+            check("P0 建立 PostgreSQL 連線", [f"HTTP {s} {b}"])
+            return
+        pg_id = b["id"]
+    if pg_query("SELECT 1") != "1":
+        check("P0 PostgreSQL 目標庫（未啟動，略過 P 組；請用 run.sh 執行）", [])
+        return
+
+    for index, (ticket_type, sql, verify, want) in enumerate(PG_ACCEPTED, 1):
+        label = f"P{index} {ticket_type.upper()} {sql[:58]}"
+        s, b = call("POST", "/tickets/", {"title": f"{TITLE} pg {index}", "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app", "sql_content": sql})
+        if s >= 300:
+            check(label, [f"not accepted: HTTP {s} {json.dumps(b, ensure_ascii=False)[:300]}"])
+            continue
+        no = b["ticket_no"]
+        if ticket_status(no) == "pending_review":
+            call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+        if ticket_status(no) == "pending_execution":
+            call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+        final = wait_for(lambda: (lambda st: st if st in ("completed", "failed", "stopped") else None)(ticket_status(no)), 120)
+        got = pg_query(verify)
+        problems = []
+        if final != "completed":
+            problems.append(f"ticket={final} {[(e.get('seq'), e.get('status'), (e.get('error_msg') or '')[:160]) for e in ticket_detail(no).get('executions') or [] if e.get('status') != 'completed']}")
+        if got != want:
+            problems.append(f"target shows {got!r}, want {want!r}")
+        check(label, problems)
+
+    pg_safety(pg_id)
+
+    for index, (rule, ticket_type, sql) in enumerate(PG_RULE_HITS, 1):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})
+        codes = [i.get("code") for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or []]
+        check(f"PW{index} 審查擋下 CTE 裡沒有 WHERE 的修改：{sql[:44]}", [] if rule in codes else [f"HTTP {s} codes={codes}"])
+
+    for index, (ticket_type, sql, want) in enumerate(PG_REFUSED, 1):
+        s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})
+        text = json.dumps(b, ensure_ascii=False)
+        s2, _ = call("POST", "/tickets/", {"title": f"{TITLE} pg refused {index}", "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app", "sql_content": sql})
+        check(f"PR{index} {ticket_type.upper()} 不接受並說明原因與下一步：{sql[:44]}",
+              [] if want in text and s2 >= 400 else [f"review HTTP {s} {text[:300]}; create HTTP {s2}"])
+
+
+GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f, "P": group_p}
 
 
 def main():
@@ -433,7 +1113,7 @@ def main():
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

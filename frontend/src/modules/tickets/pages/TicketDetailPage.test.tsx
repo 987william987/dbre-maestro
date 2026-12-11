@@ -18,11 +18,14 @@ vi.mock('@/modules/tickets/api', () => ({
   executeTicketStatement: vi.fn(),
   stopTicketStatement: vi.fn(),
   retryTicketStatementLockWait: vi.fn(),
+  retryTicketStatement: vi.fn(),
   precheckTicketDDL: vi.fn(),
   warmUpTicketDDLStats: vi.fn(),
   downloadTicketExport: vi.fn(),
   revokeTicket: vi.fn(),
   getOnlineDDLReadiness: vi.fn(),
+  confirmExecutionPlan: vi.fn(),
+  updateExecutionPlanItem: vi.fn(),
 }))
 
 vi.mock('@/shared/ui/ToastContext', () => ({
@@ -32,7 +35,7 @@ vi.mock('@/shared/ui/ToastContext', () => ({
 }))
 
 import { useAuth } from '@/shared/auth/AuthContext'
-import { downloadTicketExport, executeTicket, getOnlineDDLReadiness, getTicket, precheckTicketDDL, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
+import { confirmExecutionPlan, downloadTicketExport, executeTicket, getOnlineDDLReadiness, getTicket, precheckTicketDDL, retryTicketStatement, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
 import type { DDLPrecheckResult } from '@/shared/types/ticket'
 
 const mockedUseAuth = vi.mocked(useAuth)
@@ -246,7 +249,7 @@ describe('TicketDetailPage role visibility', () => {
 
     renderPage()
 
-    await waitFor(() => expect(screen.getByText('Execute')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Execute ticket')).toBeInTheDocument())
     expect(screen.queryByText('Request Execution')).not.toBeInTheDocument()
     expect(screen.getByText('Reject')).toBeInTheDocument()
   })
@@ -1241,6 +1244,46 @@ describe('TicketDetailPage role visibility', () => {
     await waitFor(() => expect(retryTicketStatementLockWait).toHaveBeenCalledWith('T-012', 21))
   })
 
+  // A statement whose dry-run failed was never sent to the database. Whoever may take the ticket over (its
+  // executors, DBA, admin) must be able to try again from the page, and to choose another mode first even
+  // though the whole-ticket run has started; anyone else must not see the button.
+  it.each([
+    { name: '可重試的人看得到「重試」並呼叫 API，該句可改方式', canRetry: true },
+    { name: '不可重試的人看不到「重試」，該句也不能改方式', canRetry: false },
+  ])('Dry-run 失敗的語句：$name', async ({ canRetry }) => {
+    mockDDLExecutor()
+    const failedTicket = { ...baseTicket, ticket_type: 'ddl' as TicketType, status: 'failed' as TicketStatus, execution_run_mode: 'plan_batch' }
+    mockedGetTicket.mockResolvedValue(buildDetail(failedTicket, {
+      executions: [
+        { id: 7, ticket_id: 12, seq: 1, sql_stmt: 'ALTER TABLE users ADD COLUMN note text', status: 'completed' },
+        { id: 8, ticket_id: 12, seq: 2, sql_stmt: 'ALTER TABLE users ADD INDEX idx_note (note)', status: 'failed', interruption_reason: 'dry_run_failed', outcome_confidence: 'not_sent',
+          error_msg: 'Statement #2 was not run: The gh-ost dry-run failed, so the statement was not run.' },
+      ],
+      execution_plan: [
+        { id: 1, ticket_id: 12, execution_id: 7, mode: 'native', preset: '', category: 5, reasons: { reason: 'instant' }, status: 'confirmed', source: 'suggested', version: 1 },
+        { id: 2, ticket_id: 12, execution_id: 8, mode: 'gh-ost', preset: 'standard', category: 6, reasons: { reason: 'add_index' }, status: 'needs_manual', source: 'suggested', version: 3 },
+      ],
+      online_ddl_modes: { 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true } },
+      online_ddl_eligible_execution_ids: [7, 8],
+      capabilities: { can_review: false, can_reject: false, can_withdraw: false, can_revoke: false, can_execute: false, can_retry_statement: canRetry, can_download_export: false },
+    }))
+    vi.mocked(retryTicketStatement).mockResolvedValue(failedTicket as Ticket)
+
+    renderPage()
+
+    expect(await screen.findByText('Statement Results')).toBeInTheDocument()
+    const failedMode = screen.getByRole('button', { name: 'Statement 2 execution mode' })
+    // The statement that already ran can never change, whoever looks at it.
+    expect(screen.getByRole('button', { name: 'Statement 1 execution mode' })).toBeDisabled()
+    if (!canRetry) {
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+      return
+    }
+    expect(failedMode).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(retryTicketStatement).toHaveBeenCalledWith('T-012', 8))
+  })
+
   function mockDDLExecutor() {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',
@@ -1340,8 +1383,7 @@ describe('TicketDetailPage role visibility', () => {
     vi.mocked(executeTicket).mockResolvedValue(baseTicket)
 
     renderPage()
-    const executeButtons = await screen.findAllByRole('button', { name: /^Execute$/ })
-    fireEvent.click(executeButtons[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Execute ticket' }))
 
     expect(await screen.findByText(/thread 55 · batch@10.0.0.9 · open 12s/)).toBeInTheDocument()
     expect(precheckTicketDDL).toHaveBeenCalledWith('T-012')
@@ -1644,7 +1686,14 @@ describe('TicketDetailPage role visibility', () => {
 
   // gh-ost tails row events from the binlog; on a cluster without ROW binlog it would fail, so
   // the executor must not be able to pick it, while pt-osc (trigger based) stays available.
-  it('目標叢集未開 ROW binlog 時，待執行的 ALTER 語句不能選 gh-ost，但 pt-osc 仍可選', async () => {
+  // A tool the target database cannot run must not be selectable, and the option must say why. gh-ost needs
+  // ROW binlog; pt-osc needs to create triggers and otherwise passes its dry-run only to fail in the real run.
+  it.each([
+    { name: '未開 ROW binlog 時不能選 gh-ost，但 pt-osc 仍可選', readiness: { checked: true, ghost_binlog_ready: false, ptosc_trigger_ready: true },
+      blocked: 'gh-ost (needs ROW binlog with FULL row image)', usable: 'pt-osc' },
+    { name: '不允許建立 trigger 時不能選 pt-osc，但 gh-ost 仍可選', readiness: { checked: true, ghost_binlog_ready: true, ptosc_trigger_ready: false },
+      blocked: 'pt-osc (this database refuses triggers)', usable: 'gh-ost' },
+  ])('目標叢集$name', async ({ readiness, blocked, usable }) => {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',
       isAuthenticated: true,
@@ -1654,7 +1703,7 @@ describe('TicketDetailPage role visibility', () => {
       logout: vi.fn(),
       clearAuth: vi.fn(),
     })
-    vi.mocked(getOnlineDDLReadiness).mockResolvedValue({ checked: true, ghost_binlog_ready: false })
+    vi.mocked(getOnlineDDLReadiness).mockResolvedValue(readiness)
     mockedGetTicket.mockResolvedValue(buildDetail({
       ...baseTicket,
       ticket_type: 'ddl',
@@ -1671,8 +1720,82 @@ describe('TicketDetailPage role visibility', () => {
 
     await waitFor(() => expect(getOnlineDDLReadiness).toHaveBeenCalledWith('T-012'))
     fireEvent.click(await screen.findByRole('button', { name: 'Statement 1 execution mode' }))
-    await waitFor(() => expect(screen.getByRole('option', { name: 'gh-ost' })).toBeDisabled())
-    expect(screen.getByRole('option', { name: 'pt-osc' })).toBeEnabled()
+    await waitFor(() => expect(screen.getByRole('option', { name: blocked })).toBeDisabled())
+    expect(screen.getByRole('option', { name: usable })).toBeEnabled()
+  })
+
+  // Whole-ticket execution follows the plan. Starting it while a statement still waits for a decision
+  // would be rejected by the server, so the page must say what is missing and offer the way forward.
+  it('計畫未確認完時停用整單執行，說明缺什麼，並可確認計畫', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dba', authGroups: ['dba'], authGroupDetails: [], permissions: ['tickets.execute'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    vi.mocked(getOnlineDDLReadiness).mockResolvedValue({ checked: true, ghost_binlog_ready: true })
+    const pending = buildDetail({ ...baseTicket, ticket_type: 'ddl', status: 'pending_execution' }, {
+      executions: [
+        { id: 7, ticket_id: 12, seq: 1, sql_stmt: 'ALTER TABLE users ADD COLUMN note text', status: 'pending' },
+        { id: 8, ticket_id: 12, seq: 2, sql_stmt: 'ALTER TABLE users ADD INDEX idx_note (note)', status: 'pending' },
+      ],
+      execution_plan: [
+        { id: 1, ticket_id: 12, execution_id: 7, mode: 'native', preset: '', category: 5, reasons: { reason: 'instant' }, status: 'confirmed', source: 'suggested', version: 1 },
+        { id: 2, ticket_id: 12, execution_id: 8, mode: 'gh-ost', preset: 'standard', category: 6, reasons: { reason: 'add_index', rows: 9000000, threshold: 5000000 }, status: 'needs_confirm', source: 'suggested', version: 1 },
+      ],
+      online_ddl_modes: { 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true } },
+      online_ddl_eligible_execution_ids: [7, 8],
+      capabilities: { can_review: false, can_reject: true, can_withdraw: false, can_revoke: false, can_execute: true, can_download_export: false },
+    })
+    mockedGetTicket.mockResolvedValue(pending)
+    vi.mocked(confirmExecutionPlan).mockResolvedValue({ items: [] })
+
+    renderPage()
+
+    await screen.findByRole('button', { name: 'Confirm plan' })
+    // The statement rows default to what the platform suggested, not to Native.
+    expect(screen.getByRole('button', { name: 'Statement 2 execution mode' })).toHaveTextContent('gh-ost')
+    // The row of the statement that waits for confirmation cannot be executed; the confirmed one can.
+    const rowExecutes = screen.getAllByRole('button', { name: 'Execute' })
+    expect(rowExecutes[0]).toBeEnabled()
+    expect(rowExecutes[1]).toBeDisabled()
+    // The whole-ticket button says what is still open on this ticket; the general rule is in the page help.
+    const wholeTicket = screen.getByRole('button', { name: 'Execute ticket' })
+    expect(wholeTicket).toBeDisabled()
+    expect(wholeTicket).toHaveAttribute('title', '1 statement(s) wait for confirmation (press "Confirm plan").')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm plan' }))
+    await waitFor(() => expect(confirmExecutionPlan).toHaveBeenCalledWith('T-012'))
+  })
+
+  it('計畫全部確認後可以整單執行', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dba', authGroups: ['dba'], authGroupDetails: [], permissions: ['tickets.execute'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    vi.mocked(getOnlineDDLReadiness).mockResolvedValue({ checked: true, ghost_binlog_ready: true })
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, ticket_type: 'ddl', status: 'pending_execution' }, {
+      executions: [{ id: 7, ticket_id: 12, seq: 1, sql_stmt: 'ALTER TABLE users ADD COLUMN note text', status: 'pending' }],
+      execution_plan: [{ id: 1, ticket_id: 12, execution_id: 7, mode: 'native', preset: '', category: 5, reasons: { reason: 'instant' }, status: 'confirmed', source: 'suggested', version: 1 }],
+      online_ddl_modes: { 'gh-ost': { enabled: true }, 'pt-osc': { enabled: true } },
+      online_ddl_eligible_execution_ids: [7],
+      capabilities: { can_review: false, can_reject: true, can_withdraw: false, can_revoke: false, can_execute: true, can_download_export: false },
+    }))
+
+    renderPage()
+
+    const wholeTicket = await screen.findByRole('button', { name: 'Execute ticket' })
+    expect(screen.queryByRole('button', { name: 'Confirm plan' })).not.toBeInTheDocument()
+    expect(wholeTicket).toBeEnabled()
+    expect(wholeTicket).not.toHaveAttribute('title')
   })
 
   // A failed Change Plan rejects pending-execution children and overwrites review_comment with
