@@ -418,13 +418,15 @@ PostgreSQL 的語句分類採明確清單（`sqlparse.classifyPostgresStatement`
 | 其他物件 | 序列、view、materialized view（含 `REFRESH ... [CONCURRENTLY]`）、type（enum、composite、range、domain，含 `ALTER TYPE ... ADD VALUE`）、function／procedure、trigger、policy、statistics、rule、extension、schema 的 `CREATE`／`ALTER`／`DROP` |
 | 說明 | `COMMENT ON` |
 
-**DML 工單接受：** `INSERT`（含 `ON CONFLICT`、`RETURNING`、`INSERT ... SELECT`）、`UPDATE`（含 `FROM`）、`DELETE`（含 `USING`）、`MERGE`，以及帶資料修改型 CTE 的語句（`WITH x AS (DELETE ... RETURNING *) SELECT ...` 依其中第一個修改型 CTE 歸類）。
+**DML 工單接受：** `INSERT`（含 `ON CONFLICT`、`RETURNING`、`INSERT ... SELECT`）、`UPDATE`（含 `FROM`）、`DELETE`（含 `USING`）、`MERGE`，以及帶資料修改型 CTE 的語句（`WITH x AS (DELETE ... RETURNING *) SELECT ...` 依其中第一個修改型 CTE 歸類）。`dml_no_where` 也檢查 CTE（含巢狀）裡的 `UPDATE`／`DELETE`；`MERGE` 一定帶 `ON` 條件，不檢查。
 
 **不接受，拒絕訊息會說明語句是什麼與下一步：**
 
 | 語句 | 訊息的方向 |
 |---|---|
 | `GRANT`／`REVOKE`、`CREATE`／`ALTER`／`DROP ROLE`、預設權限 | 權限不由工單處理，請 DBA 執行 |
+| 角色、資料庫、schema、tablespace、publication、subscription、foreign server 等的改名或改 owner | 由 DBA 在工單之外處理（改角色名稱會清掉它的 MD5 密碼）；表、欄位、索引、view、序列、type、function、trigger、policy 的改名與改 owner 照常接受 |
+| 含 `GRANT` 元素的 `CREATE SCHEMA` | 會改權限；不帶 `GRANT` 建 schema，權限請 DBA 處理 |
 | `VACUUM`、`ANALYZE`、`CLUSTER` | 維護指令，請 DBA 在 SQL Editor 管理模式執行；重建索引改用 `REINDEX` |
 | `DO`、`CALL` | 程序化程式碼無法逐句審查，改寫成一般 SQL |
 | `COPY` | 工單無法提供資料流，改用 `INSERT` 或請 DBA 匯入 |

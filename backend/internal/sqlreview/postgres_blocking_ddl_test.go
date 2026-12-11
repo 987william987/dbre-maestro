@@ -80,3 +80,38 @@ func TestPostgresBlockingDDLIgnoresTablesCreatedInTheSameTicket(t *testing.T) {
 		t.Errorf("another table is still reported: %v", codes)
 	}
 }
+
+// "UPDATE/DELETE without WHERE" must also catch a modification inside a WITH clause: WITH gone AS (DELETE
+// FROM users RETURNING 1) SELECT ... reads as a SELECT but deletes every row. PostgreSQL DML has no EXPLAIN
+// row check and no rollback statements, so this rule is the main guard. MERGE always carries an ON condition.
+func TestPostgresDMLNoWhereCoversWithClauses(t *testing.T) {
+	cases := []struct {
+		sql  string
+		flag bool
+	}{
+		{"DELETE FROM users", true},
+		{"UPDATE users SET name = 'x'", true},
+		{"DELETE FROM users WHERE id = 1", false},
+		{"WITH gone AS (DELETE FROM users RETURNING 1) SELECT count(*) FROM gone", true},
+		{"WITH gone AS (DELETE FROM users WHERE id = 1 RETURNING 1) SELECT count(*) FROM gone", false},
+		{"WITH changed AS (UPDATE users SET name = 'x' RETURNING id) SELECT * FROM changed", true},
+		{"WITH x AS (UPDATE users SET name = 'x' RETURNING id) INSERT INTO audit (id) SELECT id FROM x", true},
+		// A WHERE on the outer statement does not bound the CTE.
+		{"WITH gone AS (DELETE FROM users RETURNING id) UPDATE orders SET status = 'x' WHERE user_id IN (SELECT id FROM gone)", true},
+		// Nested WITH clauses.
+		{"WITH a AS (WITH b AS (DELETE FROM users RETURNING id) SELECT id FROM b) SELECT * FROM a", true},
+		{"WITH picked AS (SELECT id FROM users WHERE id < 5) UPDATE users SET name = 'x' WHERE id IN (SELECT id FROM picked)", false},
+		{"MERGE INTO users u USING s ON u.id = s.id WHEN MATCHED THEN DELETE", false},
+		{"INSERT INTO users (id) VALUES (1)", false},
+	}
+	for _, tc := range cases {
+		result, err := sqlparse.ParseSQL(sqlparse.DialectPostgres, tc.sql)
+		if err != nil || len(result.Statements) != 1 {
+			t.Fatalf("%s: %v", tc.sql, err)
+		}
+		issues := RunStaticChecksParsed(result.Statements[0], map[string]bool{"dml_no_where": true})
+		if flagged := len(issues) > 0 && issues[0].Code == "dml_no_where"; flagged != tc.flag {
+			t.Errorf("%s: flagged = %v, want %v (%v)", tc.sql, flagged, tc.flag, issues)
+		}
+	}
+}
