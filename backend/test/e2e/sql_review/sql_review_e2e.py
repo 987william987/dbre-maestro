@@ -863,6 +863,38 @@ def group_f():
     check("F1 DBA 群組不可刪除，並說明原因與替代做法",
           [] if ds == 409 and "cannot be deleted" in (db_ or {}).get("error", "") and "Remove members or permissions" in db_.get("error", "") and gs == 200 else [f"DELETE HTTP {ds} {db_}; GET HTTP {gs}"])
 
+    # F4：連線帳密可引用 AWS Secrets Manager 的 secret。儲存前會實際讀一次，讀不到（不存在、沒有權限、格式不符）
+    # 就拒絕並說明原因，不能存下一個之後每次連線都會失敗的設定。本機沒有可讀的 secret，正好驗證拒絕路徑。
+    missing = "dbre-maestro-e2e/does-not-exist"
+    name = f"{TITLE} secret ref"
+    cs, cb = call("POST", "/db-connections", {
+        "name": name, "db_type": "mysql",
+        "host": os.environ.get("E2E_TARGET_HOST", "host.docker.internal"), "port": int(os.environ.get("E2E_TARGET_PORT", "13330")),
+        "ssl_mode": "disable", "database_name": DB,
+        "credentials": [{"credential_role": "readonly", "secret_ref": missing}],
+    })
+    saved = [c for c in (call("GET", "/db-connections")[1] or {}).get("connections", []) if c.get("name") == name]
+    for conn in saved:  # 萬一被存下來，清掉以免影響下一輪
+        call("DELETE", f"/db-connections/{conn['id']}")
+    check("F4 用讀不到的 secret 建立連線：拒絕並說明原因，連線沒有存下來",
+          [] if cs == 422 and missing in (cb or {}).get("error", "") and "readonly credential" in cb.get("error", "") and not saved
+          else [f"create HTTP {cs} {cb}; saved={[c.get('id') for c in saved]}"])
+
+    # 修改既有連線改成引用讀不到的 secret，同樣要拒絕，原本的帳密不變，連線照常可用。
+    def credentials_of(conn_id):
+        conn = next((c for c in (call("GET", "/db-connections")[1] or {}).get("connections", []) if c.get("id") == conn_id), {})
+        return conn.get("credentials") or []
+
+    before = credentials_of(connection_id)
+    ps, pb = call("PATCH", f"/db-connections/{connection_id}", {"credentials": [{"credential_role": "readonly", "secret_ref": missing}]})
+    after = credentials_of(connection_id)
+    unchanged = [(c.get("credential_role"), c.get("username"), c.get("secret_ref")) for c in before] == [(c.get("credential_role"), c.get("username"), c.get("secret_ref")) for c in after]
+    if not unchanged:  # 被改掉的話還原成原本的 root 帳密，讓後續案例能繼續
+        call("PATCH", f"/db-connections/{connection_id}", {"credentials": [{"credential_role": "readonly", "username": "root", "password": os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")}]})
+    ts, tb = call("POST", f"/db-connections/{connection_id}/test")
+    check("F4b 既有連線改引用讀不到的 secret：拒絕，原本的帳密不變、連線仍可用",
+          [] if ps == 422 and missing in (pb or {}).get("error", "") and unchanged and ts == 200 else [f"patch HTTP {ps} {pb}; unchanged={unchanged}; test HTTP {ts} {str(tb)[:200]}"])
+
     # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
     # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。
     settings = call("GET", "/settings")[1] or {}
@@ -1166,6 +1198,18 @@ def group_p():
     check("PD1 刪除工單連著的資料庫：審查擋下並說明要改選資料庫",
           [] if ("error", "pg_drop_database.connected_database") in issues else [f"issues={issues}"])
     seen_issues.extend(i for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or [])
+    # pg_blocking_ddl 的兩個漏報（Andy MR !166 第 7 項）：ADD UNIQUE 不帶 USING INDEX 會在 ACCESS EXCLUSIVE 下建索引；
+    # CREATE TABLE IF NOT EXISTS 的表可能早已存在，在它上面建索引仍要提醒加 CONCURRENTLY。
+    for label, sql, seq, code in (
+        ("PB1 ADD UNIQUE 未帶 USING INDEX 要提醒", "ALTER TABLE users ADD CONSTRAINT uk_pb1 UNIQUE (email)", 1, "pg_blocking_ddl.add_unique_index"),
+        ("PB2 CREATE TABLE IF NOT EXISTS 後在既有表上建索引仍要提醒", "CREATE TABLE IF NOT EXISTS orders (id bigint);\nCREATE INDEX idx_pb2 ON orders (user_id)", 2, "pg_blocking_ddl.create_index"),
+    ):
+        _, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
+        results = b.get("results", []) if isinstance(b, dict) else []
+        seen_issues.extend(i for r in results for i in r.get("issues") or [])
+        found = [(r.get("seq"), i.get("code")) for r in results for i in r.get("issues") or []]
+        check(label, [] if (seq, code) in found else [f"issues={found}"])
+
     # 不接受的語句要逐句標示：以前只標第一句，後面同樣會被擋的語句卻顯示「通過」。
     _, b = call("POST", "/tickets/review", {"sql_content": "VACUUM orders;\nCREATE TABLE pd2_ok (id int);\nVACUUM users", "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
     by_seq = {}
