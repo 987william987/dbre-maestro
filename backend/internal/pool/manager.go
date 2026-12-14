@@ -123,7 +123,12 @@ func SetProfileConfigs(configs map[Profile]ProfileConfig) {
 type InstancePools struct {
 	ExecPool  *sql.DB
 	QueryPool *sql.DB
+
+	dsn string
 }
+
+// retiredPoolCloseDelay lets queries that already hold a replaced pool finish before it is closed.
+const retiredPoolCloseDelay = time.Minute
 
 type Manager struct {
 	mu    sync.RWMutex
@@ -136,9 +141,11 @@ func Global() *Manager { return global }
 
 // GetOrCreate returns existing pools or creates new ones for connID.
 // driver must be "mysql" or "pgx".
+// Pools are rebuilt when dsn changes (for example a rotated password read from AWS Secrets Manager);
+// otherwise new connections would keep dialing with the old password.
 func (m *Manager) GetOrCreate(connID uint64, driver, dsn string) (*InstancePools, error) {
 	m.mu.RLock()
-	if p, ok := m.pools[connID]; ok {
+	if p, ok := m.pools[connID]; ok && p.dsn == dsn {
 		m.mu.RUnlock()
 		return p, nil
 	}
@@ -147,7 +154,14 @@ func (m *Manager) GetOrCreate(connID uint64, driver, dsn string) (*InstancePools
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p, ok := m.pools[connID]; ok {
-		return p, nil
+		if p.dsn == dsn {
+			return p, nil
+		}
+		delete(m.pools, connID)
+		time.AfterFunc(retiredPoolCloseDelay, func() {
+			p.ExecPool.Close()
+			p.QueryPool.Close()
+		})
 	}
 
 	exec, err := Open(driver, dsn, ProfileExec)
@@ -160,7 +174,7 @@ func (m *Manager) GetOrCreate(connID uint64, driver, dsn string) (*InstancePools
 		return nil, fmt.Errorf("query_pool open: %w", err)
 	}
 
-	p := &InstancePools{ExecPool: exec, QueryPool: query}
+	p := &InstancePools{ExecPool: exec, QueryPool: query, dsn: dsn}
 	m.pools[connID] = p
 	return p, nil
 }

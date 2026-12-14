@@ -327,6 +327,7 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `GET /api/db-connections/{id}/databases` | `db_connections.databases` + DB Scope |
 | `GET /api/db-connections/{id}/accounts` | `db_connections.accounts` + DB Scope |
 | `POST /api/db-connections` | `requireDBConnectionsWrite` |
+| `POST /api/db-connections/credential-secrets/test` | `requireDBConnectionsWrite`；立即讀取 credential secret，只回傳 username |
 | `PATCH /api/db-connections/{id}` | `requireDBConnectionsWrite` |
 | `POST /api/db-connections/{id}/test` | `requireDBConnectionsWrite` |
 | `POST /api/db-connections/{id}/test-rollback` | `requireDBConnectionsWrite` |

@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Loader2, Pencil, Plus, ServerCog, Trash2, X } from 'lucide-react'
-import { createDBConnection, deleteDBConnection, listDBConnections, patchDBConnection, testDBConnection, testRollbackCapability } from '@/modules/db-connections/api'
+import { createDBConnection, deleteDBConnection, listDBConnections, patchDBConnection, testCredentialSecret, testDBConnection, testRollbackCapability } from '@/modules/db-connections/api'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
@@ -51,7 +51,24 @@ type ConnectionForm = {
   operationsUsername: string
   operationsPassword: string
   sslMode: 'prefer' | 'disable' | 'require'
+  credentialSources: Record<CredentialRole, CredentialSource>
+  secretRefs: Record<CredentialRole, string>
 }
+
+type CredentialRole = 'readonly' | 'readwrite' | 'rollback' | 'operations'
+/** manual：帳密存在 Maestro；secret：帳密從 AWS Secrets Manager 讀，Maestro 只存 secret 名稱或 ARN。 */
+type CredentialSource = 'manual' | 'secret'
+
+const CREDENTIAL_ROLES: CredentialRole[] = ['readonly', 'readwrite', 'rollback', 'operations']
+
+const MANUAL_CREDENTIAL_SOURCES: Record<CredentialRole, CredentialSource> = {
+  readonly: 'manual',
+  readwrite: 'manual',
+  rollback: 'manual',
+  operations: 'manual',
+}
+
+const EMPTY_SECRET_REFS: Record<CredentialRole, string> = { readonly: '', readwrite: '', rollback: '', operations: '' }
 
 const DEFAULT_PORT_BY_DB_TYPE: Record<ConnectionForm['dbType'], string> = {
   mysql: '3306',
@@ -75,6 +92,8 @@ const EMPTY_FORM: ConnectionForm = {
   operationsUsername: '',
   operationsPassword: '',
   sslMode: 'prefer',
+  credentialSources: MANUAL_CREDENTIAL_SOURCES,
+  secretRefs: EMPTY_SECRET_REFS,
 }
 
 const SSL_MODE_OPTIONS = [
@@ -162,6 +181,10 @@ export function DBConnectionsPage() {
       operationsUsername: findCredentialUsername(connection, 'operations') ?? '',
       operationsPassword: '',
       sslMode: normalizeSSLMode(connection.ssl_mode),
+      credentialSources: Object.fromEntries(
+        CREDENTIAL_ROLES.map((role) => [role, findCredentialSecretRef(connection, role) ? 'secret' : 'manual']),
+      ) as Record<CredentialRole, CredentialSource>,
+      secretRefs: Object.fromEntries(CREDENTIAL_ROLES.map((role) => [role, findCredentialSecretRef(connection, role) ?? ''])) as Record<CredentialRole, string>,
     })
   }
 
@@ -384,6 +407,7 @@ export function DBConnectionsPage() {
                       <DataTableHeaderCell>{t('dbConnections.list.columns.type')}</DataTableHeaderCell>
                       <DataTableHeaderCell>{t('dbConnections.list.columns.readonlyEndpoint')}</DataTableHeaderCell>
                       <DataTableHeaderCell>{t('dbConnections.list.columns.readwriteEndpoint')}</DataTableHeaderCell>
+                      <DataTableHeaderCell>{t('dbConnections.list.columns.credentialSource')}</DataTableHeaderCell>
                       <DataTableHeaderCell>
                         <div className="group relative inline-flex">
                           <span>SSL</span>
@@ -419,6 +443,7 @@ export function DBConnectionsPage() {
                           <DataTableCell>
                             <ExpandableEndpointValue value={formatReadwriteConnectionTarget(connection)} className={isFailed ? 'text-danger' : ''} />
                           </DataTableCell>
+                          <DataTableCell className={`whitespace-nowrap ${isFailed ? 'text-danger' : ''}`}>{formatCredentialSource(connection, t)}</DataTableCell>
                           <DataTableCell className="whitespace-nowrap">
                             <p className={isFailed ? 'text-danger' : ''}>{connection.ssl_mode}</p>
                           </DataTableCell>
@@ -608,99 +633,107 @@ export function DBConnectionsPage() {
                         </label>
                       </div>
 
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          {t('dbConnections.list.form.readonlyUsername')}
-                          <input
-                            value={form.readonlyUsername}
-                            onChange={(event) => setForm((current) => ({ ...current, readonlyUsername: event.target.value }))}
-                            className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                            disabled={submitting || drawerReadOnly}
-                          />
-                        </label>
-                        <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          {t('dbConnections.list.form.readonlyPassword')}
-                          <input
-                            value={form.readonlyPassword}
-                            type="password"
-                            onChange={(event) => setForm((current) => ({ ...current, readonlyPassword: event.target.value }))}
-                            placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.readonlyPasswordChanged') : ''}
-                            className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                            disabled={submitting || drawerReadOnly}
-                          />
-                        </label>
-                      </div>
-
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          {t('dbConnections.list.form.readwriteUsername')}
-                          <input
-                            value={form.readwriteUsername}
-                            onChange={(event) => setForm((current) => ({ ...current, readwriteUsername: event.target.value }))}
-                            className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                            disabled={submitting || drawerReadOnly}
-                          />
-                        </label>
-                        <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          {t('dbConnections.list.form.readwritePassword')}
-                          <input
-                            value={form.readwritePassword}
-                            type="password"
-                            onChange={(event) => setForm((current) => ({ ...current, readwritePassword: event.target.value }))}
-                            placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.readwritePasswordChanged') : ''}
-                            className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                            disabled={submitting || drawerReadOnly}
-                          />
-                        </label>
-                      </div>
-
-                      {form.dbType === 'mysql' ? (
-                        <div className="grid gap-3 sm:grid-cols-2">
+                      <CredentialSourceRow role="readonly" form={form} setForm={setForm} disabled={submitting || drawerReadOnly}>
+                          <div className="grid gap-3 sm:grid-cols-2">
                           <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                            {t('dbConnections.list.form.rollbackUsername')}
+                            {t('dbConnections.list.form.readonlyUsername')}
                             <input
-                              value={form.rollbackUsername}
-                              onChange={(event) => setForm((current) => ({ ...current, rollbackUsername: event.target.value }))}
+                              value={form.readonlyUsername}
+                              onChange={(event) => setForm((current) => ({ ...current, readonlyUsername: event.target.value }))}
                               className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                               disabled={submitting || drawerReadOnly}
                             />
                           </label>
                           <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                            {t('dbConnections.list.form.rollbackPassword')}
+                            {t('dbConnections.list.form.readonlyPassword')}
                             <input
-                              value={form.rollbackPassword}
+                              value={form.readonlyPassword}
                               type="password"
-                              onChange={(event) => setForm((current) => ({ ...current, rollbackPassword: event.target.value }))}
-                              placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.keepRollbackPassword') : ''}
+                              onChange={(event) => setForm((current) => ({ ...current, readonlyPassword: event.target.value }))}
+                              placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.readonlyPasswordChanged') : ''}
                               className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                               disabled={submitting || drawerReadOnly}
                             />
                           </label>
                         </div>
+                      </CredentialSourceRow>
+
+                      <CredentialSourceRow role="readwrite" form={form} setForm={setForm} disabled={submitting || drawerReadOnly}>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                            {t('dbConnections.list.form.readwriteUsername')}
+                            <input
+                              value={form.readwriteUsername}
+                              onChange={(event) => setForm((current) => ({ ...current, readwriteUsername: event.target.value }))}
+                              className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                              disabled={submitting || drawerReadOnly}
+                            />
+                          </label>
+                          <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                            {t('dbConnections.list.form.readwritePassword')}
+                            <input
+                              value={form.readwritePassword}
+                              type="password"
+                              onChange={(event) => setForm((current) => ({ ...current, readwritePassword: event.target.value }))}
+                              placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.readwritePasswordChanged') : ''}
+                              className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                              disabled={submitting || drawerReadOnly}
+                            />
+                          </label>
+                        </div>
+                      </CredentialSourceRow>
+
+                      {form.dbType === 'mysql' ? (
+                        <CredentialSourceRow role="rollback" form={form} setForm={setForm} disabled={submitting || drawerReadOnly}>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                              {t('dbConnections.list.form.rollbackUsername')}
+                              <input
+                                value={form.rollbackUsername}
+                                onChange={(event) => setForm((current) => ({ ...current, rollbackUsername: event.target.value }))}
+                                className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                                disabled={submitting || drawerReadOnly}
+                              />
+                            </label>
+                            <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                              {t('dbConnections.list.form.rollbackPassword')}
+                              <input
+                                value={form.rollbackPassword}
+                                type="password"
+                                onChange={(event) => setForm((current) => ({ ...current, rollbackPassword: event.target.value }))}
+                                placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.keepRollbackPassword') : ''}
+                                className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                                disabled={submitting || drawerReadOnly}
+                              />
+                            </label>
+                          </div>
+                        </CredentialSourceRow>
                       ) : null}
 
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          {t('dbConnections.list.form.operationsUsername')}
-                          <input
-                            value={form.operationsUsername}
-                            onChange={(event) => setForm((current) => ({ ...current, operationsUsername: event.target.value }))}
-                            className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                            disabled={submitting || drawerReadOnly}
-                          />
-                        </label>
-                        <label className="grid gap-1.5 text-[12px] font-medium text-muted">
-                          {t('dbConnections.list.form.operationsPassword')}
-                          <input
-                            value={form.operationsPassword}
-                            type="password"
-                            onChange={(event) => setForm((current) => ({ ...current, operationsPassword: event.target.value }))}
-                            placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.keepOperationsPassword') : ''}
-                            className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
-                            disabled={submitting || drawerReadOnly}
-                          />
-                        </label>
-                      </div>
+                      <CredentialSourceRow role="operations" form={form} setForm={setForm} disabled={submitting || drawerReadOnly}>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                            {t('dbConnections.list.form.operationsUsername')}
+                            <input
+                              value={form.operationsUsername}
+                              onChange={(event) => setForm((current) => ({ ...current, operationsUsername: event.target.value }))}
+                              className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                              disabled={submitting || drawerReadOnly}
+                            />
+                          </label>
+                          <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                            {t('dbConnections.list.form.operationsPassword')}
+                            <input
+                              value={form.operationsPassword}
+                              type="password"
+                              onChange={(event) => setForm((current) => ({ ...current, operationsPassword: event.target.value }))}
+                              placeholder={drawerState.mode === 'edit' ? t('dbConnections.list.form.keepOperationsPassword') : ''}
+                              className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                              disabled={submitting || drawerReadOnly}
+                            />
+                          </label>
+                        </div>
+                      </CredentialSourceRow>
 
                       <div className="rounded-lg border border-border bg-panel-soft px-3 py-3 text-[12px] text-muted">
                         <p className="font-semibold text-ink">{t('dbConnections.list.form.credentialPolicy')}</p>
@@ -792,15 +825,33 @@ function toPayload(form: ConnectionForm) {
     readwrite_host: form.readwriteHost.trim(),
     readwrite_port: Number(form.readwritePort),
     database_name: databaseName,
-    username: form.readonlyUsername.trim(),
-    password: form.readonlyPassword,
+    username: usesSecret(form, 'readonly') ? '' : form.readonlyUsername.trim(),
+    password: usesSecret(form, 'readonly') ? '' : form.readonlyPassword,
     ssl_mode: form.sslMode,
-    credentials: [
-      { credential_role: 'readonly', username: form.readonlyUsername.trim(), password: form.readonlyPassword },
-      { credential_role: 'readwrite', username: form.readwriteUsername.trim(), password: form.readwritePassword },
-      { credential_role: 'rollback', username: form.rollbackUsername.trim(), password: form.rollbackPassword },
-      { credential_role: 'operations', username: form.operationsUsername.trim(), password: form.operationsPassword },
-    ].filter((item) => item.username || item.password),
+    credentials: CREDENTIAL_ROLES.map((role) => {
+      if (usesSecret(form, role)) {
+        return { credential_role: role, username: '', password: '', secret_ref: form.secretRefs[role].trim() }
+      }
+      const [username, password] = manualCredential(form, role)
+      return { credential_role: role, username: username.trim(), password }
+    }).filter((item) => ('secret_ref' in item && item.secret_ref) || item.username || item.password),
+  }
+}
+
+function usesSecret(form: ConnectionForm, role: CredentialRole) {
+  return form.credentialSources[role] === 'secret'
+}
+
+function manualCredential(form: ConnectionForm, role: CredentialRole): [string, string] {
+  switch (role) {
+    case 'readonly':
+      return [form.readonlyUsername, form.readonlyPassword]
+    case 'readwrite':
+      return [form.readwriteUsername, form.readwritePassword]
+    case 'rollback':
+      return [form.rollbackUsername, form.rollbackPassword]
+    case 'operations':
+      return [form.operationsUsername, form.operationsPassword]
   }
 }
 
@@ -822,23 +873,34 @@ function isFormSubmittable(form: ConnectionForm, isEdit = false) {
   if (!form.name.trim() || !form.readonlyHost.trim() || !form.readonlyPort.trim()) {
     return false
   }
-  if (!form.readonlyUsername.trim() && form.dbType !== 'redis') {
+  if (CREDENTIAL_ROLES.some((role) => usesSecret(form, role) && !form.secretRefs[role].trim())) {
     return false
   }
-  if (!isEdit && !form.readonlyPassword) {
+  if (!usesSecret(form, 'readonly') && !form.readonlyUsername.trim() && form.dbType !== 'redis') {
+    return false
+  }
+  if (!isEdit && !usesSecret(form, 'readonly') && !form.readonlyPassword) {
     return false
   }
   return Number(form.readonlyPort) > 0 && Number(form.readwritePort || form.readonlyPort) > 0
 }
 
 function getEndpointPasswordError(connection: DBConnection, form: ConnectionForm, t: TFunction) {
-  if (readonlyEndpointChanged(connection, form) && !form.readonlyPassword) {
+  // 使用 secret 期間 Maestro 沒有存密碼，切回手動時必須輸入，否則該角色沒有可用的密碼。
+  for (const role of CREDENTIAL_ROLES) {
+    const [username, password] = manualCredential(form, role)
+    if (findCredentialSecretRef(connection, role) && !usesSecret(form, role) && username.trim() && !password) {
+      return t('dbConnections.list.errors.secretToManualPassword', { role: t(`dbConnections.list.form.credentialRoles.${role}`) })
+    }
+  }
+  // 帳密由 secret 提供的角色，換 endpoint 不需要重新輸入密碼。
+  if (readonlyEndpointChanged(connection, form) && !usesSecret(form, 'readonly') && !form.readonlyPassword) {
     return t('dbConnections.list.errors.readonlyPassword')
   }
-  if (readwriteEndpointChanged(connection, form) && form.readwriteUsername.trim() && !form.readwritePassword) {
+  if (readwriteEndpointChanged(connection, form) && !usesSecret(form, 'readwrite') && form.readwriteUsername.trim() && !form.readwritePassword) {
     return t('dbConnections.list.errors.readwritePassword')
   }
-  if (readwriteEndpointChanged(connection, form) && !form.readwriteUsername.trim() && !form.readonlyPassword) {
+  if (readwriteEndpointChanged(connection, form) && !usesSecret(form, 'readwrite') && !form.readwriteUsername.trim() && !usesSecret(form, 'readonly') && !form.readonlyPassword) {
     return t('dbConnections.list.errors.connectionPassword')
   }
   return ''
@@ -878,6 +940,107 @@ function formatDBType(dbType: string) {
 
 function findCredentialUsername(connection: DBConnection, role: 'readonly' | 'readwrite' | 'rollback' | 'operations') {
   return connection.credentials?.find((item) => item.credential_role === role)?.username
+}
+
+function findCredentialSecretRef(connection: DBConnection, role: CredentialRole) {
+  return connection.credentials?.find((item) => item.credential_role === role)?.secret_ref || undefined
+}
+
+function formatCredentialSource(connection: DBConnection, t: TFunction) {
+  const credentials = connection.credentials ?? []
+  const fromSecret = credentials.filter((item) => item.secret_ref).length
+  if (credentials.length === 0 || fromSecret === 0) {
+    return t('dbConnections.list.credentialSource.manual')
+  }
+  return t('dbConnections.list.credentialSource.secret', { configured: fromSecret, total: credentials.length })
+}
+
+type SecretCheck = { status: 'idle' } | { status: 'loading' } | { status: 'ok'; username: string } | { status: 'error'; message: string }
+
+/** 每組帳號各自選擇「手動」或「AWS SM」；AWS SM 時以 secret 名稱或 ARN 取代帳號密碼欄位。 */
+function CredentialSourceRow({
+  role,
+  form,
+  setForm,
+  disabled,
+  children,
+}: {
+  role: CredentialRole
+  form: ConnectionForm
+  setForm: (update: (current: ConnectionForm) => ConnectionForm) => void
+  disabled: boolean
+  children: ReactNode
+}) {
+  const { t } = useTranslation()
+  const [check, setCheck] = useState<SecretCheck>({ status: 'idle' })
+  const source = form.credentialSources[role]
+  const secretRef = form.secretRefs[role]
+  const inputId = `credential-secret-${role}`
+
+  async function handleCheck() {
+    setCheck({ status: 'loading' })
+    try {
+      const result = await testCredentialSecret(secretRef.trim())
+      setCheck({ status: 'ok', username: result.username })
+    } catch (checkError) {
+      setCheck({ status: 'error', message: checkError instanceof ApiError ? checkError.message : t('dbConnections.list.form.secretCheckFailed') })
+    }
+  }
+
+  return (
+    <div className="grid gap-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[12px] font-semibold text-ink">{t(`dbConnections.list.form.credentialRoles.${role}`)}</span>
+        <div role="radiogroup" aria-label={t('dbConnections.list.form.credentialSourceAria', { role: t(`dbConnections.list.form.credentialRoles.${role}`) })} className="inline-flex rounded-lg border border-border bg-panel-soft p-0.5 text-[11px]">
+          {(['manual', 'secret'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={source === value}
+              disabled={disabled}
+              onClick={() => {
+                setCheck({ status: 'idle' })
+                setForm((current) => ({ ...current, credentialSources: { ...current.credentialSources, [role]: value } }))
+              }}
+              className={cn('rounded-md px-2.5 py-1 font-semibold transition disabled:opacity-50', source === value ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink')}
+            >
+              {t(`dbConnections.list.form.credentialSource.${value}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+      {source === 'manual' ? children : (
+        <div className="grid gap-1.5">
+          <label htmlFor={inputId} className="text-[12px] font-medium text-muted">{t('dbConnections.list.form.secretRef')}</label>
+          <div className="flex gap-2">
+            <input
+              id={inputId}
+              value={secretRef}
+              onChange={(event) => {
+                setCheck({ status: 'idle' })
+                setForm((current) => ({ ...current, secretRefs: { ...current.secretRefs, [role]: event.target.value } }))
+              }}
+              placeholder={t('dbConnections.list.form.secretRefPlaceholder')}
+              className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20 min-w-0 flex-1"
+              disabled={disabled}
+            />
+            <button
+              type="button"
+              onClick={() => void handleCheck()}
+              disabled={disabled || !secretRef.trim() || check.status === 'loading'}
+              className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+            >
+              {check.status === 'loading' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {t('dbConnections.list.form.testSecret')}
+            </button>
+          </div>
+          {check.status === 'ok' ? <p className="text-[12px] text-success">{t('dbConnections.list.form.secretResolved', { username: check.username })}</p> : null}
+          {check.status === 'error' ? <p role="alert" className="text-[12px] text-danger">{check.message}</p> : null}
+        </div>
+      )}
+    </div>
+  )
 }
 
 function formatTestedCredentialRoles(result: { results?: Array<{ credential_role: string }> }, t: TFunction) {

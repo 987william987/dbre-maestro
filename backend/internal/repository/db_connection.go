@@ -13,6 +13,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/crypto"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/netguard"
+	"github.com/dbre-maestro/maestro/internal/secrets"
 	"github.com/dbre-maestro/maestro/internal/timeutil"
 	"github.com/jmoiron/sqlx"
 )
@@ -21,7 +22,20 @@ type DBConnectionRepo struct {
 	db         *sqlx.DB
 	encKey     []byte
 	hostPolicy *netguard.Policy
+	secrets    CredentialSecretSource
 }
+
+// CredentialSecretSource reads DB credentials kept in AWS Secrets Manager.
+// Resolve may serve a short-lived cached value; Fetch always reads the secret.
+type CredentialSecretSource interface {
+	Resolve(ctx context.Context, ref string) (secrets.CredentialSecret, error)
+	Fetch(ctx context.Context, ref string) (secrets.CredentialSecret, error)
+}
+
+// credentialSecretTimeout bounds one Secrets Manager read made while opening a connection.
+const credentialSecretTimeout = 10 * time.Second
+
+var errCredentialSecretsUnavailable = errors.New("AWS Secrets Manager credential source is not configured")
 
 func NewDBConnectionRepo(db *sqlx.DB, encKey []byte, options ...DBConnectionRepoOption) *DBConnectionRepo {
 	r := &DBConnectionRepo{db: db, encKey: encKey}
@@ -37,6 +51,21 @@ func WithDBConnectionHostPolicy(policy *netguard.Policy) DBConnectionRepoOption 
 	return func(r *DBConnectionRepo) {
 		r.hostPolicy = policy
 	}
+}
+
+// WithDBConnectionSecretSource lets credentials reference an AWS Secrets Manager secret instead of a stored password.
+func WithDBConnectionSecretSource(source CredentialSecretSource) DBConnectionRepoOption {
+	return func(r *DBConnectionRepo) {
+		r.secrets = source
+	}
+}
+
+// ReadCredentialSecret reads ref now, bypassing the cache, so callers can confirm the secret is usable before saving it.
+func (r *DBConnectionRepo) ReadCredentialSecret(ctx context.Context, ref string) (secrets.CredentialSecret, error) {
+	if r.secrets == nil {
+		return secrets.CredentialSecret{}, errCredentialSecretsUnavailable
+	}
+	return r.secrets.Fetch(ctx, ref)
 }
 
 func (r *DBConnectionRepo) Create(ctx context.Context, c *model.DBConnection, plainPassword string, credentials []model.DBConnectionCredentialInput) (*model.DBConnection, error) {
@@ -236,12 +265,12 @@ func (r *DBConnectionRepo) ResolveCredential(conn *model.DBConnection, role stri
 		if credential.CredentialRole != targetRole {
 			continue
 		}
-		plain, err := crypto.Decrypt(r.encKey, credential.PasswordEncrypted)
+		username, plain, err := r.credentialSecret(credential, conn.ID)
 		if err != nil {
-			return nil, "", fmt.Errorf("decrypt %s credential for connection %d: %w", targetRole, conn.ID, err)
+			return nil, "", err
 		}
 		cloned := *conn
-		cloned.Username = credential.Username
+		cloned.Username = username
 		applyConnectionEndpoint(&cloned, targetRole)
 		if err := r.checkResolvedEndpoint(context.Background(), &cloned, targetRole); err != nil {
 			return nil, "", err
@@ -263,6 +292,28 @@ func (r *DBConnectionRepo) ResolveCredential(conn *model.DBConnection, role stri
 		return nil, "", err
 	}
 	return &cloned, string(plain), nil
+}
+
+// credentialSecret returns the username and password for one stored credential: read from
+// AWS Secrets Manager when it references a secret, otherwise decrypted from the stored password.
+func (r *DBConnectionRepo) credentialSecret(credential model.DBConnectionCredential, connectionID uint64) (string, []byte, error) {
+	if !credential.UsesSecret() {
+		plain, err := crypto.Decrypt(r.encKey, credential.PasswordEncrypted)
+		if err != nil {
+			return "", nil, fmt.Errorf("decrypt %s credential for connection %d: %w", credential.CredentialRole, connectionID, err)
+		}
+		return credential.Username, plain, nil
+	}
+	if r.secrets == nil {
+		return "", nil, fmt.Errorf("%s credential for connection %d: %w", credential.CredentialRole, connectionID, errCredentialSecretsUnavailable)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), credentialSecretTimeout)
+	defer cancel()
+	secret, err := r.secrets.Resolve(ctx, *credential.SecretRef)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s credential for connection %d: %w", credential.CredentialRole, connectionID, err)
+	}
+	return secret.Username, []byte(secret.Password), nil
 }
 
 func (r *DBConnectionRepo) checkResolvedEndpoint(ctx context.Context, conn *model.DBConnection, role string) error {
@@ -366,6 +417,18 @@ func (r *DBConnectionRepo) replaceCredentialsTx(ctx context.Context, tx *sqlx.Tx
 
 	for _, credential := range credentials {
 		if strings.TrimSpace(credential.CredentialRole) == "" {
+			continue
+		}
+		if ref := strings.TrimSpace(credential.SecretRef); ref != "" {
+			// 帳密都在 secret 裡：不存帳號與密碼，連線時才讀。
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO db_connection_credentials
+				 (db_connection_id, credential_role, username, password_encrypted, encryption_key_version, secret_ref, created_at)
+				 VALUES (?, ?, '', '', 1, ?, ?)`,
+				dbConnectionID, credential.CredentialRole, ref, timeutil.NowUTC(),
+			); err != nil {
+				return fmt.Errorf("insert %s credential: %w", credential.CredentialRole, err)
+			}
 			continue
 		}
 		enc := []byte(nil)

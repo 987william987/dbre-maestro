@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -68,6 +69,8 @@ type connectionCredentialPayload struct {
 	CredentialRole string `json:"credential_role"`
 	Username       string `json:"username"`
 	Password       string `json:"password"`
+	// SecretRef is an AWS Secrets Manager secret name or ARN holding {"username", "password"}.
+	SecretRef string `json:"secret_ref"`
 }
 
 func NewDBConnectionHandler(repo *repository.DBConnectionRepo, users *repository.UserRepo, auths *repository.AuthGroupRepo, audit *repository.AuditRepo, options ...DBConnectionHandlerOption) *DBConnectionHandler {
@@ -244,6 +247,10 @@ func (h *DBConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "readonly username is required for mysql/postgres connections")
 		return
 	}
+	if err := h.validateCredentialSecrets(r.Context(), credentials); err != nil {
+		jsonErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	if req.SSLMode == "" {
 		req.SSLMode = "prefer"
 	}
@@ -283,9 +290,10 @@ func (h *DBConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		ResourceType: "db_connection",
 		ResourceID:   &created.ID,
 		Details: map[string]any{
-			"action":           "create",
-			"name":             created.Name,
-			"credential_roles": extractCredentialRoles(credentials),
+			"action":                  "create",
+			"name":                    created.Name,
+			"credential_roles":        extractCredentialRoles(credentials),
+			"credential_secret_roles": extractCredentialSecretRoles(credentials),
 		},
 	})
 
@@ -481,6 +489,16 @@ func (h *DBConnectionHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	if req.Credentials != nil {
+		if err := validateCredentialSourceSwitch(existing, credentials); err != nil {
+			jsonErr(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if err := h.validateCredentialSecrets(r.Context(), credentials); err != nil {
+			jsonErr(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
 	if ok := h.checkEndpointPolicy(w, r, &id, "readonly", readonlyHost, readonlyPort); !ok {
 		return
 	}
@@ -517,9 +535,10 @@ func (h *DBConnectionHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		ResourceType: "db_connection",
 		ResourceID:   &id,
 		Details: map[string]any{
-			"action":           "update",
-			"name":             name,
-			"credential_roles": extractCredentialRoles(credentials),
+			"action":                  "update",
+			"name":                    name,
+			"credential_roles":        extractCredentialRoles(credentials),
+			"credential_secret_roles": extractCredentialSecretRoles(credentials),
 		},
 	})
 
@@ -862,6 +881,10 @@ func credentialPasswordProvided(credentials []model.DBConnectionCredentialInput,
 		if credential.CredentialRole != role {
 			continue
 		}
+		if credential.SecretRef != "" {
+			// 帳密由 secret 提供，換 endpoint 不需要重新輸入密碼。
+			return true
+		}
 		if strings.TrimSpace(credential.Username) == "" {
 			continue
 		}
@@ -879,7 +902,7 @@ func credentialPasswordProvided(credentials []model.DBConnectionCredentialInput,
 func credentialConfiguredWithoutPassword(credentials []model.DBConnectionCredentialInput, role string) bool {
 	for _, credential := range credentials {
 		if credential.CredentialRole == role {
-			return credential.Password == ""
+			return credential.Password == "" && credential.SecretRef == ""
 		}
 	}
 	return false
@@ -929,6 +952,11 @@ func normalizeCredentialPayloads(payloads []connectionCredentialPayload) []model
 		if role == "" {
 			continue
 		}
+		if secretRef := strings.TrimSpace(payload.SecretRef); secretRef != "" {
+			// 帳密都從 secret 讀，忽略同時送來的帳號與密碼。
+			items = append(items, model.DBConnectionCredentialInput{CredentialRole: role, SecretRef: secretRef})
+			continue
+		}
 		items = append(items, model.DBConnectionCredentialInput{
 			CredentialRole: role,
 			Username:       username,
@@ -940,7 +968,7 @@ func normalizeCredentialPayloads(payloads []connectionCredentialPayload) []model
 
 func hasCredentialRole(credentials []model.DBConnectionCredentialInput, role string) bool {
 	for _, credential := range credentials {
-		if credential.CredentialRole == role && credential.Username != "" {
+		if credential.CredentialRole == role && (credential.Username != "" || credential.SecretRef != "") {
 			return true
 		}
 	}
@@ -949,7 +977,7 @@ func hasCredentialRole(credentials []model.DBConnectionCredentialInput, role str
 
 func hasConfiguredCredentialRole(credentials []model.DBConnectionCredential, role string) bool {
 	for _, credential := range credentials {
-		if credential.CredentialRole == role && credential.HasPassword {
+		if credential.CredentialRole == role && (credential.HasPassword || credential.UsesSecret()) {
 			return true
 		}
 	}
@@ -976,18 +1004,85 @@ func extractCredentialRoles(credentials []model.DBConnectionCredentialInput) []s
 	return roles
 }
 
+func extractCredentialSecretRoles(credentials []model.DBConnectionCredentialInput) []string {
+	roles := make([]string, 0, len(credentials))
+	for _, credential := range credentials {
+		if credential.SecretRef != "" {
+			roles = append(roles, credential.CredentialRole)
+		}
+	}
+	return roles
+}
+
+// validateCredentialSecrets reads every referenced secret before saving, so a name that does not exist
+// or that the service cannot read is rejected now instead of failing later when a connection is opened.
+func (h *DBConnectionHandler) validateCredentialSecrets(ctx context.Context, credentials []model.DBConnectionCredentialInput) error {
+	for _, credential := range credentials {
+		if credential.SecretRef == "" {
+			continue
+		}
+		if _, err := h.repo.ReadCredentialSecret(ctx, credential.SecretRef); err != nil {
+			return fmt.Errorf("%s credential: %w", credential.CredentialRole, err)
+		}
+	}
+	return nil
+}
+
+// validateCredentialSourceSwitch requires a password when a role moves from a secret back to a manual
+// username/password: no password was stored while the secret was in use, so there is nothing to keep.
+func validateCredentialSourceSwitch(existing *model.DBConnection, credentials []model.DBConnectionCredentialInput) error {
+	for _, current := range existing.Credentials {
+		if !current.UsesSecret() {
+			continue
+		}
+		for _, next := range credentials {
+			if next.CredentialRole == current.CredentialRole && next.SecretRef == "" && next.Username != "" && next.Password == "" {
+				return fmt.Errorf("%s password is required when switching from AWS Secrets Manager to manual credentials", next.CredentialRole)
+			}
+		}
+	}
+	return nil
+}
+
 func existingCredentials(existing *model.DBConnection, patch *[]connectionCredentialPayload) []connectionCredentialPayload {
 	if patch != nil {
 		return *patch
 	}
 	items := make([]connectionCredentialPayload, 0, len(existing.Credentials))
 	for _, credential := range existing.Credentials {
-		items = append(items, connectionCredentialPayload{
+		item := connectionCredentialPayload{
 			CredentialRole: credential.CredentialRole,
 			Username:       credential.Username,
-		})
+		}
+		if credential.UsesSecret() {
+			item.SecretRef = *credential.SecretRef
+		}
+		items = append(items, item)
 	}
 	return items
+}
+
+// POST /db-connections/credential-secrets/test — read a credential secret now and report which user it holds.
+// Only the username is returned; the password never leaves the server.
+func (h *DBConnectionHandler) TestCredentialSecret(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SecretRef string `json:"secret_ref"`
+	}
+	if err := bindJSON(r, &req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	secretRef := strings.TrimSpace(req.SecretRef)
+	if secretRef == "" {
+		jsonErr(w, http.StatusUnprocessableEntity, "secret_ref is required")
+		return
+	}
+	secret, err := h.repo.ReadCredentialSecret(r.Context(), secretRef)
+	if err != nil {
+		jsonErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	jsonOK(w, map[string]any{"ok": true, "username": secret.Username})
 }
 
 // DELETE /db-connections/{id}

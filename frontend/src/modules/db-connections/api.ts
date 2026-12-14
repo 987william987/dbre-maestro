@@ -49,6 +49,7 @@ type CreateConnectionPayload = {
     credential_role: 'readonly' | 'readwrite' | string
     username: string
     password: string
+    secret_ref?: string
   }>
 }
 
@@ -110,6 +111,11 @@ export function listDBConnections() {
 
 export function createDBConnection(payload: CreateConnectionPayload) {
   return apiClient.post<DBConnection>('/db-connections', payload)
+}
+
+/** Reads a credential secret now and returns the username it holds; the password never leaves the server. */
+export function testCredentialSecret(secretRef: string) {
+  return apiClient.post<{ ok: boolean; username: string }>('/db-connections/credential-secrets/test', { secret_ref: secretRef })
 }
 
 export function testDBConnection(id: number, credentialRole?: 'readonly' | 'readwrite' | string) {

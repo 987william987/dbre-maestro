@@ -333,7 +333,11 @@ func main() {
 		slog.Info("break-glass mfa reset complete", "username", strings.TrimSpace(*resetMFAUsername))
 		return
 	}
-	dbConnRepo := repository.NewDBConnectionRepo(metaDB, cfg.EncryptionKey, repository.WithDBConnectionHostPolicy(dbConnectionHostPolicy))
+	dbConnRepo := repository.NewDBConnectionRepo(metaDB, cfg.EncryptionKey,
+		repository.WithDBConnectionHostPolicy(dbConnectionHostPolicy),
+		// 連線憑證可指向 AWS Secrets Manager；填名稱時用 AWS_SM_REGION，未設定則用 SDK 預設 region。
+		repository.WithDBConnectionSecretSource(secrets.NewCredentialSecretResolver(cfg.AWSSecretsManagerRegion)),
+	)
 	exportRepo := repository.NewExportRepo(metaDB)
 	queryArtifactRepo := repository.NewQueryArtifactRepo(metaDB)
 	notifRepo := repository.NewNotificationRepo(metaDB)
@@ -645,6 +649,7 @@ func main() {
 			r.With(requireDBConnectionsDatabases).Get("/{id}/databases", dbConnH.Databases)
 			r.With(requireDBConnectionsAccounts).Get("/{id}/accounts", dbConnH.Accounts)
 			r.With(requireDBConnectionsWrite).Post("/", dbConnH.Create)
+			r.With(requireDBConnectionsWrite).Post("/credential-secrets/test", dbConnH.TestCredentialSecret)
 			r.With(requireDBConnectionsWrite).Patch("/{id}", dbConnH.Patch)
 			r.With(requireDBConnectionsWrite).Post("/{id}/test", dbConnH.Test)
 			r.With(requireDBConnectionsWrite).Post("/{id}/test-rollback", dbConnH.TestRollbackCapability)

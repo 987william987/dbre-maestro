@@ -69,6 +69,21 @@ MySQL rollback generation 會使用 rollback credential 讀取 binlog 或產生 
 
 Redis 也可使用同樣的 role 概念，但實際命令能力仍由目標實例 ACL 決定。
 
+### 憑證來源：手動或 AWS Secrets Manager
+
+每個 credential role 可各自選擇憑證來源：
+
+| 來源 | 保存內容 | 取得帳密 |
+|---|---|---|
+| 手動 | username 與 AES-256-GCM 加密的 password | 解密後使用 |
+| AWS SM | 只存 secret 名稱或 ARN（`secret_ref`），username / password 留空 | 建立連線時從 secret 讀 `{"username": "...", "password": "..."}` |
+
+- 填 ARN 時到 ARN 所在 region 讀取；填名稱時用 `AWS_SM_REGION`，未設定則用 AWS SDK 預設 region。服務的 IAM 身分需有該 secret 的 `secretsmanager:GetSecretValue`。
+- 讀到的帳密快取 1 分鐘（`secrets.DefaultCredentialSecretTTL`），密碼在 secret 輪替後最多 1 分鐘生效。全域 SQL pool 以 DSN 判斷，帳密改變時重建 pool，舊 pool 延遲 1 分鐘關閉，讓進行中的查詢完成。
+- 建立與更新時，後端會實際讀一次每個引用的 secret；secret 不存在、沒有權限或缺少 `username` / `password` 時回 `422`，不會存下讀不到的設定。
+- 使用 AWS SM 的角色，變更 endpoint 時不需要重新輸入密碼。從 AWS SM 改回手動時必須輸入密碼，因為使用 secret 期間沒有保存密碼。
+- 已知限制：認證失敗時不會主動清除快取重讀，PostgreSQL 這類沒有雙密碼機制的資料庫，在 secret 輪替後最多約 1 分鐘內建立新連線可能失敗。
+
 ## API
 
 ### `GET /api/db-connections`
@@ -92,7 +107,7 @@ Redis 也可使用同樣的 role 概念，但實際命令能力仍由目標實�
 | `readwrite_host` / `readwrite_port` | 寫入 endpoint，可省略後回退 readonly |
 | `database_name` | 預設 database；PostgreSQL 未填時後端會補 `postgres` |
 | `ssl_mode` | `prefer` / `disable` / `require` |
-| `credentials[]` | 依 role 的帳密 |
+| `credentials[]` | 依 role 的帳密；`secret_ref` 有值時改從 AWS Secrets Manager 讀，忽略 `username` / `password` |
 
 ### `PATCH /api/db-connections/{id}`
 
@@ -112,6 +127,10 @@ Redis 也可使用同樣的 role 概念，但實際命令能力仍由目標實�
 - 若未指定 `credential_role`，會測 `readonly`、`readwrite`，以及已配置的 `operations`
 - 回傳逐角色結果
 - 同時更新 `last_test_status`、`last_test_error`、`last_tested_at`
+
+### `POST /api/db-connections/credential-secrets/test`
+
+立即讀取一個 secret（不使用快取），確認服務讀得到並回傳其中的 username：`{"ok": true, "username": "..."}`。不回傳 password。讀不到時回 `422`，錯誤訊息說明是 secret 不存在、沒有權限或格式不符。權限同其他寫入操作（`requireDBConnectionsWrite`）。
 
 ### `POST /api/db-connections/{id}/test-rollback`
 

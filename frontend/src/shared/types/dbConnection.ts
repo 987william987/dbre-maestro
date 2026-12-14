@@ -7,6 +7,8 @@ export type DBConnectionCredential = {
   created_at: string
   updated_at: string
   has_password: boolean
+  /** AWS Secrets Manager secret name or ARN; when set, username and password come from the secret. */
+  secret_ref?: string | null
 }
 
 export type DBConnection = {
