@@ -418,6 +418,8 @@ PostgreSQL 的語句分類採明確清單（`sqlparse.classifyPostgresStatement`
 | 其他物件 | 序列、view、materialized view（含 `REFRESH ... [CONCURRENTLY]`）、type（enum、composite、range、domain，含 `ALTER TYPE ... ADD VALUE`）、function／procedure、trigger、policy、statistics、rule、extension、schema 的 `CREATE`／`ALTER`／`DROP` |
 | 說明 | `COMMENT ON` |
 
+**建庫與刪庫：** `CREATE DATABASE`、`DROP DATABASE` 與 MySQL 一樣可提 DDL 工單。工單執行時連著所選的資料庫，PostgreSQL 不能刪除目前連著的資料庫，所以刪除工單所選的資料庫在審查時就擋下（`pg_drop_database.connected_database`），請改選其他資料庫（例如 `postgres`）。其他連線連著目標庫時 `DROP DATABASE` 會失敗，未加 `WITH (FORCE)` 時審查提出 warning（`pg_drop_database.active_sessions`）；`WITH (FORCE)` 需 PostgreSQL 13 以上。工單帳號需為該資料庫的 owner 或超級使用者，否則執行時失敗。
+
 **DML 工單接受：** `INSERT`（含 `ON CONFLICT`、`RETURNING`、`INSERT ... SELECT`）、`UPDATE`（含 `FROM`）、`DELETE`（含 `USING`）、`MERGE`，以及帶資料修改型 CTE 的語句（`WITH x AS (DELETE ... RETURNING *) SELECT ...` 依其中第一個修改型 CTE 歸類）。`dml_no_where` 也檢查 CTE（含巢狀）裡的 `UPDATE`／`DELETE`；`MERGE` 一定帶 `ON` 條件，不檢查。
 
 **不接受，拒絕訊息會說明語句是什麼與下一步：**
@@ -431,7 +433,7 @@ PostgreSQL 的語句分類採明確清單（`sqlparse.classifyPostgresStatement`
 | `DO`、`CALL` | 程序化程式碼無法逐句審查，改寫成一般 SQL |
 | `COPY` | 工單無法提供資料流，改用 `INSERT` 或請 DBA 匯入 |
 | `SET`、`BEGIN`／`COMMIT`／`ROLLBACK`、`LOCK TABLE` | 由平台管理；DML 工單可選整單交易模式 |
-| `CREATE`／`DROP`／`ALTER DATABASE`、`ALTER SYSTEM`、tablespace | 由 DBA 在工單之外處理 |
+| `ALTER DATABASE`（設定、改名、改 owner）、`ALTER SYSTEM`、tablespace | 由 DBA 在工單之外處理 |
 | DML 工單裡的 `SELECT`（例如 `SELECT setval(...)`） | 改用 DDL 工單的 `ALTER SEQUENCE ... RESTART WITH n` |
 | DDL 寫在 DML 工單、DML 寫在 DDL 工單 | 改提對應類型的工單 |
 

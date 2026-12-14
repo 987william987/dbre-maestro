@@ -44,7 +44,6 @@ RULE_BASELINE = {
     "max_composite_index_columns": ("warning", 5),
     "max_index_count": ("warning", 6),
     "max_text_index_prefix_length": ("warning", 20),
-    "pg_blocking_ddl": ("warning", None),
     "prohibit_column_charset": ("warning", None),
     "prohibit_ddl_algorithm_lock": ("error", None),
     "prohibit_redundant_index": ("warning", None),
@@ -53,6 +52,12 @@ RULE_BASELINE = {
     "require_column_not_null": ("warning", None),
     "require_primary_key": ("error", None),
     "require_standard_columns": ("warning", None),
+}
+
+# PostgreSQL 規則與 MySQL 分開設定（engine=postgresql）。
+PG_RULE_BASELINE = {
+    "dml_no_where": ("error", None),
+    "pg_blocking_ddl": ("warning", None),
 }
 
 COMPLIANT = (
@@ -127,24 +132,26 @@ def ensure_connection():
     connection_id = body["id"]
 
 
-def set_rule(name, severity, threshold=None, enabled=True):
+def set_rule(name, severity, threshold=None, enabled=True, engine="mysql"):
     payload = {"severity": severity, "enabled": enabled}
     if threshold is not None:
         payload["threshold"] = threshold
-    must(*call("PATCH", f"/sql-review-rules/{name}", payload), f"update rule {name}")
+    must(*call("PATCH", f"/sql-review-rules/{name}?engine={engine}", payload), f"update {engine} rule {name}")
 
 
 def pin_rules():
-    rules = {r["rule_name"]: r for r in must(*call("GET", "/sql-review-rules"), "list rules")["rules"]}
-    original = {name: rules[name] for name in RULE_BASELINE}
-    for name, (severity, threshold) in RULE_BASELINE.items():
-        set_rule(name, severity, threshold)
+    original = {}
+    for engine, baseline in (("mysql", RULE_BASELINE), ("postgresql", PG_RULE_BASELINE)):
+        rules = {r["rule_name"]: r for r in must(*call("GET", f"/sql-review-rules?engine={engine}"), f"list {engine} rules")["rules"]}
+        for name, (severity, threshold) in baseline.items():
+            original[(engine, name)] = rules[name]
+            set_rule(name, severity, threshold, engine=engine)
     return original
 
 
 def restore_rules(original):
-    for name, rule in original.items():
-        set_rule(name, rule["severity"], rule.get("threshold"), rule["enabled"])
+    for (engine, name), rule in original.items():
+        set_rule(name, rule["severity"], rule.get("threshold"), rule["enabled"], engine=engine)
 
 
 # ---------- 審查 API ----------
@@ -493,6 +500,7 @@ def group_d():
         check(f"D5 gate 出現 error 擋下執行（plan {plan_id}）", problems)
     finally:
         set_rule("high_row_count", *RULE_BASELINE["high_row_count"])
+    table_comment_plan()
     plan_driven_execution()
     auto_execution_by_plan()
 
@@ -625,6 +633,24 @@ def auto_execution_by_plan():
             check("D8 需人工且規則沒有執行人：一句都不執行，工單失敗並說明原因與下一步", problems)
     finally:
         must(*call("PUT", "/settings/workflow-rules", {"workflow_rules": original}), "restore workflow rules")
+
+
+def table_comment_plan():
+    """D6m：只改表註解的 ALTER 只動資料字典，計畫要自動確認為 Native，不可要求人選方式。
+    testnet 的 TK-20261214-010324000-1EAB06 曾因 COMMENT = 被判為無法分類，自動執行沒有啟動。"""
+    s, b = create_ticket("D6m table comment plan", "ddl", "ALTER TABLE t_small COMMENT = 'e2e table comment'")
+    if s >= 300:
+        check("D6m 只改表註解的 ALTER 自動確認為 Native", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+    reasons = [(i.get("reasons") or {}).get("reason") for i in items]
+    check("D6m 只改表註解的 ALTER 自動確認為 Native",
+          [] if len(items) == 1 and items[0].get("mode") == "native" and items[0].get("status") == "confirmed" and reasons == ["metadata_only"]
+          else [f"items={[(i.get('mode'), i.get('status'), (i.get('reasons') or {}).get('reason')) for i in items]}"])
+    call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
 
 
 def plan_driven_execution():
@@ -887,6 +913,9 @@ PG_ACCEPTED = [
     ("dml", "WITH gone AS (DELETE FROM orders WHERE id = 7 RETURNING *) SELECT count(*) FROM gone", "SELECT count(*) FROM orders WHERE id = 7", "0"),
     ("dml", "MERGE INTO users u USING (SELECT 2001 AS id, 'm@x.io' AS email) s ON u.id = s.id WHEN MATCHED THEN UPDATE SET email = s.email WHEN NOT MATCHED THEN INSERT (id, email) VALUES (s.id, s.email)",
      "SELECT email FROM users WHERE id = 2001", "m@x.io"),
+    # 建庫、刪庫與 MySQL 一樣走 DDL 工單；刪庫不能在交易裡執行，DDL 工單逐句執行。
+    ("ddl", "CREATE DATABASE e2e_tmp_db", "SELECT count(*) FROM pg_database WHERE datname = 'e2e_tmp_db'", "1"),
+    ("ddl", "DROP DATABASE IF EXISTS e2e_tmp_db", "SELECT count(*) FROM pg_database WHERE datname = 'e2e_tmp_db'", "0"),
 ]
 
 # 審查要擋下的危險寫法（rule, ticket type, sql）：CTE 裡沒有 WHERE 的 DELETE 看起來像 SELECT，但會刪掉整張表。
@@ -899,7 +928,7 @@ PG_REFUSED = [
     # (ticket type, sql, what the refusal must say)
     ("ddl", "GRANT SELECT ON orders TO PUBLIC", "Ask a DBA to apply them"),
     ("ddl", "VACUUM (ANALYZE) orders", "SQL Editor admin mode"),
-    ("ddl", "CREATE DATABASE other", "managed by DBAs outside tickets"),
+    ("ddl", "ALTER SYSTEM SET work_mem = '1GB'", "managed by DBAs outside tickets"),
     ("ddl", "UPDATE orders SET status = 'x' WHERE id = 1", "submit it in a DML ticket"),
     ("dml", "TRUNCATE orders", "submit it in a DDL ticket"),
     ("dml", "DO $$ BEGIN UPDATE orders SET status = 'done' WHERE id = 9; END $$", "plain SQL statements"),
@@ -911,6 +940,38 @@ PG_REFUSED = [
     ("ddl", "ALTER DATABASE e2e_app OWNER TO postgres", "Ask a DBA to apply this"),
     ("ddl", "CREATE SCHEMA s2 GRANT ALL ON TABLE public.users TO PUBLIC", "Create the schema without the GRANT"),
 ]
+
+
+def pg_rule_engines(pg_id):
+    """PG1–PG3: PostgreSQL 審查規則與 MySQL 分開設定。關掉其中一邊的 dml_no_where，另一邊仍要照常擋下。"""
+    names = {r["rule_name"] for r in must(*call("GET", "/sql-review-rules?engine=postgresql"), "list PostgreSQL rules")["rules"]}
+    want, unwanted = {"dml_no_where", "pg_blocking_ddl"}, {"ddl_no_comment", "require_utf8mb4", "require_innodb"}
+    check("PG1 PostgreSQL 分頁只列 PostgreSQL 有作用的規則",
+          [] if want <= names and not names & unwanted else [f"rules={sorted(names)}"])
+    mysql_names = {r["rule_name"] for r in must(*call("GET", "/sql-review-rules?engine=mysql"), "list MySQL rules")["rules"]}
+    check("PG1b pg_blocking_ddl 不再出現在 MySQL 的規則", [] if "pg_blocking_ddl" not in mysql_names else ["pg_blocking_ddl listed for mysql"])
+
+    def pg_codes():
+        _, b = call("POST", "/tickets/review", {"sql_content": "DELETE FROM orders", "ticket_type": "dml", "db_connection_id": pg_id, "database_name": "e2e_app"})
+        return [i.get("code") for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or []]
+
+    def mysql_codes():
+        _, b = call("POST", "/tickets/review", {"sql_content": "DELETE FROM t_small", "ticket_type": "dml", "db_connection_id": connection_id, "database_name": DB})
+        return [i.get("code") for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or []]
+
+    try:
+        must(*call("PATCH", "/sql-review-rules/dml_no_where?engine=postgresql", {"enabled": False}), "turn PostgreSQL dml_no_where off")
+        pg, my = pg_codes(), mysql_codes()
+        check("PG2 關掉 PostgreSQL 的 dml_no_where：PostgreSQL 不再檢查，MySQL 仍擋下",
+              [] if "dml_no_where" not in pg and "dml_no_where" in my else [f"pg={pg} mysql={my}"])
+        must(*call("PATCH", "/sql-review-rules/dml_no_where?engine=postgresql", {"enabled": True}), "turn PostgreSQL dml_no_where on")
+        set_rule("dml_no_where", RULE_BASELINE["dml_no_where"][0], enabled=False)
+        pg, my = pg_codes(), mysql_codes()
+        check("PG3 關掉 MySQL 的 dml_no_where：MySQL 不再檢查，PostgreSQL 仍擋下",
+              [] if "dml_no_where" in pg and "dml_no_where" not in my else [f"pg={pg} mysql={my}"])
+    finally:
+        set_rule("dml_no_where", RULE_BASELINE["dml_no_where"][0])
+        set_rule("dml_no_where", PG_RULE_BASELINE["dml_no_where"][0], engine="postgresql")
 
 
 def pg_query(sql):
@@ -1096,6 +1157,24 @@ def group_p():
         s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})
         codes = [i.get("code") for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or []]
         check(f"PW{index} 審查擋下 CTE 裡沒有 WHERE 的修改：{sql[:44]}", [] if rule in codes else [f"HTTP {s} codes={codes}"])
+
+    pg_rule_engines(pg_id)
+
+    # PostgreSQL 不能刪除目前連著的資料庫：審查就擋下並說明要改選其他資料庫，不等到執行才失敗。
+    _, b = call("POST", "/tickets/review", {"sql_content": "DROP DATABASE e2e_app", "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
+    issues = [(r.get("status"), i.get("code")) for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or []]
+    check("PD1 刪除工單連著的資料庫：審查擋下並說明要改選資料庫",
+          [] if ("error", "pg_drop_database.connected_database") in issues else [f"issues={issues}"])
+    seen_issues.extend(i for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or [])
+    # 不接受的語句要逐句標示：以前只標第一句，後面同樣會被擋的語句卻顯示「通過」。
+    _, b = call("POST", "/tickets/review", {"sql_content": "VACUUM orders;\nCREATE TABLE pd2_ok (id int);\nVACUUM users", "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
+    by_seq = {}
+    for r in (b.get("results", []) if isinstance(b, dict) else []):
+        by_seq.setdefault(r.get("seq"), set()).add(r.get("status"))
+    messages = " ".join(r.get("message") or "" for r in (b.get("results", []) if isinstance(b, dict) else []))
+    check("PD2 每一句不接受的語句都標為錯誤，訊息寫出語句而非內部分類",
+          [] if "error" in by_seq.get(1, set()) and "error" in by_seq.get(3, set()) and "error" not in by_seq.get(2, set())
+          and "Statement 3 (VACUUM)" in messages and "unknown" not in messages else [f"statuses={by_seq} message={messages[:300]}"])
 
     for index, (ticket_type, sql, want) in enumerate(PG_REFUSED, 1):
         s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})
