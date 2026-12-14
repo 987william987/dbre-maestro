@@ -403,19 +403,19 @@ export async function updateExecutionPlanItem(ticketRef: string | number, execut
   return apiClient.put<{ items: ExecutionPlanItem[] }>(`/tickets/${ticketRef}/execution-plan/items/${executionID}`, input)
 }
 
-// Confirms every plan item that waits for confirmation. External tool items are dry-run in the background
-// and show as confirming until the dry-run finishes.
+// Confirms every plan item that waits for confirmation. External tool items are dry-run later, when their
+// turn comes during execution.
 export async function confirmExecutionPlan(ticketRef: string | number) {
   return apiClient.post<{ items: ExecutionPlanItem[]; skipped_execution_ids?: number[]; message?: string }>(`/tickets/${ticketRef}/execution-plan/confirm`, {})
 }
 
-// Re-runs a native DDL statement that failed only on lock_wait_timeout (MDL not acquired, no change made).
 // Retries a statement whose dry-run failed (it was never sent to the database). The dry-run runs again first;
 // a ticket run by plan then continues with the remaining statements.
 export async function retryTicketStatement(ticketRef: string | number, executionID: number) {
   return apiClient.post<Ticket>(`/tickets/${ticketRef}/executions/${executionID}/retry`)
 }
 
+// Re-runs a native DDL statement that failed only on lock_wait_timeout (MDL not acquired, no change made).
 export async function retryTicketStatementLockWait(ticketRef: string | number, executionID: number) {
   return apiClient.post<Ticket>(`/tickets/${ticketRef}/executions/${executionID}/retry-lock-wait`)
 }

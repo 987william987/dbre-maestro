@@ -55,15 +55,23 @@ type DBConnectionCredential struct {
 	Username             string    `db:"username"               json:"username"`
 	PasswordEncrypted    []byte    `db:"password_encrypted"     json:"-"`
 	EncryptionKeyVersion uint      `db:"encryption_key_version" json:"encryption_key_version"`
+	SecretRef            *string   `db:"secret_ref"             json:"secret_ref,omitempty"`
 	CreatedAt            time.Time `db:"created_at"             json:"created_at"`
 	UpdatedAt            time.Time `db:"updated_at"             json:"updated_at"`
 	HasPassword          bool      `db:"-"                      json:"has_password"`
+}
+
+// UsesSecret reports whether username and password come from AWS Secrets Manager.
+func (c DBConnectionCredential) UsesSecret() bool {
+	return c.SecretRef != nil && strings.TrimSpace(*c.SecretRef) != ""
 }
 
 type DBConnectionCredentialInput struct {
 	CredentialRole string
 	Username       string
 	Password       string
+	// SecretRef is an AWS Secrets Manager secret name or ARN; when set, Username and Password are ignored.
+	SecretRef string
 }
 
 func (c *DBConnection) EffectiveReadonlyHost() string {

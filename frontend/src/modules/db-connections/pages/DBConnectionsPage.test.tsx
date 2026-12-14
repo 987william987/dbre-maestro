@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DBConnectionsPage } from '@/modules/db-connections/pages/DBConnectionsPage'
@@ -13,6 +13,7 @@ vi.mock('@/modules/db-connections/api', () => ({
   testRollbackCapability: vi.fn(),
   deleteDBConnection: vi.fn(),
   patchDBConnection: vi.fn(),
+  testCredentialSecret: vi.fn(),
 }))
 vi.mock('@/shared/auth/AuthContext', () => ({
   useAuth: () => ({
@@ -20,12 +21,13 @@ vi.mock('@/shared/auth/AuthContext', () => ({
   }),
 }))
 
-import { createDBConnection, deleteDBConnection, listDBConnections, patchDBConnection, testDBConnection } from '@/modules/db-connections/api'
+import { createDBConnection, deleteDBConnection, listDBConnections, patchDBConnection, testCredentialSecret, testDBConnection } from '@/modules/db-connections/api'
 
 const mockedListDBConnections = vi.mocked(listDBConnections)
 const mockedCreateDBConnection = vi.mocked(createDBConnection)
 const mockedTestDBConnection = vi.mocked(testDBConnection)
 const mockedDeleteDBConnection = vi.mocked(deleteDBConnection)
+const mockedTestCredentialSecret = vi.mocked(testCredentialSecret)
 
 function selectOption(label: string, option: string) {
   fireEvent.click(screen.getByRole('button', { name: label }))
@@ -299,6 +301,74 @@ describe('DBConnectionsPage', () => {
       ssl_mode: 'require',
       credentials: [{ credential_role: 'readonly', username: 'readonly', password: 'secret' }],
     }))
+  })
+
+  it('switches one account to AWS SM, shows the user the secret holds, and saves only the secret reference', async () => {
+    // 每組帳號各自切換；切到 AWS SM 後不送帳號密碼，換 endpoint 也不需要重新輸入密碼（帳密由 secret 提供）。
+    mockedPatchDBConnection.mockResolvedValue(connection)
+    mockedTestCredentialSecret.mockResolvedValue({ ok: true, username: 'db_readonly_prod' })
+    renderPage()
+
+    await waitFor(() => expect(screen.getAllByText('analytics').length).toBeGreaterThan(0))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const readonlySource = screen.getByRole('radiogroup', { name: 'Credential source for Read-only account' })
+    fireEvent.click(within(readonlySource).getByRole('radio', { name: 'AWS SM' }))
+    expect(screen.queryByLabelText('Readonly Password')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('radiogroup', { name: 'Credential source for Read-write account' })).getByRole('radio', { name: 'Manual' })).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.change(screen.getByLabelText('Secret name or ARN'), { target: { value: ' example/db/readonly ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Test read' }))
+    expect(await screen.findByText('Read user db_readonly_prod')).toBeInTheDocument()
+    expect(mockedTestCredentialSecret).toHaveBeenCalledWith('example/db/readonly')
+
+    fireEvent.change(screen.getByLabelText('Readonly Host'), { target: { value: 'new-db.internal' } })
+    expect(screen.queryByText('Readonly endpoint changed. Re-enter the readonly password before saving.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => expect(mockedPatchDBConnection).toHaveBeenCalledWith(5, expect.objectContaining({
+      readonly_host: 'new-db.internal',
+      username: '',
+      password: '',
+      credentials: [{ credential_role: 'readonly', username: '', password: '', secret_ref: 'example/db/readonly' }],
+    })))
+  })
+
+  it('shows why a secret cannot be read', async () => {
+    // 讀不到的原因（不存在、沒有權限）要讓人看得到，才知道是改名稱還是去開 IAM 權限。
+    const { ApiError } = await import('@/shared/api/client')
+    mockedTestCredentialSecret.mockRejectedValue(new ApiError(422, 'example/db/operations: access denied to secret; check the service\'s IAM permissions', null))
+    renderPage()
+
+    await waitFor(() => expect(screen.getAllByText('analytics').length).toBeGreaterThan(0))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Credential source for Operations account' })).getByRole('radio', { name: 'AWS SM' }))
+    fireEvent.change(screen.getByLabelText('Secret name or ARN'), { target: { value: 'example/db/operations' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Test read' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('access denied to secret')
+  })
+
+  it('loads AWS SM accounts and requires a password before switching one back to manual', async () => {
+    // 使用 secret 期間 Maestro 沒有存密碼；切回手動不填密碼，該角色就沒有密碼可用，必須擋下儲存。
+    const secretConnection: DBConnection = {
+      ...connection,
+      credentials: [{
+        id: 1, db_connection_id: 5, credential_role: 'readonly', username: '', encryption_key_version: 1,
+        created_at: '2026-06-09T10:00:00Z', updated_at: '2026-06-09T10:00:00Z', has_password: false, secret_ref: 'example/db/readonly',
+      }],
+    }
+    mockedListDBConnections.mockResolvedValue({ connections: [secretConnection] })
+    renderPage()
+
+    await waitFor(() => expect(screen.getAllByText('analytics').length).toBeGreaterThan(0))
+    expect(screen.getByText('AWS SM 1/1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Secret name or ARN')).toHaveValue('example/db/readonly')
+
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Credential source for Read-only account' })).getByRole('radio', { name: 'Manual' }))
+    fireEvent.change(screen.getByLabelText('Readonly Username'), { target: { value: 'db_readonly_prod' } })
+    expect(screen.getByText('Enter a password for Read-only account before saving: it is switching from AWS SM back to manual credentials.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   })
 
   it('requires the affected role password when editing an endpoint', async () => {

@@ -132,3 +132,30 @@ func TestIsRedisClusterEndpoint(t *testing.T) {
 		t.Fatalf("expected non-cluster endpoint to remain false")
 	}
 }
+
+func TestManagerGetOrCreateRebuildsPoolsWhenDSNChanges(t *testing.T) {
+	// 密碼輪替後 DSN 會變：若沿用舊池，連線過期後會一直用舊密碼重連而失敗。
+	m := &Manager{pools: make(map[uint64]*InstancePools)}
+	oldDSN := BuildMySQLDSN("db.example", 3306, "db_readonly_prod", "old", "")
+	newDSN := BuildMySQLDSN("db.example", 3306, "db_readonly_prod", "new", "")
+
+	first, err := m.GetOrCreate(1, "mysql", oldDSN)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if again, _ := m.GetOrCreate(1, "mysql", oldDSN); again != first {
+		t.Fatal("same DSN should reuse the existing pools")
+	}
+	rotated, err := m.GetOrCreate(1, "mysql", newDSN)
+	if err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	if rotated == first || rotated.dsn != newDSN {
+		t.Fatal("changed DSN should create new pools with the new DSN")
+	}
+	// 舊池延遲關閉：拿到舊池、正要執行的查詢不能立刻被中斷。
+	if err := first.QueryPool.Ping(); err != nil && err.Error() == "sql: database is closed" {
+		t.Fatal("replaced pools must stay open for in-flight queries")
+	}
+	m.Invalidate(1)
+}

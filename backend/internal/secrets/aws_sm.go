@@ -22,8 +22,14 @@ type AWSSecretsManagerGetter struct {
 	client *secretsmanager.Client
 }
 
+// NewAWSSecretsManagerGetter creates a client for region; an empty region falls back to the
+// SDK's default resolution (AWS_REGION and the shared config).
 func NewAWSSecretsManagerGetter(ctx context.Context, region string) (*AWSSecretsManagerGetter, error) {
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
+	var options []func(*awsconfig.LoadOptions) error
+	if region = strings.TrimSpace(region); region != "" {
+		options = append(options, awsconfig.WithRegion(region))
+	}
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, options...)
 	if err != nil {
 		return nil, fmt.Errorf("load aws config: %w", err)
 	}

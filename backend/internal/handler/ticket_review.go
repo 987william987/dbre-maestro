@@ -160,7 +160,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 	if err != nil {
 		if dialect == sqlparse.DialectMySQL {
 			ruleLoadStartedAt := time.Now()
-			if rules, listErr := h.sqlReviewRules.List(ctx); listErr == nil {
+			if rules, listErr := h.sqlReviewRules.ListForEngine(ctx, model.SQLReviewEngineMySQL); listErr == nil {
 				ruleLoadDuration = time.Since(ruleLoadStartedAt)
 				ruleMap := make(map[string]bool, len(rules))
 				ruleSeverity := make(map[string]string, len(rules))
@@ -195,8 +195,12 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 		}
 	}
 
+	if ticketType == model.TicketTypeDDL && dialect == sqlparse.DialectPostgres {
+		results = append(results, buildPostgresDropDatabaseItems(parsedStatements, nullableStringValue(databaseName))...)
+	}
+
 	ruleLoadStartedAt := time.Now()
-	rules, err := h.sqlReviewRules.List(ctx)
+	rules, err := h.sqlReviewRules.ListForEngine(ctx, reviewRuleEngineForDialect(dialect))
 	ruleLoadDuration = time.Since(ruleLoadStartedAt)
 	ruleConfig := reviewRuleConfig{enabled: map[string]bool{}, severity: map[string]string{}, threshold: map[string]int64{}}
 	if err == nil {
@@ -2535,6 +2539,34 @@ func configuredReviewStatus(severity string) string {
 func withReviewSeverity(severity string, issue model.ReviewIssue) model.ReviewIssue {
 	issue.Level = configuredReviewStatus(severity)
 	return issue
+}
+
+// buildPostgresDropDatabaseItems checks DROP DATABASE on PostgreSQL. The ticket runs connected to its selected
+// database, which PostgreSQL cannot drop, so that is refused. Other sessions connected to the target make the
+// statement fail unless it carries WITH (FORCE), so that is a warning.
+func buildPostgresDropDatabaseItems(statements []sqlparse.ParsedStatement, selectedDatabase string) []ticketReviewItem {
+	var items []ticketReviewItem
+	for _, stmt := range statements {
+		name, force, ok := sqlparse.PostgresDroppedDatabase(stmt.AST)
+		if !ok {
+			continue
+		}
+		var issue model.ReviewIssue
+		status := "warn"
+		switch {
+		case selectedDatabase != "" && name == selectedDatabase:
+			status = "error"
+			issue = model.ReviewIssue{Level: "error", Code: "pg_drop_database.connected_database", Params: map[string]any{"database": name},
+				Text: fmt.Sprintf("DROP DATABASE %s removes the database this ticket is connected to, which PostgreSQL does not allow; choose another database (for example postgres) on the ticket and submit it again", name)}
+		case !force:
+			issue = model.ReviewIssue{Level: "warn", Code: "pg_drop_database.active_sessions", Params: map[string]any{"database": name},
+				Text: fmt.Sprintf("DROP DATABASE %s fails while other sessions are connected to it; check pg_stat_activity first, or add WITH (FORCE) to end those sessions (PostgreSQL 13 and later)", name)}
+		default:
+			continue
+		}
+		items = append(items, buildValidationReviewItemWithStatus(stmt.Seq, stmt.RawSQL, validationMethodTicketPolicy, nil, string(stmt.Kind), inferReviewObjectType(stmt), 0, status, model.ReviewIssues{issue}))
+	}
+	return items
 }
 
 // plainReviewIssues wraps messages that have no translation code; they are shown as written.

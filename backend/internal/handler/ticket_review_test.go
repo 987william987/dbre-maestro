@@ -1468,3 +1468,27 @@ func TestGenerateShadowDatabaseNameIsUniqueUnderConcurrency(t *testing.T) {
 		seen[name] = true
 	}
 }
+
+// PostgreSQL cannot drop the database the ticket is connected to, so that is refused at review time instead of
+// failing at execution; other sessions make DROP DATABASE fail unless WITH (FORCE), so that is a warning.
+func TestBuildPostgresDropDatabaseItems(t *testing.T) {
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectPostgres, "DROP DATABASE app; DROP DATABASE app_bak; DROP DATABASE old WITH (FORCE); CREATE DATABASE app_copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := buildPostgresDropDatabaseItems(parsed.Statements, "app")
+	got := map[int]string{}
+	for _, item := range items {
+		if len(item.Issues) != 1 {
+			t.Fatalf("statement %d issues = %v", item.Seq, item.Issues)
+		}
+		got[item.Seq] = item.Status + " " + item.Issues[0].Code
+	}
+	want := map[int]string{
+		1: "error pg_drop_database.connected_database",
+		2: "warn pg_drop_database.active_sessions",
+	}
+	if len(got) != len(want) || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("items = %v, want %v (WITH (FORCE) and CREATE DATABASE need no remark)", got, want)
+	}
+}

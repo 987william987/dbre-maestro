@@ -7,6 +7,7 @@ import (
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/secrets"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -90,5 +91,85 @@ func TestDBConnectionRepoDeleteCleansConfigurationReferences(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+type fakeCredentialSecretSource struct {
+	secret secrets.CredentialSecret
+	err    error
+	refs   []string
+}
+
+func (f *fakeCredentialSecretSource) Resolve(_ context.Context, ref string) (secrets.CredentialSecret, error) {
+	f.refs = append(f.refs, ref)
+	return f.secret, f.err
+}
+
+func (f *fakeCredentialSecretSource) Fetch(ctx context.Context, ref string) (secrets.CredentialSecret, error) {
+	return f.Resolve(ctx, ref)
+}
+
+func TestDBConnectionRepoReplaceCredentialsStoresSecretRefWithoutUsernameOrPassword(t *testing.T) {
+	// 使用 secret 時資料庫裡不能留帳號或密碼：密碼每 7 天輪替，留下的值很快就會過期又外洩風險更高。
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewDBConnectionRepo(sqlx.NewDb(db, "sqlmock"), []byte("01234567890123456789012345678901"))
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM db_connection_credentials WHERE db_connection_id = ?`)).
+		WithArgs(uint64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "db_connection_id", "credential_role", "username", "password_encrypted", "encryption_key_version", "created_at", "updated_at"}))
+	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM db_connection_credentials WHERE db_connection_id = ?`)).
+		WithArgs(uint64(7)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta(`VALUES (?, ?, '', '', 1, ?, ?)`)).
+		WithArgs(uint64(7), model.DBCredentialRoleReadonly, "example/db/readonly", sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	err = repo.ReplaceCredentials(context.Background(), 7, []model.DBConnectionCredentialInput{{
+		CredentialRole: model.DBCredentialRoleReadonly,
+		SecretRef:      "example/db/readonly",
+	}})
+	if err != nil {
+		t.Fatalf("ReplaceCredentials() error = %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+func TestDBConnectionRepoResolveCredentialReadsUsernameAndPasswordFromSecret(t *testing.T) {
+	// 所有取得連線帳密的路徑都經過 ResolveCredential；使用 secret 的角色必須拿 secret 裡的帳密與該角色的 endpoint。
+	source := &fakeCredentialSecretSource{secret: secrets.CredentialSecret{Username: "db_migrator_prod", Password: "from-secret"}}
+	repo := NewDBConnectionRepo(nil, []byte("01234567890123456789012345678901"), WithDBConnectionSecretSource(source))
+	ref := "example/db/readwrite"
+	conn := &model.DBConnection{
+		ID: 3, Host: "ro.example", Port: 3306, ReadonlyHost: "ro.example", ReadonlyPort: 3306, ReadwriteHost: "rw.example", ReadwritePort: 3306,
+		Credentials: []model.DBConnectionCredential{{CredentialRole: model.DBCredentialRoleReadwrite, SecretRef: &ref}},
+	}
+
+	resolved, password, err := repo.ResolveCredential(conn, model.DBCredentialRoleReadwrite)
+	if err != nil {
+		t.Fatalf("ResolveCredential() error = %v", err)
+	}
+	if resolved.Username != "db_migrator_prod" || password != "from-secret" || resolved.Host != "rw.example" {
+		t.Fatalf("resolved = %s@%s password=%q", resolved.Username, resolved.Host, password)
+	}
+	if len(source.refs) != 1 || source.refs[0] != ref {
+		t.Fatalf("secret refs read = %v", source.refs)
+	}
+}
+
+func TestDBConnectionRepoResolveCredentialFailsWhenSecretSourceMissing(t *testing.T) {
+	// 沒有設定 SM 來源時要明確失敗，不能退回空密碼連線。
+	ref := "example/db/readonly"
+	repo := NewDBConnectionRepo(nil, []byte("01234567890123456789012345678901"))
+	conn := &model.DBConnection{ID: 3, Credentials: []model.DBConnectionCredential{{CredentialRole: model.DBCredentialRoleReadonly, SecretRef: &ref}}}
+	if _, _, err := repo.ResolveCredential(conn, model.DBCredentialRoleReadonly); err == nil {
+		t.Fatal("ResolveCredential() should fail without a secret source")
 	}
 }

@@ -366,12 +366,8 @@ func (h *TicketHandler) executeLarkTicketAction(ctx context.Context, action lark
 		body = fmt.Sprintf(`{"version":%d}`, action.RunVersion)
 		handlerFunc = h.CancelOnlineDDL
 	case larkTicketActionStmtRetry:
-		// Same guard as the web: look for lock holders before trying again, so a retry does not just
-		// queue behind the transaction that blocked the first attempt.
-		if ticket, _ := h.resolveTicketByRef(ctx, action.Ticket); ticket != nil {
-			if result, _, checkErr := h.computeDDLPrecheck(actionCtx, ticket, action.ExecutionID, larkCardDDLPrecheckTimeout); checkErr == nil && result.Status == ddlPrecheckStatusWarning {
-				return nil, fmt.Errorf("目標表仍有 MDL 持有者或長交易，現在重試很可能再次等鎖逾時。請到平台查看是誰持有鎖，處理後再重試（平台上也可以選擇仍要重試）")
-			}
+		if err := h.larkCardRetryLockWaitGuard(actionCtx, action, userID); err != nil {
+			return nil, err
 		}
 		handlerFunc = h.RetryStatementLockWait
 	case larkTicketActionStmtRetryDryRun:
@@ -512,4 +508,33 @@ func uintFromAny(value any) uint64 {
 		}
 	}
 	return 0
+}
+
+// larkCardRetryLockWaitGuard looks for lock holders before a card retries a statement that hit lock_wait_timeout,
+// so the retry does not just queue behind the transaction that blocked the first attempt. Only someone who may
+// retry is checked (the target database is not queried for anyone else; RetryStatementLockWait then refuses
+// them). The card retries only on a clear result: a warning, or a check that could not finish, is sent to the
+// platform, where the result is shown and the executor can still choose to retry, as with Execute.
+func (h *TicketHandler) larkCardRetryLockWaitGuard(actionCtx context.Context, action larkCardActionRequest, userID uint64) error {
+	ticket, _ := h.resolveTicketByRef(actionCtx, action.Ticket)
+	if ticket == nil {
+		return nil // RetryStatementLockWait reports a missing ticket itself.
+	}
+	if allowed, err := h.canExecuteTicket(actionCtx, ticket, userID); err != nil || !allowed {
+		return nil
+	}
+	result, _, checkErr := h.computeDDLPrecheck(actionCtx, ticket, action.ExecutionID, larkCardDDLPrecheckTimeout)
+	return larkCardRetryLockWaitRefusal(result, checkErr)
+}
+
+// larkCardRetryLockWaitRefusal: nil lets the card retry (no lock holder, or a database without a pre-flight
+// check, as Execute does); otherwise the reason to go to the platform.
+func larkCardRetryLockWaitRefusal(result ddlPrecheckResult, checkErr error) error {
+	if !larkCardPrecheckNeedsConfirm(result, checkErr) {
+		return nil
+	}
+	if checkErr == nil && result.Status == ddlPrecheckStatusWarning {
+		return fmt.Errorf("目標表仍有 MDL 持有者或長交易，現在重試很可能再次等鎖逾時。請到平台查看是誰持有鎖，處理後再重試（平台上也可以選擇仍要重試）")
+	}
+	return fmt.Errorf("無法確認目標表上是否有鎖（執行前檢查沒有完成），現在重試可能再次等鎖逾時。請到平台重試：平台會顯示檢查結果，也可以選擇仍要重試")
 }

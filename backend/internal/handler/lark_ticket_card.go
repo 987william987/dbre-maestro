@@ -215,7 +215,7 @@ func (h *TicketHandler) syncLarkTicketCardsByID(ctx context.Context, ticketID ui
 		}
 		seen := map[string]notification.SendResult{}
 		for _, saved := range cards {
-			if saved.LastTicketStatus == renderState {
+			if !larkTicketCardNeedsSync(saved, renderState) {
 				continue
 			}
 			if larkTicketCardTooOldToUpdate(saved.CreatedAt, time.Now()) {
@@ -639,12 +639,18 @@ func larkTicketCardTooOldToUpdate(sentAt, now time.Time) bool {
 	return !sentAt.IsZero() && now.Sub(sentAt) > larkTicketCardUpdateWindow
 }
 
+// larkTicketCardReplaced marks a card older than Lark's 14-day update window that was sent again as a new card
+// (or retired because the ticket is finished). Syncs skip it; a delivered new card replaces the record.
+const larkTicketCardReplaced = "replaced"
+
+// larkTicketCardNeedsSync: a card is updated when it shows an older state, unless it was already replaced.
+func larkTicketCardNeedsSync(saved repository.LarkTicketCard, renderState string) bool {
+	return saved.LastTicketStatus != renderState && saved.LastTicketStatus != larkTicketCardReplaced
+}
+
 // resendLarkTicketCard sends the current state of a ticket to one recipient as a new card, because the
 // card they have can no longer be updated. Only tickets that still need attention are sent again.
 func (h *TicketHandler) resendLarkTicketCard(ctx context.Context, ticket *model.Ticket, saved repository.LarkTicketCard, stage string) {
-	if h.notifications == nil {
-		return
-	}
 	var event ticketNotificationEvent
 	switch {
 	case stage == larkTicketCardStageReview && ticket.Status == model.TicketStatusPendingReview:
@@ -652,12 +658,12 @@ func (h *TicketHandler) resendLarkTicketCard(ctx context.Context, ticket *model.
 	case stage == larkTicketCardStageExecution && (ticket.Status == model.TicketStatusPendingExecution || ticket.Status == model.TicketStatusExecuting || ticket.Status == model.TicketStatusFailed):
 		event = ticketEventPendingExecution
 	default:
-		// The ticket is finished; an outdated card that says "pending" is recorded so it is not retried.
-		_ = h.notifRepo.RecordLarkTicketCardUpdate(ctx, saved.ID, saved.LastTicketStatus, fmt.Errorf("lark card is older than 14 days and can no longer be updated"))
+		// The ticket is finished: nothing is sent, and the outdated card is retired so later syncs skip it.
+		_ = h.notifRepo.RecordLarkTicketCardUpdate(ctx, saved.ID, larkTicketCardReplaced, nil)
 		return
 	}
 	policy, ok := ticketNotificationPolicies[event]
-	if !ok {
+	if !ok || h.notifications == nil {
 		return
 	}
 	notifType := policy.NotifType
@@ -668,6 +674,13 @@ func (h *TicketHandler) resendLarkTicketCard(ctx context.Context, ticket *model.
 		return
 	}
 	h.applyLarkExecutionState(ctx, ticket, card, stage, handled, false)
+	// The new card is sent in the background and replaces this record only once it is delivered. Retire the
+	// old card first, so the syncs in between (every progress update of a running tool) do not send it again,
+	// and a delivery that fails (no Lark account, blocked bot) is not retried on every sync.
+	if err := h.notifRepo.RecordLarkTicketCardUpdate(ctx, saved.ID, larkTicketCardReplaced, nil); err != nil {
+		slog.Warn("retire outdated lark ticket card failed", "ticket_id", ticket.ID, "card_id", saved.ID, "err", err)
+		return
+	}
 	h.notifications.SendTicket(ctx, ticket, NotificationRoute{
 		RecipientIDs: []uint64{saved.UserID},
 		NotifyActor:  true,

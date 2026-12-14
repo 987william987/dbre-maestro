@@ -333,7 +333,11 @@ func main() {
 		slog.Info("break-glass mfa reset complete", "username", strings.TrimSpace(*resetMFAUsername))
 		return
 	}
-	dbConnRepo := repository.NewDBConnectionRepo(metaDB, cfg.EncryptionKey, repository.WithDBConnectionHostPolicy(dbConnectionHostPolicy))
+	dbConnRepo := repository.NewDBConnectionRepo(metaDB, cfg.EncryptionKey,
+		repository.WithDBConnectionHostPolicy(dbConnectionHostPolicy),
+		// 連線憑證可指向 AWS Secrets Manager；填名稱時用 AWS_SM_REGION，未設定則用 SDK 預設 region。
+		repository.WithDBConnectionSecretSource(secrets.NewCredentialSecretResolver(cfg.AWSSecretsManagerRegion)),
+	)
 	exportRepo := repository.NewExportRepo(metaDB)
 	queryArtifactRepo := repository.NewQueryArtifactRepo(metaDB)
 	notifRepo := repository.NewNotificationRepo(metaDB)
@@ -645,6 +649,7 @@ func main() {
 			r.With(requireDBConnectionsDatabases).Get("/{id}/databases", dbConnH.Databases)
 			r.With(requireDBConnectionsAccounts).Get("/{id}/accounts", dbConnH.Accounts)
 			r.With(requireDBConnectionsWrite).Post("/", dbConnH.Create)
+			r.With(requireDBConnectionsWrite).Post("/credential-secrets/test", dbConnH.TestCredentialSecret)
 			r.With(requireDBConnectionsWrite).Patch("/{id}", dbConnH.Patch)
 			r.With(requireDBConnectionsWrite).Post("/{id}/test", dbConnH.Test)
 			r.With(requireDBConnectionsWrite).Post("/{id}/test-rollback", dbConnH.TestRollbackCapability)
@@ -824,9 +829,11 @@ func main() {
 				r.With(requireTicketsExecute).Post("/execution-plan/confirm", ticketH.ConfirmExecutionPlan)
 				r.With(requireTicketsRead).Get("/executions/{executionID}/online-ddl", ticketH.GetOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/pause", ticketH.PauseOnlineDDL)
-				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/resume", ticketH.ResumeOnlineDDL)
+				// Resuming a paused tool or changing how it runs continues the change, so like Execute it needs a
+				// person in a web session; pausing and cancelling stay open to API tokens (they stop the change).
+				r.With(requireTicketsExecute, middleware.RequireInteractiveSession("resume online DDL")).Post("/executions/{executionID}/online-ddl/resume", ticketH.ResumeOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/cancel", ticketH.CancelOnlineDDL)
-				r.With(requireTicketsExecute).Patch("/executions/{executionID}/online-ddl/runtime-parameters", ticketH.TuneOnlineDDL)
+				r.With(requireTicketsExecute, middleware.RequireInteractiveSession("change online DDL parameters")).Patch("/executions/{executionID}/online-ddl/runtime-parameters", ticketH.TuneOnlineDDL)
 				r.With(requireTicketWorkflowReview).Post("/approve", ticketH.Approve)
 				r.With(requireTicketWorkflowReject).Post("/reject", ticketH.Reject)
 				r.With(requireTicketsApply).Post("/withdraw", ticketH.Withdraw)
