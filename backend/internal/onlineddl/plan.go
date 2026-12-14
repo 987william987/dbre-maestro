@@ -374,6 +374,9 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 				}
 			}
 		case tidbast.AlterTableOption:
+			// Table COMMENT, AUTO_INCREMENT and persistent-statistics options only change the data dictionary.
+			// Other options (ENGINE, ROW_FORMAT, character set...) still need a person.
+			metadata = onlyMetadataTableOptions(spec.Options)
 		case tidbast.AlterTableRenameTable:
 			stmt.toolUnsupported = true
 		default:
@@ -389,6 +392,25 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 		}
 	}
 	return stmt
+}
+
+// onlyMetadataTableOptions reports whether every table option only changes the data dictionary.
+func onlyMetadataTableOptions(options []*tidbast.TableOption) bool {
+	if len(options) == 0 {
+		return false
+	}
+	for _, option := range options {
+		if option == nil {
+			continue
+		}
+		switch option.Tp {
+		case tidbast.TableOptionComment, tidbast.TableOptionAutoIncrement, tidbast.TableOptionStatsPersistent,
+			tidbast.TableOptionStatsAutoRecalc, tidbast.TableOptionStatsSamplePages:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // SpecChangesColumnDefinitions reports whether an ALTER spec can change the definition of existing columns:

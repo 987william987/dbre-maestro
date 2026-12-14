@@ -107,7 +107,8 @@ func TestTicketHandlerCreateDDLAndDMLPreservesReviewWorkflowAndAuditContract(t *
 			expectTicketContractConnection(mock, "postgres", false)
 			expectTicketContractConnection(mock, "postgres", false)
 			mock.ExpectQuery(`FROM db_object_snapshots`).WillReturnRows(sqlmock.NewRows([]string{"id"}))
-			mock.ExpectQuery(`SELECT \* FROM sql_review_rules ORDER BY rule_name`).WillReturnRows(sqlmock.NewRows([]string{"id", "rule_name"}))
+			// A PostgreSQL ticket is reviewed with the PostgreSQL rules only, not the MySQL ones.
+			mock.ExpectQuery(`SELECT \* FROM sql_review_rules WHERE engine = \? ORDER BY rule_name`).WithArgs("postgresql").WillReturnRows(sqlmock.NewRows([]string{"id", "rule_name"}))
 
 			mock.ExpectBegin()
 			mock.ExpectExec(`INSERT INTO tickets`).WillReturnResult(sqlmock.NewResult(101, 1))

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/shared/ui/ToastContext'
 import { SQLReviewRulesPage } from '@/modules/sql-review-rules/pages/SQLReviewRulesPage'
@@ -40,6 +40,43 @@ describe('SQLReviewRulesPage', () => {
         },
       ],
     })
+  })
+
+  // PostgreSQL rules are set on their own tab: turning a rule off there must not change the MySQL review.
+  it('loads and saves PostgreSQL rules on the PostgreSQL tab', async () => {
+    mockedListSQLReviewRules.mockImplementation(async (engine) => ({
+      rules: engine === 'postgresql'
+        ? [{ id: 9, rule_name: 'dml_no_where', engine: 'postgresql', category: 'statement', severity: 'error', enabled: true, description: 'x', updated_at: '2026-01-01T00:00:00Z' }]
+        : [],
+    }))
+    mockedPatchSQLReviewRule.mockResolvedValue({ id: 9, rule_name: 'dml_no_where', engine: 'postgresql', category: 'statement', severity: 'error', enabled: false, description: 'x', updated_at: '2026-01-01T00:00:00Z' })
+    render(
+      <MemoryRouter initialEntries={['/sql-review-rules/postgresql']}>
+        <ToastProvider>
+          <Routes><Route path="/sql-review-rules/:engine" element={<SQLReviewRulesPage />} /></Routes>
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('dml_no_where')).toBeInTheDocument()
+    expect(mockedListSQLReviewRules).toHaveBeenCalledWith('postgresql')
+    expect(screen.queryByText('PostgreSQL review rules will be added in a later phase.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('postgresql', 'dml_no_where', { enabled: false }))
+  })
+
+  it('shows no rule list or paging on the Redis tab', async () => {
+    mockedListSQLReviewRules.mockClear()
+    render(
+      <MemoryRouter initialEntries={['/sql-review-rules/redis']}>
+        <ToastProvider>
+          <Routes><Route path="/sql-review-rules/:engine" element={<SQLReviewRulesPage />} /></Routes>
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Redis review rules will be added after Redis ticket rules are finalized.')).toBeInTheDocument()
+    expect(mockedListSQLReviewRules).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Showing/)).not.toBeInTheDocument()
   })
 
   it('顯示 SQL review rules 載入失敗', async () => {
@@ -84,7 +121,7 @@ describe('SQLReviewRulesPage', () => {
     fireEvent.click(screen.getByText('Save'))
 
     await waitFor(() => {
-      expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('high_row_count', {
+      expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('mysql', 'high_row_count', {
         enabled: false,
         threshold: 5000,
       })
@@ -262,7 +299,7 @@ describe('SQLReviewRulesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'require_primary_key severity warning' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('require_primary_key', { severity: 'warning' }))
+    await waitFor(() => expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('mysql', 'require_primary_key', { severity: 'warning' }))
   })
 
   it('繁中介面仍以 stable severity code 更新規則', async () => {
@@ -283,7 +320,7 @@ describe('SQLReviewRulesPage', () => {
     fireEvent.change(screen.getByPlaceholderText('行數上限'), { target: { value: '5000' } })
     fireEvent.click(screen.getByRole('button', { name: '儲存' }))
 
-    await waitFor(() => expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('high_row_count', {
+    await waitFor(() => expect(mockedPatchSQLReviewRule).toHaveBeenCalledWith('mysql', 'high_row_count', {
       threshold: 5000,
       severity: 'warning',
     }))

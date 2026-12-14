@@ -3,10 +3,12 @@ package handler
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
+	"github.com/dbre-maestro/maestro/internal/sqlparse"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -19,9 +21,22 @@ func NewSQLReviewRuleHandler(rules *repository.SQLReviewRuleRepo, audit *reposit
 	return &SQLReviewRuleHandler{rules: rules, audit: audit}
 }
 
-// GET /sql-review-rules — DBA+
+// GET /sql-review-rules?engine=mysql|postgresql — DBA+. Without engine it returns the rules of every database type.
 func (h *SQLReviewRuleHandler) List(w http.ResponseWriter, r *http.Request) {
-	rules, err := h.rules.List(r.Context())
+	var (
+		rules []model.SQLReviewRule
+		err   error
+	)
+	if raw := r.URL.Query().Get("engine"); raw != "" {
+		engine, ok := sqlReviewRuleEngine(raw)
+		if !ok {
+			planError(w, http.StatusUnprocessableEntity, "invalid_engine", fmt.Sprintf("engine %q is not a review rule database type: use mysql or postgresql", raw))
+			return
+		}
+		rules, err = h.rules.ListForEngine(r.Context(), engine)
+	} else {
+		rules, err = h.rules.List(r.Context())
+	}
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "list sql review rules failed")
 		return
@@ -32,19 +47,24 @@ func (h *SQLReviewRuleHandler) List(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, map[string]any{"rules": rules})
 }
 
-// PATCH /sql-review-rules/{name} — DBA+
+// PATCH /sql-review-rules/{name}?engine=mysql|postgresql — DBA+. engine defaults to mysql.
 // Body: { "enabled": true, "threshold": 5000 }
 // Both fields are optional; omit to leave unchanged.
 func (h *SQLReviewRuleHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
+	engine, ok := sqlReviewRuleEngine(r.URL.Query().Get("engine"))
+	if !ok {
+		planError(w, http.StatusUnprocessableEntity, "invalid_engine", fmt.Sprintf("engine %q is not a review rule database type: use mysql or postgresql", r.URL.Query().Get("engine")))
+		return
+	}
 
-	existing, err := h.rules.GetByName(r.Context(), name)
+	existing, err := h.rules.GetByName(r.Context(), engine, name)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
 	if existing == nil {
-		jsonErr(w, http.StatusNotFound, "rule not found")
+		jsonErr(w, http.StatusNotFound, fmt.Sprintf("rule %q not found for %s", name, engine))
 		return
 	}
 
@@ -74,7 +94,7 @@ func (h *SQLReviewRuleHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := middleware.UserIDFromCtx(r.Context())
-	if err := h.rules.Patch(r.Context(), name, req.Enabled, req.Threshold, req.Severity, userID); err != nil {
+	if err := h.rules.Patch(r.Context(), engine, name, req.Enabled, req.Threshold, req.Severity, userID); err != nil {
 		jsonErr(w, http.StatusInternalServerError, "update rule failed")
 		return
 	}
@@ -85,14 +105,34 @@ func (h *SQLReviewRuleHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		ActionType: "setting_change",
 		Details: map[string]any{
 			"rule":      name,
+			"engine":    engine,
 			"enabled":   req.Enabled,
 			"threshold": req.Threshold,
 			"severity":  req.Severity,
 		},
 	})
 
-	updated, _ := h.rules.GetByName(r.Context(), name)
+	updated, _ := h.rules.GetByName(r.Context(), engine, name)
 	jsonOK(w, updated)
+}
+
+// sqlReviewRuleEngine maps the engine query value to a rule database type; empty means mysql.
+func sqlReviewRuleEngine(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", model.SQLReviewEngineMySQL:
+		return model.SQLReviewEngineMySQL, true
+	case model.SQLReviewEnginePostgres, "postgres":
+		return model.SQLReviewEnginePostgres, true
+	}
+	return "", false
+}
+
+// reviewRuleEngineForDialect returns the rule database type a parsed statement is reviewed with.
+func reviewRuleEngineForDialect(dialect sqlparse.Dialect) string {
+	if dialect == sqlparse.DialectPostgres {
+		return model.SQLReviewEnginePostgres
+	}
+	return model.SQLReviewEngineMySQL
 }
 
 func sqlReviewRuleSupportsThreshold(name string) bool {

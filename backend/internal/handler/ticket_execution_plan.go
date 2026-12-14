@@ -58,7 +58,7 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 	threshold := int64(defaultRebuildRowThreshold)
 	probeRuleDisabled := false
 	if h.sqlReviewRules != nil {
-		if rules, ruleErr := h.sqlReviewRules.List(ctx); ruleErr == nil {
+		if rules, ruleErr := h.sqlReviewRules.ListForEngine(ctx, model.SQLReviewEngineMySQL); ruleErr == nil {
 			config := newReviewRuleConfig(rules)
 			threshold = config.thresholdOr("ddl_table_rebuild", defaultRebuildRowThreshold)
 			probeRuleDisabled = !config.enabled["ddl_table_rebuild"]

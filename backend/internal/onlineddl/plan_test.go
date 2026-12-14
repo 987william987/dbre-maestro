@@ -139,7 +139,18 @@ func TestSuggestPlan(t *testing.T) {
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolUnsupported},
 
-		{name: "inplace change that is neither metadata nor add index waits for a person", sql: "ALTER TABLE t COMMENT = 'x'", rows: small,
+		// A table comment only changes the data dictionary: the testnet ticket TK-20261214-010324000-1EAB06 stopped
+		// automatic execution because COMMENT = was not recognised.
+		{name: "table comment is metadata only", sql: "ALTER TABLE t COMMENT = 'x'", rows: small,
+			issues:   []PlanIssue{inplace("NONE", "no_rebuild")},
+			category: PlanCategoryInstant, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonMetadataOnly},
+		{name: "AUTO_INCREMENT and a comment together are metadata only", sql: "ALTER TABLE t AUTO_INCREMENT = 1000, COMMENT = 'x'", rows: large,
+			issues:   []PlanIssue{inplace("NONE", "no_rebuild")},
+			category: PlanCategoryInstant, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonMetadataOnly},
+		{name: "a comment that also rebuilds the table is not metadata only", sql: "ALTER TABLE t COMMENT = 'x', ROW_FORMAT = DYNAMIC", rows: small,
+			issues:   []PlanIssue{inplace("NONE", "rebuild")},
+			category: PlanCategoryInplaceRebuild, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonInplaceRebuild},
+		{name: "inplace change that is neither metadata nor add index waits for a person", sql: "ALTER TABLE t KEY_BLOCK_SIZE = 8", rows: small,
 			issues:   []PlanIssue{inplace("NONE", "no_rebuild")},
 			category: PlanCategoryUnclassified, status: PlanStatusNeedsManual, reason: PlanReasonUnclassified},
 	}

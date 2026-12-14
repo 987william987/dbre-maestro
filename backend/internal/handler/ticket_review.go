@@ -160,7 +160,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 	if err != nil {
 		if dialect == sqlparse.DialectMySQL {
 			ruleLoadStartedAt := time.Now()
-			if rules, listErr := h.sqlReviewRules.List(ctx); listErr == nil {
+			if rules, listErr := h.sqlReviewRules.ListForEngine(ctx, model.SQLReviewEngineMySQL); listErr == nil {
 				ruleLoadDuration = time.Since(ruleLoadStartedAt)
 				ruleMap := make(map[string]bool, len(rules))
 				ruleSeverity := make(map[string]string, len(rules))
@@ -196,7 +196,7 @@ func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID
 	}
 
 	ruleLoadStartedAt := time.Now()
-	rules, err := h.sqlReviewRules.List(ctx)
+	rules, err := h.sqlReviewRules.ListForEngine(ctx, reviewRuleEngineForDialect(dialect))
 	ruleLoadDuration = time.Since(ruleLoadStartedAt)
 	ruleConfig := reviewRuleConfig{enabled: map[string]bool{}, severity: map[string]string{}, threshold: map[string]int64{}}
 	if err == nil {

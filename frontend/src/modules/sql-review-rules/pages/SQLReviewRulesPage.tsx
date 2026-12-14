@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
-import type { SQLReviewRule } from '@/shared/types/sqlReviewRule'
+import type { SQLReviewRule, SQLReviewRuleEngine } from '@/shared/types/sqlReviewRule'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { Pagination } from '@/shared/ui/Pagination'
@@ -120,16 +120,26 @@ export function SQLReviewRulesPage() {
   const [loading, setLoading] = useState(true)
   const [savingRuleName, setSavingRuleName] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const currentEngine = engine === 'postgresql' || engine === 'redis' ? engine : 'mysql'
+  // MySQL and PostgreSQL rules are set separately; Redis has no review rules yet.
+  const ruleEngine = currentEngine === 'redis' ? null : currentEngine
 
   useEffect(() => {
-    void loadRules()
-  }, [])
+    setOffset(0)
+    setSelectedCategory('all')
+    if (ruleEngine) {
+      void loadRules(ruleEngine)
+    } else {
+      setRules([])
+      setLoading(false)
+    }
+  }, [ruleEngine])
 
-  async function loadRules() {
+  async function loadRules(targetEngine: SQLReviewRuleEngine) {
     setLoading(true)
     setError('')
     try {
-      const response = await listSQLReviewRules()
+      const response = await listSQLReviewRules(targetEngine)
       setRules(response.rules)
       setDrafts(
         Object.fromEntries(
@@ -151,7 +161,7 @@ export function SQLReviewRulesPage() {
   }
 
   async function handleSave(rule: SQLReviewRule) {
-    if (!canWrite) {
+    if (!canWrite || !ruleEngine) {
       return
     }
     const draft = drafts[rule.rule_name]
@@ -182,7 +192,7 @@ export function SQLReviewRulesPage() {
         return
       }
 
-      const updated = await patchSQLReviewRule(rule.rule_name, payload)
+      const updated = await patchSQLReviewRule(ruleEngine, rule.rule_name, payload)
       setRules((current) => current.map((item) => (item.rule_name === rule.rule_name ? updated : item)))
       setDrafts((current) => ({
         ...current,
@@ -205,7 +215,6 @@ export function SQLReviewRulesPage() {
     [rules, selectedCategory],
   )
   const pagedRules = useMemo(() => visibleRules.slice(offset, offset + PAGE_SIZE), [offset, visibleRules])
-  const currentEngine = engine === 'postgresql' || engine === 'redis' ? engine : 'mysql'
   const canWrite = user?.permissions.includes('sql_review.write') ?? false
 
   useEffect(() => {
@@ -224,11 +233,9 @@ export function SQLReviewRulesPage() {
         }))}
       />
 
-      {currentEngine !== 'mysql' ? (
+      {ruleEngine === null ? (
         <div className="flex min-h-[220px] items-center justify-center rounded-xl border border-border bg-panel shadow-soft text-[13px] text-muted">
-          {currentEngine === 'postgresql'
-            ? t('sqlReviewRulesPage.enginePending.postgresql')
-            : t('sqlReviewRulesPage.enginePending.redis')}
+          {t('sqlReviewRulesPage.enginePending.redis')}
         </div>
       ) : (
       <DataTableSurface>
@@ -379,13 +386,15 @@ export function SQLReviewRulesPage() {
       </DataTableSurface>
       )}
 
-      <Pagination
-        offset={offset}
-        pageSize={PAGE_SIZE}
-        count={pagedRules.length}
-        total={visibleRules.length}
-        onChange={setOffset}
-      />
+      {ruleEngine ? (
+        <Pagination
+          offset={offset}
+          pageSize={PAGE_SIZE}
+          count={pagedRules.length}
+          total={visibleRules.length}
+          onChange={setOffset}
+        />
+      ) : null}
 
       {error ? <InlineAlert>{error}</InlineAlert> : null}
     </div>

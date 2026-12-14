@@ -172,9 +172,11 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 	input.PreviewHash = ""
 	result := &changePlanPreviewResult{Title: input.Title, Description: input.Description, Stages: make([]changePlanPreviewStage, 0, len(input.Stages)), FullReviewStatus: "deferred"}
 	canonicalStages := make([]repository.ChangePlanStageInput, 0, len(input.Stages))
-	ruleMap := map[string]bool{}
-	ruleSeverity := map[string]string{}
+	// Each item is reviewed with the rules of its own database type.
+	ruleMaps := map[string]map[string]bool{}
+	ruleSeverities := map[string]map[string]string{}
 	reviewConfig := make([]struct {
+		Engine    string `json:"engine"`
 		Name      string `json:"name"`
 		Severity  string `json:"severity"`
 		Threshold *int64 `json:"threshold,omitempty"`
@@ -185,20 +187,38 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 		if err != nil {
 			return nil, previewError(500, "sql_review_rule_load_failed", "load SQL review rules failed")
 		}
-		ruleConfig = newReviewRuleConfig(rules)
+		mysqlRules := make([]model.SQLReviewRule, 0, len(rules))
 		for _, rule := range rules {
+			engine := rule.Engine
+			if engine == "" {
+				engine = model.SQLReviewEngineMySQL
+			}
+			if engine == model.SQLReviewEngineMySQL {
+				mysqlRules = append(mysqlRules, rule)
+			}
 			if rule.Enabled {
-				ruleMap[rule.RuleName] = true
-				ruleSeverity[rule.RuleName] = rule.Severity
+				if ruleMaps[engine] == nil {
+					ruleMaps[engine] = map[string]bool{}
+					ruleSeverities[engine] = map[string]string{}
+				}
+				ruleMaps[engine][rule.RuleName] = true
+				ruleSeverities[engine][rule.RuleName] = rule.Severity
 				reviewConfig = append(reviewConfig, struct {
+					Engine    string `json:"engine"`
 					Name      string `json:"name"`
 					Severity  string `json:"severity"`
 					Threshold *int64 `json:"threshold,omitempty"`
-				}{rule.RuleName, rule.Severity, rule.Threshold})
+				}{engine, rule.RuleName, rule.Severity, rule.Threshold})
 			}
 		}
+		ruleConfig = newReviewRuleConfig(mysqlRules)
 	}
-	sort.Slice(reviewConfig, func(i, j int) bool { return reviewConfig[i].Name < reviewConfig[j].Name })
+	sort.Slice(reviewConfig, func(i, j int) bool {
+		if reviewConfig[i].Engine != reviewConfig[j].Engine {
+			return reviewConfig[i].Engine < reviewConfig[j].Engine
+		}
+		return reviewConfig[i].Name < reviewConfig[j].Name
+	})
 	statementCount := 0
 	mysqlInputs := make([]changePlanReviewStatement, 0)
 	mysqlLocators := make([]changePlanPreviewLocator, 0)
@@ -238,7 +258,8 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 			if err := sqlpolicy.CheckTicketStatementKinds(item.TicketType, parsed.Statements); err != nil {
 				return nil, previewError(422, "mixed_or_unknown_statement", err.Error())
 			}
-			staticResults := buildStaticValidationItems(parsed.Statements, ruleMap, ruleSeverity)
+			engine := reviewRuleEngineForDialect(dialect)
+			staticResults := buildStaticValidationItems(parsed.Statements, ruleMaps[engine], ruleSeverities[engine])
 			statementCount += len(parsed.Statements)
 			if len(parsed.Statements) > 100 {
 				return nil, previewError(422, "change_plan_limit_exceeded", "change plan item exceeds statement limit")
