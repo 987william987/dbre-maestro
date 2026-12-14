@@ -69,8 +69,9 @@ func classifyPostgresStatement(node *pg_query.Node) StatementKind {
 		return StatementKindMerge
 	case node.GetTruncateStmt() != nil:
 		return StatementKindTruncate
-	case node.GetDropStmt() != nil:
+	case node.GetDropStmt() != nil,
 		// DROP TABLE / INDEX / VIEW / SEQUENCE / TYPE / FUNCTION / TRIGGER / POLICY / SCHEMA / EXTENSION ...
+		node.GetDropdbStmt() != nil: // DROP DATABASE, as MySQL tickets accept it; the review refuses the ticket's own database
 		return StatementKindDrop
 
 	case node.GetCreateStmt() != nil, // CREATE TABLE, including PARTITION OF
@@ -84,6 +85,7 @@ func classifyPostgresStatement(node *pg_query.Node) StatementKind {
 		node.GetDefineStmt() != nil, // CREATE TYPE (base), AGGREGATE, OPERATOR, COLLATION, TEXT SEARCH ...
 		node.GetCreateDomainStmt() != nil,
 		node.GetCreateExtensionStmt() != nil,
+		node.GetCreatedbStmt() != nil, // CREATE DATABASE, as MySQL tickets accept it
 		postgresCreateSchemaWithoutGrant(node),
 		node.GetCreateFunctionStmt() != nil, // CREATE [OR REPLACE] FUNCTION / PROCEDURE
 		node.GetCreateTrigStmt() != nil,
@@ -155,9 +157,9 @@ func PostgresUnsupportedStatementHint(ast any) string {
 		return "SET is not run by tickets. Choose the database and schema on the ticket instead of setting search_path, and remove other SET statements."
 	case node.GetTransactionStmt() != nil:
 		return "Remove BEGIN / COMMIT / ROLLBACK. A DML ticket can run all its statements in one transaction (choose the whole-ticket execution mode); DDL statements run one by one."
-	case node.GetCreatedbStmt() != nil, node.GetDropdbStmt() != nil, node.GetAlterDatabaseStmt() != nil, node.GetAlterDatabaseSetStmt() != nil,
+	case node.GetAlterDatabaseStmt() != nil, node.GetAlterDatabaseSetStmt() != nil,
 		node.GetAlterSystemStmt() != nil, node.GetCreateTableSpaceStmt() != nil, node.GetDropTableSpaceStmt() != nil:
-		return "Databases, tablespaces and server settings are managed by DBAs outside tickets. Ask a DBA to apply this."
+		return "Database settings, tablespaces and server settings are managed by DBAs outside tickets (CREATE DATABASE and DROP DATABASE are accepted). Ask a DBA to apply this."
 	case node.GetLockStmt() != nil:
 		return "LOCK TABLE only makes sense inside a transaction the ticket does not expose. Remove it; statements take the locks they need."
 	case node.GetRenameStmt() != nil, node.GetAlterOwnerStmt() != nil:
@@ -265,4 +267,20 @@ func postgresCreateSchemaWithoutGrant(node *pg_query.Node) bool {
 		}
 	}
 	return true
+}
+
+// PostgresDroppedDatabase returns the database a DROP DATABASE removes and whether it carries WITH (FORCE),
+// which ends the other sessions connected to it (PostgreSQL 13+). ok is false for other statements.
+func PostgresDroppedDatabase(ast any) (name string, force bool, ok bool) {
+	node, isNode := ast.(*pg_query.Node)
+	if !isNode || node == nil || node.GetDropdbStmt() == nil {
+		return "", false, false
+	}
+	stmt := node.GetDropdbStmt()
+	for _, option := range stmt.GetOptions() {
+		if strings.EqualFold(option.GetDefElem().GetDefname(), "force") {
+			force = true
+		}
+	}
+	return stmt.GetDbname(), force, true
 }

@@ -359,6 +359,10 @@ export const en = {
       set_not_null: 'SET NOT NULL scans the whole table {{table}} while blocking reads and writes; on a large table add CHECK ({{column}} IS NOT NULL) NOT VALID, VALIDATE CONSTRAINT, then SET NOT NULL',
       add_constraint: 'Constraint {{constraint}} is added without NOT VALID, so every row of {{table}} is checked while the lock is held; add it NOT VALID first, then VALIDATE CONSTRAINT',
     },
+    pg_drop_database: {
+      connected_database: 'DROP DATABASE {{database}} removes the database this ticket is connected to, which PostgreSQL does not allow; choose another database (for example postgres) on the ticket and submit it again',
+      active_sessions: 'DROP DATABASE {{database}} fails while other sessions are connected to it; check pg_stat_activity first, or add WITH (FORCE) to end those sessions (PostgreSQL 13 and later)',
+    },
     dml_no_where: 'UPDATE/DELETE is missing a WHERE clause',
     ddl_no_comment: 'CREATE TABLE is missing a table COMMENT',
     require_utf8mb4: 'CREATE TABLE must use the utf8mb4 character set',

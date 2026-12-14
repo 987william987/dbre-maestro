@@ -260,6 +260,9 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 			}
 			engine := reviewRuleEngineForDialect(dialect)
 			staticResults := buildStaticValidationItems(parsed.Statements, ruleMaps[engine], ruleSeverities[engine])
+			if dialect == sqlparse.DialectPostgres && item.TicketType == model.TicketTypeDDL {
+				staticResults = append(staticResults, buildPostgresDropDatabaseItems(parsed.Statements, item.DatabaseName)...)
+			}
 			statementCount += len(parsed.Statements)
 			if len(parsed.Statements) > 100 {
 				return nil, previewError(422, "change_plan_limit_exceeded", "change plan item exceeds statement limit")

@@ -5030,13 +5030,17 @@ func buildSyntaxErrorReviewItems(parseErr error, sqlContent string) []ticketRevi
 
 func buildTicketKindReviewItems(statements []sqlparse.ParsedStatement, kindErr error) []ticketReviewItem {
 	items := make([]ticketReviewItem, 0, len(statements))
-	targetSeq := 0
-	message := kindErr.Error()
-	if typed, ok := kindErr.(*sqlpolicy.ErrTicketStatementKind); ok {
-		targetSeq = typed.StatementSeq
+	// Every refused statement is marked; the others keep their parser result.
+	messages := map[int]string{}
+	if typed, ok := kindErr.(*sqlpolicy.ErrTicketStatementKinds); ok {
+		for seq, refusal := range typed.BySeq() {
+			messages[seq] = refusal.Error()
+		}
+	} else if len(statements) > 0 {
+		messages[statements[0].Seq] = kindErr.Error()
 	}
 	for _, stmt := range statements {
-		if stmt.Seq == targetSeq {
+		if message, refused := messages[stmt.Seq]; refused {
 			items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodTicketPolicy, nil, string(stmt.Kind), inferReviewObjectType(stmt), 0, []string{message}))
 		}
 	}

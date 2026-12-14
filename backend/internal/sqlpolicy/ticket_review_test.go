@@ -108,7 +108,7 @@ func TestCheckTicketStatementKindsExplainsEveryRefusal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		err := CheckTicketStatementKinds(tc.ticketType, parse(tc.sql))
-		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "statement 1 is ") {
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Statement 1 (") {
 			t.Errorf("%s: error %v does not name the statement and contain %q", tc.name, err, tc.want)
 		}
 	}
@@ -123,5 +123,46 @@ func TestCheckTicketStatementKindsExplainsEveryRefusal(t *testing.T) {
 		if err := CheckTicketStatementKinds(ticketType, parse(sql)); err != nil {
 			t.Errorf("%s must be accepted in a %s ticket: %v", sql, ticketType, err)
 		}
+	}
+}
+
+// The review marks every refused statement: stopping at the first one showed the next DROP DATABASE as passed
+// although it would be refused too. The message names the statement by its keywords, not an internal kind.
+func TestCheckTicketStatementKindsReportsEveryRefusedStatement(t *testing.T) {
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectPostgres, "GRANT SELECT ON orders TO PUBLIC;\nCREATE TABLE ok (id int);\n-- clean up\nVACUUM orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkErr := CheckTicketStatementKinds(model.TicketTypeDDL, parsed.Statements)
+	kinds, ok := checkErr.(*ErrTicketStatementKinds)
+	if !ok {
+		t.Fatalf("error = %T %v, want *ErrTicketStatementKinds", checkErr, checkErr)
+	}
+	bySeq := kinds.BySeq()
+	if len(bySeq) != 2 || bySeq[1] == nil || bySeq[3] == nil || bySeq[2] != nil {
+		t.Fatalf("refused statements = %v, want 1 and 3", bySeq)
+	}
+	if got := bySeq[1].Error(); !strings.HasPrefix(got, "Statement 1 (GRANT) cannot be submitted in a DDL ticket.") {
+		t.Errorf("statement 1 message = %q", got)
+	}
+	if got := bySeq[3].Error(); !strings.HasPrefix(got, "Statement 3 (VACUUM) cannot be submitted in a DDL ticket.") {
+		t.Errorf("statement 3 message skips the leading comment and names VACUUM: %q", got)
+	}
+	if strings.Contains(checkErr.Error(), "unknown") {
+		t.Errorf("message must not show the internal kind: %q", checkErr.Error())
+	}
+}
+
+// CREATE DATABASE and DROP DATABASE are accepted in a PostgreSQL DDL ticket, as in a MySQL one.
+func TestPostgresDatabaseStatementsAreDDL(t *testing.T) {
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectPostgres, "CREATE DATABASE app_copy; DROP DATABASE app_bak; DROP DATABASE IF EXISTS old WITH (FORCE)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTicketStatementKinds(model.TicketTypeDDL, parsed.Statements); err != nil {
+		t.Fatalf("database statements must be accepted in a DDL ticket: %v", err)
+	}
+	if err := CheckTicketStatementKinds(model.TicketTypeDML, parsed.Statements); err == nil {
+		t.Fatal("database statements must be refused in a DML ticket")
 	}
 }

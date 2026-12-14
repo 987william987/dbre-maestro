@@ -126,8 +126,7 @@ func TestClassifyPostgresStatementRefusesTheRestWithAReason(t *testing.T) {
 		{"SET ROLE postgres", "SET is not run by tickets"},
 		{"BEGIN", "Remove BEGIN / COMMIT / ROLLBACK"},
 		{"COMMIT", "whole-ticket execution mode"},
-		{"CREATE DATABASE other", "managed by DBAs outside tickets"},
-		{"DROP DATABASE other", "managed by DBAs outside tickets"},
+		{"ALTER DATABASE other SET work_mem = '1GB'", "managed by DBAs outside tickets"},
 		{"ALTER SYSTEM SET work_mem = '1GB'", "managed by DBAs outside tickets"},
 		{"LOCK TABLE t IN ACCESS EXCLUSIVE MODE", "Remove it"},
 		// Renames and owner changes are accepted for table-level objects only. Renaming a role clears its MD5
@@ -197,5 +196,34 @@ func TestPostgresDDLTraitsOf(t *testing.T) {
 	}
 	if unnamed, _ := PostgresDDLTraitsOf("CREATE INDEX CONCURRENTLY ON orders (user_id)"); !unnamed.CreatesIndexConcurrently || unnamed.IndexName != "" || unnamed.TableName != "orders" {
 		t.Errorf("unnamed index target = %+v", unnamed)
+	}
+}
+
+// CREATE / DROP DATABASE are DDL like on MySQL; the review needs the dropped name (to refuse the ticket's own
+// database) and whether WITH (FORCE) ends the other sessions.
+func TestPostgresDatabaseStatements(t *testing.T) {
+	cases := []struct {
+		sql         string
+		kind        StatementKind
+		dropped     string
+		force, drop bool
+	}{
+		{"CREATE DATABASE app_copy", StatementKindCreate, "", false, false},
+		{"DROP DATABASE app_bak", StatementKindDrop, "app_bak", false, true},
+		{"DROP DATABASE IF EXISTS \"App_Old\" WITH (FORCE)", StatementKindDrop, "App_Old", true, true},
+	}
+	for _, tc := range cases {
+		result, err := ParseSQL(DialectPostgres, tc.sql)
+		if err != nil || len(result.Statements) != 1 {
+			t.Fatalf("%s: parse failed: %v", tc.sql, err)
+		}
+		stmt := result.Statements[0]
+		if stmt.Kind != tc.kind {
+			t.Errorf("%s: kind = %s, want %s", tc.sql, stmt.Kind, tc.kind)
+		}
+		name, force, ok := PostgresDroppedDatabase(stmt.AST)
+		if ok != tc.drop || name != tc.dropped || force != tc.force {
+			t.Errorf("%s: dropped = (%q, force %v, %v), want (%q, %v, %v)", tc.sql, name, force, ok, tc.dropped, tc.force, tc.drop)
+		}
 	}
 }

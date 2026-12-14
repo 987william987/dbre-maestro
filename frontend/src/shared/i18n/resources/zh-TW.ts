@@ -355,6 +355,10 @@ export const zhTW = {
       set_not_null: 'SET NOT NULL 會在擋住讀寫的情況下掃描整張表 {{table}}；大表請先加 CHECK ({{column}} IS NOT NULL) NOT VALID 並 VALIDATE CONSTRAINT，再 SET NOT NULL',
       add_constraint: '新增約束 {{constraint}} 沒有加 NOT VALID，會在持有鎖的情況下檢查表 {{table}} 的所有資料；請先以 NOT VALID 新增，再用 VALIDATE CONSTRAINT 驗證',
     },
+    pg_drop_database: {
+      connected_database: 'DROP DATABASE {{database}} 要刪除的是這張工單連著的資料庫，PostgreSQL 不允許；請在工單上改選其他資料庫（例如 postgres）後再提交',
+      active_sessions: '還有其他連線連著 {{database}} 時，DROP DATABASE 會失敗；請先查 pg_stat_activity，或加上 WITH (FORCE) 中斷這些連線（PostgreSQL 13 以上）',
+    },
     dml_no_where: 'UPDATE/DELETE 缺少 WHERE 條件',
     ddl_no_comment: 'CREATE TABLE 缺少表備注 (COMMENT)',
     require_utf8mb4: 'CREATE TABLE 必須使用 utf8mb4 字符集',
