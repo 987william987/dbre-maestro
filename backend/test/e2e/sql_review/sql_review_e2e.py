@@ -1166,6 +1166,18 @@ def group_p():
     check("PD1 刪除工單連著的資料庫：審查擋下並說明要改選資料庫",
           [] if ("error", "pg_drop_database.connected_database") in issues else [f"issues={issues}"])
     seen_issues.extend(i for r in (b.get("results", []) if isinstance(b, dict) else []) for i in r.get("issues") or [])
+    # pg_blocking_ddl 的兩個漏報（Andy MR !166 第 7 項）：ADD UNIQUE 不帶 USING INDEX 會在 ACCESS EXCLUSIVE 下建索引；
+    # CREATE TABLE IF NOT EXISTS 的表可能早已存在，在它上面建索引仍要提醒加 CONCURRENTLY。
+    for label, sql, seq, code in (
+        ("PB1 ADD UNIQUE 未帶 USING INDEX 要提醒", "ALTER TABLE users ADD CONSTRAINT uk_pb1 UNIQUE (email)", 1, "pg_blocking_ddl.add_unique_index"),
+        ("PB2 CREATE TABLE IF NOT EXISTS 後在既有表上建索引仍要提醒", "CREATE TABLE IF NOT EXISTS orders (id bigint);\nCREATE INDEX idx_pb2 ON orders (user_id)", 2, "pg_blocking_ddl.create_index"),
+    ):
+        _, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
+        results = b.get("results", []) if isinstance(b, dict) else []
+        seen_issues.extend(i for r in results for i in r.get("issues") or [])
+        found = [(r.get("seq"), i.get("code")) for r in results for i in r.get("issues") or []]
+        check(label, [] if (seq, code) in found else [f"issues={found}"])
+
     # 不接受的語句要逐句標示：以前只標第一句，後面同樣會被擋的語句卻顯示「通過」。
     _, b = call("POST", "/tickets/review", {"sql_content": "VACUUM orders;\nCREATE TABLE pd2_ok (id int);\nVACUUM users", "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app"})
     by_seq = {}

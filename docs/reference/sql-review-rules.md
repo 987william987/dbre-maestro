@@ -45,7 +45,7 @@ Change Plan 中依賴本計畫 DDL 的 DML，預覽時無法以真實表 EXPLAIN
 | 規則 | 預設 | 門檻 | 說明 |
 |---|---|---|---|
 | `ddl_table_rebuild` | warning | 5,000,000 列 | 判斷 MySQL 實際會用的演算法：INSTANT 只附註；INPLACE 與 COPY 一律提示（含是否重建表；列數顯示在審查結果的「資料表列數」欄，訊息不再重複）；COPY（擋寫入）一律建議、INPLACE 於表列數超過門檻（或無法取得列數）時建議改用 gh-ost / pt-osc。列數優先用 metadata 快照；沒有快照時以唯讀連線讀 `information_schema.TABLES` 的估計值（`TABLE_ROWS`、`DATA_LENGTH + INDEX_LENGTH`），同時填入工單與 Change Plan 預覽的「資料表列數／大小」欄 |
-| `pg_blocking_ddl` | warning | — | 只適用 PostgreSQL（migration `112`；`113` 起只出現在 PostgreSQL 分頁）。對既有的表會整段擋住讀寫的 DDL 寫法提出替代做法：`CREATE INDEX` 未加 `CONCURRENTLY`（`.create_index`）、`REINDEX` 未加 `CONCURRENTLY`（`.reindex`）、`REFRESH MATERIALIZED VIEW` 未加 `CONCURRENTLY`（`.refresh_matview`）、`ALTER COLUMN TYPE`（`.alter_column_type`）、`SET NOT NULL`（`.set_not_null`）、新增外鍵或 CHECK 約束未加 `NOT VALID`（`.add_constraint`）。只看語句寫法、不看表的大小；同一張工單前面新建的表不提醒 |
+| `pg_blocking_ddl` | warning | — | 只適用 PostgreSQL（migration `112`；`113` 起只出現在 PostgreSQL 分頁）。對既有的表會整段擋住讀寫的 DDL 寫法提出替代做法：`CREATE INDEX` 未加 `CONCURRENTLY`（`.create_index`）、`REINDEX` 未加 `CONCURRENTLY`（`.reindex`）、`REFRESH MATERIALIZED VIEW` 未加 `CONCURRENTLY`（`.refresh_matview`）、`ALTER COLUMN TYPE`（`.alter_column_type`）、`SET NOT NULL`（`.set_not_null`）、新增外鍵或 CHECK 約束未加 `NOT VALID`（`.add_constraint`）。只看語句寫法、不看表的大小；同一張工單前面新建的表不提醒；不帶 `USING INDEX` 的 `ADD PRIMARY KEY`／`ADD UNIQUE`（`.add_unique_index`，建議先 `CREATE UNIQUE INDEX CONCURRENTLY` 再 `USING INDEX` 掛上）。`CREATE TABLE IF NOT EXISTS` 不算本單新建的表（表可能已存在）。 |
 | `max_index_count` | warning | 6 | 執行後次要索引數超過門檻 |
 | `max_composite_index_columns` | warning | 5 | 新增的複合索引欄位數超過門檻 |
 | `prohibit_redundant_index` | warning | — | 新增索引與既有索引重複，或一方是另一方的最左前綴 |

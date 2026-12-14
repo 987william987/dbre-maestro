@@ -358,6 +358,7 @@ export const en = {
       alter_column_type: 'ALTER COLUMN {{column}} TYPE usually rewrites the whole table {{table}} and blocks reads and writes meanwhile; check the table size, or add a new column, backfill and switch',
       set_not_null: 'SET NOT NULL scans the whole table {{table}} while blocking reads and writes; on a large table add CHECK ({{column}} IS NOT NULL) NOT VALID, VALIDATE CONSTRAINT, then SET NOT NULL',
       add_constraint: 'Constraint {{constraint}} is added without NOT VALID, so every row of {{table}} is checked while the lock is held; add it NOT VALID first, then VALIDATE CONSTRAINT',
+      add_unique_index: 'Adding {{kind}} builds its index on {{table}} while blocking reads and writes; build it first with CREATE UNIQUE INDEX CONCURRENTLY, then attach it with ALTER TABLE ... ADD CONSTRAINT ... {{kind}} USING INDEX',
     },
     pg_drop_database: {
       connected_database: 'DROP DATABASE {{database}} removes the database this ticket is connected to, which PostgreSQL does not allow; choose another database (for example postgres) on the ticket and submit it again',

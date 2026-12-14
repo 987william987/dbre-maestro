@@ -253,11 +253,6 @@
 
 ## 15. MR !166 review 留到下一版的項目（Andy 2026-12-11）
 
-**What：** Andy 審 MR !166 時提出、同意下一版再處理的問題；阻塞項 1–3 與第 5 項已於 2026-12-11 修正。
+**What：** Andy 審 MR !166 時提出、同意下一版處理的問題，已於 2026-12-14 全部修正（阻塞項 1–3 與第 5 項於 2026-12-11 修正）：卡片等鎖重試先檢查權限、非 clear 不重試；超過 14 天的卡片重發前先標為已取代；`pg_blocking_ddl` 不把 `CREATE TABLE IF NOT EXISTS` 當新表、補 `ADD PRIMARY KEY`／`ADD UNIQUE` 未帶 `USING INDEX`；`api.ts` 註解；`/online-ddl/resume` 與 `/runtime-parameters` 不接受 API token。
 
-**待辦：**
-- Lark 卡片「重試」（等鎖逾時）先跑執行前檢查才檢查權限，檢查失敗或無法檢查時直接放行；應先檢查權限，非 clear 一律要求確認，與網頁和卡片的「執行」一致（`lark_card_callback.go`）。
-- 超過 14 天改發新卡片時，新卡片的 `message_id`／`created_at` 要等非同步送出完成才寫回，期間的每次同步都會再發一張並多一則站內通知；送失敗時之後每次同步都會重發。
-- `pg_blocking_ddl` 漏報：`CREATE TABLE IF NOT EXISTS` 被當成本單新建的表（表已存在時不提醒）；不帶 `USING INDEX` 的 `ADD PRIMARY KEY`／`ADD UNIQUE` 會在 ACCESS EXCLUSIVE 鎖下建索引，沒有提醒。
-- `frontend/src/modules/tickets/api.ts` 等鎖重試的註解放錯位置（在 `retryTicketStatement` 上面）。
-- `/online-ddl/resume` 與 `/runtime-parameters` 沒有套用 `RequireInteractiveSession`，API token 可以恢復暫停中的 gh-ost／pt-osc；決定是否也擋，或在文件寫明。
+**待辦：** Testnet 驗收（見第 12 項）。

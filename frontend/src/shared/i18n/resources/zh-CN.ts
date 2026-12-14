@@ -354,6 +354,7 @@ export const zhCN = {
       alter_column_type: 'ALTER COLUMN {{column}} TYPE 多数情况会重写整张表 {{table}}，期间读写都被挡住；请确认表的大小，或改用新增字段、回填、再切换的方式',
       set_not_null: 'SET NOT NULL 会在挡住读写的情况下扫描整张表 {{table}}；大表请先加 CHECK ({{column}} IS NOT NULL) NOT VALID 并 VALIDATE CONSTRAINT，再 SET NOT NULL',
       add_constraint: '新增约束 {{constraint}} 没有加 NOT VALID，会在持有锁的情况下检查表 {{table}} 的所有数据；请先以 NOT VALID 新增，再用 VALIDATE CONSTRAINT 验证',
+      add_unique_index: '新增 {{kind}} 会在挡住读写的情况下为表 {{table}} 建立索引；请先 CREATE UNIQUE INDEX CONCURRENTLY，再用 ALTER TABLE ... ADD CONSTRAINT ... {{kind}} USING INDEX 挂上',
     },
     pg_drop_database: {
       connected_database: 'DROP DATABASE {{database}} 要删除的是这张工单连着的数据库，PostgreSQL 不允许；请在工单上改选其他数据库（例如 postgres）后再提交',

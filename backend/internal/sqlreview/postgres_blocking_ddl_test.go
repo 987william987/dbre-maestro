@@ -44,6 +44,11 @@ func TestPostgresBlockingDDLIssues(t *testing.T) {
 		{"ALTER TABLE orders ADD CONSTRAINT ck CHECK (amount >= 0)", "pg_blocking_ddl.add_constraint"},
 		{"ALTER TABLE orders ADD CONSTRAINT fk FOREIGN KEY (user_id) REFERENCES users(id) NOT VALID", ""},
 		{"ALTER TABLE orders VALIDATE CONSTRAINT fk", ""},
+		// PRIMARY KEY / UNIQUE build their index under ACCESS EXCLUSIVE unless an index built CONCURRENTLY is attached.
+		{"ALTER TABLE orders ADD PRIMARY KEY (id)", "pg_blocking_ddl.add_unique_index"},
+		{"ALTER TABLE users ADD CONSTRAINT uk_email UNIQUE (email)", "pg_blocking_ddl.add_unique_index"},
+		{"ALTER TABLE users ADD CONSTRAINT uk_email UNIQUE USING INDEX uk_users_email", ""},
+		{"ALTER TABLE orders ADD CONSTRAINT orders_pkey PRIMARY KEY USING INDEX orders_id_idx", ""},
 		// Fast, metadata-only changes are not reported.
 		{"ALTER TABLE orders ADD COLUMN note text", ""},
 		{"ALTER TABLE orders ALTER COLUMN status SET DEFAULT 'open'", ""},
@@ -78,6 +83,17 @@ func TestPostgresBlockingDDLIgnoresTablesCreatedInTheSameTicket(t *testing.T) {
 	}
 	if codes := blockingCodes(t, "CREATE INDEX idx_orders ON orders (user_id)", created); len(codes) != 1 {
 		t.Errorf("another table is still reported: %v", codes)
+	}
+
+	// CREATE TABLE IF NOT EXISTS may leave an existing (large) table in place, so it is not a new table.
+	for _, sql := range []string{"CREATE TABLE IF NOT EXISTS orders (id bigint)", "CREATE TABLE IF NOT EXISTS orders_copy AS SELECT * FROM orders"} {
+		parsed, err := sqlparse.ParseSQL(sqlparse.DialectPostgres, sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key := PostgresCreatedTable(parsed.Statements[0].AST.(*pg_query.Node)); key != "" {
+			t.Errorf("%s: counted as a table created in this ticket (%q)", sql, key)
+		}
 	}
 }
 

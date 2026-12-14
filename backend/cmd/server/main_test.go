@@ -264,7 +264,9 @@ func TestExecutionRoutesRequireAnInteractiveSession(t *testing.T) {
 	guarded := 0
 	for _, line := range strings.Split(string(source), "\n") {
 		startsExecution := strings.Contains(line, "ticketH.Execute)") || strings.Contains(line, "ticketH.ExecuteStatement)") ||
-			strings.Contains(line, "ticketH.RetryStatementLockWait)") || strings.Contains(line, "ticketH.RetryStatement)")
+			strings.Contains(line, "ticketH.RetryStatementLockWait)") || strings.Contains(line, "ticketH.RetryStatement)") ||
+			// Resuming a paused gh-ost / pt-osc continues copying and cuts over; tuning changes how it runs.
+			strings.Contains(line, "ticketH.ResumeOnlineDDL)") || strings.Contains(line, "ticketH.TuneOnlineDDL)")
 		if !startsExecution {
 			continue
 		}
@@ -273,7 +275,7 @@ func TestExecutionRoutesRequireAnInteractiveSession(t *testing.T) {
 		}
 		guarded++
 	}
-	if guarded != 4 {
-		t.Fatalf("found %d execution routes, want 4 (execute, statement execute, lock-wait retry, dry-run retry); update this test when adding one", guarded)
+	if guarded != 6 {
+		t.Fatalf("found %d execution routes, want 6 (execute, statement execute, lock-wait retry, dry-run retry, tool resume, tool tuning); update this test when adding one", guarded)
 	}
 }

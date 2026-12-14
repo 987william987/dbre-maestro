@@ -23,12 +23,19 @@ func PostgresTableKey(relation *pg_query.RangeVar) string {
 }
 
 // PostgresCreatedTable returns the key of the table a statement creates ("" for other statements). A table
-// created earlier in the same ticket is empty and unused, so nothing on it is reported.
+// created earlier in the same ticket is empty and unused, so nothing on it is reported. IF NOT EXISTS does not
+// count: the table may already exist, and be large.
 func PostgresCreatedTable(node *pg_query.Node) string {
 	switch {
 	case node.GetCreateStmt() != nil:
+		if node.GetCreateStmt().GetIfNotExists() {
+			return ""
+		}
 		return PostgresTableKey(node.GetCreateStmt().GetRelation())
 	case node.GetCreateTableAsStmt() != nil:
+		if node.GetCreateTableAsStmt().GetIfNotExists() {
+			return ""
+		}
 		return PostgresTableKey(node.GetCreateTableAsStmt().GetInto().GetRel())
 	}
 	return ""
@@ -85,6 +92,15 @@ func PostgresBlockingDDLIssues(node *pg_query.Node, createdInTicket map[string]b
 			case pg_query.AlterTableType_AT_AddConstraint:
 				constraint := cmd.GetDef().GetConstraint()
 				validating := constraint.GetContype() == pg_query.ConstrType_CONSTR_FOREIGN || constraint.GetContype() == pg_query.ConstrType_CONSTR_CHECK
+				// PRIMARY KEY / UNIQUE without USING INDEX builds its index under ACCESS EXCLUSIVE.
+				if (constraint.GetContype() == pg_query.ConstrType_CONSTR_PRIMARY || constraint.GetContype() == pg_query.ConstrType_CONSTR_UNIQUE) && constraint.GetIndexname() == "" {
+					kind := "UNIQUE"
+					if constraint.GetContype() == pg_query.ConstrType_CONSTR_PRIMARY {
+						kind = "PRIMARY KEY"
+					}
+					add("add_unique_index", "新增 "+kind+" 會在擋住讀寫的情況下為表 "+table+" 建立索引；請先 CREATE UNIQUE INDEX CONCURRENTLY，再用 ALTER TABLE ... ADD CONSTRAINT ... "+kind+" USING INDEX 掛上",
+						map[string]any{"table": table, "kind": kind})
+				}
 				if validating && !constraint.GetSkipValidation() {
 					name := constraint.GetConname()
 					add("add_constraint", "新增約束 "+name+" 沒有加 NOT VALID，會在持有鎖的情況下檢查表 "+table+" 的所有資料；請先以 NOT VALID 新增，再用 VALIDATE CONSTRAINT 驗證",

@@ -1,14 +1,19 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/notification"
 	"github.com/dbre-maestro/maestro/internal/onlineddl"
+	"github.com/dbre-maestro/maestro/internal/repository"
+	"github.com/jmoiron/sqlx"
 )
 
 func runCardBaseValue() map[string]any {
@@ -191,5 +196,60 @@ func TestBuildLarkRunCardViewOffersRetryAfterFailedDryRun(t *testing.T) {
 		if action.Action == larkTicketActionStmtRetryDryRun {
 			t.Fatal("a finished ticket offers no retry")
 		}
+	}
+}
+
+// A card retry after a lock wait timeout runs only when the pre-flight check found nothing: a check that
+// could not finish (timeout, unreachable target) used to retry straight away, unlike Execute, so the retry
+// could queue behind the same long transaction again.
+func TestLarkCardRetryLockWaitNeedsAClearCheck(t *testing.T) {
+	cases := []struct {
+		name     string
+		result   ddlPrecheckResult
+		checkErr error
+		want     string
+	}{
+		{"no lock holder", ddlPrecheckResult{Status: ddlPrecheckStatusClear}, nil, ""},
+		{"database without a pre-flight check", ddlPrecheckResult{}, errDDLPrecheckUnsupportedDB, ""},
+		{"lock holder found", ddlPrecheckResult{Status: ddlPrecheckStatusWarning}, nil, "仍有 MDL 持有者或長交易"},
+		{"check did not finish", ddlPrecheckResult{Status: ddlPrecheckStatusUnavailable}, nil, "無法確認目標表上是否有鎖"},
+		{"check failed", ddlPrecheckResult{}, errors.New("dial tcp: timeout"), "無法確認目標表上是否有鎖"},
+	}
+	for _, tc := range cases {
+		err := larkCardRetryLockWaitRefusal(tc.result, tc.checkErr)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: card must retry, got %v", tc.name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: error = %v, want it to contain %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// Lark cannot update a card older than 14 days, so the ticket is sent again as a new card. That send finishes
+// in the background; until then (and forever, when it fails) the old record must not trigger another send on
+// each sync, which used to repeat the card and an in-app notification every 30 seconds while a tool ran.
+func TestOutdatedLarkTicketCardIsReplacedOnlyOnce(t *testing.T) {
+	if larkTicketCardNeedsSync(repository.LarkTicketCard{LastTicketStatus: larkTicketCardReplaced}, "executing") {
+		t.Fatal("a replaced card must not be synced (or sent) again")
+	}
+	if !larkTicketCardNeedsSync(repository.LarkTicketCard{LastTicketStatus: "pending_execution"}, "executing") {
+		t.Fatal("a card showing an older state must be synced")
+	}
+	if larkTicketCardNeedsSync(repository.LarkTicketCard{LastTicketStatus: "executing"}, "executing") {
+		t.Fatal("a card already showing the state must not be synced")
+	}
+
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h := &TicketHandler{notifRepo: repository.NewNotificationRepo(sqlx.NewDb(db, "mysql"))}
+	// A finished ticket is not sent again; its outdated card is retired once.
+	mock.ExpectExec(`UPDATE lark_ticket_cards SET last_ticket_status = \?`).WithArgs(larkTicketCardReplaced, sqlmock.AnyArg(), uint64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
+	h.resendLarkTicketCard(context.Background(), &model.Ticket{ID: 1, Status: model.TicketStatusCompleted}, repository.LarkTicketCard{ID: 7, LastTicketStatus: "executing"}, larkTicketCardStageExecution)
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

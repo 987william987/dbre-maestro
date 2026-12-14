@@ -824,9 +824,11 @@ func main() {
 				r.With(requireTicketsExecute).Post("/execution-plan/confirm", ticketH.ConfirmExecutionPlan)
 				r.With(requireTicketsRead).Get("/executions/{executionID}/online-ddl", ticketH.GetOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/pause", ticketH.PauseOnlineDDL)
-				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/resume", ticketH.ResumeOnlineDDL)
+				// Resuming a paused tool or changing how it runs continues the change, so like Execute it needs a
+				// person in a web session; pausing and cancelling stay open to API tokens (they stop the change).
+				r.With(requireTicketsExecute, middleware.RequireInteractiveSession("resume online DDL")).Post("/executions/{executionID}/online-ddl/resume", ticketH.ResumeOnlineDDL)
 				r.With(requireTicketsExecute).Post("/executions/{executionID}/online-ddl/cancel", ticketH.CancelOnlineDDL)
-				r.With(requireTicketsExecute).Patch("/executions/{executionID}/online-ddl/runtime-parameters", ticketH.TuneOnlineDDL)
+				r.With(requireTicketsExecute, middleware.RequireInteractiveSession("change online DDL parameters")).Patch("/executions/{executionID}/online-ddl/runtime-parameters", ticketH.TuneOnlineDDL)
 				r.With(requireTicketWorkflowReview).Post("/approve", ticketH.Approve)
 				r.With(requireTicketWorkflowReject).Post("/reject", ticketH.Reject)
 				r.With(requireTicketsApply).Post("/withdraw", ticketH.Withdraw)
