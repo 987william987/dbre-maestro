@@ -1,8 +1,10 @@
 # 畫面導覽
 
+[English](product-tour.en.md) | **繁體中文**
+
 用截圖快速看過 DBRE Maestro 的主要畫面。圖中的連線、資料庫、使用者、工單與數字全部是示範資料，由 [`scripts/screenshots`](../../scripts/screenshots/README.md) 自動產生；畫面改版後執行 `make screenshots` 即可更新。
 
-每張圖都有英文版，放在 [`docs/assets/screenshots/en/`](../assets/screenshots/en/)，檔名相同。
+英文介面的同一組截圖放在 [`docs/assets/screenshots/en/`](../assets/screenshots/en/)，檔名相同；英文說明見[英文版導覽](product-tour.en.md)。
 
 ## 儀表板
 
