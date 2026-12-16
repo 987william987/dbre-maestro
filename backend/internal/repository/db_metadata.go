@@ -170,7 +170,9 @@ func (r *DBMetadataRepo) ListObjectSnapshots(ctx context.Context, connectionID u
 		row_count,
 		data_size_bytes,
 		index_size_bytes,
-		instant_row_versions
+		instant_row_versions,
+		fragmentation_bytes,
+		index_fragmentation_bytes
 	FROM db_object_snapshots`
 	args := []any{}
 	if connectionID > 0 {
@@ -186,6 +188,9 @@ func (r *DBMetadataRepo) ListObjectSnapshots(ctx context.Context, connectionID u
 	var items []model.DBObjectSnapshot
 	if err := r.db.SelectContext(ctx, &items, baseQuery, args...); err != nil {
 		return nil, fmt.Errorf("list db_object_snapshots: %w", err)
+	}
+	for index := range items {
+		items[index].FillFragmentationRatios()
 	}
 	return items, nil
 }
@@ -289,7 +294,9 @@ func (r *DBMetadataRepo) FindObjectSnapshots(ctx context.Context, connectionID u
 		row_count,
 		data_size_bytes,
 		index_size_bytes,
-		instant_row_versions
+		instant_row_versions,
+		fragmentation_bytes,
+		index_fragmentation_bytes
 	FROM db_object_snapshots
 	WHERE db_connection_id = ?
 	  AND database_name = ?
@@ -309,6 +316,7 @@ func (r *DBMetadataRepo) FindObjectSnapshots(ctx context.Context, connectionID u
 	for index := range rows {
 		if rows[index].RequestIndex >= 0 && rows[index].RequestIndex < len(results) {
 			snapshot := rows[index].DBObjectSnapshot
+			snapshot.FillFragmentationRatios()
 			results[rows[index].RequestIndex] = &snapshot
 		}
 	}
@@ -498,10 +506,10 @@ func (r *DBMetadataRepo) ReplaceObjectAndDatabaseSnapshotsForConnection(ctx cont
 	}
 	createdAt := timeutil.NowUTC()
 	if err := insertRowsInBatches(ctx, tx,
-		`INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, instant_row_versions, created_at) VALUES `,
-		placeholderRow(14), len(objects), func(i int) []any {
+		`INSERT INTO db_object_snapshots (snapshot_at, db_connection_id, connection_name_snapshot, engine, cluster_name, node_name, database_name, schema_name, table_name, row_count, data_size_bytes, index_size_bytes, instant_row_versions, fragmentation_bytes, index_fragmentation_bytes, created_at) VALUES `,
+		placeholderRow(16), len(objects), func(i int) []any {
 			item := objects[i]
-			return []any{snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, item.InstantRowVersions, createdAt}
+			return []any{snapshotAt.UTC(), connectionID, item.ConnectionName, item.Engine, item.ClusterName, item.NodeName, item.DatabaseName, item.SchemaName, item.TableName, item.RowCount, item.DataSizeBytes, item.IndexSizeBytes, item.InstantRowVersions, item.FragmentationBytes, item.IndexFragmentationBytes, createdAt}
 		}); err != nil {
 		return fmt.Errorf("insert object snapshots for connection %d: %w", connectionID, err)
 	}

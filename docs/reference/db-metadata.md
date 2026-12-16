@@ -65,6 +65,19 @@ Object list 在輸出前還會再經過設定過濾：
 
 每筆 object 帶 `instant_row_versions`（InnoDB `TOTAL_ROW_VERSIONS`，分區表取各分區最大值）。MySQL 8.0.29 以前或非 MySQL 為 `null`。上限 64：達到後 `ALGORITHM=INSTANT` 會失敗、未指定演算法的 ALTER 會重建表；Objects 頁 ≥52 標黃、≥58 標紅。重建表（gh-ost／pt-osc 的 `ENGINE=InnoDB`，或小表 `ALTER TABLE … FORCE`）可歸零。
 
+### 碎片率（可回收空間）
+
+每筆 object 另帶 `fragmentation_bytes`（重建表可拿回的空間）與 `fragmentation_ratio`（0–1）；沒有量測時為 `null`，畫面顯示「—」。資料來自同一次排程掃描（migration `115`）。
+
+| 資料庫 | 來源 | 比例 | 限制 |
+|---|---|---|---|
+| MySQL | `information_schema.TABLES.DATA_FREE`：表空間中整塊空出來的區段，資料與索引合計 | `DATA_FREE ÷ (資料 + 索引 + DATA_FREE)` | 只算整塊空出的區段（範圍刪除、刪索引後）；零散刪除留下的半空頁面不計入，實測刪除分散的 60% 列後數值不變，所以是下限。表與索引無法分開 |
+| PostgreSQL | 依統計資訊估算（`pg_stats` 欄位寬度、`reltuples`、fillfactor）表與 B-tree 索引「應佔的頁數」，與實際頁數相比；分區加總到父表 | `估計碎片 ÷ (資料 + 索引)`，另有 `table_fragmentation_ratio`、`index_fragmentation_ratio` 與 `index_fragmentation_bytes` | 估計值，需要 `ANALYZE` 過的統計資訊（沒有則不量測）；TOAST 壓縮的欄位與去重後的索引（PG 13+，重複值多的索引）會被低估；運算式索引與非 B-tree 索引不估。不需要 extension，也不讀表資料 |
+
+Objects 頁新增「碎片率」與「可回收空間」兩欄，皆可排序。碎片率 ≥30% 標黃、≥50% 標紅，但只在可回收空間達 1 GiB 時才上色：小表的比例常因預先配置的空間而偏高（例如 4 MB 的表顯示 53%），沒有處理的必要。處理方式：MySQL 用 `OPTIMIZE TABLE` 或重建表（gh-ost／pt-osc），PostgreSQL 用 pg_repack 或 `VACUUM FULL`，索引可用 `REINDEX CONCURRENTLY`。
+
+估算的準確度由 `make test-db-metadata-bloat-integration` 對真實 PostgreSQL 驗證（刪除 60% 列的表估為約 60%）。
+
 ## Partition API
 
 ### `GET /api/db-metadata/partitions`

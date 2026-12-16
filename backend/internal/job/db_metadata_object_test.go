@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -91,5 +92,32 @@ func TestPostgresObjectSnapshotQueryUsesPgClassAndPartitionTree(t *testing.T) {
 	}
 	if strings.Contains(query, "pg_stat_user_tables") {
 		t.Fatal("postgresObjectSnapshotQuery() still uses pg_stat_user_tables")
+	}
+}
+
+// The PostgreSQL estimate is matched to the snapshot rows of its own database, capped at the real sizes,
+// and a table without statistics stays unmeasured instead of showing 0%.
+func TestApplyPostgresBloat(t *testing.T) {
+	items := []model.DBObjectSnapshot{
+		{Engine: "postgres", DatabaseName: "app", SchemaName: "public", TableName: "orders", DataSizeBytes: 1000, IndexSizeBytes: 400},
+		{Engine: "postgres", DatabaseName: "app", SchemaName: "public", TableName: "never_analyzed", DataSizeBytes: 500},
+		{Engine: "postgres", DatabaseName: "app", SchemaName: "public", TableName: "capped", DataSizeBytes: 100, IndexSizeBytes: 10},
+		{Engine: "postgres", DatabaseName: "other", SchemaName: "public", TableName: "orders", DataSizeBytes: 1000},
+	}
+	applyPostgresBloat(items, "app", map[string]postgresBloat{
+		"public.orders": {tableBytes: sql.NullInt64{Int64: 600, Valid: true}, indexBytes: sql.NullInt64{Int64: 100, Valid: true}},
+		"public.capped": {tableBytes: sql.NullInt64{Int64: 900, Valid: true}, indexBytes: sql.NullInt64{Int64: 50, Valid: true}},
+	})
+	if items[0].FragmentationBytes == nil || *items[0].FragmentationBytes != 700 || *items[0].IndexFragmentationBytes != 100 {
+		t.Errorf("orders: %v / %v, want 700 / 100", items[0].FragmentationBytes, items[0].IndexFragmentationBytes)
+	}
+	if items[1].FragmentationBytes != nil {
+		t.Errorf("a table without statistics must stay unmeasured, got %d", *items[1].FragmentationBytes)
+	}
+	if *items[2].FragmentationBytes != 110 || *items[2].IndexFragmentationBytes != 10 {
+		t.Errorf("capped: %d / %d, want 110 / 10 (never above the real sizes)", *items[2].FragmentationBytes, *items[2].IndexFragmentationBytes)
+	}
+	if items[3].FragmentationBytes != nil {
+		t.Errorf("the same table name in another database must not be touched")
 	}
 }
