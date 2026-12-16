@@ -216,6 +216,11 @@ a {
   background: rgba(24,24,27,0.1);
 }
 
+/* 深色背景上 10% 的近黑色看不出選取範圍，改用主題色。 */
+.dark ::selection {
+  background: rgb(var(--accent) / 0.35);
+}
+
 .cm-tooltip.cm-tooltip-autocomplete,
 .cm-tooltip.cm-completionInfo {
   overflow: hidden;
