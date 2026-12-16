@@ -1,8 +1,10 @@
 # 工程待辦
 
+編號是固定的識別碼，其他文件會引用（例如「第 12 項」）；完成的項目直接刪除，所以編號不連續。
+
 ## 1. 拆分 `ticket.go` 檔案
 
-**What：** 把 `backend/internal/handler/ticket.go`（目前 4400+ 行）依職責拆成多個檔案（例如 execution/stop/registry、review、CRUD 各自獨立）。
+**What：** 把 `backend/internal/handler/ticket.go`（2026-12 已超過 5,100 行）依職責拆成多個檔案（例如 execution/stop/registry、review、CRUD 各自獨立）。
 
 **Why：** 檔案過大會降低可維護性，新功能持續堆加在同一個檔案上會讓它更難改。
 
@@ -36,12 +38,6 @@
 **Context：** `TicketExecutionRegistry`、active query registry 與 SSE broker 明確是 process-local；background jobs 也由每個 app process 啟動。在完成上述改造前，單副本是必要部署前提，不應只調高 `replicaCount`。
 
 **Depends on / blocked by：** 需要先有實際擴容到多副本的計畫才需要動工，目前無明確時程。
-
----
-
-## 3. 評估 Lark 卡片顯示 Online DDL 執行摘要（已完成）
-
-2026-12-07 隨 DDL 執行計畫完成：Execution 卡顯示每句的執行方式、進度與工具狀態，並提供確認計畫、暫停、恢復、取消、重試。行為見 [工單](reference/tickets.md#有執行計畫的-ddl-工單)；尚待 Testnet 驗收，見第 12 項。
 
 ---
 
@@ -200,16 +196,18 @@
 
 **Why：** 本機無法驗證 gh-ost（e2e 目標庫經 Docker 連接埠對應，gh-ost 會拒絕）與 Lark 卡片的實際操作；部分文案與規則依工具行為推論，需要實測確認。
 
-**已在 Testnet 驗收（2026-12-07～08）：** migration `110`、`111` 套用；人工流程的計畫產生、確認計畫、gh-ost 實際執行（含分區表）、工具跑完自動接續下一句；Lark Execution 卡的計畫區塊、「確認計畫」、從卡片執行、狀態自動更新。
+**已在 Testnet 驗收（2026-12-07～14）：** migration `110`、`111` 套用；人工流程的計畫產生、確認計畫、gh-ost 實際執行（含分區表）、工具跑完自動接續下一句；Lark Execution 卡的計畫區塊、「確認計畫」、從卡片執行、狀態自動更新、新版面與目標表大小；Dry-run 改在輪到該句時才跑（先加欄位、再改該欄位的工單可以跑完）；Dry-run 期間停止時不啟動工具、後面的語句不執行，Dry-run 的暫存表有清掉；API token 不能開始執行或重試；提單人在工作流程安全例外清空時不能改計畫，也沒有重試可用（重試本身沒有實際送出）；pt-osc 在開啟 `log_bin_trust_function_creators` 後可正式執行。
 
 **驗收清單（尚未驗）：**
-- 2026-12-08 的調整部署後重驗：Dry-run 改在輪到該句時才跑（先加欄位、再在新欄位上建索引的工單要能跑完）、Dry-run 失敗後在網頁換方式與重試、卡片「重試 #N」、卡片新版面。
+- Dry-run 失敗後在網頁換方式與重試、卡片「重試 #N」（2026-12-08 的調整，目前只在本機 e2e 驗過）。
 - 審批後自動執行由 gh-ost 完成一句；Dry-run 失敗時停在該句並通知。
 - Lark Execution 卡在工具執行中的進度更新，以及暫停、恢復、取消（確認框）、等鎖逾時的重試、重新整理。需要一張資料量夠大的表，讓工具跑數分鐘。
 - 審批後自動執行：目標表被鎖時每分鐘重新檢查、原生語句等鎖逾時自動重試。
-- Dry-run 在目標庫留下的物件與連線（pt-osc `--dry-run` 會建立並 ALTER 新表；gh-ost 會以 replica 身分連 binlog）。Dry-run 失敗後平台會刪除該次新建的 `_gho`／`_ghc`／`_new`，本機 gh-ost 在連接埠檢查就失敗、不會建表，所以清理只有單元測試，需在 Testnet 實測。
+- Dry-run **失敗**後的暫存表清理（成功的 Dry-run 已確認不留暫存表）：平台只刪該次新建的 `_gho`／`_ghc`／`_new`；本機 gh-ost 在連接埠檢查就失敗、不會建表，所以只有單元測試。
 - 欄位縮小時 gh-ost／pt-osc 的實際行為（是否靜默截斷或轉換），據此修正風險提示的文案（`executionPlan.risk.narrowing`）。
-- 卡片超過 13 天改發新卡片。
+- 卡片超過 13 天改發新卡片，以及重發前先標為已取代（2026-12-14 修正重複發送，只有單元測試）。
+- 卡片的等鎖逾時「重試」：先檢查權限、只有確認沒有鎖才重試（2026-12-14，只有單元測試）。
+- API token 不能恢復暫停中的工具或調整參數（2026-12-14，只有路由檢查測試）。
 
 **延後的項目：**
 - 執行前檢查（MDL 持有者、長交易）維持由網頁與 Lark 卡片在呼叫執行前進行，不搬進 `Execute`（2026-12-08 William 決定）：改為拒絕 API token 呼叫開始執行的 API（`interactive_session_required`），所以不經畫面就執行的途徑已不存在。若日後要讓腳本或 AI skill 執行工單，需先把檢查搬進 `Execute`。
@@ -220,6 +218,7 @@
 - 外部工具的可用性只看 Settings 的啟用開關；image 內缺少執行檔要到 Dry-run 才會失敗。
 - 網頁對非 MySQL 的 DDL 工單仍會呼叫執行前檢查；Lark 卡片回調（HTTP 與長連線兩條路徑）缺少端到端的行為測試，卡片 JSON 沒有快照與大小（30KB）測試。卡片動作對非執行人的拒絕已由 `TestLarkCardActionPermissionsIntegration` 覆蓋（`make test-change-plan-integration`）。
 - 工單卡在執行中而無法在平台收尾時（例如某句已由其他途徑完成），網頁沒有「標記為已完成」或「停止工單」可用；2026-12-08 曾因此直接修改平台資料庫。需要填原因並留稽核紀錄。
+- SQL 審查規則頁在 1440px 寬、中文介面下，「已啟用」與「儲存」會折成兩行（2026-12-16 William 決定先不處理）。
 - DBA 成員目前不能把其他人加入 DBA 群組（DBA 群組沒有 `users.write`）；是否開放只管理 DBA 成員的窄權限待決定。
 - SQL Editor 管理模式的逾時（`sql_editor_admin_app_timeout_seconds`）若不小於上游的閒置逾時，使用者看不到平台的逾時說明；可在儲存設定時提示，或由部署文件規定。
 - `onlineddl.SuggestPlan` 保留了 `CREATE INDEX`／`DROP INDEX` 的分類分支，但工單審查不接受這兩種語句（提交時提示改寫成 `ALTER TABLE`），目前走不到；若日後審查開放，需同時讓 `ParseApprovedAlter` 把它們轉成 ALTER 子句才能交給外部工具。
@@ -242,7 +241,7 @@
 
 ## 14. PostgreSQL 工單與 MySQL 的差距
 
-**What：** PostgreSQL 工單已支援常用的 DDL／DML，並有等鎖上限、INVALID 索引提示與擋讀寫寫法的審查提醒（2026-12-09）。以下仍不如 MySQL。
+**What：** PostgreSQL 工單已支援常用的 DDL／DML（含建庫、刪庫），並有等鎖上限、INVALID 索引提示、擋讀寫寫法的審查提醒與獨立的審查規則分頁（2026-12-09～14）。以下仍不如 MySQL。
 
 **待辦：**
 - 沒有影子表驗證：語句引用不存在的表或欄位要到執行時才會失敗（2026-12-09 William 決定不處理）。
@@ -251,8 +250,22 @@
 - MySQL 專用的靜態規則（命名、欄位型別、必備欄位等）沒有 PostgreSQL 版本。
 - 網頁在重試等鎖逾時的語句前會呼叫 MySQL 的執行前檢查；對 PostgreSQL 沒有對應的檢查內容。
 
-## 15. MR !166 review 留到下一版的項目（Andy 2026-12-11）
+---
 
-**What：** Andy 審 MR !166 時提出、同意下一版處理的問題，已於 2026-12-14 全部修正（阻塞項 1–3 與第 5 項於 2026-12-11 修正）：卡片等鎖重試先檢查權限、非 clear 不重試；超過 14 天的卡片重發前先標為已取代；`pg_blocking_ddl` 不把 `CREATE TABLE IF NOT EXISTS` 當新表、補 `ADD PRIMARY KEY`／`ADD UNIQUE` 未帶 `USING INDEX`；`api.ts` 註解；`/online-ddl/resume` 與 `/runtime-parameters` 不接受 API token。
+## 16. MySQL 碎片率只是下限
 
-**待辦：** Testnet 驗收（見第 12 項）。
+**What：** DB Metadata 的 MySQL 碎片率取自 `information_schema.TABLES.DATA_FREE`，只算表空間裡整塊空出來的區段。零散刪除留下的半空頁面不計入：實測刪除分散的 60% 列後 `DATA_FREE` 不變（5.6%），範圍刪除才會反映（59%）。
+
+**Why：** 長期零散 UPDATE／DELETE 的表正是最需要 `OPTIMIZE TABLE` 的對象，目前的數字看不出來；顯示低不代表沒有碎片。
+
+**Context：** MySQL 沒有便宜的方式量頁面填充率。可評估對大表抽樣估算平均列長，再與 `DATA_LENGTH` 比較；但 InnoDB 的 `TABLE_ROWS` 本身誤差可達數成，需要先確認準確度。PostgreSQL 以統計資訊估算，已由 `make test-db-metadata-bloat-integration` 驗證。行為見 [DB Metadata](reference/db-metadata.md#碎片率可回收空間)。
+
+**Depends on / blocked by：** 無。
+
+---
+
+## 17. 測試與格式的小問題
+
+- `internal/my2sql` 與 `internal/handler` 各有一個 5 秒逾時的測試（`TestRunProvidesPasswordOnStdinAndCleansOutputDir`、`TestRunMy2SQLRollbackMapsRunnerResult`），`go test ./...` 全速平行時偶爾失敗，`-p 2` 或單獨執行皆通過。
+- `gofmt -l` 會列出 `internal/masking/rules.go`、`internal/model/export.go`、`internal/repository/table_schema_sync_test.go`，是既有狀況。
+- 前端 `ChangePlan` 頁面有一個測試偶爾逾時（2026-12-09 觀察到一次，重跑通過）。
