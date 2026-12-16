@@ -43,6 +43,46 @@ type DBObjectSnapshot struct {
 	IndexSizeBytes int64     `db:"index_size_bytes"       json:"index_size_bytes"`
 	// InstantRowVersions is InnoDB TOTAL_ROW_VERSIONS (MySQL 8.0.29+); nil when unsupported or not MySQL.
 	InstantRowVersions *int `db:"instant_row_versions" json:"instant_row_versions"`
+	// FragmentationBytes is the space the table could give back when rebuilt: MySQL DATA_FREE (data and
+	// indexes share the tablespace), PostgreSQL the estimated bloat of the table and its B-tree indexes.
+	// IndexFragmentationBytes is the index part of that estimate (PostgreSQL only). nil when not measured.
+	FragmentationBytes      *int64 `db:"fragmentation_bytes"       json:"fragmentation_bytes"`
+	IndexFragmentationBytes *int64 `db:"index_fragmentation_bytes" json:"index_fragmentation_bytes"`
+	// Ratios derived from the bytes above (0–1); nil when not measured.
+	FragmentationRatio      *float64 `db:"-" json:"fragmentation_ratio"`
+	TableFragmentationRatio *float64 `db:"-" json:"table_fragmentation_ratio"`
+	IndexFragmentationRatio *float64 `db:"-" json:"index_fragmentation_ratio"`
+}
+
+// FillFragmentationRatios derives the ratios from the stored bytes.
+// MySQL sizes do not include DATA_FREE, so the free space is added to the denominator; PostgreSQL sizes are
+// the files as they are, bloat included. PostgreSQL also gets separate table and index ratios.
+func (s *DBObjectSnapshot) FillFragmentationRatios() {
+	s.FragmentationRatio, s.TableFragmentationRatio, s.IndexFragmentationRatio = nil, nil, nil
+	if s.FragmentationBytes == nil {
+		return
+	}
+	ratio := func(part, whole int64) *float64 {
+		if whole <= 0 || part <= 0 {
+			zero := 0.0
+			return &zero
+		}
+		value := float64(part) / float64(whole)
+		if value > 1 {
+			value = 1
+		}
+		return &value
+	}
+	total := *s.FragmentationBytes
+	if s.Engine == "mysql" {
+		s.FragmentationRatio = ratio(total, s.DataSizeBytes+s.IndexSizeBytes+total)
+		return
+	}
+	s.FragmentationRatio = ratio(total, s.DataSizeBytes+s.IndexSizeBytes)
+	if s.IndexFragmentationBytes != nil {
+		s.TableFragmentationRatio = ratio(total-*s.IndexFragmentationBytes, s.DataSizeBytes)
+		s.IndexFragmentationRatio = ratio(*s.IndexFragmentationBytes, s.IndexSizeBytes)
+	}
 }
 
 // MySQL allows 64 INSTANT ADD/DROP COLUMN row versions per table; at the limit ALGORITHM=INSTANT fails

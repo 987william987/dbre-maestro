@@ -334,6 +334,43 @@ describe('DBMetadata pages', () => {
     expect(screen.queryByText('t_fresh')).not.toBeInTheDocument()
   })
 
+  // The fragmentation colours tell a DBA which tables are worth an OPTIMIZE / pg_repack. A high ratio on a
+  // small table is noise, so the colour needs both the ratio and at least 1 GiB to win back.
+  it('objects page colours fragmentation only when the reclaimable space is large', async () => {
+    const GiB = 1024 * 1024 * 1024
+    const base: DBObjectSnapshot = {
+      id: 1, snapshot_at: '2026-12-16T00:00:00Z', db_connection_id: 3, connection_name: 'demo-mysql', engine: 'mysql',
+      database_name: 'app', schema_name: 'app', table_name: 't', row_count: 1, data_size_bytes: 4 * GiB, index_size_bytes: GiB,
+    }
+    mockedListDBObjectSnapshots.mockResolvedValue({
+      items: [
+        { ...base, id: 1, table_name: 't_red', fragmentation_bytes: 6 * GiB, fragmentation_ratio: 0.545 },
+        { ...base, id: 2, table_name: 't_yellow', fragmentation_bytes: 2 * GiB, fragmentation_ratio: 0.31 },
+        { ...base, id: 3, table_name: 't_small', fragmentation_bytes: 30 * 1024 * 1024, fragmentation_ratio: 0.62 },
+        { ...base, id: 4, table_name: 't_healthy', fragmentation_bytes: 2 * GiB, fragmentation_ratio: 0.12 },
+        { ...base, id: 5, table_name: 't_pg', engine: 'postgres', fragmentation_bytes: 3 * GiB, index_fragmentation_bytes: GiB, fragmentation_ratio: 0.6, table_fragmentation_ratio: 0.5, index_fragmentation_ratio: 0.9 },
+        { ...base, id: 6, table_name: 't_unmeasured', fragmentation_bytes: null, fragmentation_ratio: null },
+      ],
+      total: 6,
+      connection_options: [],
+    })
+
+    render(<MemoryRouter><DBMetadataObjectsPage /></MemoryRouter>)
+
+    expect((await screen.findByText('54.5%')).className).toContain('rose')
+    expect(screen.getByText('31%').className).toContain('amber')
+    const small = screen.getByText('62%')
+    expect(small.className).not.toContain('rose')
+    expect(small.className).not.toContain('amber')
+    expect(screen.getByText('12%').className).not.toContain('amber')
+    // PostgreSQL shows the table and index parts of the estimate; an unmeasured table shows no number.
+    const pg = screen.getByText('60%')
+    expect(pg.className).toContain('rose')
+    expect(pg.getAttribute('title')).toMatch(/Table 50%, indexes 90%/)
+    expect(screen.getByTitle(/Not measured/)).toHaveTextContent('—')
+    expect(screen.getByText('6.00 GB')).toBeInTheDocument()
+  })
+
   // Tables that will run out of partitions must stand out and the detail must hand the DBA the fix SQL.
   it('partitions page lists tables needing action first with the fix SQL in the detail', async () => {
     const snapshot = (overrides: Partial<DBPartitionSnapshot>): DBPartitionSnapshot => ({

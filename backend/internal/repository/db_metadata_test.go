@@ -90,7 +90,9 @@ func TestListObjectSnapshotsWithoutLimitReturnsAllRows(t *testing.T) {
 		row_count,
 		data_size_bytes,
 		index_size_bytes,
-		instant_row_versions
+		instant_row_versions,
+		fragmentation_bytes,
+		index_fragmentation_bytes
 	FROM db_object_snapshots ORDER BY snapshot_at DESC, id DESC`)).
 		WillReturnRows(rows)
 
@@ -150,7 +152,9 @@ func TestListObjectSnapshotsWithLimitKeepsLimitClause(t *testing.T) {
 		row_count,
 		data_size_bytes,
 		index_size_bytes,
-		instant_row_versions
+		instant_row_versions,
+		fragmentation_bytes,
+		index_fragmentation_bytes
 	FROM db_object_snapshots WHERE db_connection_id = ? ORDER BY snapshot_at DESC, id DESC LIMIT ?`)).
 		WithArgs(uint64(3), 100).
 		WillReturnRows(rows)
@@ -253,7 +257,7 @@ func TestReplaceObjectAndDatabaseSnapshotsBatchesInserts(t *testing.T) {
 	}
 	databases := []model.DBDatabaseSnapshot{{DatabaseName: "db"}, {DatabaseName: "db2"}}
 	rowsIn := func(n int) string {
-		row := `\(\?(, \?){13}\)`
+		row := `\(\?(, \?){15}\)`
 		return `INSERT INTO db_object_snapshots .* VALUES ` + row + strings.Repeat(`, `+row, n-1) + `$`
 	}
 
