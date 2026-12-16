@@ -80,6 +80,16 @@ results = []
 seen_issues = []  # 所有審查 API 回傳的 issues，最後檢查代碼與前端翻譯
 
 
+def call_as(as_token, method, path, body=None):
+    """Like call(), but as another user (or anonymously with None) instead of the suite's login."""
+    global token
+    saved, token = token, as_token
+    try:
+        return call(method, path, body)
+    finally:
+        token = saved
+
+
 def call(method, path, body=None, timeout=180):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json"})
@@ -894,6 +904,21 @@ def group_f():
     ts, tb = call("POST", f"/db-connections/{connection_id}/test")
     check("F4b 既有連線改引用讀不到的 secret：拒絕，原本的帳密不變、連線仍可用",
           [] if ps == 422 and missing in (pb or {}).get("error", "") and unchanged and ts == 200 else [f"patch HTTP {ps} {pb}; unchanged={unchanged}; test HTTP {ts} {str(tb)[:200]}"])
+
+    # F5：只屬於內建審批群組（data_owner、security）的人要能打開工單。這兩個群組原本只有審批權限，工單頁面與
+    # API 都要 tickets.read，結果審批人開不了要審的工單（前端把他導回空白的登入頁）。
+    listed = {u["username"]: u["id"] for u in (call("GET", "/users")[1] or {}).get("users", [])}
+    reviewer_password = os.environ.get("MAESTRO_E2E_PASSWORD")
+    for group in ("data_owner", "security"):
+        name = f"e2e_{group}"
+        user_id = listed.get(name)
+        if user_id is None:
+            user_id = (call("POST", "/users", {"username": name, "email": f"{name}@example.com", "password": reviewer_password})[1] or {}).get("id")
+        call("PATCH", f"/users/{user_id}", {"auth_groups": [group], "direct_permissions": [], "password": reviewer_password})
+        ls_, lb_ = call_as(None, "POST", "/auth/login", {"username": name, "password": reviewer_password})
+        reviewer_token = (lb_ or {}).get("access_token") if ls_ == 200 else None
+        ts_, tb_ = call_as(reviewer_token, "GET", "/tickets?limit=1") if reviewer_token else (0, "login failed")
+        check(f"F5 只屬於 {group} 群組的審批人可以打開工單列表", [] if ts_ == 200 else [f"login HTTP {ls_}; GET /tickets HTTP {ts_} {str(tb_)[:160]}"])
 
     # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
     # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。

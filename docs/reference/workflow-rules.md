@@ -27,6 +27,8 @@ Workflow Rules 位於 Settings 頁：
 | `data_owner` | 一般 DDL / DML / Redis / Query Access 工單審批 |
 | `security` | SQL Export 與 Sensitive Query Access 審批 |
 
+兩個群組都內建 `tickets.read`（migration `116`）：審批人要能打開被指派審批的工單，而工單頁面與 API 都需要這個權限。能看到哪些工單仍由工單可見範圍決定（自己提交的，以及輪到自己審批的）。
+
 `reviewer` 是舊角色，已進入 deprecate 階段。新規則不應再使用 `reviewer`，應改用 `data_owner` 或 `security`。
 
 ## Rule 欄位
