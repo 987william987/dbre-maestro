@@ -1,0 +1,9 @@
+{
+  "name": "maestro-screenshots",
+  "private": true,
+  "type": "module",
+  "description": "Takes the documentation screenshots from the demo stack in compose.yml",
+  "dependencies": {
+    "playwright-core": "1.56.1"
+  }
+}

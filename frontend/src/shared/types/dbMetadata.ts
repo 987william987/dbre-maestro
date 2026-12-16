@@ -36,6 +36,13 @@ export type DBObjectSnapshot = {
   index_size_bytes: number
   // InnoDB TOTAL_ROW_VERSIONS; null when the server predates MySQL 8.0.29 or the engine is not MySQL.
   instant_row_versions?: number | null
+  // Space the table could give back when rebuilt: MySQL DATA_FREE; PostgreSQL an estimate of table plus
+  // B-tree index bloat. null when not measured. Ratios are 0–1; table/index ratios are PostgreSQL only.
+  fragmentation_bytes?: number | null
+  index_fragmentation_bytes?: number | null
+  fragmentation_ratio?: number | null
+  table_fragmentation_ratio?: number | null
+  index_fragmentation_ratio?: number | null
 }
 
 export type DBPartitionLevel = 'critical' | 'warning' | 'ok' | 'info'

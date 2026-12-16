@@ -38,6 +38,8 @@ const OBJECT_COLUMNS = [
   { key: 'indexSize', label: 'Index Size' },
   { key: 'totalSize', label: 'Total Size' },
   { key: 'instantVersions', label: 'Instant Versions' },
+  { key: 'fragmentation', label: 'Fragmentation' },
+  { key: 'reclaimable', label: 'Reclaimable' },
   { key: 'snapshotTime', label: 'Snapshot Time' },
 ] as const
 
@@ -48,8 +50,14 @@ const INSTANT_ROW_VERSION_WARNING = 52
 const INSTANT_ROW_VERSION_CRITICAL = 58
 type InstantFilter = 'all' | 'warning' | 'critical'
 
+// A fragmentation ratio is only worth acting on when the space to win back is large: a 10 MB table at 60%
+// needs no OPTIMIZE / pg_repack. The colours apply from 1 GiB of reclaimable space.
+const FRAGMENTATION_WARNING_RATIO = 0.3
+const FRAGMENTATION_CRITICAL_RATIO = 0.5
+const FRAGMENTATION_MIN_RECLAIMABLE_BYTES = 1024 * 1024 * 1024
+
 type ObjectColumnKey = (typeof OBJECT_COLUMNS)[number]['key']
-type SortKey = 'rows' | 'dataSize' | 'indexSize' | 'totalSize' | 'instantVersions'
+type SortKey = 'rows' | 'dataSize' | 'indexSize' | 'totalSize' | 'instantVersions' | 'fragmentation' | 'reclaimable'
 type SortDirection = 'asc' | 'desc'
 
 const DEFAULT_VISIBLE_COLUMNS: ObjectColumnKey[] = OBJECT_COLUMNS.map((column) => column.key)
@@ -330,6 +338,10 @@ export function DBMetadataObjectsPage() {
                     {visibleColumns.includes('indexSize') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.indexSize')} sortKey="indexSize" sortState={sortState} onSort={toggleSort} /> : null}
                     {visibleColumns.includes('totalSize') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.totalSize')} sortKey="totalSize" sortState={sortState} onSort={toggleSort} /> : null}
                     {visibleColumns.includes('instantVersions') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.instantVersions')} sortKey="instantVersions" sortState={sortState} onSort={toggleSort} /> : null}
+
+                    {visibleColumns.includes('fragmentation') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.fragmentation')} sortKey="fragmentation" sortState={sortState} onSort={toggleSort} /> : null}
+
+                    {visibleColumns.includes('reclaimable') ? <SortableDataTableHeaderCell label={t('dbMetadataPage.objects.columns.reclaimable')} sortKey="reclaimable" sortState={sortState} onSort={toggleSort} /> : null}
                     {visibleColumns.includes('snapshotTime') ? <DataTableHeaderCell>{t('dbMetadataPage.objects.columns.snapshotTime')}</DataTableHeaderCell> : null}
                   </tr>
                 </DataTableHead>
@@ -364,6 +376,14 @@ export function DBMetadataObjectsPage() {
                       ) : null}
                       {visibleColumns.includes('instantVersions') ? (
                         <DataTableCell><InstantVersionBadge versions={item.instant_row_versions} /></DataTableCell>
+                      ) : null}
+                      {visibleColumns.includes('fragmentation') ? (
+                        <DataTableCell><FragmentationBadge item={item} /></DataTableCell>
+                      ) : null}
+                      {visibleColumns.includes('reclaimable') ? (
+                        <DataTableCell className="tabular-nums">
+                          {item.fragmentation_bytes === null || item.fragmentation_bytes === undefined ? <span className="text-muted">—</span> : formatGB(item.fragmentation_bytes)}
+                        </DataTableCell>
                       ) : null}
                       {visibleColumns.includes('snapshotTime') ? (
                         <DataTableCell className="whitespace-nowrap">{formatDateTime(item.snapshot_at)}</DataTableCell>
@@ -414,7 +434,34 @@ function getSortValue(item: DBObjectSnapshot, key: SortKey) {
       return getTotalSize(item)
     case 'instantVersions':
       return item.instant_row_versions ?? -1
+    case 'fragmentation':
+      return item.fragmentation_ratio ?? -1
+    case 'reclaimable':
+      return item.fragmentation_bytes ?? -1
   }
+}
+
+function FragmentationBadge({ item }: { item: DBObjectSnapshot }) {
+  const { t } = useTranslation()
+  const ratio = item.fragmentation_ratio
+  if (ratio === null || ratio === undefined) {
+    return <span className="text-muted" title={t('dbMetadataPage.objects.fragmentation.notMeasured')}>—</span>
+  }
+  const worthActing = (item.fragmentation_bytes ?? 0) >= FRAGMENTATION_MIN_RECLAIMABLE_BYTES
+  const tone = worthActing && ratio >= FRAGMENTATION_CRITICAL_RATIO
+    ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300'
+    : worthActing && ratio >= FRAGMENTATION_WARNING_RATIO
+      ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300'
+      : 'border-transparent text-ink'
+  const percent = (value?: number | null) => (value === null || value === undefined ? '—' : `${formatNumber(value * 100, { maximumFractionDigits: 1 })}%`)
+  const title = item.engine === 'mysql'
+    ? t('dbMetadataPage.objects.fragmentation.mysqlHint')
+    : t('dbMetadataPage.objects.fragmentation.postgresHint', { table: percent(item.table_fragmentation_ratio), index: percent(item.index_fragmentation_ratio) })
+  return (
+    <span className={cn('inline-flex rounded-md border px-1.5 py-0.5 tabular-nums', tone)} title={title}>
+      {percent(ratio)}
+    </span>
+  )
 }
 
 function InstantVersionBadge({ versions }: { versions?: number | null }) {
