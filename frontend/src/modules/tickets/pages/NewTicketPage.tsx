@@ -739,7 +739,9 @@ export function NewTicketPage() {
           <div className={`grid gap-3 px-4 py-4 ${
             isQueryAccessTicket
               ? 'lg:grid-cols-[minmax(220px,1.1fr)_minmax(240px,1.4fr)_170px]'
-              : 'lg:grid-cols-[minmax(220px,1fr)_minmax(240px,1.25fr)_150px_minmax(340px,1.9fr)_minmax(220px,1fr)]'
+              // Five columns need about 1,220px. Between lg and 2xl (a 1440px window leaves ~1,150px beside the
+              // sidebar) they would push the page wider than the window, so the fields wrap onto two rows there.
+              : 'lg:grid-cols-3 2xl:grid-cols-[minmax(220px,1fr)_minmax(240px,1.25fr)_150px_minmax(340px,1.9fr)_minmax(220px,1fr)]'
           }`}>
             <label className="flex flex-col gap-1.5">
               <span className="text-[12px] font-semibold text-ink">

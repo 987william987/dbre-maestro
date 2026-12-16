@@ -1,4 +1,4 @@
-.PHONY: dev dev-backend dev-frontend db-only build test test-frontend test-binlog-export-integration test-session-management-integration test-table-schema-integration test-db-metadata-bloat-integration test-online-ddl-integration test-data-archive-integration test-change-plan-integration test-sql-review-e2e migrate lint
+.PHONY: screenshots dev dev-backend dev-frontend db-only build test test-frontend test-binlog-export-integration test-session-management-integration test-table-schema-integration test-db-metadata-bloat-integration test-online-ddl-integration test-data-archive-integration test-change-plan-integration test-sql-review-e2e migrate lint
 
 dev:
 	docker compose up --build
@@ -60,3 +60,10 @@ gen-key:
 reset-mfa:
 	@test -n "$(USERNAME)" || (echo "USERNAME is required, e.g. make reset-mfa USERNAME=admin" && exit 1)
 	cd backend && go run ./cmd/server -reset-mfa-username "$(USERNAME)"
+
+# Regenerates docs/assets/screenshots from a throwaway stack filled with made-up demo data.
+screenshots:
+	docker compose -f scripts/screenshots/compose.yml down -v
+	docker compose -f scripts/screenshots/compose.yml up -d --build
+	cd scripts/screenshots && npm install --no-audit --no-fund && python3 seed.py && node capture.mjs
+	docker compose -f scripts/screenshots/compose.yml down -v

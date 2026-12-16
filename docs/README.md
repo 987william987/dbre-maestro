@@ -59,6 +59,7 @@
 
 ## Explanation
 
+- [畫面導覽（截圖）](explanation/product-tour.md)
 - [UI 目標設計](explanation/ui-design-guidelines.md)
 - [專案導覽](explanation/project-map.md)
 - [架構總覽](explanation/architecture-overview.md)

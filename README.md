@@ -2,6 +2,10 @@
 
 DBRE Maestro 是資料庫治理工作台，集中管理唯讀 SQL 查詢、DDL／DML／Redis 工單、審批、RBAC、敏感資料遮罩、資料庫連線、Metadata、通知與稽核。
 
+![DBRE Maestro 儀表板](docs/assets/screenshots/zh-TW/01-dashboard.png)
+
+更多畫面見[畫面導覽](docs/explanation/product-tour.md)（圖中皆為示範資料）。
+
 ## 本機啟動
 
 需要 Docker、Docker Compose 與 `make`。

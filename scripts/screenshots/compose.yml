@@ -1,0 +1,87 @@
+# Throwaway DBRE Maestro stack for documentation screenshots. Everything in it is made-up demo data:
+# no real connection names, hosts, schemas or users. Nothing is persisted (no volumes for the databases).
+name: maestro-screenshots
+
+services:
+  meta-mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: demo_root
+      MYSQL_DATABASE: maestro
+      MYSQL_USER: maestro_app
+      MYSQL_PASSWORD: demo_app
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+    tmpfs: [/var/lib/mysql]
+    volumes:
+      - ./fixtures/slow-query-demo.sql:/docker-entrypoint-initdb.d/01-slow-query-demo.sql:ro
+      - ./fixtures/meta-grants.sql:/docker-entrypoint-initdb.d/02-meta-grants.sql:ro
+    ports: ["13390:3306"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u maestro_app -pdemo_app"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    depends_on:
+      meta-mysql:
+        condition: service_healthy
+    environment:
+      DB_DSN: "maestro_app:demo_app@tcp(meta-mysql:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC"
+      MIGRATION_DSN: "root:demo_root@tcp(meta-mysql:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC"
+      # Fixed demo-only secrets: this stack holds no real data and is never exposed.
+      DBRE_ENCRYPTION_KEY: "ZGVtby1vbmx5LXNjcmVlbnNob3Qta2V5LTMyYnl0ZXM="
+      JWT_SECRET: "demo-only-screenshot-jwt-secret-not-for-any-real-use"
+      PORT: "8080"
+      APP_ENV: development
+      APP_BASE_URL: http://localhost:15173
+      RUN_MIGRATIONS_ON_STARTUP: "true"
+      REFRESH_COOKIE_SECURE: "false"
+      DB_CONNECTION_HOST_POLICY_ENFORCEMENT: "off"
+      SLOW_QUERY_DSN: "maestro_app:demo_app@tcp(meta-mysql:3306)/demo_dbms?parseTime=true&charset=utf8mb4&loc=UTC"
+    ports: ["18080:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: Dockerfile
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      VITE_API_PROXY_TARGET: "http://app:8080"
+    ports: ["15173:5173"]
+
+  # Demo targets the platform connects to.
+  shop-mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: demo_root
+      MYSQL_DATABASE: shop
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --binlog-format=ROW --binlog-row-image=FULL
+    tmpfs: [/var/lib/mysql]
+    volumes:
+      - ./fixtures/shop-mysql.sql:/docker-entrypoint-initdb.d/01-shop.sql:ro
+    ports: ["13391:3306"]
+
+  analytics-pg:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: demo_root
+      POSTGRES_DB: analytics
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - ./fixtures/analytics-pg.sql:/docker-entrypoint-initdb.d/01-analytics.sql:ro
+    ports: ["13392:5432"]
+
+  cache-redis:
+    image: redis:7
+    command: redis-server --requirepass demo_root
