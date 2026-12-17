@@ -12,7 +12,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 2026-12-16 在本機驗證：
 
 - 後端：`go vet ./...`、`go test ./...` 通過。全速平行時 `my2sql` 的兩個 5 秒逾時測試偶爾失敗，`-p 2` 或單獨執行皆通過。
-- 前端：`npm run lint` 0 errors、0 warnings；`npm test` 51 個檔案、540 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
+- 前端：`npm run lint` 0 errors、0 warnings；`npm test` 52 個檔案、545 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
 - 真實提交測試：`make test-sql-review-e2e` 110/110 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
 - 整合測試：`make test-change-plan-integration`（含 Lark 卡片動作權限）、`make test-db-metadata-bloat-integration` 通過。
 - Migration 最新為 `116`。

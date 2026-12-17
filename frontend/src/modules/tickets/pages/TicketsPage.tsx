@@ -8,7 +8,7 @@ import { ApiError } from '@/shared/api/client'
 import { cn } from '@/lib/utils'
 import { formatDateTime, getDisplayLocale } from '@/shared/lib/format'
 import { i18n } from '@/shared/i18n/i18n'
-import { dropPageCache, readPageCache, writePageCache } from '@/shared/lib/pageCache'
+import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import type { TicketStatus, TicketType } from '@/shared/types/ticket'
@@ -124,11 +124,8 @@ type TicketFilters = {
   to: string
 }
 
-type TicketListPage = { tickets: TicketListItem[]; total: number }
-
-function ticketListCacheKey(filters: TicketFilters, offset: number) {
-  return `tickets:${JSON.stringify({ filters, offset })}`
-}
+const EMPTY_TICKETS: TicketListItem[] = []
+const EMPTY_PLANS: ChangePlan[] = []
 
 const EMPTY_FILTERS: TicketFilters = {
   ticketNo: '',
@@ -154,19 +151,8 @@ export function ChangePlansPage() { return <ChangePlanList /> }
 
 function TicketList() {
   const { t } = useTranslation()
-  // Start from what this list showed last time, if anything, and refetch in
-  // the background; the skeleton is only for when there is nothing to show.
-  const [initialPage] = useState(() => readPageCache<TicketListPage>(ticketListCacheKey(EMPTY_FILTERS, 0)))
-  const [tickets, setTickets] = useState<TicketListItem[]>(initialPage?.tickets ?? [])
-  const [total, setTotal] = useState(initialPage?.total ?? 0)
   const [filters, setFilters] = useState<TicketFilters>(EMPTY_FILTERS)
   const [offset, setOffset] = useState(0)
-  const [loaded, setLoaded] = useState(initialPage !== undefined)
-  // True while the rows on screen may not match the server: a refetch is in
-  // flight, or the last one failed.
-  const [stale, setStale] = useState(true)
-  const requestSeqRef = useRef(0)
-  const [error, setError] = useState('')
   const [visibleColumns, setVisibleColumns] = useState<TicketColumnKey[]>(DEFAULT_VISIBLE_COLUMNS)
   const [columnMenuOpen, setColumnMenuOpen] = useState(false)
   const columnMenuRef = useRef<HTMLDivElement | null>(null)
@@ -177,58 +163,29 @@ function TicketList() {
   const query = useMemo(() => ({ filters, offset }), [filters, offset])
   const debouncedQuery = useDebouncedValue(query, 300)
 
-  async function loadTickets(nextFilters: TicketFilters, nextOffset: number) {
-    const cacheKey = ticketListCacheKey(nextFilters, nextOffset)
-    const requestSeq = ++requestSeqRef.current
-    setStale(true)
-    setError('')
-
-    const cachedPage = readPageCache<TicketListPage>(cacheKey)
-    if (cachedPage) {
-      setTickets(cachedPage.tickets)
-      setTotal(cachedPage.total)
-      setLoaded(true)
-    }
-
-    try {
-      const response = await listTickets({
-        status: nextFilters.status || undefined,
-        type: nextFilters.type || undefined,
-        ticketNo: nextFilters.ticketNo.trim() || undefined,
-        title: nextFilters.title.trim() || undefined,
-        submitter: nextFilters.submitter.trim() || undefined,
-        dbConnection: nextFilters.dbConnection.trim() || undefined,
-        database: nextFilters.database.trim() || undefined,
-        from: toRFC3339(nextFilters.from) || undefined,
-        to: toRFC3339(nextFilters.to) || undefined,
-        limit: PAGE_SIZE,
-        offset: nextOffset,
-      })
-      const page: TicketListPage = { tickets: Array.isArray(response.tickets) ? response.tickets : [], total: response.total }
-      writePageCache(cacheKey, page)
-      // A slower, older request must not overwrite a newer one's rows.
-      if (requestSeq !== requestSeqRef.current) {
-        return
-      }
-      setTickets(page.tickets)
-      setTotal(page.total)
-      setStale(false)
-    } catch (loadError) {
-      dropPageCache(cacheKey)
-      if (requestSeq !== requestSeqRef.current) {
-        return
-      }
-      setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.list.loadFailed'))
-    } finally {
-      if (requestSeq === requestSeqRef.current) {
-        setLoaded(true)
-      }
-    }
-  }
-
-  useEffect(() => {
-    void loadTickets(debouncedQuery.filters, debouncedQuery.offset)
-  }, [debouncedQuery])
+  const ticketsQuery = useCachedQuery(`tickets:${JSON.stringify(debouncedQuery)}`, async () => {
+    const { filters: nextFilters, offset: nextOffset } = debouncedQuery
+    const response = await listTickets({
+      status: nextFilters.status || undefined,
+      type: nextFilters.type || undefined,
+      ticketNo: nextFilters.ticketNo.trim() || undefined,
+      title: nextFilters.title.trim() || undefined,
+      submitter: nextFilters.submitter.trim() || undefined,
+      dbConnection: nextFilters.dbConnection.trim() || undefined,
+      database: nextFilters.database.trim() || undefined,
+      from: toRFC3339(nextFilters.from) || undefined,
+      to: toRFC3339(nextFilters.to) || undefined,
+      limit: PAGE_SIZE,
+      offset: nextOffset,
+    })
+    return { tickets: Array.isArray(response.tickets) ? response.tickets : [], total: response.total }
+  })
+  const tickets = ticketsQuery.data?.tickets ?? EMPTY_TICKETS
+  const total = ticketsQuery.data?.total ?? 0
+  const { loaded, stale, reload: reloadTickets } = ticketsQuery
+  const error = ticketsQuery.error
+    ? (ticketsQuery.error instanceof ApiError ? ticketsQuery.error.message : i18n.t('tickets.list.loadFailed'))
+    : ''
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -258,14 +215,14 @@ function TicketList() {
       if (realtimeEvent.detail?.event !== 'ticket.updated') {
         return
       }
-      void loadTickets(filters, offset)
+      void reloadTickets()
     }
 
     window.addEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
     return () => {
       window.removeEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
     }
-  }, [filters, offset])
+  }, [reloadTickets])
 
   useLayoutEffect(() => {
     const row = filterRowRef.current
@@ -530,7 +487,7 @@ function TicketList() {
             <EmptyState variant={hasActiveFilters ? 'search' : 'history'} />
           </div>
         ) : (
-          <DataTableScroll aria-busy={stale} className={stale ? 'opacity-60 transition-opacity delay-300 duration-200' : undefined}>
+          <DataTableScroll aria-busy={stale} className={stale ? STALE_ROWS_CLASS : undefined}>
             <DataTable className="min-w-[1460px] table-fixed">
               <colgroup>
                 {visibleColumns.includes('ticketNo') ? <col className="w-[230px]" /> : null}
@@ -636,10 +593,8 @@ function changePlanStatusLabel(status: string) {
 
 function ChangePlanList() {
   const { t } = useTranslation()
-  const [plans, setPlans] = useState<ChangePlan[]>([])
-  const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
-  const [loading, setLoading] = useState(true)
+  // Errors from expanding a plan; the list's own load error comes from plansQuery.
   const [error, setError] = useState('')
   const [filters, setFilters] = useState({ planNo: '', title: '', submitter: '', status: '', from: '', to: '' })
   const [expanded, setExpanded] = useState<number | null>(null)
@@ -647,27 +602,19 @@ function ChangePlanList() {
   const queryInput = useMemo(() => ({ filters, offset }), [filters, offset])
   const query = useDebouncedValue(queryInput, 300)
 
-  useEffect(() => {
-    let active = true
-    setLoading(true)
-    setError('')
-    void listChangePlans({ planNo: query.filters.planNo, title: query.filters.title, submitter: query.filters.submitter, status: query.filters.status as ChangePlan['status'] || undefined, from: toRFC3339(query.filters.from) || undefined, to: toRFC3339(query.filters.to) || undefined, limit: PAGE_SIZE, offset: query.offset }).then((response) => {
-      if (!active) return
-      setPlans(response.items)
-      setTotal(response.total)
-    }).catch((loadError) => {
-      if (!active) return
-      setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.changePlans.errors.load'))
-    }).finally(() => {
-      if (active) setLoading(false)
-    })
-    return () => { active = false }
-  }, [query])
+  const plansQuery = useCachedQuery(`change-plans:${JSON.stringify(query)}`, () => listChangePlans({ planNo: query.filters.planNo, title: query.filters.title, submitter: query.filters.submitter, status: query.filters.status as ChangePlan['status'] || undefined, from: toRFC3339(query.filters.from) || undefined, to: toRFC3339(query.filters.to) || undefined, limit: PAGE_SIZE, offset: query.offset }))
+  const plans = plansQuery.data?.items ?? EMPTY_PLANS
+  const total = plansQuery.data?.total ?? 0
+  const loading = !plansQuery.loaded
+  const loadError = plansQuery.error
+    ? (plansQuery.error instanceof ApiError ? plansQuery.error.message : i18n.t('tickets.changePlans.errors.load'))
+    : ''
 
   function updateFilters(patch: Partial<typeof filters>) { setFilters((current) => ({ ...current, ...patch })); setOffset(0) }
   async function togglePlan(plan: ChangePlan) {
     if (expanded === plan.id) { setExpanded(null); return }
     setExpanded(plan.id)
+    setError('')
     if (details[plan.id]) return
     try { const detail = await getChangePlan(String(plan.id)); setDetails((current) => ({ ...current, [plan.id]: detail })) }
     catch (loadError) { setError(loadError instanceof ApiError ? loadError.message : t('tickets.changePlans.errors.children')) }
@@ -682,11 +629,11 @@ function ChangePlanList() {
       <FilterHint hint={t('tickets.changePlans.filters.fromHint')} className="w-[180px] shrink-0"><DateTimeField value={filters.from} onChange={(from) => updateFilters({ from })} placeholder={t('tickets.changePlans.filters.from')} presets={FROM_DATE_PRESETS} /></FilterHint>
       <FilterHint hint={t('tickets.changePlans.filters.toHint')} className="w-[180px] shrink-0"><DateTimeField value={filters.to} onChange={(to) => updateFilters({ to })} placeholder={t('tickets.changePlans.filters.to')} presets={TO_DATE_PRESETS} /></FilterHint>
     </section>
-    {error ? <InlineAlert>{error}</InlineAlert> : null}
+    {loadError || error ? <InlineAlert>{loadError || error}</InlineAlert> : null}
     <DataTableSurface>
       {loading ? <LoadingBlock message={t('tickets.changePlans.loading')} className="h-[320px] rounded-none border-0 bg-transparent" /> : plans.length === 0 ? (
         <div className="bg-panel px-6 py-16 text-center text-[13px] text-muted">{t('tickets.changePlans.empty')}</div>
-      ) : <DataTableScroll>
+      ) : <DataTableScroll aria-busy={plansQuery.stale} className={plansQuery.stale ? STALE_ROWS_CLASS : undefined}>
         <DataTable className="min-w-[1280px] table-fixed">
           <colgroup><col className="w-[44px]" /><col className="w-[230px]" /><col className="w-[220px]" /><col className="w-[280px]" /><col className="w-[130px]" /><col className="w-[130px]" /><col className="w-[140px]" /><col className="w-[170px]" /></colgroup>
           <DataTableHead><tr><DataTableHeaderCell><span className="sr-only">{t('tickets.changePlans.expand')}</span></DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.planNo')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.title')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.description')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.submitter')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.status')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.progress')}</DataTableHeaderCell><DataTableHeaderCell>{t('tickets.changePlans.columns.created')}</DataTableHeaderCell></tr></DataTableHead>

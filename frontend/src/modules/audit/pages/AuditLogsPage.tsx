@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { TFunction } from 'i18next'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { i18n } from '@/shared/i18n/i18n'
@@ -119,14 +120,12 @@ const RESOURCE_OPTIONS = [
   { value: 'auth', label: 'Auth' },
 ] as const
 
+const EMPTY_LOGS: AuditLog[] = []
+
 export function AuditLogsPage() {
   const { t } = useTranslation()
   const { user } = useAuth()
   const { pushToast } = useToast()
-  const [logs, setLogs] = useState<AuditLog[]>([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
   const [filters, setFilters] = useState({
     actionType: '',
     actorKeyword: '',
@@ -149,33 +148,25 @@ export function AuditLogsPage() {
     [t],
   )
 
-  useEffect(() => {
-    async function loadLogs() {
-      setLoading(true)
-      setError('')
-      const resourceFilter = resolveResourceFilter(debouncedQuery.filters.resourceType, debouncedQuery.filters.resourceKeyword)
-      try {
-        const response = await listAuditLogs({
-          actionType: debouncedQuery.filters.actionType,
-          actorName: debouncedQuery.filters.actorKeyword.trim(),
-          resourceType: resourceFilter.resourceType,
-          resourceName: resourceFilter.resourceName,
-          from: toRFC3339(debouncedQuery.filters.from),
-          to: toRFC3339(debouncedQuery.filters.to),
-          offset: debouncedQuery.offset,
-          limit: PAGE_SIZE,
-        })
-        setLogs(response.logs)
-        setTotal(response.total)
-      } catch (loadError) {
-        setError(loadError instanceof ApiError ? loadError.message : i18n.t('auditLogsPage.errors.load'))
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    void loadLogs()
-  }, [debouncedQuery])
+  const logsQuery = useCachedQuery(`audit-logs:${JSON.stringify(debouncedQuery)}`, () => {
+    const resourceFilter = resolveResourceFilter(debouncedQuery.filters.resourceType, debouncedQuery.filters.resourceKeyword)
+    return listAuditLogs({
+      actionType: debouncedQuery.filters.actionType,
+      actorName: debouncedQuery.filters.actorKeyword.trim(),
+      resourceType: resourceFilter.resourceType,
+      resourceName: resourceFilter.resourceName,
+      from: toRFC3339(debouncedQuery.filters.from),
+      to: toRFC3339(debouncedQuery.filters.to),
+      offset: debouncedQuery.offset,
+      limit: PAGE_SIZE,
+    })
+  })
+  const logs = logsQuery.data?.logs ?? EMPTY_LOGS
+  const total = logsQuery.data?.total ?? 0
+  const loading = !logsQuery.loaded
+  const error = logsQuery.error
+    ? (logsQuery.error instanceof ApiError ? logsQuery.error.message : i18n.t('auditLogsPage.errors.load'))
+    : ''
 
   function updateFilters(patch: Partial<typeof filters>) {
     setFilters((current) => ({ ...current, ...patch }))
@@ -300,7 +291,7 @@ export function AuditLogsPage() {
         ) : logs.length === 0 ? (
           <div className="flex h-60 items-center justify-center text-sm text-muted">{t('auditLogsPage.empty')}</div>
         ) : (
-          <DataTableScroll>
+          <DataTableScroll aria-busy={logsQuery.stale} className={logsQuery.stale ? STALE_ROWS_CLASS : undefined}>
             <DataTable>
               <DataTableHead>
                 <tr>

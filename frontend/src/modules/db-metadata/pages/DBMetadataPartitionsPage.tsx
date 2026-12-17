@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { DBMetadataSectionTabs } from '@/modules/db-metadata/components/DBMetadataSectionTabs'
 import { listDBPartitionSnapshots } from '@/modules/db-metadata/api'
 import { cn } from '@/lib/utils'
+import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
@@ -35,43 +36,22 @@ const LEVEL_TONE: Record<DBPartitionLevel, string> = {
   info: 'border-border bg-panel-soft text-muted',
 }
 
+const EMPTY_ITEMS: DBPartitionSnapshot[] = []
+
 export function DBMetadataPartitionsPage() {
   const { t } = useTranslation()
-  const [items, setItems] = useState<DBPartitionSnapshot[]>([])
-  const [alertDays, setAlertDays] = useState(30)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
   const [offset, setOffset] = useState(0)
   const [keyword, setKeyword] = useState('')
   const [levelFilter, setLevelFilter] = useState<'all' | DBPartitionLevel>('all')
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
 
-  useEffect(() => {
-    let active = true
-    async function bootstrap() {
-      setLoading(true)
-      setError('')
-      try {
-        const response = await listDBPartitionSnapshots()
-        if (active) {
-          setItems(response.items)
-          setAlertDays(response.alert_days)
-        }
-      } catch (loadError) {
-        if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : i18n.t('dbMetadataPage.partitions.errors.load'))
-        }
-      } finally {
-        if (active) {
-          setLoading(false)
-        }
-      }
-    }
-    void bootstrap()
-    return () => {
-      active = false
-    }
-  }, [])
+  const snapshotsQuery = useCachedQuery('db-metadata:partitions', () => listDBPartitionSnapshots())
+  const items = snapshotsQuery.data?.items ?? EMPTY_ITEMS
+  const loading = !snapshotsQuery.loaded
+  const error = snapshotsQuery.error
+    ? (snapshotsQuery.error instanceof ApiError ? snapshotsQuery.error.message : i18n.t('dbMetadataPage.partitions.errors.load'))
+    : ''
+  const alertDays = snapshotsQuery.data?.alert_days ?? 30
 
   // The API already sorts tables that need action first; filtering keeps that order.
   const filteredItems = useMemo(() => {
@@ -145,7 +125,7 @@ export function DBMetadataPartitionsPage() {
           </div>
         ) : (
           <DataTableContent>
-            <DataTableScroll>
+            <DataTableScroll aria-busy={snapshotsQuery.stale} className={snapshotsQuery.stale ? STALE_ROWS_CLASS : undefined}>
               <DataTable>
                 <DataTableHead>
                   <tr>

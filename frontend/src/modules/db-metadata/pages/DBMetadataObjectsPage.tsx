@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { DBMetadataSectionTabs } from '@/modules/db-metadata/components/DBMetadataSectionTabs'
 import { listDBObjectSnapshots } from '@/modules/db-metadata/api'
 import { cn } from '@/lib/utils'
+import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
@@ -62,11 +63,10 @@ type SortDirection = 'asc' | 'desc'
 
 const DEFAULT_VISIBLE_COLUMNS: ObjectColumnKey[] = OBJECT_COLUMNS.map((column) => column.key)
 
+const EMPTY_ITEMS: DBObjectSnapshot[] = []
+
 export function DBMetadataObjectsPage() {
   const { t } = useTranslation()
-  const [items, setItems] = useState<DBObjectSnapshot[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
   const [offset, setOffset] = useState(0)
   const [engineFilter, setEngineFilter] = useState('all')
   const [connectionKeyword, setConnectionKeyword] = useState('')
@@ -78,33 +78,12 @@ export function DBMetadataObjectsPage() {
   const [sortState, setSortState] = useState<{ key: SortKey; direction: SortDirection }>({ key: 'rows', direction: 'desc' })
   const columnMenuRef = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
-    let active = true
-
-    async function bootstrap() {
-      setLoading(true)
-      setError('')
-      try {
-        const response = await listDBObjectSnapshots()
-        if (active) {
-          setItems(response.items)
-        }
-      } catch (loadError) {
-        if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : i18n.t('dbMetadataPage.objects.errors.load'))
-        }
-      } finally {
-        if (active) {
-          setLoading(false)
-        }
-      }
-    }
-
-    void bootstrap()
-    return () => {
-      active = false
-    }
-  }, [])
+  const snapshotsQuery = useCachedQuery('db-metadata:objects', () => listDBObjectSnapshots())
+  const items = snapshotsQuery.data?.items ?? EMPTY_ITEMS
+  const loading = !snapshotsQuery.loaded
+  const error = snapshotsQuery.error
+    ? (snapshotsQuery.error instanceof ApiError ? snapshotsQuery.error.message : i18n.t('dbMetadataPage.objects.errors.load'))
+    : ''
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -325,7 +304,7 @@ export function DBMetadataObjectsPage() {
           </div>
         ) : (
           <DataTableContent>
-            <DataTableScroll>
+            <DataTableScroll aria-busy={snapshotsQuery.stale} className={snapshotsQuery.stale ? STALE_ROWS_CLASS : undefined}>
               <DataTable>
                 <DataTableHead>
                   <tr>

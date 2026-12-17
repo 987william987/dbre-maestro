@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom'
 import { Loader2, Pencil, Plus, ServerCog, Trash2, X } from 'lucide-react'
 import { createDBConnection, deleteDBConnection, listDBConnections, patchDBConnection, testCredentialSecret, testDBConnection, testRollbackCapability } from '@/modules/db-connections/api'
 import { cn } from '@/lib/utils'
+import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { i18n } from '@/shared/i18n/i18n'
@@ -110,15 +111,22 @@ const DB_TYPE_OPTIONS = [
 
 const PAGE_SIZE = 20
 
+const EMPTY_CONNECTIONS: DBConnection[] = []
+
 export function DBConnectionsPage() {
   const { t } = useTranslation()
   const { user } = useAuth()
   const { pushToast } = useToast()
   const canWrite = user?.permissions.includes('db_connections.write') ?? false
   const detailView = user?.permissions.includes('db_connections.overview') ? 'overview' : user?.permissions.includes('db_connections.databases') ? 'databases' : 'accounts'
-  const [connections, setConnections] = useState<DBConnection[]>([])
+  const connectionsQuery = useCachedQuery('db-connections:list', () => listDBConnections())
+  const connections = connectionsQuery.data?.connections ?? EMPTY_CONNECTIONS
+  const loading = !connectionsQuery.loaded
+  const loadError = connectionsQuery.error
+    ? (connectionsQuery.error instanceof ApiError ? connectionsQuery.error.message : i18n.t('dbConnections.list.errors.load'))
+    : ''
   const [offset, setOffset] = useState(0)
-  const [loading, setLoading] = useState(true)
+  // Errors from actions (test, delete); the list's own load error is loadError.
   const [error, setError] = useState('')
   const [drawerState, setDrawerState] = useState<DrawerState>(null)
   const [drawerError, setDrawerError] = useState('')
@@ -134,22 +142,10 @@ export function DBConnectionsPage() {
   const [typeKeyword, setTypeKeyword] = useState('')
   const [endpointKeyword, setEndpointKeyword] = useState('')
 
-  useEffect(() => {
-    void loadConnections()
-  }, [])
-
   const drawerReadOnly = !canWrite
   async function loadConnections() {
-    setLoading(true)
     setError('')
-    try {
-      const response = await listDBConnections()
-      setConnections(response.connections)
-    } catch (loadError) {
-      setError(loadError instanceof ApiError ? loadError.message : i18n.t('dbConnections.list.errors.load'))
-    } finally {
-      setLoading(false)
-    }
+    await connectionsQuery.reload()
   }
 
   function openCreateDrawer() {
@@ -241,16 +237,19 @@ export function DBConnectionsPage() {
     const connectionName = targetConnection?.name ?? `#${id}`
     try {
       const result = await testDBConnection(id)
-      setConnections((current) => current.map((connection) => (
-        connection.id === id
-          ? {
-            ...connection,
-            last_test_status: result.last_test_status,
-            last_test_error: result.last_test_error ?? null,
-            last_tested_at: result.last_tested_at ?? new Date().toISOString(),
-          }
-          : connection
-      )))
+      connectionsQuery.setData((current) => ({
+        ...current,
+        connections: current.connections.map((connection) => (
+          connection.id === id
+            ? {
+              ...connection,
+              last_test_status: result.last_test_status,
+              last_test_error: result.last_test_error ?? null,
+              last_tested_at: result.last_tested_at ?? new Date().toISOString(),
+            }
+            : connection
+        )),
+      }))
       if (result.ok) {
         pushToast(t('dbConnections.list.messages.testSucceeded', { name: connectionName, roles: formatTestedCredentialRoles(result, t) }), 'success', { placement: 'center' })
       } else {
@@ -399,7 +398,7 @@ export function DBConnectionsPage() {
                 {connections.length === 0 ? t('dbConnections.list.empty') : t('dbConnections.list.noMatches')}
               </div>
             ) : (
-              <DataTableScroll>
+              <DataTableScroll aria-busy={connectionsQuery.stale} className={connectionsQuery.stale ? STALE_ROWS_CLASS : undefined}>
                 <DataTable>
                   <DataTableHead>
                     <tr>
@@ -511,7 +510,7 @@ export function DBConnectionsPage() {
         onChange={setOffset}
       />
 
-      {error ? <InlineAlert>{error}</InlineAlert> : null}
+      {loadError || error ? <InlineAlert>{loadError || error}</InlineAlert> : null}
 
       {drawerState ? createPortal(
         <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
