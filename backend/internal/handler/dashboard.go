@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -91,6 +93,9 @@ type dashboardPlatform struct {
 	LongPendingTickets   []ticketResponse                      `json:"long_pending_tickets"`
 	RecentFailedTickets  []ticketResponse                      `json:"recent_failed_tickets"`
 	DBConnectionFailures []model.DBConnection                  `json:"db_connection_failures"`
+
+	// Loaded first, labelled later together with the personal lists.
+	recentAttentionRaw, longPendingRaw, recentFailedRaw []model.Ticket
 }
 
 type dashboardPersonal struct {
@@ -99,17 +104,25 @@ type dashboardPersonal struct {
 	RecentTickets     []ticketResponse
 	DBScopes          []dashboardDBScope
 	QueryAccessScopes []dashboardAccessScope
+
+	activeRaw, recentRaw []model.Ticket
 }
 
 // GET /account/access-scopes
 func (h *TicketHandler) AccountAccessScopes(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromCtx(r.Context())
-	dbScopes, err := h.dashboardDBScopes(r.Context(), userID, 0)
+	ctx := withAccessCache(r.Context())
+	conns, err := h.dashboardConnections(ctx)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "load account db scopes failed")
 		return
 	}
-	queryScopes, err := h.accountQueryAccessScopes(r.Context(), userID)
+	dbScopes, err := h.dashboardDBScopes(ctx, userID, conns, 0)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load account db scopes failed")
+		return
+	}
+	queryScopes, err := h.accountQueryAccessScopes(ctx, userID, conns)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "load account query access scopes failed")
 		return
@@ -130,15 +143,24 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	defer func() { timings.log("dashboard load complete", outcome, "full_queue_visible", fullQueueVisible) }()
 
 	userID := middleware.UserIDFromCtx(r.Context())
+	// Several sections ask the same things (is this user unrestricted, what
+	// connections exist). Answer each once for the whole request.
+	ctx := withAccessCache(r.Context())
 	var err error
-	fullQueueVisible, err = h.canViewFullTicketQueue(r.Context(), userID)
+	fullQueueVisible, err = h.canViewFullTicketQueue(ctx, userID)
 	timings.mark("access_check")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "dashboard access check failed")
 		return
 	}
+	conns, err := h.dashboardConnections(ctx)
+	timings.mark("connections")
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load dashboard connections failed")
+		return
+	}
 
-	personal, err := h.loadDashboardPersonal(r.Context(), userID)
+	personal, err := h.loadDashboardPersonal(ctx, userID, conns)
 	timings.mark("personal_parallel")
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "load dashboard personal data failed")
@@ -147,13 +169,18 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 
 	var platform *dashboardPlatform
 	if fullQueueVisible {
-		platform, err = h.loadDashboardPlatform(r.Context())
+		platform, err = h.loadDashboardPlatform(ctx, conns)
 		timings.mark("platform_parallel")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load dashboard platform data failed")
 			return
 		}
 	}
+	if err := h.labelDashboardTickets(ctx, personal, platform); err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load dashboard ticket details failed")
+		return
+	}
+	timings.mark("ticket_labels")
 
 	outcome = "success"
 	jsonOK(w, map[string]any{
@@ -168,7 +195,7 @@ func (h *TicketHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64) (*dashboardPersonal, error) {
+func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64, conns []model.DBConnection) (*dashboardPersonal, error) {
 	result := &dashboardPersonal{}
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(4)
@@ -181,20 +208,16 @@ func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64
 		return nil
 	})
 	group.Go(func() error {
-		tickets, err := h.tickets.RecentTicketsBySubmitter(groupCtx, userID, 5)
-		if err == nil {
-			result.RecentTickets, err = h.buildTicketResponses(groupCtx, tickets)
-		}
+		var err error
+		result.recentRaw, err = h.tickets.RecentTicketsBySubmitter(groupCtx, userID, 5)
 		if err != nil {
 			return fmt.Errorf("recent tickets: %w", err)
 		}
 		return nil
 	})
 	group.Go(func() error {
-		tickets, err := h.tickets.ActiveTicketsBySubmitter(groupCtx, userID, 5)
-		if err == nil {
-			result.ActiveTickets, err = h.buildTicketResponses(groupCtx, tickets)
-		}
+		var err error
+		result.activeRaw, err = h.tickets.ActiveTicketsBySubmitter(groupCtx, userID, 5)
 		if err != nil {
 			return fmt.Errorf("active tickets: %w", err)
 		}
@@ -202,7 +225,7 @@ func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64
 	})
 	group.Go(func() error {
 		var err error
-		result.DBScopes, err = h.dashboardDBScopes(groupCtx, userID, 8)
+		result.DBScopes, err = h.dashboardDBScopes(groupCtx, userID, conns, 8)
 		if err != nil {
 			return fmt.Errorf("db scopes: %w", err)
 		}
@@ -210,7 +233,7 @@ func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64
 	})
 	group.Go(func() error {
 		var err error
-		result.QueryAccessScopes, err = h.dashboardQueryAccessScopes(groupCtx, userID, 20)
+		result.QueryAccessScopes, err = h.dashboardQueryAccessScopes(groupCtx, userID, conns, 20)
 		if err != nil {
 			return fmt.Errorf("query access scopes: %w", err)
 		}
@@ -222,7 +245,7 @@ func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64
 	return result, nil
 }
 
-func (h *TicketHandler) loadDashboardPlatform(ctx context.Context) (*dashboardPlatform, error) {
+func (h *TicketHandler) loadDashboardPlatform(ctx context.Context, conns []model.DBConnection) (*dashboardPlatform, error) {
 	result := &dashboardPlatform{}
 	longPendingBefore := timeutil.NowUTC().Add(-1 * time.Hour)
 	trendEnd := startOfUTCDay(timeutil.NowUTC()).AddDate(0, 0, 1)
@@ -284,34 +307,27 @@ func (h *TicketHandler) loadDashboardPlatform(ctx context.Context) (*dashboardPl
 		return err
 	})
 	group.Go(func() error {
-		tickets, err := h.tickets.RecentPlatformAttentionTickets(groupCtx, 8)
-		if err == nil {
-			result.RecentAttention, err = h.buildTicketResponses(groupCtx, tickets)
-		}
-		return err
-	})
-	group.Go(func() error {
-		tickets, err := h.tickets.LongPendingTickets(groupCtx, longPendingBefore, 8)
-		if err == nil {
-			result.LongPendingTickets, err = h.buildTicketResponses(groupCtx, tickets)
-		}
-		return err
-	})
-	group.Go(func() error {
-		tickets, err := h.tickets.RecentFailedExecutionTickets(groupCtx, 8)
-		if err == nil {
-			result.RecentFailedTickets, err = h.buildTicketResponses(groupCtx, tickets)
-		}
+		var err error
+		result.recentAttentionRaw, err = h.tickets.RecentPlatformAttentionTickets(groupCtx, 8)
 		return err
 	})
 	group.Go(func() error {
 		var err error
-		result.DBConnectionFailures, err = h.dashboardDBConnectionFailures(groupCtx)
+		result.longPendingRaw, err = h.tickets.LongPendingTickets(groupCtx, longPendingBefore, 8)
 		return err
 	})
 	group.Go(func() error {
 		var err error
-		result.DBMetadataHealth, err = h.dashboardDBMetadataHealth(groupCtx)
+		result.recentFailedRaw, err = h.tickets.RecentFailedExecutionTickets(groupCtx, 8)
+		return err
+	})
+	group.Go(func() error {
+		result.DBConnectionFailures = dashboardDBConnectionFailures(conns)
+		return nil
+	})
+	group.Go(func() error {
+		var err error
+		result.DBMetadataHealth, err = h.dashboardDBMetadataHealth(groupCtx, conns)
 		return err
 	})
 	if err := group.Wait(); err != nil {
@@ -395,25 +411,69 @@ func buildDashboardTicketSummary(summary *repository.TicketDashboardSummary) das
 	return result
 }
 
-func (h *TicketHandler) dashboardDBScopes(ctx context.Context, userID uint64, limit int) ([]dashboardDBScope, error) {
+// dashboardConnections loads the connection list once for a request; the
+// sections that need it are handed this slice instead of reading it again.
+func (h *TicketHandler) dashboardConnections(ctx context.Context) ([]model.DBConnection, error) {
+	if h.dbConns == nil {
+		return []model.DBConnection{}, nil
+	}
+	return h.dbConns.List(ctx)
+}
+
+// labelDashboardTickets adds connection and user names to every ticket list on
+// the dashboard with one lookup for all of them.
+func (h *TicketHandler) labelDashboardTickets(ctx context.Context, personal *dashboardPersonal, platform *dashboardPlatform) error {
+	type list struct {
+		raw []model.Ticket
+		out *[]ticketResponse
+	}
+	lists := []list{{personal.activeRaw, &personal.ActiveTickets}, {personal.recentRaw, &personal.RecentTickets}}
+	if platform != nil {
+		lists = append(lists,
+			list{platform.recentAttentionRaw, &platform.RecentAttention},
+			list{platform.longPendingRaw, &platform.LongPendingTickets},
+			list{platform.recentFailedRaw, &platform.RecentFailedTickets},
+		)
+	}
+	var all []model.Ticket
+	for _, l := range lists {
+		all = append(all, l.raw...)
+	}
+	labelled, err := h.buildTicketResponses(ctx, all)
+	if err != nil {
+		return err
+	}
+	offset := 0
+	for _, l := range lists {
+		*l.out = labelled[offset : offset+len(l.raw) : offset+len(l.raw)]
+		offset += len(l.raw)
+	}
+	return nil
+}
+
+func (h *TicketHandler) dashboardDBScopes(ctx context.Context, userID uint64, conns []model.DBConnection, limit int) ([]dashboardDBScope, error) {
 	if h.users == nil || h.dbConns == nil {
 		return []dashboardDBScope{}, nil
 	}
-	ids, err := h.users.GetEffectiveDBConnectionIDs(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	conns, err := h.dbConns.List(ctx)
+	// A user with all permissions may use every connection, and conns is
+	// already that list. Only other users need their assignments read.
+	hasAllPermissions, err := cachedHasAllPermissions(ctx, h.users, userID)
 	if err != nil {
 		return nil, err
 	}
 	allowed := map[uint64]bool{}
-	for _, id := range ids {
-		allowed[id] = true
+	if !hasAllPermissions {
+		ids, err := h.users.ListAssignedDBConnectionIDs(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			allowed[id] = true
+		}
 	}
 	scopes := make([]dashboardDBScope, 0)
 	for _, conn := range conns {
-		if allowed[conn.ID] {
+		if hasAllPermissions || allowed[conn.ID] {
 			scopes = append(scopes, dashboardDBScope{ID: conn.ID, Name: conn.Name, DBType: conn.DBType})
 			if limit > 0 && len(scopes) >= limit {
 				break
@@ -423,7 +483,7 @@ func (h *TicketHandler) dashboardDBScopes(ctx context.Context, userID uint64, li
 	return scopes, nil
 }
 
-func (h *TicketHandler) dashboardQueryAccessScopes(ctx context.Context, userID uint64, limit int) ([]dashboardAccessScope, error) {
+func (h *TicketHandler) dashboardQueryAccessScopes(ctx context.Context, userID uint64, conns []model.DBConnection, limit int) ([]dashboardAccessScope, error) {
 	if h.queryAccess == nil {
 		return []dashboardAccessScope{}, nil
 	}
@@ -439,10 +499,7 @@ func (h *TicketHandler) dashboardQueryAccessScopes(ctx context.Context, userID u
 	if err != nil {
 		return nil, err
 	}
-	connectionNames, err := h.dashboardConnectionNames(ctx)
-	if err != nil {
-		return nil, err
-	}
+	connectionNames := dashboardConnectionNames(conns)
 	now := timeutil.NowUTC()
 	scopes := make([]dashboardAccessScope, 0, len(rules))
 	for _, rule := range rules {
@@ -476,7 +533,7 @@ func (h *TicketHandler) dashboardQueryAccessScopes(ctx context.Context, userID u
 	return scopes, nil
 }
 
-func (h *TicketHandler) accountQueryAccessScopes(ctx context.Context, userID uint64) ([]dashboardAccessScope, error) {
+func (h *TicketHandler) accountQueryAccessScopes(ctx context.Context, userID uint64, conns []model.DBConnection) ([]dashboardAccessScope, error) {
 	if h.queryAccess == nil {
 		return []dashboardAccessScope{}, nil
 	}
@@ -492,14 +549,11 @@ func (h *TicketHandler) accountQueryAccessScopes(ctx context.Context, userID uin
 	if err != nil {
 		return nil, err
 	}
-	return h.dashboardAccessScopesFromRules(ctx, rules)
+	return dashboardAccessScopesFromRules(rules, conns), nil
 }
 
-func (h *TicketHandler) dashboardAccessScopesFromRules(ctx context.Context, rules []model.QueryAccessRule) ([]dashboardAccessScope, error) {
-	connectionNames, err := h.dashboardConnectionNames(ctx)
-	if err != nil {
-		return nil, err
-	}
+func dashboardAccessScopesFromRules(rules []model.QueryAccessRule, conns []model.DBConnection) []dashboardAccessScope {
+	connectionNames := dashboardConnectionNames(conns)
 	now := timeutil.NowUTC()
 	scopes := make([]dashboardAccessScope, 0, len(rules))
 	for _, rule := range rules {
@@ -530,39 +584,25 @@ func (h *TicketHandler) dashboardAccessScopesFromRules(ctx context.Context, rule
 			RenewTicketPath: dashboardRenewTicketPath(rule),
 		})
 	}
-	return scopes, nil
+	return scopes
 }
 
-func (h *TicketHandler) dashboardConnectionNames(ctx context.Context) (map[uint64]string, error) {
-	names := map[uint64]string{}
-	if h.dbConns == nil {
-		return names, nil
-	}
-	conns, err := h.dbConns.List(ctx)
-	if err != nil {
-		return nil, err
-	}
+func dashboardConnectionNames(conns []model.DBConnection) map[uint64]string {
+	names := make(map[uint64]string, len(conns))
 	for _, conn := range conns {
 		names[conn.ID] = conn.Name
 	}
-	return names, nil
+	return names
 }
 
-func (h *TicketHandler) dashboardDBConnectionFailures(ctx context.Context) ([]model.DBConnection, error) {
-	if h.dbConns == nil {
-		return []model.DBConnection{}, nil
-	}
-	conns, err := h.dbConns.List(ctx)
-	if err != nil {
-		return nil, err
-	}
+func dashboardDBConnectionFailures(conns []model.DBConnection) []model.DBConnection {
 	failures := make([]model.DBConnection, 0)
 	for _, conn := range conns {
 		if conn.LastTestStatus != nil && *conn.LastTestStatus == "failed" {
 			failures = append(failures, conn)
 		}
 	}
-	return failures, nil
+	return failures
 }
 
 func (h *TicketHandler) dashboardAccessGovernance(ctx context.Context) (*repository.AccessGovernanceStats, error) {
@@ -579,15 +619,9 @@ func (h *TicketHandler) dashboardNotificationHealth(ctx context.Context) (*repos
 	return h.notifRepo.HealthStats(ctx)
 }
 
-func (h *TicketHandler) dashboardDBMetadataHealth(ctx context.Context) (dashboardDBMetadataHealth, error) {
+func (h *TicketHandler) dashboardDBMetadataHealth(ctx context.Context, conns []model.DBConnection) (dashboardDBMetadataHealth, error) {
 	health := dashboardDBMetadataHealth{DBTypeCounts: []repository.WorkflowDashboardCount{}}
-	conns := []model.DBConnection{}
 	if h.dbConns != nil {
-		loaded, err := h.dbConns.List(ctx)
-		if err != nil {
-			return health, err
-		}
-		conns = loaded
 		byType := map[string]int64{}
 		for _, conn := range conns {
 			byType[conn.DBType]++
@@ -595,6 +629,13 @@ func (h *TicketHandler) dashboardDBMetadataHealth(ctx context.Context) (dashboar
 		for dbType, count := range byType {
 			health.DBTypeCounts = append(health.DBTypeCounts, repository.WorkflowDashboardCount{Key: dbType, Count: count})
 		}
+		// Map iteration order is random; without this the list reshuffles on every load.
+		slices.SortFunc(health.DBTypeCounts, func(a, b repository.WorkflowDashboardCount) int {
+			if a.Count != b.Count {
+				return cmp.Compare(b.Count, a.Count)
+			}
+			return cmp.Compare(a.Key, b.Key)
+		})
 	}
 
 	staleBefore := timeutil.NowUTC().Add(-2 * time.Hour)
