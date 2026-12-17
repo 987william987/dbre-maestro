@@ -393,9 +393,9 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `DELETE /api/users/{id}/sessions` | `requireUsersWrite` |
 | `POST /api/users/{id}/mfa/reset` | `requireUsersWrite` |
 | `GET /api/auth-groups` | `requireUsersRead`；每個群組回傳權限、DB Scope 與成員（`users`，格式與 `GET /api/auth-groups/{group}` 相同），Users 頁只用這一個請求，不再逐一請求群組 |
-| `POST /api/auth-groups` | `requireUsersWrite` |
+| `POST /api/auth-groups` | `requireUsersWrite`；回應與 `GET /api/auth-groups/{group}` 相同格式（`name` 為 group key） |
 | `GET /api/auth-groups/{group}` | `requireUsersRead` |
-| `PATCH /api/auth-groups/{group}` | `requireUsersWrite` |
+| `PATCH /api/auth-groups/{group}` | `requireUsersWrite`；回應與 `GET /api/auth-groups/{group}` 相同格式（`name` 為 group key） |
 | `DELETE /api/auth-groups/{group}` | `requireUsersWrite`；受保護群組（admin）回 409。DBA 群組（`dba`）因工單執行與工作流程規則依賴它，同樣回 409 並說明改為移除成員或權限；DBA 不是受保護群組，指派成員與修改權限的規則不變。網頁不顯示 DBA 群組的刪除按鈕 |
 | `POST /api/auth-groups/{group}/permissions` | `requireUsersWrite` |
 | `DELETE /api/auth-groups/{group}/permissions/{permissionKey}` | `requireUsersWrite` |

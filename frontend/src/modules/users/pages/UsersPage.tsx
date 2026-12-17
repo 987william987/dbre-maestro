@@ -712,7 +712,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       kind: authGroupDraft.pendingDelete ? 'delete-auth-group' : 'update-auth-group',
       title: authGroupDraft.pendingDelete ? t('usersPage.access.confirmDelete') : t('usersPage.access.confirmSave'),
       lines: changeSummary,
-      confirmLabel: authGroupDraft.pendingDelete ? t('usersPage.actions.deleteUser') : t('usersPage.actions.saveChanges'),
+      confirmLabel: authGroupDraft.pendingDelete ? t('usersPage.access.deleteAuthGroup') : t('usersPage.actions.saveChanges'),
       tone: authGroupDraft.pendingDelete ? 'danger' : 'default',
     })
   }
@@ -1524,7 +1524,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('usersPage.accountDetail')}</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{drawerState.mode === 'create-auth-group' || drawerState.mode === 'edit-auth-group' ? t('usersPage.access.detail') : t('usersPage.accountDetail')}</p>
                 <h3 id="users-drawer-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
                   {drawerTitle}
                 </h3>
