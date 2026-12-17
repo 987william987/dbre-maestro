@@ -946,6 +946,50 @@ func TestAuthHandlerRefreshRateLimit(t *testing.T) {
 	}
 }
 
+// Colleagues in one office share a public address. If refreshes were counted
+// per address, a release (everyone reloads) would push the office over the
+// limit and sign people out. Each user has their own allowance instead.
+func TestAuthHandlerRefreshLimitIsPerUserNotPerAddress(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := NewAuthHandler(repository.NewUserRepo(sqlxDB), repository.NewSessionRepo(sqlxDB), nil, []byte("secret"))
+	handler.refreshUserRateLimiter = newRequestRateLimiter(1, time.Minute)
+	now := time.Now().UTC()
+
+	refresh := func(rawToken string, userID uint64) int {
+		tokenHash := auth.HashRefreshToken(rawToken)
+		// An expired session is enough: the per-user check runs right after the lookup.
+		mock.ExpectQuery(`SELECT \* FROM sessions WHERE token_hash = \?`).
+			WithArgs(tokenHash).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "token_hash", "expires_at", "created_at"}).
+				AddRow(userID, userID, tokenHash, now.Add(-time.Hour), now.Add(-2*time.Hour)))
+		req := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
+		req.RemoteAddr = "203.0.113.7:40000" // the same office address for everyone
+		req.AddCookie(&http.Cookie{Name: "refresh_token", Value: rawToken})
+		rec := httptest.NewRecorder()
+		handler.Refresh(rec, req)
+		return rec.Code
+	}
+
+	if code := refresh("alice-token", 1); code != http.StatusUnauthorized {
+		t.Fatalf("alice first refresh = %d, want %d (expired session)", code, http.StatusUnauthorized)
+	}
+	if code := refresh("bob-token", 2); code != http.StatusUnauthorized {
+		t.Fatalf("bob refresh = %d; another user at the same address must not be rate limited", code)
+	}
+	if code := refresh("alice-token", 1); code != http.StatusTooManyRequests {
+		t.Fatalf("alice second refresh = %d, want %d", code, http.StatusTooManyRequests)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
 func TestAuthHandlerVerifyMFAMarksChallengeUsed(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

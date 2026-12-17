@@ -34,6 +34,17 @@ func NewLarkLoginRepo(db *sqlx.DB) *LarkLoginRepo {
 	return &LarkLoginRepo{db: db}
 }
 
+// PurgeExpired deletes up to limit login attempts that expired before cutoff.
+// A row is only useful for the few minutes a sign-in takes; nothing else
+// removes it afterwards.
+func (r *LarkLoginRepo) PurgeExpired(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM lark_login_states WHERE expires_at < ? ORDER BY id LIMIT ?`, cutoff.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("purge lark_login_states: %w", err)
+	}
+	return res.RowsAffected()
+}
+
 func (r *LarkLoginRepo) Create(ctx context.Context, state string, returnTo string, expiresAt time.Time) error {
 	now := timeutil.NowUTC()
 	_, err := r.db.ExecContext(ctx, `
