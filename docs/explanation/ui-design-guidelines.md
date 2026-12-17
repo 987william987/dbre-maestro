@@ -60,6 +60,7 @@
 - **空狀態**：用 `shared/ui/EmptyBlock`（虛線框加一行說明；表格用預設尺寸，小卡片用 `size="compact"`）。工單列表保留有插圖的專屬空狀態。
 - **載入失敗訊息**：放在表格上方，不放在表格或分頁器下面。
 - **分頁**：一律用 `shared/ui/Pagination`。
+- **表格**：一律用 `shared/ui/DataTable` 的元件（`DataTable`、`DataTableHead`、`DataTableHeaderCell`、`DataTableBody`、`DataTableRow`、`DataTableCell`），不手寫 `<table>`；儲存格的內距、表頭樣式與列分隔線由元件提供。指定了 `min-w-[…]` 時要同時加 `w-full`。多行內容的列要靠上對齊時，在列上加 `[&>td]:align-top`。例外：SQL Editor 管理主控台的結果表是深色終端機樣式，維持手寫。
 - **Tabs**：底線式 tab（如 "All products"）。
 - **篩選列**：左側搜尋框 + 多個下拉篩選（Category / Supplier / Stock level）；右側 "Manage Table"（欄位顯示設定）。
 - **表格**：

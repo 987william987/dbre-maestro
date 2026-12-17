@@ -15,17 +15,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { Pagination } from '@/shared/ui/Pagination'
 import { SearchInput } from '@/shared/ui/SearchInput'
-import {
-  DataTable,
-  DataTableBody,
-  DataTableCell,
-  DataTableContent,
-  DataTableHead,
-  DataTableHeaderCell,
-  DataTableRow,
-  DataTableScroll,
-  DataTableSurface,
-} from '@/shared/ui/DataTable'
+import { DataTable, DataTableBody, DataTableCell, DataTableContent, DataTableHead, DataTableHeaderCell, DataTableRow, DataTableScroll, DataTableSurface } from '@/shared/ui/DataTable'
 
 const PAGE_SIZE = 20
 const COLUMN_COUNT = 9
@@ -131,7 +121,7 @@ export function DBMetadataPartitionsPage() {
             <DataTableScroll aria-busy={snapshotsQuery.stale} className={snapshotsQuery.stale ? STALE_ROWS_CLASS : undefined}>
               <DataTable>
                 <DataTableHead>
-                  <tr>
+                  <DataTableRow>
                     <DataTableHeaderCell className="w-8" />
                     <DataTableHeaderCell>{t('dbMetadataPage.partitions.columns.status')}</DataTableHeaderCell>
                     <DataTableHeaderCell>{t('dbMetadataPage.partitions.columns.connection')}</DataTableHeaderCell>
@@ -141,7 +131,7 @@ export function DBMetadataPartitionsPage() {
                     <DataTableHeaderCell>{t('dbMetadataPage.partitions.columns.maxvalue')}</DataTableHeaderCell>
                     <DataTableHeaderCell>{t('dbMetadataPage.partitions.columns.lastBound')}</DataTableHeaderCell>
                     <DataTableHeaderCell>{t('dbMetadataPage.partitions.columns.snapshotTime')}</DataTableHeaderCell>
-                  </tr>
+                  </DataTableRow>
                 </DataTableHead>
                 <DataTableBody>
                   {pagedItems.map((item) => {
@@ -176,11 +166,11 @@ export function DBMetadataPartitionsPage() {
                           <DataTableCell className="whitespace-nowrap">{formatDateTime(item.snapshot_at)}</DataTableCell>
                         </DataTableRow>
                         {open ? (
-                          <tr className="border-t border-border bg-panel-soft/40">
-                            <td colSpan={COLUMN_COUNT} className="px-4 py-3">
+                          <DataTableRow className="bg-panel-soft/40">
+                            <DataTableCell colSpan={COLUMN_COUNT} className="px-4 py-3">
                               <PartitionDetail item={item} />
-                            </td>
-                          </tr>
+                            </DataTableCell>
+                          </DataTableRow>
                         ) : null}
                       </Fragment>
                     )
@@ -248,24 +238,24 @@ function PartitionDetail({ item }: { item: DBPartitionSnapshot }) {
           <p className="text-muted">{t(`dbMetadataPage.partitions.kindHint.${assessment.kind}`)}</p>
         )}
         <div className="max-h-[280px] overflow-y-auto rounded-md border border-border">
-          <table className="w-full text-left">
-            <thead className="bg-panel-soft text-faint">
+          <DataTable>
+            <DataTableHead>
               <tr>
-                <th className="px-2 py-1">{t('dbMetadataPage.partitions.detail.name')}</th>
-                <th className="px-2 py-1">{t('dbMetadataPage.partitions.detail.bound')}</th>
-                <th className="px-2 py-1 text-right">{t('dbMetadataPage.partitions.detail.rows')}</th>
+                <DataTableHeaderCell className="px-2 py-1">{t('dbMetadataPage.partitions.detail.name')}</DataTableHeaderCell>
+                <DataTableHeaderCell className="px-2 py-1">{t('dbMetadataPage.partitions.detail.bound')}</DataTableHeaderCell>
+                <DataTableHeaderCell className="px-2 py-1 text-right">{t('dbMetadataPage.partitions.detail.rows')}</DataTableHeaderCell>
               </tr>
-            </thead>
-            <tbody>
+            </DataTableHead>
+            <DataTableBody>
               {item.partitions.map((partition) => (
-                <tr key={partition.name} className="border-t border-border font-mono">
-                  <td className="px-2 py-1">{partition.name}</td>
-                  <td className="px-2 py-1">{partition.description || '—'}</td>
-                  <td className="px-2 py-1 text-right tabular-nums">{formatNumber(partition.rows)}</td>
-                </tr>
+                <DataTableRow key={partition.name} className="font-mono">
+                  <DataTableCell className="px-2 py-1">{partition.name}</DataTableCell>
+                  <DataTableCell className="px-2 py-1">{partition.description || '—'}</DataTableCell>
+                  <DataTableCell className="px-2 py-1 text-right tabular-nums">{formatNumber(partition.rows)}</DataTableCell>
+                </DataTableRow>
               ))}
-            </tbody>
-          </table>
+            </DataTableBody>
+          </DataTable>
         </div>
       </div>
       <div className="space-y-2">

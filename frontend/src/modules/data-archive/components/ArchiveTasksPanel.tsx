@@ -3,6 +3,7 @@ import { ChevronRight, CircleStop, Loader2, Pencil, Play, RefreshCw, Trash2 } fr
 import { useTranslation } from 'react-i18next'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
+import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { Pagination } from '@/shared/ui/Pagination'
 import { Switch } from '@/shared/ui/Switch'
 import { i18n } from '@/shared/i18n/i18n'
@@ -117,23 +118,23 @@ export function ArchiveTasksPanel({ canExecute, refreshKey, onEdit, onError, onN
   return <>
     <section className="overflow-hidden rounded-lg border border-border bg-panel">
       <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3"><div><h2 className="text-[15px] font-semibold text-ink">{t('dataArchivePage.tasks.title')}</h2><p className="text-[12px] text-muted">{t('dataArchivePage.tasks.count', { count: total })}</p></div><IconButton label={t('dataArchivePage.tasks.refresh')} onClick={() => void loadTasks()}><RefreshCw className={loading ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} /></IconButton></header>
-      <div className="overflow-x-auto"><table className="w-full min-w-[960px] text-left text-[12px]"><thead className="bg-panel-soft text-muted"><tr>{(['name', 'mode', 'source', 'schedule', 'nextRun', 'active', 'actions'] as const).map((label) => <th key={label} className="px-4 py-2.5 font-medium">{t(`dataArchivePage.tasks.columns.${label}`)}</th>)}</tr></thead>
-        <tbody>{tasks.map((task) => <tr key={task.id} className="border-t border-border align-top">
-          <td className="px-4 py-3 font-semibold text-ink">{task.name}</td>
-          <td className="px-4 py-3">{t(`dataArchivePage.modes.${task.mode}`)}</td>
-          <td className="px-4 py-3 font-mono"><span className="text-ink">{task.source_database}.{task.source_table}</span>{task.dest_table ? <span className="text-muted"> → {task.dest_database}.{task.dest_table}</span> : null}</td>
-          <td className="px-4 py-3">{task.schedule_type === 'cron' ? <><span className="font-mono text-ink">{task.cron_expression}</span><span className="text-muted"> · {task.timezone}</span></> : t('dataArchivePage.schedule.once')}</td>
-          <td className="px-4 py-3 whitespace-nowrap text-muted">{task.schedule_type === 'cron' && task.is_active && task.next_run_at ? formatDateTime(task.next_run_at) : '—'}</td>
-          <td className="px-4 py-3">{task.schedule_type === 'cron' ? <Switch checked={task.is_active} disabled={!canExecute} onChange={(next) => void toggle(task, next)} ariaLabel={t('dataArchivePage.tasks.toggle', { name: task.name })} /> : '—'}</td>
-          <td className="px-4 py-3"><div className="flex gap-1.5">
+      <div className="overflow-x-auto"><DataTable className="w-full min-w-[960px]"><DataTableHead><tr>{(['name', 'mode', 'source', 'schedule', 'nextRun', 'active', 'actions'] as const).map((label) => <DataTableHeaderCell key={label}>{t(`dataArchivePage.tasks.columns.${label}`)}</DataTableHeaderCell>)}</tr></DataTableHead>
+        <DataTableBody>{tasks.map((task) => <DataTableRow key={task.id} className="[&>td]:align-top">
+          <DataTableCell className="font-semibold text-ink">{task.name}</DataTableCell>
+          <DataTableCell>{t(`dataArchivePage.modes.${task.mode}`)}</DataTableCell>
+          <DataTableCell className="font-mono"><span className="text-ink">{task.source_database}.{task.source_table}</span>{task.dest_table ? <span className="text-muted"> → {task.dest_database}.{task.dest_table}</span> : null}</DataTableCell>
+          <DataTableCell>{task.schedule_type === 'cron' ? <><span className="font-mono text-ink">{task.cron_expression}</span><span className="text-muted"> · {task.timezone}</span></> : t('dataArchivePage.schedule.once')}</DataTableCell>
+          <DataTableCell className="whitespace-nowrap text-muted">{task.schedule_type === 'cron' && task.is_active && task.next_run_at ? formatDateTime(task.next_run_at) : '—'}</DataTableCell>
+          <DataTableCell>{task.schedule_type === 'cron' ? <Switch checked={task.is_active} disabled={!canExecute} onChange={(next) => void toggle(task, next)} ariaLabel={t('dataArchivePage.tasks.toggle', { name: task.name })} /> : '—'}</DataTableCell>
+          <DataTableCell><div className="flex gap-1.5">
             <IconButton label={t('dataArchivePage.tasks.view', { name: task.name })} onClick={() => openTask(task)}><ChevronRight className="h-4 w-4" /></IconButton>
             {canExecute ? <>
               <IconButton label={t('dataArchivePage.tasks.run', { name: task.name })} onClick={() => setPending({ action: 'run', task })}><Play className="h-4 w-4" /></IconButton>
               <IconButton label={t('dataArchivePage.tasks.edit', { name: task.name })} onClick={() => onEdit(task)}><Pencil className="h-4 w-4" /></IconButton>
               <IconButton label={t('dataArchivePage.tasks.delete', { name: task.name })} onClick={() => setPending({ action: 'delete', task })}><Trash2 className="h-4 w-4" /></IconButton>
             </> : null}
-          </div></td>
-        </tr>)}</tbody></table>{!loading && tasks.length === 0 ? <p className="px-4 py-10 text-center text-[13px] text-muted">{t('dataArchivePage.tasks.empty')}</p> : null}</div>
+          </div></DataTableCell>
+        </DataTableRow>)}</DataTableBody></DataTable>{!loading && tasks.length === 0 ? <p className="px-4 py-10 text-center text-[13px] text-muted">{t('dataArchivePage.tasks.empty')}</p> : null}</div>
       <div className="border-t border-border px-4 py-3"><Pagination offset={offset} pageSize={PAGE_SIZE} count={tasks.length} total={total} onChange={setOffset} /></div>
     </section>
     {detail ? <div ref={runsSection} className="scroll-mt-4"><TaskRuns detail={detail} canExecute={canExecute} onView={(id) => { scrollTarget.current = 'run'; void loadRun(id) }} onStop={(target) => setPending({ action: 'stop', run: target })} /></div> : null}
@@ -149,16 +150,16 @@ function TaskRuns({ detail, canExecute, onView, onStop }: { detail: { task: Arch
   const { t } = useTranslation()
   return <section className="overflow-hidden rounded-lg border border-border bg-panel">
     <header className="border-b border-border px-4 py-3"><h2 className="text-[15px] font-semibold text-ink">{detail.task.name}</h2><p className="break-all font-mono text-[12px] text-muted">{detail.task.where_clause}</p></header>
-    <div className="overflow-x-auto"><table className="w-full min-w-[860px] text-left text-[12px]"><thead className="bg-panel-soft text-muted"><tr>{(['run', 'trigger', 'status', 'rows', 'started', 'completed', 'actions'] as const).map((label) => <th key={label} className="px-4 py-2.5 font-medium">{t(`dataArchivePage.runs.columns.${label}`)}</th>)}</tr></thead>
-      <tbody>{detail.runs.map((run) => <tr key={run.id} className="border-t border-border align-top">
-        <td className="px-4 py-3 font-mono text-ink">#{run.run_no}</td>
-        <td className="px-4 py-3">{t(`dataArchivePage.runs.trigger.${run.trigger_type}`)}</td>
-        <td className="px-4 py-3"><RunStatus status={run.status} />{run.skip_reason ? <p className="mt-1 text-muted">{skipReason(run.skip_reason)}</p> : null}{run.error_code ? <p className="mt-1 font-mono text-danger">{run.error_code}</p> : null}</td>
-        <td className="px-4 py-3">{rowsSummary(run)}</td>
-        <td className="px-4 py-3 whitespace-nowrap text-muted">{run.started_at ? formatDateTime(run.started_at, true) : '—'}</td>
-        <td className="px-4 py-3 whitespace-nowrap text-muted">{run.completed_at ? formatDateTime(run.completed_at, true) : '—'}</td>
-        <td className="px-4 py-3"><div className="flex gap-1.5"><IconButton label={t('dataArchivePage.runs.view', { id: run.run_no })} onClick={() => onView(run.id)}><ChevronRight className="h-4 w-4" /></IconButton>{canExecute && (run.status === 'queued' || run.status === 'running') ? <IconButton label={t('dataArchivePage.runs.stop', { id: run.run_no })} onClick={() => onStop(run)}><CircleStop className="h-4 w-4" /></IconButton> : null}</div></td>
-      </tr>)}</tbody></table>{detail.runs.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted">{t('dataArchivePage.runs.empty')}</p> : null}</div>
+    <div className="overflow-x-auto"><DataTable className="w-full min-w-[860px]"><DataTableHead><tr>{(['run', 'trigger', 'status', 'rows', 'started', 'completed', 'actions'] as const).map((label) => <DataTableHeaderCell key={label}>{t(`dataArchivePage.runs.columns.${label}`)}</DataTableHeaderCell>)}</tr></DataTableHead>
+      <DataTableBody>{detail.runs.map((run) => <DataTableRow key={run.id} className="[&>td]:align-top">
+        <DataTableCell className="font-mono text-ink">#{run.run_no}</DataTableCell>
+        <DataTableCell>{t(`dataArchivePage.runs.trigger.${run.trigger_type}`)}</DataTableCell>
+        <DataTableCell><RunStatus status={run.status} />{run.skip_reason ? <p className="mt-1 text-muted">{skipReason(run.skip_reason)}</p> : null}{run.error_code ? <p className="mt-1 font-mono text-danger">{run.error_code}</p> : null}</DataTableCell>
+        <DataTableCell>{rowsSummary(run)}</DataTableCell>
+        <DataTableCell className="whitespace-nowrap text-muted">{run.started_at ? formatDateTime(run.started_at, true) : '—'}</DataTableCell>
+        <DataTableCell className="whitespace-nowrap text-muted">{run.completed_at ? formatDateTime(run.completed_at, true) : '—'}</DataTableCell>
+        <DataTableCell><div className="flex gap-1.5"><IconButton label={t('dataArchivePage.runs.view', { id: run.run_no })} onClick={() => onView(run.id)}><ChevronRight className="h-4 w-4" /></IconButton>{canExecute && (run.status === 'queued' || run.status === 'running') ? <IconButton label={t('dataArchivePage.runs.stop', { id: run.run_no })} onClick={() => onStop(run)}><CircleStop className="h-4 w-4" /></IconButton> : null}</div></DataTableCell>
+      </DataTableRow>)}</DataTableBody></DataTable>{detail.runs.length === 0 ? <p className="px-4 py-8 text-center text-[13px] text-muted">{t('dataArchivePage.runs.empty')}</p> : null}</div>
   </section>
 }
 
