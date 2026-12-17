@@ -26,7 +26,7 @@ describe('TableSchemasPage', () => {
 
   it('載入 Export 工作區並切換到需要 Target 的 Sync 工作區', async () => {
     render(<TableSchemasPage />)
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Table Schemas' })).toBeInTheDocument())
+    await screen.findByRole('button', { name: 'Sync' })
 	await waitFor(() => expect(screen.getByText('No schema sync jobs found.')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Target' })).not.toBeInTheDocument()
@@ -38,7 +38,7 @@ describe('TableSchemasPage', () => {
   it('沒有 sync 權限時仍可開啟頁面，但 Sync preview 保持停用', async () => {
     mockedAuth.mockReturnValue({ user: { permissions: ['table_schemas.read'] } } as ReturnType<typeof useAuth>)
     render(<TableSchemasPage />)
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Table Schemas' })).toBeInTheDocument())
+    await screen.findByRole('button', { name: 'Sync' })
     fireEvent.click(screen.getByRole('button', { name: 'Sync' }))
     expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
   })
@@ -156,7 +156,7 @@ describe('TableSchemasPage', () => {
     mockedAPI.previewTableSchemaSync.mockResolvedValue({ database: 'source', tables: [{ name: 'orders', source: { engine: 'InnoDB' }, output: { engine: 'InnoDB' } }], order: ['orders'], external_dependencies: [], warnings: [], script: 'CREATE TABLE `orders` (`id` bigint);', preview_token: 'raw-preview-token', expires_at: '2099-01-01T00:00:00Z' })
     mockedAPI.createTableSchemaSyncJob.mockResolvedValue(schemaJob({ id: 21 }))
     render(<TableSchemasPage />)
-    await screen.findByRole('heading', { name: '資料表結構' })
+    await screen.findByRole('button', { name: '同步' })
     fireEvent.click(screen.getByRole('button', { name: '來源連線' })); fireEvent.click(screen.getByRole('option', { name: 'Primary' }))
     await waitFor(() => expect(mockedAPI.listTableSchemaDatabases).toHaveBeenCalled())
     fireEvent.click(screen.getByRole('button', { name: '來源資料庫' })); fireEvent.click(screen.getByRole('option', { name: 'source' }))
@@ -187,7 +187,7 @@ function prepareMetadata() {
 }
 
 async function selectSource() {
-  await screen.findByRole('heading', { name: 'Table Schemas' })
+  await screen.findByRole('button', { name: 'Sync' })
   fireEvent.click(screen.getByRole('button', { name: 'Source connection' }))
   fireEvent.click(screen.getByRole('option', { name: 'Primary' }))
   await waitFor(() => expect(mockedAPI.listTableSchemaDatabases).toHaveBeenCalled())

@@ -53,10 +53,8 @@ export function DBConnectionDetailPage({ view }: { view: DetailView }) {
 
   return (
     <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
-      <div>
-        <p className="text-[12px] text-muted">{t('dbConnections.title')} / {connection?.name ?? `#${connectionID}`}</p>
-        <h2 className="mt-1 text-[18px] font-semibold text-ink">{connection?.name ?? t('dbConnections.detail.title')}</h2>
-      </div>
+      {/* Which connection this is. The page itself is named by the shell's breadcrumb. */}
+      <h2 className="text-[18px] font-semibold text-ink">{connection?.name ?? t('dbConnections.detail.title')}</h2>
       <PageTabs items={tabs} />
       {error ? <InlineAlert>{error}</InlineAlert> : null}
       {loading ? <LoadingBlock message={t('dbConnections.detail.loading')} className="min-h-[280px] rounded-xl" /> : null}

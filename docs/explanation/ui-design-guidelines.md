@@ -26,7 +26,7 @@
 │ (256px,  │ Breadcrumb：Kit / Products / Product List    │
 │ 可收合)  ├──────────────────────────────────────────────┤
 │          │ 主內容區（獨立捲動容器、max-width 置中）       │
-│ 群組導覽 │   PageHeader + 卡片網格 / 表格 / 表單          │
+│ 群組導覽 │   卡片網格 / 表格 / 表單（頁面不另放標題）     │
 │ 底部用戶 │                                              │
 └──────────┴──────────────────────────────────────────────┘
 ```
@@ -54,7 +54,9 @@
 4. 圖表使用 Recharts（shadcn `Chart` 包裝，需新增依賴），一律灰階配色、淺色格線、無多餘裝飾。
 
 ### 3.2 列表頁（Data Table）
-- **PageHeader**：大標題（text-3xl/4xl font-bold）+ 一行 muted 描述；右側主要 CTA 為**黑底白字按鈕**（icon + 文字，如 "+ Add Products"）。
+- **頁面標題與說明**（2026-12-17 定案）：頁面名稱只出現在 Shell 的 Breadcrumb，頁面說明放在 Breadcrumb 旁的「?」說明（`AppShell` 的 `PAGE_HELP`），內容區不放 h1、大標題或說明段落。每個 routed page 都要有 `PAGE_HELP` 條目；不在側邊欄的頁面在 `ACCOUNT_PAGE_LABEL_KEYS` 登記名稱。瀏覽器分頁標題由 Shell 依頁面名稱設定。詳情頁可用 h2 顯示「這是哪一筆」（例如連線名稱、工單標題），那是資料名稱，不是頁面標題。
+- **外層容器**：`flex min-h-full flex-col gap-3 p-3 sm:p-4`，各頁一致，不另加 `lg:p-6`。
+- **主要 CTA**：放在內容區第一列右側，或篩選列右側。
 - **Tabs**：底線式 tab（如 "All products"）。
 - **篩選列**：左側搜尋框 + 多個下拉篩選（Category / Supplier / Stock level）；右側 "Manage Table"（欄位顯示設定）。
 - **表格**：
@@ -64,7 +66,7 @@
 - 表格下方：分頁器 + 筆數資訊。
 
 ### 3.3 表單頁（Create / Edit）
-- **PageHeader**：標題 + 描述；右側動作列：`Reset`（ghost）、`Save draft`（outline）、`Save Product`（黑色 primary）。
+- 標題與說明同 3.2；右側動作列：`Reset`（ghost）、`Save draft`（outline）、`Save Product`（黑色 primary）。
 - **兩欄布局**（約 2:1）：
   - 主欄：表單卡片分區（如 "Product Info"），每區有標題 + muted 說明。
   - 側欄：次要設定卡片（如 "Pricing"），sticky 跟隨捲動。

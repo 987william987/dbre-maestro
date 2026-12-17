@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
-import { Database, Download, Eye, Loader2, Play } from 'lucide-react'
+import { Download, Eye, Loader2, Play } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { SearchableMultiSelect } from '@/modules/binlog-export/components/SearchableMultiSelect'
 import { SchemaJobsPanel } from '@/modules/table-schemas/components/SchemaJobsPanel'
@@ -93,10 +93,9 @@ export function TableSchemasPage() {
   }
 
   if (loading) return <div className="p-3 sm:p-4"><LoadingBlock message={t('tableSchemasPage.loading')} className="min-h-[360px] rounded-lg border-border bg-panel" /></div>
-  return <div className="space-y-4 p-3 sm:p-4 lg:p-6">
+  return <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
     {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}{notice ? <InlineAlert tone="success">{notice}</InlineAlert> : null}
     <section className="rounded-lg border border-border bg-panel">
-      <header className="flex items-center gap-3 border-b border-border px-4 py-3"><span className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-panel-soft text-muted">{tab === 'export' ? <Download className="h-4 w-4" /> : <Database className="h-4 w-4" />}</span><h1 className="text-lg font-semibold text-ink">{t('tableSchemasPage.title')}</h1></header>
       <PageTabs className="px-4" items={[{ key: 'export', label: t('tableSchemasPage.tabs.export'), active: tab === 'export', onClick: () => setTab('export') }, { key: 'sync', label: t('tableSchemasPage.tabs.sync'), active: tab === 'sync', onClick: () => setTab('sync') }]} />
       <div className="grid gap-4 p-4 xl:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.2fr)]">
         <div className="space-y-4">

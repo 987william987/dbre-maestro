@@ -241,6 +241,11 @@ function formatAuthMethod(method: string | undefined, provider: string | undefin
   return normalizedMethod || t('shell.authMethod.unknown')
 }
 
+const ACCOUNT_PAGE_LABEL_KEYS: Record<string, string> = {
+  '/account/access-scopes': 'accessScopesPage.title',
+  '/account/sessions': 'accountSessionsPage.title',
+}
+
 const PAGE_HELP = [
   {
     match: (pathname: string) => pathname === '/tickets',
@@ -288,6 +293,26 @@ const PAGE_HELP = [
     match: (pathname: string) => pathname === '/dba-tools/binlog-export',
     titleKey: 'pageHelp.binlogExport.title',
     itemsKey: 'pageHelp.binlogExport.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/dashboard',
+    titleKey: 'pageHelp.dashboard.title',
+    itemsKey: 'pageHelp.dashboard.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/dba-tools/slow-queries',
+    titleKey: 'pageHelp.slowQueries.title',
+    itemsKey: 'pageHelp.slowQueries.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/dba-tools/table-schemas',
+    titleKey: 'pageHelp.tableSchemas.title',
+    itemsKey: 'pageHelp.tableSchemas.items',
+  },
+  {
+    match: (pathname: string) => pathname.startsWith('/db-connections/'),
+    titleKey: 'pageHelp.dbConnectionDetail.title',
+    itemsKey: 'pageHelp.dbConnectionDetail.items',
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/data-archive',
@@ -632,8 +657,22 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     if (activeNavChild?.labelKey && activeNavChild.labelKey !== activeNavItem?.labelKey) {
       items.push(t(activeNavChild.labelKey))
     }
+    // Account pages are opened from the user menu, not the sidebar, so they
+    // have no navigation item to take their name from.
+    const accountPageLabelKey = ACCOUNT_PAGE_LABEL_KEYS[location.pathname]
+    if (items.length === 1 && accountPageLabelKey) {
+      items.push(t(accountPageLabelKey))
+    }
     return items
-  }, [activeNavChild, activeNavItem, t])
+  }, [activeNavChild, activeNavItem, location.pathname, t])
+  // Name the browser tab after the page, so several open tabs can be told apart.
+  useEffect(() => {
+    const pageLabel = breadcrumbItems.length > 1 ? breadcrumbItems[breadcrumbItems.length - 1] : ''
+    document.title = pageLabel ? `${pageLabel} · DBRE Maestro` : 'DBRE Maestro'
+    return () => {
+      document.title = 'DBRE Maestro'
+    }
+  }, [breadcrumbItems])
   const headerNotice = useMemo(() => {
     return getReadOnlyHeaderNotice(location.pathname, user.permissions)
   }, [location.pathname, user.permissions])

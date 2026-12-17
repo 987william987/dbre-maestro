@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, FilePlus2, KeyRound, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, KeyRound, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/shared/i18n/i18n'
@@ -356,19 +356,8 @@ export function DashboardPage() {
   const platform = data.platform
 
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 p-3 sm:p-4">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-3 sm:p-4">
       {error ? <InlineAlert>{error}</InlineAlert> : null}
-
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[20px] font-semibold tracking-normal text-ink">{t('dashboard.title')}</h1>
-          <p className="mt-1 text-[12px] text-muted">{t('dashboard.subtitle')}</p>
-        </div>
-        <Link to="/tickets/new" className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90">
-          <FilePlus2 className="h-4 w-4" />
-          {t('dashboard.newTicket')}
-        </Link>
-      </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2 xl:grid-cols-4">
         <KpiCard title={t('dashboard.kpi.myTickets')} value={personal.total} helper={t('dashboard.kpi.myTicketsHelp')} icon={TicketIcon} />

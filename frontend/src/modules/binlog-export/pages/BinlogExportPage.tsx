@@ -231,7 +231,7 @@ export function BinlogExportPage() {
   if (loading) return <div className="p-3 sm:p-4"><LoadingBlock message={t('binlogExportPage.loading.exports')} className="min-h-[360px] rounded-xl border-border bg-panel" /></div>
 
   return (
-    <div className="space-y-5 p-3 sm:p-4 lg:p-6">
+    <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
       {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
       {notice ? <InlineAlert tone="success">{notice}</InlineAlert> : null}
 

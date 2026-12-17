@@ -758,4 +758,26 @@ describe('AppShell notifications', () => {
     expect(vi.mocked(preloadRouteChunk)).toHaveBeenCalledWith('/sql-editor')
   })
 
+  // Every tab used to be titled "DBRE Maestro", so several open tabs could not
+  // be told apart. The tab is named after the page the shell is showing.
+  it('瀏覽器分頁標題跟著目前頁面', async () => {
+    mockUserWithPermissions(['tickets.read', 'sql_editor.read'])
+
+    const view = renderShell('/sql-editor')
+    await waitFor(() => expect(document.title).toBe('SQL Editor · DBRE Maestro'))
+
+    view.unmount()
+    expect(document.title).toBe('DBRE Maestro')
+  })
+
+  // Pages no longer print their own title and description; the shell's "?"
+  // help is the only place a page is explained, so a page without an entry
+  // has no explanation at all.
+  it('原本沒有說明的頁面現在都有「?」說明', async () => {
+    mockUserWithPermissions(['tickets.read', 'table_schemas.read'])
+
+    renderShell('/dba-tools/table-schemas')
+
+    expect(await screen.findByRole('button', { name: /Table Schemas Guide/ })).toBeInTheDocument()
+  })
 })
