@@ -392,7 +392,7 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `DELETE /api/users/{id}/sessions/{sessionID}` | `requireUsersWrite` |
 | `DELETE /api/users/{id}/sessions` | `requireUsersWrite` |
 | `POST /api/users/{id}/mfa/reset` | `requireUsersWrite` |
-| `GET /api/auth-groups` | `requireUsersRead` |
+| `GET /api/auth-groups` | `requireUsersRead`；每個群組回傳權限、DB Scope 與成員（`users`，格式與 `GET /api/auth-groups/{group}` 相同），Users 頁只用這一個請求，不再逐一請求群組 |
 | `POST /api/auth-groups` | `requireUsersWrite` |
 | `GET /api/auth-groups/{group}` | `requireUsersRead` |
 | `PATCH /api/auth-groups/{group}` | `requireUsersWrite` |

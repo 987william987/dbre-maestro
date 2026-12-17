@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -423,6 +424,68 @@ func TestAuthGroupHandlerList(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"name":"developer"`) || !strings.Contains(rec.Body.String(), `"name":"admin"`) {
 		t.Fatalf("body = %s", rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
+// The Users page shows the members of every group. The list used to return
+// only a member count, so the page asked for each group one by one. The list
+// must carry the members itself, in the shape GET /auth-groups/{group} uses,
+// and an empty group must be [] rather than null.
+func TestAuthGroupHandlerListIncludesMembers(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := NewAuthGroupHandler(repository.NewAuthGroupRepo(sqlxDB), repository.NewUserRepo(sqlxDB), nil)
+
+	mock.ExpectQuery(`SELECT id, group_key, name, description, is_system, is_protected`).
+		WillReturnRows(authGroupRows())
+	for index, group := range []model.AuthGroup{model.AuthGroupDeveloper, model.AuthGroupReviewer, model.AuthGroupDBA, model.AuthGroupAdmin} {
+		members := sqlmock.NewRows([]string{"id", "username", "email", "password", "is_setup", "is_protected", "is_active", "created_at", "updated_at"})
+		if index == 0 {
+			members = userRows()
+		}
+		mock.ExpectQuery(`SELECT DISTINCT u\.\*`).
+			WithArgs(group, sqlmock.AnyArg(), group, sqlmock.AnyArg()).
+			WillReturnRows(members)
+		mock.ExpectQuery(`SELECT p\.permission_key`).WillReturnRows(sqlmock.NewRows([]string{"permission_key"}))
+		mock.ExpectQuery(`SELECT db_connection_id`).WillReturnRows(sqlmock.NewRows([]string{"db_connection_id"}))
+	}
+
+	rec := httptest.NewRecorder()
+	handler.List(rec, routeRequest(http.MethodGet, "/auth-groups"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+
+	var got struct {
+		AuthGroups []struct {
+			Name      string `json:"name"`
+			UserCount int    `json:"user_count"`
+			Users     []struct {
+				ID       uint64 `json:"id"`
+				Username string `json:"username"`
+			} `json:"users"`
+		} `json:"auth_groups"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.AuthGroups) != 4 {
+		t.Fatalf("groups = %d, want 4", len(got.AuthGroups))
+	}
+	first := got.AuthGroups[0]
+	if len(first.Users) == 0 || first.UserCount != len(first.Users) || first.Users[0].Username == "" {
+		t.Fatalf("first group members = %+v (user_count %d)", first.Users, first.UserCount)
+	}
+	if strings.Contains(rec.Body.String(), `"users":null`) {
+		t.Fatalf("a group without members must return [], body = %s", rec.Body.String())
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)
