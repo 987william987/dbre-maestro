@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Activity } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useTranslation } from 'react-i18next'
+import { CHART_RESIZE_THROTTLE_MS } from '@/shared/lib/chartResize'
 import { formatNumber, formatUTCDate } from '@/shared/lib/format'
 import type { DashboardOperationTrend, DashboardOperationTrendPoint } from '@/modules/dashboard/api'
 
@@ -93,7 +94,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
         </div>
 
         <div className="relative h-[300px] min-w-0" aria-label={t('dashboard.trend.chartLabel')}>
-          <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+          <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} debounce={CHART_RESIZE_THROTTLE_MS}>
             <LineChart data={trend.points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
               <CartesianGrid vertical={false} stroke="rgb(var(--border))" strokeDasharray="3 3" />
               <XAxis

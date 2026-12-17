@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useTranslation } from 'react-i18next'
+import { CHART_RESIZE_THROTTLE_MS } from '@/shared/lib/chartResize'
 import { formatNumber, getBrowserTimeZone, getDisplayLocale } from '@/shared/lib/format'
 import { SLOW_QUERY_DISPLAY_STATUSES, type SlowQueryDailyNewPoint, type SlowQueryPatternTrendPoint, type SlowQueryTrendPoint } from '@/modules/slow-queries/api'
 import { SLOW_QUERY_STATUS_META, useSlowQueryStatusLabel } from '@/modules/slow-queries/components/SlowQueryStatusBadge'
@@ -62,7 +63,7 @@ export function StatusTrendChart({ items }: { items: SlowQueryTrendPoint[] }) {
 
   return (
     <ChartCard title={t('slowQueriesPage.charts.trendTitle')} subtitle={t('slowQueriesPage.charts.trendSubtitle')} empty={data.length === 0}>
-      <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+      <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} debounce={CHART_RESIZE_THROTTLE_MS}>
         <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <CartesianGrid vertical={false} stroke="rgb(var(--border))" strokeDasharray="3 3" />
           <XAxis dataKey="bucket_hour" axisLine={false} tickLine={false} minTickGap={28} tick={AXIS_TICK} tickFormatter={formatHour} />
@@ -85,7 +86,7 @@ export function DailyNewChart({ items }: { items: SlowQueryDailyNewPoint[] }) {
   const { t } = useTranslation()
   return (
     <ChartCard title={t('slowQueriesPage.charts.dailyNewTitle')} subtitle={t('slowQueriesPage.charts.dailyNewSubtitle')} empty={items.length === 0}>
-      <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+      <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} debounce={CHART_RESIZE_THROTTLE_MS}>
         <BarChart data={items} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <CartesianGrid vertical={false} stroke="rgb(var(--border))" strokeDasharray="3 3" />
           <XAxis dataKey="day" axisLine={false} tickLine={false} minTickGap={16} tick={AXIS_TICK} tickFormatter={formatDay} />
@@ -102,7 +103,7 @@ export function PatternTrendChart({ items }: { items: SlowQueryPatternTrendPoint
   const { t } = useTranslation()
   return (
     <ChartCard title={t('slowQueriesPage.detail.trendTitle')} empty={items.length === 0}>
-      <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+      <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} debounce={CHART_RESIZE_THROTTLE_MS}>
         <BarChart data={items} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <CartesianGrid vertical={false} stroke="rgb(var(--border))" strokeDasharray="3 3" />
           <XAxis dataKey="bucket_hour" axisLine={false} tickLine={false} minTickGap={28} tick={AXIS_TICK} tickFormatter={formatHour} />
