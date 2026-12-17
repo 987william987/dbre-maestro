@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertTriangle, Archive, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
+import { readSidebarCollapsed, SIDEBAR_COLLAPSED_STORAGE_KEY } from '@/app/layout/ShellSkeleton'
+import { preloadRouteChunk } from '@/app/router/routeChunks'
 import { cn } from '@/lib/utils'
 import { listNotifications, listNotificationSummary, markAllNotificationsRead, markNotificationRead } from '@/modules/notifications/api'
 import { openEventStream } from '@/shared/api/client'
 import { hasAnyPermission, TICKET_WORKSPACE_PERMISSIONS } from '@/shared/auth/permissions'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { useLanguage } from '@/shared/i18n/LanguageContext'
 import { SUPPORTED_LOCALES, type AppLocale } from '@/shared/i18n/i18n'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
@@ -417,13 +420,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const [presetOpen, setPresetOpen] = useState(false)
   const [languageOpen, setLanguageOpen] = useState(false)
   const [pageHelpOpen, setPageHelpOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem('dbre-maestro.sidebarCollapsed') === 'true'
-    } catch {
-      return false
-    }
-  })
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
   const [expandedNavKeys, setExpandedNavKeys] = useState<string[]>([])
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [notificationSummary, setNotificationSummary] = useState<NotificationSummary>({ pending: 0, review_required: 0, execution_required: 0 })
@@ -677,7 +674,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
   useEffect(() => {
     try {
-      window.localStorage.setItem('dbre-maestro.sidebarCollapsed', sidebarCollapsed ? 'true' : 'false')
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, sidebarCollapsed ? 'true' : 'false')
     } catch {
       // Ignore storage failures; the sidebar still works for the current session.
     }
@@ -747,7 +744,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
                     if (!hasChildren && item.to) {
                       return (
-                        <NavLink key={item.key} to={item.to} aria-label={t(item.labelKey)} title={sidebarCollapsed ? t(item.labelKey) : undefined} className="group/navitem relative block">
+                        <NavLink key={item.key} to={item.to} onMouseEnter={() => { if (item.to) preloadRouteChunk(item.to) }} onFocus={() => { if (item.to) preloadRouteChunk(item.to) }} aria-label={t(item.labelKey)} title={sidebarCollapsed ? t(item.labelKey) : undefined} className="group/navitem relative block">
                           {({ isActive: linkActive }) => (
                             <>
                               <div
@@ -829,7 +826,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           <div className="ml-5 mt-1 border-l border-border pb-1 pl-3">
                             <div className="flex flex-col gap-0.5">
                               {item.children?.map((child) => (
-                                <NavLink key={child.to} to={child.to} className="block" end>
+                                <NavLink key={child.to} to={child.to} onMouseEnter={() => preloadRouteChunk(child.to)} onFocus={() => preloadRouteChunk(child.to)} className="block" end>
                                   {({ isActive: childActive }) => (
                                     <div
                                       className={cn(
@@ -1312,7 +1309,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             must resolve against this scroll container; otherwise they escape it and grow the document,
             letting the whole window scroll past the h-screen shell. */}
         <main className="relative min-h-0 flex-1 overflow-y-auto bg-page">
-          <Outlet />
+          {/* Inside the shell so the sidebar and header stay put while a page's code downloads. */}
+          <Suspense fallback={<div className="p-3 sm:p-4"><LoadingBlock className="min-h-[320px] rounded-xl" /></div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
