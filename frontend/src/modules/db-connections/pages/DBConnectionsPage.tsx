@@ -396,6 +396,8 @@ export function DBConnectionsPage() {
       <DataTableSurface>
             {loading ? (
               <LoadingBlock message={t('dbConnections.list.loading')} className="h-48 rounded-none border-0 bg-transparent" />
+            ) : loadError && connections.length === 0 ? (
+              <EmptyBlock>{t('common.loadFailed')}</EmptyBlock>
             ) : sortedConnections.length === 0 ? (
               <EmptyBlock>
                 {connections.length === 0 ? t('dbConnections.list.empty') : t('dbConnections.list.noMatches')}

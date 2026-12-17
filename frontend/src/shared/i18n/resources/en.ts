@@ -1,5 +1,7 @@
 export const en = {
   common: {
+    noData: "No data.",
+    loadFailed: "Could not load the data. Reload the page to try again.",
     actions: { confirm: 'Confirm', cancel: 'Cancel', processing: 'Processing…' },
     loading: 'Loading...',
     pagination: { range: 'Showing {{from}}–{{to}}', rangeWithTotal: 'Showing {{from}}–{{to}} of {{total}}', previous: 'Previous', next: 'Next' },

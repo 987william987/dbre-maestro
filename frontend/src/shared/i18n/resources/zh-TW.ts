@@ -1,5 +1,7 @@
 export const zhTW = {
   common: {
+    noData: "目前沒有資料。",
+    loadFailed: "無法載入資料，請重新整理頁面再試一次。",
     actions: { confirm: '確認', cancel: '取消', processing: '處理中…' },
     loading: '載入中...',
     pagination: { range: '顯示第 {{from}}–{{to}} 筆', rangeWithTotal: '顯示第 {{from}}–{{to}} 筆，共 {{total}} 筆', previous: '上一頁', next: '下一頁' },

@@ -116,6 +116,8 @@ export function DBMetadataPartitionsPage() {
       <DataTableSurface>
         {loading ? (
           <LoadingBlock message={t('dbMetadataPage.partitions.loading')} className="min-h-[320px] rounded-none border-0 bg-transparent" />
+        ) : error && items.length === 0 ? (
+          <EmptyBlock>{t('common.loadFailed')}</EmptyBlock>
         ) : items.length === 0 ? (
           <EmptyBlock>
             {t('dbMetadataPage.partitions.empty')}

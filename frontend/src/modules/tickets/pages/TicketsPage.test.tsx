@@ -645,4 +645,17 @@ describe('TicketsPage — 先顯示上次看到的列表', () => {
     expect(screen.queryByText('T-OLD')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toBeInTheDocument()
   })
+
+  // "No tickets" and "could not load tickets" are different facts. Showing the
+  // empty state under a load error tells the user there is nothing, when the
+  // truth is that we do not know.
+  it('第一次載入就失敗時顯示載入失敗，而不是「沒有工單」的空狀態', async () => {
+    mockedListTickets.mockRejectedValueOnce(new Error('boom'))
+
+    renderList()
+
+    expect(await screen.findByText('Failed to load tickets. Please try again.')).toBeInTheDocument()
+    expect(screen.getByText('Could not load the data. Reload the page to try again.')).toBeInTheDocument()
+    expect(screen.queryByText('No ticket history yet')).not.toBeInTheDocument()
+  })
 })

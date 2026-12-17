@@ -151,10 +151,11 @@ function DistributionBar({ item, total }: { item: DashboardCount; total: number 
   )
 }
 
-function CountList({ items, empty = 'No data.' }: { items: DashboardCount[]; empty?: string }) {
+function CountList({ items, empty }: { items: DashboardCount[]; empty?: string }) {
+  const { t } = useTranslation()
   const total = items.reduce((sum, item) => sum + item.count, 0)
   if (items.length === 0) {
-    return <p className="text-[12px] text-muted">{empty}</p>
+    return <EmptyBlock size="compact">{empty ?? t('common.noData')}</EmptyBlock>
   }
   return (
     <div className="grid gap-3">
@@ -163,10 +164,10 @@ function CountList({ items, empty = 'No data.' }: { items: DashboardCount[]; emp
   )
 }
 
-function UserCountList({ items, empty = 'No data.' }: { items: DashboardUserCount[]; empty?: string }) {
+function UserCountList({ items, empty }: { items: DashboardUserCount[]; empty?: string }) {
   const { t } = useTranslation()
   if (items.length === 0) {
-    return <p className="text-[12px] text-muted">{empty}</p>
+    return <EmptyBlock size="compact">{empty ?? t('common.noData')}</EmptyBlock>
   }
   return (
     <div className="grid gap-2">
@@ -287,7 +288,7 @@ function AccessTable({ scopes, renewableConnectionIDs }: { scopes: DashboardQuer
 function TicketTypeDistribution({ summary }: { summary: DashboardTicketSummary }) {
   const { t } = useTranslation()
   if (summary.by_type.length === 0) {
-    return <p className="text-[12px] text-muted">{t('dashboard.noTicketData')}</p>
+    return <EmptyBlock size="compact">{t('dashboard.noTicketData')}</EmptyBlock>
   }
   return (
     <div className="grid gap-3">

@@ -309,6 +309,8 @@ export function DBMetadataInventoryPage() {
       <DataTableSurface>
         {loading ? (
           <LoadingBlock message={t('dbMetadataPage.inventory.loading')} className="min-h-[320px] rounded-none border-0 bg-transparent" />
+        ) : error && items.length === 0 ? (
+          <EmptyBlock>{t('common.loadFailed')}</EmptyBlock>
         ) : filteredItems.length === 0 ? (
           <EmptyBlock>
             {t('dbMetadataPage.inventory.empty')}

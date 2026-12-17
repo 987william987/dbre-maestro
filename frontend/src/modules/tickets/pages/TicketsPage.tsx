@@ -12,6 +12,7 @@ import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import type { TicketStatus, TicketType } from '@/shared/types/ticket'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
@@ -482,6 +483,8 @@ function TicketList() {
       <DataTableSurface>
         {!loaded ? (
           <LoadingBlock message={t('tickets.list.loading')} className="h-[320px] rounded-none border-0 bg-transparent" />
+        ) : error && tickets.length === 0 ? (
+          <EmptyBlock>{t('common.loadFailed')}</EmptyBlock>
         ) : tickets.length === 0 ? (
           <div className="bg-panel">
             <EmptyState variant={hasActiveFilters ? 'search' : 'history'} />
@@ -631,8 +634,8 @@ function ChangePlanList() {
     </section>
     {loadError || error ? <InlineAlert>{loadError || error}</InlineAlert> : null}
     <DataTableSurface>
-      {loading ? <LoadingBlock message={t('tickets.changePlans.loading')} className="h-[320px] rounded-none border-0 bg-transparent" /> : plans.length === 0 ? (
-        <div className="bg-panel px-6 py-16 text-center text-[13px] text-muted">{t('tickets.changePlans.empty')}</div>
+      {loading ? <LoadingBlock message={t('tickets.changePlans.loading')} className="h-[320px] rounded-none border-0 bg-transparent" /> : loadError && plans.length === 0 ? <EmptyBlock>{t('common.loadFailed')}</EmptyBlock> : plans.length === 0 ? (
+        <EmptyBlock>{t('tickets.changePlans.empty')}</EmptyBlock>
       ) : <DataTableScroll aria-busy={plansQuery.stale} className={plansQuery.stale ? STALE_ROWS_CLASS : undefined}>
         <DataTable className="min-w-[1280px] table-fixed">
           <colgroup><col className="w-[44px]" /><col className="w-[230px]" /><col className="w-[220px]" /><col className="w-[280px]" /><col className="w-[130px]" /><col className="w-[130px]" /><col className="w-[140px]" /><col className="w-[170px]" /></colgroup>

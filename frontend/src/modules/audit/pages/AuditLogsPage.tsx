@@ -10,6 +10,7 @@ import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import type { AuditLog } from '@/shared/types/audit'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { Pagination } from '@/shared/ui/Pagination'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -289,8 +290,10 @@ export function AuditLogsPage() {
       <DataTableSurface>
         {loading ? (
           <LoadingBlock message={t('auditLogsPage.loading')} className="h-60 rounded-none border-0" />
+        ) : error && logs.length === 0 ? (
+          <EmptyBlock>{t('common.loadFailed')}</EmptyBlock>
         ) : logs.length === 0 ? (
-          <div className="flex h-60 items-center justify-center text-sm text-muted">{t('auditLogsPage.empty')}</div>
+          <EmptyBlock>{t('auditLogsPage.empty')}</EmptyBlock>
         ) : (
           <DataTableScroll aria-busy={logsQuery.stale} className={logsQuery.stale ? STALE_ROWS_CLASS : undefined}>
             <DataTable>

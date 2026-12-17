@@ -1,5 +1,7 @@
 export const zhCN = {
   common: {
+    noData: "暂无数据。",
+    loadFailed: "无法加载数据，请刷新页面后重试。",
     actions: { confirm: '确认', cancel: '取消', processing: '处理中…' },
     loading: '加载中...',
     pagination: { range: '显示第 {{from}}–{{to}} 条', rangeWithTotal: '显示第 {{from}}–{{to}} 条，共 {{total}} 条', previous: '上一页', next: '下一页' },
