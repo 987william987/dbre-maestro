@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { configureApiClient, withApiPath } from '@/shared/api/client'
+import { clearPageCache } from '@/shared/lib/pageCache'
 import type { AuthStatus, CurrentAuthGroup, CurrentUser } from '@/shared/types/auth'
 
 type LoginParams = {
@@ -152,6 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshPromiseRef = useRef<Promise<RefreshedSession | null> | null>(null)
 
   const clearAuth = useCallback(() => {
+    clearPageCache()
     setAccessToken(null)
     setUser(null)
     setStatus('anonymous')

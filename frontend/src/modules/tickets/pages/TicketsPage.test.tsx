@@ -16,6 +16,8 @@ vi.mock('@/modules/tickets/api', () => ({
 import { useAuth } from '@/shared/auth/AuthContext'
 import { getChangePlan, listChangePlans, listTickets } from '@/modules/tickets/api'
 import { DEFAULT_LOCALE, i18n } from '@/shared/i18n/i18n'
+import { clearPageCache } from '@/shared/lib/pageCache'
+import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 
 const mockedUseAuth = vi.mocked(useAuth)
 const mockedListTickets = vi.mocked(listTickets)
@@ -30,6 +32,7 @@ function selectOption(label: string, option: string) {
 describe('TicketsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearPageCache()
   })
 
   it('lists owned change plans and links to the live stage progress page', async () => {
@@ -543,5 +546,103 @@ describe('TicketsPage', () => {
     } finally {
       await i18n.changeLanguage(DEFAULT_LOCALE)
     }
+  })
+})
+
+// Coming back to the list (from a ticket, from another page) should show what
+// was there a moment ago instead of a skeleton, then quietly catch up.
+describe('TicketsPage — 先顯示上次看到的列表', () => {
+  function ticket(id: number, ticketNo: string, status: string) {
+    return {
+      id,
+      ticket_no: ticketNo,
+      title: `title ${ticketNo}`,
+      description: null,
+      ticket_type: 'ddl',
+      db_connection_name: 'conn',
+      database_name: 'db',
+      status,
+      submitter_id: 1,
+      submitter_name: 'alice',
+      created_at: '2026-12-17T00:00:00Z',
+      updated_at: '2026-12-17T00:00:00Z',
+    } as never
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function renderList() {
+    return render(<MemoryRouter><TicketsPage /></MemoryRouter>)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearPageCache()
+    mockedUseAuth.mockReturnValue({ status: 'authenticated', isAuthenticated: true, user: null, accessToken: 'token', login: vi.fn(), logout: vi.fn(), clearAuth: vi.fn() } as never)
+  })
+
+  it('回到列表時立即顯示上次的資料，同時仍向伺服器要最新的並換上', async () => {
+    mockedListTickets.mockResolvedValueOnce({ tickets: [ticket(1, 'T-OLD', 'pending_review')], total: 1, limit: 20, offset: 0 })
+    const first = renderList()
+    expect(await screen.findByText('T-OLD')).toBeInTheDocument()
+    first.unmount()
+
+    const refetch = deferred<Awaited<ReturnType<typeof listTickets>>>()
+    mockedListTickets.mockReturnValueOnce(refetch.promise)
+    renderList()
+
+    // No waiting: the previous rows are on screen before the refetch answers.
+    expect(screen.getByText('T-OLD')).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    await waitFor(() => expect(mockedListTickets).toHaveBeenCalledTimes(2))
+
+    refetch.resolve({ tickets: [ticket(2, 'T-NEW', 'pending_execution')], total: 1, limit: 20, offset: 0 })
+    expect(await screen.findByText('T-NEW')).toBeInTheDocument()
+    expect(screen.queryByText('T-OLD')).not.toBeInTheDocument()
+  })
+
+  it('即時更新觸發重新載入時，原本的資料列留在畫面上而不是變回骨架', async () => {
+    mockedListTickets.mockResolvedValueOnce({ tickets: [ticket(1, 'T-001', 'pending_review')], total: 1, limit: 20, offset: 0 })
+    renderList()
+    expect(await screen.findByText('T-001')).toBeInTheDocument()
+
+    const refetch = deferred<Awaited<ReturnType<typeof listTickets>>>()
+    mockedListTickets.mockReturnValueOnce(refetch.promise)
+    fireEvent(window, new CustomEvent(MAESTRO_REALTIME_EVENT, { detail: { event: 'ticket.updated' } }))
+    await waitFor(() => expect(mockedListTickets).toHaveBeenCalledTimes(2))
+
+    expect(screen.getByText('T-001')).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    refetch.resolve({ tickets: [ticket(1, 'T-001', 'pending_execution'), ticket(2, 'T-002', 'pending_review')], total: 2, limit: 20, offset: 0 })
+    expect(await screen.findByText('T-002')).toBeInTheDocument()
+  })
+
+  // A failed refetch means the remembered rows can no longer be trusted (the
+  // session may have lost access). The next visit must not present them as
+  // current.
+  it('背景更新失敗時顯示錯誤，且下次進來不再拿這份舊資料當開場', async () => {
+    mockedListTickets.mockResolvedValueOnce({ tickets: [ticket(1, 'T-OLD', 'pending_review')], total: 1, limit: 20, offset: 0 })
+    const first = renderList()
+    expect(await screen.findByText('T-OLD')).toBeInTheDocument()
+    first.unmount()
+
+    mockedListTickets.mockRejectedValueOnce(new Error('boom'))
+    const second = renderList()
+    expect(await screen.findByText('Failed to load tickets. Please try again.')).toBeInTheDocument()
+    second.unmount()
+
+    mockedListTickets.mockReturnValueOnce(new Promise(() => undefined))
+    renderList()
+    expect(screen.queryByText('T-OLD')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeInTheDocument()
   })
 })

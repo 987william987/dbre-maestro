@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '@/shared/api/client'
+import { readPageCache, writePageCache } from '@/shared/lib/pageCache'
 import { AuthProvider, useAuth } from './AuthContext'
 
 // A second tab (e.g. one opened from a Lark ticket link) can race an
@@ -206,5 +207,29 @@ describe('AuthContext bootstrap — 換憑證回應已帶使用者資料', () =>
     })
     expect(screen.getByTestId('username').textContent).toBe('bob')
     expect(fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/auth/me'))).toHaveLength(1)
+  })
+})
+
+// Remembered page data belongs to the signed-in user. If it survived the end
+// of the session, the next person to sign in on this tab would briefly see it.
+describe('AuthContext — 登入狀態結束時清空頁面暫存', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('換憑證失敗（等同被登出）後，先前暫存的頁面資料不再存在', async () => {
+    writePageCache('tickets:previous-user', { total: 3 })
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, { error: 'refresh token expired or revoked' })))
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toBe('anonymous')
+    })
+    expect(readPageCache('tickets:previous-user')).toBeUndefined()
   })
 })

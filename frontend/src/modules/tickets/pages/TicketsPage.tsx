@@ -8,6 +8,7 @@ import { ApiError } from '@/shared/api/client'
 import { cn } from '@/lib/utils'
 import { formatDateTime, getDisplayLocale } from '@/shared/lib/format'
 import { i18n } from '@/shared/i18n/i18n'
+import { dropPageCache, readPageCache, writePageCache } from '@/shared/lib/pageCache'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import type { TicketStatus, TicketType } from '@/shared/types/ticket'
@@ -123,6 +124,12 @@ type TicketFilters = {
   to: string
 }
 
+type TicketListPage = { tickets: TicketListItem[]; total: number }
+
+function ticketListCacheKey(filters: TicketFilters, offset: number) {
+  return `tickets:${JSON.stringify({ filters, offset })}`
+}
+
 const EMPTY_FILTERS: TicketFilters = {
   ticketNo: '',
   title: '',
@@ -147,11 +154,18 @@ export function ChangePlansPage() { return <ChangePlanList /> }
 
 function TicketList() {
   const { t } = useTranslation()
-  const [tickets, setTickets] = useState<TicketListItem[]>([])
-  const [total, setTotal] = useState(0)
+  // Start from what this list showed last time, if anything, and refetch in
+  // the background; the skeleton is only for when there is nothing to show.
+  const [initialPage] = useState(() => readPageCache<TicketListPage>(ticketListCacheKey(EMPTY_FILTERS, 0)))
+  const [tickets, setTickets] = useState<TicketListItem[]>(initialPage?.tickets ?? [])
+  const [total, setTotal] = useState(initialPage?.total ?? 0)
   const [filters, setFilters] = useState<TicketFilters>(EMPTY_FILTERS)
   const [offset, setOffset] = useState(0)
-  const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(initialPage !== undefined)
+  // True while the rows on screen may not match the server: a refetch is in
+  // flight, or the last one failed.
+  const [stale, setStale] = useState(true)
+  const requestSeqRef = useRef(0)
   const [error, setError] = useState('')
   const [visibleColumns, setVisibleColumns] = useState<TicketColumnKey[]>(DEFAULT_VISIBLE_COLUMNS)
   const [columnMenuOpen, setColumnMenuOpen] = useState(false)
@@ -164,8 +178,17 @@ function TicketList() {
   const debouncedQuery = useDebouncedValue(query, 300)
 
   async function loadTickets(nextFilters: TicketFilters, nextOffset: number) {
-    setLoading(true)
+    const cacheKey = ticketListCacheKey(nextFilters, nextOffset)
+    const requestSeq = ++requestSeqRef.current
+    setStale(true)
     setError('')
+
+    const cachedPage = readPageCache<TicketListPage>(cacheKey)
+    if (cachedPage) {
+      setTickets(cachedPage.tickets)
+      setTotal(cachedPage.total)
+      setLoaded(true)
+    }
 
     try {
       const response = await listTickets({
@@ -181,12 +204,25 @@ function TicketList() {
         limit: PAGE_SIZE,
         offset: nextOffset,
       })
-      setTickets(Array.isArray(response.tickets) ? response.tickets : [])
-      setTotal(response.total)
+      const page: TicketListPage = { tickets: Array.isArray(response.tickets) ? response.tickets : [], total: response.total }
+      writePageCache(cacheKey, page)
+      // A slower, older request must not overwrite a newer one's rows.
+      if (requestSeq !== requestSeqRef.current) {
+        return
+      }
+      setTickets(page.tickets)
+      setTotal(page.total)
+      setStale(false)
     } catch (loadError) {
+      dropPageCache(cacheKey)
+      if (requestSeq !== requestSeqRef.current) {
+        return
+      }
       setError(loadError instanceof ApiError ? loadError.message : i18n.t('tickets.list.loadFailed'))
     } finally {
-      setLoading(false)
+      if (requestSeq === requestSeqRef.current) {
+        setLoaded(true)
+      }
     }
   }
 
@@ -487,14 +523,14 @@ function TicketList() {
       {error ? <InlineAlert>{error}</InlineAlert> : null}
 
       <DataTableSurface>
-        {loading ? (
+        {!loaded ? (
           <LoadingBlock message={t('tickets.list.loading')} className="h-[320px] rounded-none border-0 bg-transparent" />
         ) : tickets.length === 0 ? (
           <div className="bg-panel">
             <EmptyState variant={hasActiveFilters ? 'search' : 'history'} />
           </div>
         ) : (
-          <DataTableScroll>
+          <DataTableScroll aria-busy={stale} className={stale ? 'opacity-60 transition-opacity delay-300 duration-200' : undefined}>
             <DataTable className="min-w-[1460px] table-fixed">
               <colgroup>
                 {visibleColumns.includes('ticketNo') ? <col className="w-[230px]" /> : null}
