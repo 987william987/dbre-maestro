@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
-import { Database, Download, Eye, Loader2, Play } from 'lucide-react'
+import { Download, Eye, Loader2, Play } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { SearchableMultiSelect } from '@/modules/binlog-export/components/SearchableMultiSelect'
 import { SchemaJobsPanel } from '@/modules/table-schemas/components/SchemaJobsPanel'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -13,6 +14,7 @@ import { PageTabs } from '@/shared/ui/PageTabs'
 import { Switch } from '@/shared/ui/Switch'
 import { i18n } from '@/shared/i18n/i18n'
 import { createTableSchemaSyncJob, downloadTableSchemaExport, listTableSchemaConnections, listTableSchemaDatabases, listTableSchemaTables, previewTableSchemaExport, previewTableSchemaSync, type TableSchemaConnection, type TableSchemaExportRequest, type TableSchemaPreview, type TableSchemaSyncPreview, type TableSchemaSyncRequest, type TableSchemaTransformation } from '@/modules/table-schemas/api'
+import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 
 type Tab = 'export' | 'sync'
 type Draft = { sourceConnection: string; sourceDatabase: string; tables: string[]; targetConnection: string; targetDatabase: string; transformation: TableSchemaTransformation }
@@ -93,10 +95,9 @@ export function TableSchemasPage() {
   }
 
   if (loading) return <div className="p-3 sm:p-4"><LoadingBlock message={t('tableSchemasPage.loading')} className="min-h-[360px] rounded-lg border-border bg-panel" /></div>
-  return <div className="space-y-4 p-3 sm:p-4 lg:p-6">
+  return <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
     {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}{notice ? <InlineAlert tone="success">{notice}</InlineAlert> : null}
     <section className="rounded-lg border border-border bg-panel">
-      <header className="flex items-center gap-3 border-b border-border px-4 py-3"><span className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-panel-soft text-muted">{tab === 'export' ? <Download className="h-4 w-4" /> : <Database className="h-4 w-4" />}</span><h1 className="text-lg font-semibold text-ink">{t('tableSchemasPage.title')}</h1></header>
       <PageTabs className="px-4" items={[{ key: 'export', label: t('tableSchemasPage.tabs.export'), active: tab === 'export', onClick: () => setTab('export') }, { key: 'sync', label: t('tableSchemasPage.tabs.sync'), active: tab === 'sync', onClick: () => setTab('sync') }]} />
       <div className="grid gap-4 p-4 xl:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.2fr)]">
         <div className="space-y-4">
@@ -120,9 +121,9 @@ function Transformation({ value, onChange }: { value: TableSchemaTransformation;
 }
 function PreviewPanel({ preview, tab, busy, canSync, onDownload, onSync }: { preview: TableSchemaPreview | TableSchemaSyncPreview | null; tab: Tab; busy: boolean; canSync: boolean; onDownload: () => void; onSync: () => void }) {
   const { t } = useTranslation()
-  if (!preview) return <div className="grid min-h-[420px] place-items-center rounded-lg border border-dashed border-border bg-panel-soft/40 p-6 text-center text-sm text-muted">{t('tableSchemasPage.preview.empty')}</div>
+  if (!preview) return <EmptyBlock className="m-0 min-h-[420px]">{t('tableSchemasPage.preview.empty')}</EmptyBlock>
   const columns = ['table', 'engine', 'charset', 'collation', 'rowFormat'] as const
-  return <div className="min-w-0 overflow-hidden rounded-lg border border-border"><div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3"><div><h2 className="text-[14px] font-semibold text-ink">{t('tableSchemasPage.preview.title')}</h2><p className="text-[12px] text-muted">{t('tableSchemasPage.preview.order')}: {preview.order.join(' → ')}</p></div><button type="button" disabled={busy || (tab === 'sync' && !canSync)} onClick={tab === 'export' ? onDownload : onSync} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white disabled:opacity-50">{tab === 'export' ? <Download className="h-4 w-4" /> : <Play className="h-4 w-4" />}{tab === 'export' ? t('tableSchemasPage.actions.download') : t('tableSchemasPage.actions.queueSync')}</button></div>{preview.warnings.map((warning) => <div key={warning} className="border-b border-border px-4 py-2 text-[12px] text-warning">{warning}</div>)}<div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-[12px]"><thead className="bg-panel-soft text-muted"><tr>{columns.map((name) => <th key={name} className="px-4 py-2.5 font-medium">{t(`tableSchemasPage.preview.columns.${name}`)}</th>)}</tr></thead><tbody>{preview.tables.map((table) => <tr key={table.name} className="border-t border-border"><td className="px-4 py-3 font-mono text-ink">{table.name}</td><td className="px-4 py-3">{table.output.engine || '—'}</td><td className="px-4 py-3">{table.output.charset || '—'}</td><td className="px-4 py-3">{table.output.collation || '—'}</td><td className="px-4 py-3">{table.output.row_format || '—'}</td></tr>)}</tbody></table></div><pre className="max-h-[360px] overflow-auto border-t border-border bg-code p-4 text-[12px] leading-5 text-code-foreground">{preview.script}</pre></div>
+  return <div className="min-w-0 overflow-hidden rounded-lg border border-border"><div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3"><div><h2 className="text-[14px] font-semibold text-ink">{t('tableSchemasPage.preview.title')}</h2><p className="text-[12px] text-muted">{t('tableSchemasPage.preview.order')}: {preview.order.join(' → ')}</p></div><button type="button" disabled={busy || (tab === 'sync' && !canSync)} onClick={tab === 'export' ? onDownload : onSync} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white disabled:opacity-50">{tab === 'export' ? <Download className="h-4 w-4" /> : <Play className="h-4 w-4" />}{tab === 'export' ? t('tableSchemasPage.actions.download') : t('tableSchemasPage.actions.queueSync')}</button></div>{preview.warnings.map((warning) => <div key={warning} className="border-b border-border px-4 py-2 text-[12px] text-warning">{warning}</div>)}<div className="overflow-x-auto"><DataTable className="w-full min-w-[620px]"><DataTableHead><tr>{columns.map((name) => <DataTableHeaderCell key={name}>{t(`tableSchemasPage.preview.columns.${name}`)}</DataTableHeaderCell>)}</tr></DataTableHead><DataTableBody>{preview.tables.map((table) => <DataTableRow key={table.name}><DataTableCell className="font-mono text-ink">{table.name}</DataTableCell><DataTableCell>{table.output.engine || '—'}</DataTableCell><DataTableCell>{table.output.charset || '—'}</DataTableCell><DataTableCell>{table.output.collation || '—'}</DataTableCell><DataTableCell>{table.output.row_format || '—'}</DataTableCell></DataTableRow>)}</DataTableBody></DataTable></div><pre className="max-h-[360px] overflow-auto border-t border-border bg-code p-4 text-[12px] leading-5 text-code-foreground">{preview.script}</pre></div>
 }
 function Panel({ title, children }: { title: string; children: ReactNode }) { return <section className="space-y-3 rounded-lg border border-border p-4"><h2 className="text-[14px] font-semibold text-ink">{title}</h2>{children}</section> }
 function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="grid gap-1.5 text-[12px] font-medium text-muted"><span>{label}</span>{children}</label> }

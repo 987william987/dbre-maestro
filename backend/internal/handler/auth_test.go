@@ -946,6 +946,50 @@ func TestAuthHandlerRefreshRateLimit(t *testing.T) {
 	}
 }
 
+// Colleagues in one office share a public address. If refreshes were counted
+// per address, a release (everyone reloads) would push the office over the
+// limit and sign people out. Each user has their own allowance instead.
+func TestAuthHandlerRefreshLimitIsPerUserNotPerAddress(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := NewAuthHandler(repository.NewUserRepo(sqlxDB), repository.NewSessionRepo(sqlxDB), nil, []byte("secret"))
+	handler.refreshUserRateLimiter = newRequestRateLimiter(1, time.Minute)
+	now := time.Now().UTC()
+
+	refresh := func(rawToken string, userID uint64) int {
+		tokenHash := auth.HashRefreshToken(rawToken)
+		// An expired session is enough: the per-user check runs right after the lookup.
+		mock.ExpectQuery(`SELECT \* FROM sessions WHERE token_hash = \?`).
+			WithArgs(tokenHash).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "token_hash", "expires_at", "created_at"}).
+				AddRow(userID, userID, tokenHash, now.Add(-time.Hour), now.Add(-2*time.Hour)))
+		req := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
+		req.RemoteAddr = "203.0.113.7:40000" // the same office address for everyone
+		req.AddCookie(&http.Cookie{Name: "refresh_token", Value: rawToken})
+		rec := httptest.NewRecorder()
+		handler.Refresh(rec, req)
+		return rec.Code
+	}
+
+	if code := refresh("alice-token", 1); code != http.StatusUnauthorized {
+		t.Fatalf("alice first refresh = %d, want %d (expired session)", code, http.StatusUnauthorized)
+	}
+	if code := refresh("bob-token", 2); code != http.StatusUnauthorized {
+		t.Fatalf("bob refresh = %d; another user at the same address must not be rate limited", code)
+	}
+	if code := refresh("alice-token", 1); code != http.StatusTooManyRequests {
+		t.Fatalf("alice second refresh = %d, want %d", code, http.StatusTooManyRequests)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
 func TestAuthHandlerVerifyMFAMarksChallengeUsed(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -1140,6 +1184,105 @@ func TestAuthHandlerVerifyMFARateLimit(t *testing.T) {
 	handler.VerifyMFA(secondRec, secondReq)
 	if secondRec.Code != http.StatusTooManyRequests {
 		t.Fatalf("second status = %d, want %d, body=%s", secondRec.Code, http.StatusTooManyRequests, secondRec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
+// The page boot used to call POST /auth/refresh and then GET /auth/me in
+// series. Refresh now carries the same "who am I" payload so the frontend can
+// skip the second round trip; if this field disappears every page load pays
+// one extra request again.
+func TestAuthHandlerRefreshReturnsCurrentUser(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := NewAuthHandler(repository.NewUserRepo(sqlxDB), repository.NewSessionRepo(sqlxDB), nil, []byte("secret"))
+	rawToken := "valid-refresh-token"
+	tokenHash := auth.HashRefreshToken(rawToken)
+	userID := uint64(42)
+	now := time.Now().UTC()
+	userRows := func() *sqlmock.Rows {
+		return sqlmock.NewRows([]string{"id", "username", "email", "password", "is_setup", "is_protected", "is_active", "created_at", "updated_at"}).
+			AddRow(userID, "alice", "alice@example.com", "hash", 0, 0, 1, now, now)
+	}
+
+	mock.ExpectQuery(`SELECT \* FROM sessions WHERE token_hash = \?`).
+		WithArgs(tokenHash).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "token_hash", "user_agent", "ip_address", "auth_method", "auth_provider", "expires_at", "revoked_at", "created_at"}).
+			AddRow(uint64(5), userID, tokenHash, "browser", "10.0.0.3", "sso", "authentik", now.Add(time.Hour), nil, now.Add(-time.Hour)))
+	mock.ExpectExec(`UPDATE sessions SET revoked_at = \? WHERE token_hash = \? AND revoked_at IS NULL`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT \* FROM users WHERE id = \?`).WithArgs(userID).WillReturnRows(userRows())
+	mock.ExpectExec(`INSERT INTO sessions`).WillReturnResult(sqlmock.NewResult(6, 1))
+	mock.ExpectQuery(`SELECT \* FROM sessions WHERE id = \?`).
+		WithArgs(int64(6)).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "token_hash", "auth_method", "auth_provider", "expires_at", "created_at"}).
+			AddRow(uint64(6), userID, "new-hash", "sso", "authentik", now.Add(time.Hour), now))
+	mock.ExpectQuery(`SELECT DISTINCT ag\.id, ag\.group_key, ag\.name, ag\.is_system, ag\.is_protected`).
+		WithArgs(userID, sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "group_key", "name", "is_system", "is_protected"}).
+			AddRow(3, "dba", "DBA", 1, 0))
+	mock.ExpectQuery(`SELECT \* FROM users WHERE id = \?`).WithArgs(userID).WillReturnRows(userRows())
+	mock.ExpectQuery(`SELECT EXISTS \(`).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(`SELECT DISTINCT permission_key FROM`).
+		WillReturnRows(sqlmock.NewRows([]string{"permission_key"}).AddRow("tickets.review"))
+	mock.ExpectQuery(`SELECT \* FROM users WHERE id = \?`).WithArgs(userID).WillReturnRows(userRows())
+	mock.ExpectQuery(`SELECT EXISTS \(`).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(`SELECT DISTINCT db_connection_id FROM`).
+		WillReturnRows(sqlmock.NewRows([]string{"db_connection_id"}).AddRow(7))
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
+	req.AddCookie(&http.Cookie{Name: "refresh_token", Value: rawToken})
+	rec := httptest.NewRecorder()
+	handler.Refresh(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var got struct {
+		AccessToken string `json:"access_token"`
+		User        *struct {
+			ID         uint64 `json:"id"`
+			Username   string `json:"username"`
+			IsActive   bool   `json:"is_active"`
+			AuthGroups []struct {
+				GroupKey string `json:"group_key"`
+			} `json:"auth_groups"`
+			Permissions     []string `json:"permissions"`
+			DBConnectionIDs []uint64 `json:"db_connection_ids"`
+			AuthMethod      string   `json:"auth_method"`
+			AuthProvider    string   `json:"auth_provider"`
+		} `json:"user"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got.AccessToken == "" {
+		t.Fatal("access_token is empty")
+	}
+	if got.User == nil {
+		t.Fatal("refresh response has no user payload")
+	}
+	if got.User.ID != userID || got.User.Username != "alice" || !got.User.IsActive {
+		t.Fatalf("user = %+v", *got.User)
+	}
+	if len(got.User.AuthGroups) != 1 || got.User.AuthGroups[0].GroupKey != "dba" {
+		t.Fatalf("auth_groups = %+v", got.User.AuthGroups)
+	}
+	if len(got.User.Permissions) != 1 || got.User.Permissions[0] != "tickets.review" {
+		t.Fatalf("permissions = %+v", got.User.Permissions)
+	}
+	if len(got.User.DBConnectionIDs) != 1 || got.User.DBConnectionIDs[0] != 7 {
+		t.Fatalf("db_connection_ids = %+v", got.User.DBConnectionIDs)
+	}
+	if got.User.AuthMethod != "sso" || got.User.AuthProvider != "authentik" {
+		t.Fatalf("auth method/provider = %q/%q", got.User.AuthMethod, got.User.AuthProvider)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)

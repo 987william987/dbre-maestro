@@ -267,7 +267,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 
 | API | Gate |
 |---|---|
-| `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output |
+| `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output；pt-archiver 版本同樣取自 image build 時寫入的 `PERCONA_TOOLKIT_VERSION`，不在請求中啟動工具 |
 | `GET /api/dba-tools/data-archive/connections`、`/connections/{connectionID}/databases`、`/connections/{connectionID}/tables?database=`、`/connections/{connectionID}/indexes?database=&table=` | `data_archive.read` + DB Scope；任務表單用的 MySQL metadata（不需 Table Schema 權限）；indexes 回傳各 index 是否 unique 與欄位 |
 | `POST /api/dba-tools/data-archive/preview` | `data_archive.execute` + source（跨實例時含 dest）DB Scope；功能旗標關閉或 pt-archiver 不可用回 409。以 readonly credential 檢查 MySQL 8.0、PK、WHERE 標準化與 dest 相容性，以 readwrite credential 執行 `pt-archiver --dry-run`，回傳標準化條件、dry-run 語句、第一批 SELECT 的 EXPLAIN、整體預估列數與 10 分鐘一次性 token；驗證失敗回 422 與 stable code。帶 `task_id` 時為修改既有任務：dest 未變更不要求為空；dest 已被其他任務佔用回 `dest_owned` |
 | `GET /api/dba-tools/data-archive/tasks` | `data_archive.read`；只列 source 與 dest 都在 DB Scope 內的任務 |
@@ -392,10 +392,10 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `DELETE /api/users/{id}/sessions/{sessionID}` | `requireUsersWrite` |
 | `DELETE /api/users/{id}/sessions` | `requireUsersWrite` |
 | `POST /api/users/{id}/mfa/reset` | `requireUsersWrite` |
-| `GET /api/auth-groups` | `requireUsersRead` |
-| `POST /api/auth-groups` | `requireUsersWrite` |
+| `GET /api/auth-groups` | `requireUsersRead`；每個群組回傳權限、DB Scope 與成員（`users`，格式與 `GET /api/auth-groups/{group}` 相同），Users 頁只用這一個請求，不再逐一請求群組 |
+| `POST /api/auth-groups` | `requireUsersWrite`；回應與 `GET /api/auth-groups/{group}` 相同格式（`name` 為 group key） |
 | `GET /api/auth-groups/{group}` | `requireUsersRead` |
-| `PATCH /api/auth-groups/{group}` | `requireUsersWrite` |
+| `PATCH /api/auth-groups/{group}` | `requireUsersWrite`；回應與 `GET /api/auth-groups/{group}` 相同格式（`name` 為 group key） |
 | `DELETE /api/auth-groups/{group}` | `requireUsersWrite`；受保護群組（admin）回 409。DBA 群組（`dba`）因工單執行與工作流程規則依賴它，同樣回 409 並說明改為移除成員或權限；DBA 不是受保護群組，指派成員與修改權限的規則不變。網頁不顯示 DBA 群組的刪除按鈕 |
 | `POST /api/auth-groups/{group}/permissions` | `requireUsersWrite` |
 | `DELETE /api/auth-groups/{group}/permissions/{permissionKey}` | `requireUsersWrite` |
@@ -408,7 +408,7 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 |---|---|
 | `GET /api/audit-logs` | `requireAuditLogsRead` |
 | `GET /api/audit-logs/export` | `requireAuditLogsWrite` |
-| `GET /api/settings` | `requireSettingsRead` | 回傳 Online DDL enablement，並以 `online_ddl_tools` 顯示 image 內 gh-ost／pt-osc readiness 與 canonical version；`data_archive_enabled` 與 `data_archive_tool` 顯示資料歸檔旗標與 pt-archiver readiness；`change_plan_creation_enabled` 控制新 Change Plan 的建立／draft 修改／提交（未設定時為 false，儲存後立即生效）；不回傳 binary path 或 raw command output |
+| `GET /api/settings` | `requireSettingsRead` | 回傳 Online DDL enablement，並以 `online_ddl_tools` 顯示 image 內 gh-ost／pt-osc readiness 與 canonical version；`data_archive_enabled` 與 `data_archive_tool` 顯示資料歸檔旗標與 pt-archiver readiness；工具版本取自 image build 時寫入的 `GH_OST_VERSION`／`PERCONA_TOOLKIT_VERSION`（build 會實際執行工具驗證），不在請求中啟動工具；image 之外執行時才偵測一次並沿用到行程結束；`change_plan_creation_enabled` 控制新 Change Plan 的建立／draft 修改／提交（未設定時為 false，儲存後立即生效）；不回傳 binary path 或 raw command output |
 | `GET /api/settings/db-connections` | `requireSettingsRead` |
 | `GET /api/settings/users` | `requireSettingsRead` |
 | `GET /api/settings/approval-resolution` | `requireSettingsRead` |

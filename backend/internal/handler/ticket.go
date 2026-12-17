@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2365,6 +2366,90 @@ func (h *TicketHandler) buildTicketResponse(ctx context.Context, ticket *model.T
 	}
 
 	return response, nil
+}
+
+// buildTicketResponses is buildTicketResponse for a list: it loads every
+// connection and user the tickets refer to in two queries instead of several
+// per ticket. The result matches calling buildTicketResponse on each ticket.
+func (h *TicketHandler) buildTicketResponses(ctx context.Context, tickets []model.Ticket) ([]ticketResponse, error) {
+	connIDSet := map[uint64]struct{}{}
+	userIDSet := map[uint64]struct{}{}
+	for _, ticket := range tickets {
+		if ticket.DBConnectionID != nil {
+			connIDSet[*ticket.DBConnectionID] = struct{}{}
+		}
+		userIDSet[ticket.SubmitterID] = struct{}{}
+		for _, id := range []*uint64{ticket.ReviewerID, ticket.ExecutorID, ticket.RevokedBy} {
+			if id != nil {
+				userIDSet[*id] = struct{}{}
+			}
+		}
+	}
+
+	connLabels := map[uint64]repository.DBConnectionLabel{}
+	if len(connIDSet) > 0 {
+		labels, err := h.dbConns.ListLabelsByIDs(ctx, sortedUint64Keys(connIDSet))
+		if err != nil {
+			return nil, fmt.Errorf("load db connections: %w", err)
+		}
+		for _, label := range labels {
+			connLabels[label.ID] = label
+		}
+	}
+
+	usernames := map[uint64]string{}
+	if h.users != nil && len(userIDSet) > 0 {
+		users, err := h.users.ListByIDs(ctx, sortedUint64Keys(userIDSet))
+		if err != nil {
+			return nil, fmt.Errorf("load users: %w", err)
+		}
+		for _, user := range users {
+			usernames[user.ID] = user.Username
+		}
+	}
+	// Same fallback as lookupUsername: an unknown user shows as its id.
+	username := func(id uint64) string {
+		if name, ok := usernames[id]; ok {
+			return name
+		}
+		return strconv.FormatUint(id, 10)
+	}
+
+	responses := make([]ticketResponse, 0, len(tickets))
+	for _, ticket := range tickets {
+		response := ticketResponse{Ticket: ticket}
+		if ticket.DBConnectionID != nil {
+			if label, ok := connLabels[*ticket.DBConnectionID]; ok {
+				name, dbType := label.Name, label.DBType
+				response.DBConnectionName = &name
+				response.DBConnectionType = &dbType
+			}
+		}
+		response.SubmitterName = username(ticket.SubmitterID)
+		if ticket.ReviewerID != nil {
+			name := username(*ticket.ReviewerID)
+			response.ReviewerName = &name
+		}
+		if ticket.ExecutorID != nil {
+			name := username(*ticket.ExecutorID)
+			response.ExecutorName = &name
+		}
+		if ticket.RevokedBy != nil {
+			name := username(*ticket.RevokedBy)
+			response.RevokedByName = &name
+		}
+		responses = append(responses, response)
+	}
+	return responses, nil
+}
+
+func sortedUint64Keys(set map[uint64]struct{}) []uint64 {
+	keys := make([]uint64, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 func (h *TicketHandler) lookupUsername(ctx context.Context, userID uint64) (string, error) {

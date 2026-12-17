@@ -4,10 +4,12 @@ import { useTranslation } from 'react-i18next'
 import { DBMetadataSectionTabs } from '@/modules/db-metadata/components/DBMetadataSectionTabs'
 import { listInventorySnapshots } from '@/modules/db-metadata/api'
 import { cn } from '@/lib/utils'
+import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import type { InventorySnapshot } from '@/shared/types/dbMetadata'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -47,11 +49,10 @@ type InventoryColumnKey = (typeof INVENTORY_COLUMNS)[number]['key']
 
 const DEFAULT_VISIBLE_COLUMNS: InventoryColumnKey[] = INVENTORY_COLUMNS.map((column) => column.key)
 
+const EMPTY_ITEMS: InventorySnapshot[] = []
+
 export function DBMetadataInventoryPage() {
   const { t } = useTranslation()
-  const [items, setItems] = useState<InventorySnapshot[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
   const [offset, setOffset] = useState(0)
   const [engineFilter, setEngineFilter] = useState('all')
   const [roleFilter, setRoleFilter] = useState('all')
@@ -64,33 +65,12 @@ export function DBMetadataInventoryPage() {
   const [columnMenuOpen, setColumnMenuOpen] = useState(false)
   const columnMenuRef = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
-    let active = true
-
-    async function bootstrap() {
-      setLoading(true)
-      setError('')
-      try {
-        const response = await listInventorySnapshots()
-        if (active) {
-          setItems(response.items)
-        }
-      } catch (loadError) {
-        if (active) {
-          setError(loadError instanceof ApiError ? loadError.message : i18n.t('dbMetadataPage.inventory.errors.load'))
-        }
-      } finally {
-        if (active) {
-          setLoading(false)
-        }
-      }
-    }
-
-    void bootstrap()
-    return () => {
-      active = false
-    }
-  }, [])
+  const snapshotsQuery = useCachedQuery('db-metadata:inventory', () => listInventorySnapshots())
+  const items = snapshotsQuery.data?.items ?? EMPTY_ITEMS
+  const loading = !snapshotsQuery.loaded
+  const error = snapshotsQuery.error
+    ? (snapshotsQuery.error instanceof ApiError ? snapshotsQuery.error.message : i18n.t('dbMetadataPage.inventory.errors.load'))
+    : ''
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -329,13 +309,15 @@ export function DBMetadataInventoryPage() {
       <DataTableSurface>
         {loading ? (
           <LoadingBlock message={t('dbMetadataPage.inventory.loading')} className="min-h-[320px] rounded-none border-0 bg-transparent" />
+        ) : error && items.length === 0 ? (
+          <EmptyBlock>{t('common.loadFailed')}</EmptyBlock>
         ) : filteredItems.length === 0 ? (
-          <div className="m-4 flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
+          <EmptyBlock>
             {t('dbMetadataPage.inventory.empty')}
-          </div>
+          </EmptyBlock>
         ) : (
           <DataTableContent>
-            <DataTableScroll>
+            <DataTableScroll aria-busy={snapshotsQuery.stale} className={snapshotsQuery.stale ? STALE_ROWS_CLASS : undefined}>
               <DataTable className="min-w-[1920px]">
                 <DataTableHead>
                   <tr>

@@ -3,12 +3,15 @@ import { createPortal } from 'react-dom'
 import type { TFunction } from 'i18next'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import type { AuditLog } from '@/shared/types/audit'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
+import { Pagination } from '@/shared/ui/Pagination'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -119,14 +122,12 @@ const RESOURCE_OPTIONS = [
   { value: 'auth', label: 'Auth' },
 ] as const
 
+const EMPTY_LOGS: AuditLog[] = []
+
 export function AuditLogsPage() {
   const { t } = useTranslation()
   const { user } = useAuth()
   const { pushToast } = useToast()
-  const [logs, setLogs] = useState<AuditLog[]>([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
   const [filters, setFilters] = useState({
     actionType: '',
     actorKeyword: '',
@@ -149,33 +150,25 @@ export function AuditLogsPage() {
     [t],
   )
 
-  useEffect(() => {
-    async function loadLogs() {
-      setLoading(true)
-      setError('')
-      const resourceFilter = resolveResourceFilter(debouncedQuery.filters.resourceType, debouncedQuery.filters.resourceKeyword)
-      try {
-        const response = await listAuditLogs({
-          actionType: debouncedQuery.filters.actionType,
-          actorName: debouncedQuery.filters.actorKeyword.trim(),
-          resourceType: resourceFilter.resourceType,
-          resourceName: resourceFilter.resourceName,
-          from: toRFC3339(debouncedQuery.filters.from),
-          to: toRFC3339(debouncedQuery.filters.to),
-          offset: debouncedQuery.offset,
-          limit: PAGE_SIZE,
-        })
-        setLogs(response.logs)
-        setTotal(response.total)
-      } catch (loadError) {
-        setError(loadError instanceof ApiError ? loadError.message : i18n.t('auditLogsPage.errors.load'))
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    void loadLogs()
-  }, [debouncedQuery])
+  const logsQuery = useCachedQuery(`audit-logs:${JSON.stringify(debouncedQuery)}`, () => {
+    const resourceFilter = resolveResourceFilter(debouncedQuery.filters.resourceType, debouncedQuery.filters.resourceKeyword)
+    return listAuditLogs({
+      actionType: debouncedQuery.filters.actionType,
+      actorName: debouncedQuery.filters.actorKeyword.trim(),
+      resourceType: resourceFilter.resourceType,
+      resourceName: resourceFilter.resourceName,
+      from: toRFC3339(debouncedQuery.filters.from),
+      to: toRFC3339(debouncedQuery.filters.to),
+      offset: debouncedQuery.offset,
+      limit: PAGE_SIZE,
+    })
+  })
+  const logs = logsQuery.data?.logs ?? EMPTY_LOGS
+  const total = logsQuery.data?.total ?? 0
+  const loading = !logsQuery.loaded
+  const error = logsQuery.error
+    ? (logsQuery.error instanceof ApiError ? logsQuery.error.message : i18n.t('auditLogsPage.errors.load'))
+    : ''
 
   function updateFilters(patch: Partial<typeof filters>) {
     setFilters((current) => ({ ...current, ...patch }))
@@ -297,10 +290,12 @@ export function AuditLogsPage() {
       <DataTableSurface>
         {loading ? (
           <LoadingBlock message={t('auditLogsPage.loading')} className="h-60 rounded-none border-0" />
+        ) : error && logs.length === 0 ? (
+          <EmptyBlock>{t('common.loadFailed')}</EmptyBlock>
         ) : logs.length === 0 ? (
-          <div className="flex h-60 items-center justify-center text-sm text-muted">{t('auditLogsPage.empty')}</div>
+          <EmptyBlock>{t('auditLogsPage.empty')}</EmptyBlock>
         ) : (
-          <DataTableScroll>
+          <DataTableScroll aria-busy={logsQuery.stale} className={logsQuery.stale ? STALE_ROWS_CLASS : undefined}>
             <DataTable>
               <DataTableHead>
                 <tr>
@@ -341,29 +336,7 @@ export function AuditLogsPage() {
         )}
       </DataTableSurface>
 
-      <div className="flex items-center justify-between px-1">
-        <p className="text-[12px] text-muted">
-          {t('auditLogsPage.pagination', { total, from: logs.length === 0 ? 0 : offset + 1, to: Math.min(offset + logs.length, total) })}
-        </p>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={offset === 0}
-            onClick={() => setOffset((current) => Math.max(0, current - PAGE_SIZE))}
-            className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
-          >
-            {t('auditLogsPage.previous')}
-          </button>
-          <button
-            type="button"
-            disabled={offset + PAGE_SIZE >= total}
-            onClick={() => setOffset((current) => current + PAGE_SIZE)}
-            className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
-          >
-            {t('auditLogsPage.next')}
-          </button>
-        </div>
-      </div>
+      <Pagination offset={offset} pageSize={PAGE_SIZE} count={logs.length} total={total} onChange={setOffset} />
 
       {selectedLog ? createPortal(
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">

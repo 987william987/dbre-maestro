@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -27,6 +29,16 @@ type SettingsHandler struct {
 	larkCallbackReloader settingsRuntimeReloader
 	onlineDDLAdapters    map[string]onlineddl.Adapter
 	ptArchiverPath       string
+	// Versions baked into the image; see toolReadiness.
+	bundledGhostVersion          string
+	bundledPerconaToolkitVersion string
+	toolReadinessOnce            sync.Once
+	toolReadinessValue           settingsToolReadiness
+}
+
+type settingsToolReadiness struct {
+	onlineDDL   map[string]onlineDDLToolReadiness
+	dataArchive dataarchive.Readiness
 }
 
 type SettingsHandlerOption func(*SettingsHandler)
@@ -64,6 +76,17 @@ func WithSettingsHandlerOnlineDDLAdapters(adapters map[string]onlineddl.Adapter)
 
 func WithSettingsHandlerPTArchiverPath(path string) SettingsHandlerOption {
 	return func(h *SettingsHandler) { h.ptArchiverPath = path }
+}
+
+// WithSettingsHandlerBundledToolVersions tells the handler which gh-ost and
+// Percona Toolkit versions the image ships. The image build installs exactly
+// these and checks they run, so the handler reports them without starting the
+// tools.
+func WithSettingsHandlerBundledToolVersions(ghost, perconaToolkit string) SettingsHandlerOption {
+	return func(h *SettingsHandler) {
+		h.bundledGhostVersion = ghost
+		h.bundledPerconaToolkitVersion = perconaToolkit
+	}
 }
 
 func normalizeOIDCScopes(scopes []string) []string {
@@ -120,11 +143,43 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 func (h *SettingsHandler) writeSettingsResponse(w http.ResponseWriter, ctx context.Context, settings *model.PlatformSettings) {
 	settings.AppEnv = h.appEnv
+	readiness := h.toolReadiness(ctx)
 	jsonOK(w, settingsResponse{
 		PlatformSettings: settings,
-		OnlineDDLTools:   onlineDDLReadiness(ctx, h.onlineDDLAdapters),
-		DataArchiveTool:  dataarchive.ToolReadiness(ctx, h.ptArchiverPath),
+		OnlineDDLTools:   readiness.onlineDDL,
+		DataArchiveTool:  readiness.dataArchive,
 	})
+}
+
+// toolReadiness reports which external tools are usable and their versions.
+// The tools are part of the image and cannot change while the process runs, so
+// this is worked out once. Inside the image the versions come from the build;
+// only a process running outside it (local development) has to start the tools
+// to find out, and it does so a single time.
+func (h *SettingsHandler) toolReadiness(ctx context.Context) settingsToolReadiness {
+	h.toolReadinessOnce.Do(func() {
+		// The answer is kept for the life of the process, so it must not
+		// depend on whether the first caller's request gets cancelled.
+		probeCtx := context.WithoutCancel(ctx)
+		bundled := map[string]string{onlineddl.ModeGhost: h.bundledGhostVersion, onlineddl.ModePTOSC: h.bundledPerconaToolkitVersion}
+		toProbe := map[string]onlineddl.Adapter{}
+		known := map[string]onlineDDLToolReadiness{}
+		for mode, adapter := range h.onlineDDLAdapters {
+			if adapter != nil && bundled[mode] != "" {
+				known[mode] = onlineDDLToolReadiness{Available: true, Version: bundled[mode]}
+				continue
+			}
+			toProbe[mode] = adapter
+		}
+		tools := onlineDDLReadiness(probeCtx, toProbe)
+		for mode, readiness := range known {
+			tools[mode] = readiness
+		}
+
+		dataArchive := dataarchive.KnownReadiness(h.bundledPerconaToolkitVersion)(probeCtx, h.ptArchiverPath)
+		h.toolReadinessValue = settingsToolReadiness{onlineDDL: tools, dataArchive: dataArchive}
+	})
+	return h.toolReadinessValue
 }
 
 func onlineDDLReadiness(ctx context.Context, adapters map[string]onlineddl.Adapter) map[string]onlineDDLToolReadiness {
@@ -271,8 +326,11 @@ func (h *SettingsHandler) PreviewWorkflowRules(w http.ResponseWriter, r *http.Re
 	rules := withWorkflowPreviewIDs(req.WorkflowRules)
 	previews := make([]model.WorkflowRulePreview, 0, len(rules))
 	matcher := &workflowRuleSetPreviewSettings{rules: rules}
+	// Rules mostly name the same groups and permissions; ask about each once.
+	directory := newRequestWorkflowUserDirectory(h.users)
+	userIDSet := map[uint64]struct{}{}
 	for _, rule := range rules {
-		resolution, err := resolveWorkflowWithMatcher(r.Context(), &workflowRulePreviewSettings{rule: rule}, h.users, rule.TicketType, rule.DBConnectionID, rule.ExportSensitivity)
+		resolution, err := resolveWorkflowWithDirectory(r.Context(), &workflowRulePreviewSettings{rule: rule}, directory, rule.TicketType, rule.DBConnectionID, rule.ExportSensitivity)
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "preview workflow rule failed")
 			return
@@ -285,12 +343,14 @@ func (h *SettingsHandler) PreviewWorkflowRules(w http.ResponseWriter, r *http.Re
 			jsonErr(w, http.StatusInternalServerError, "preview workflow rule conflicts failed")
 			return
 		}
+		for _, ids := range [][]uint64{resolution.ApprovalUserIDs, resolution.ExecutorUserIDs, resolution.AdminUserIDs} {
+			for _, id := range ids {
+				userIDSet[id] = struct{}{}
+			}
+		}
 		preview := model.WorkflowRulePreview{
 			Rule:              rule,
 			Resolution:        *resolution,
-			ApprovalUsers:     h.workflowRulePreviewUsers(r.Context(), resolution.ApprovalUserIDs),
-			ExecutorUsers:     h.workflowRulePreviewUsers(r.Context(), resolution.ExecutorUserIDs),
-			AdminUsers:        h.workflowRulePreviewUsers(r.Context(), resolution.AdminUserIDs),
 			Effective:         rule.Enabled && selected != nil && selected.ID == rule.ID,
 			ConflictRuleIDs:   []uint64{},
 			ConflictRuleNames: []string{},
@@ -309,6 +369,13 @@ func (h *SettingsHandler) PreviewWorkflowRules(w http.ResponseWriter, r *http.Re
 			}
 		}
 		previews = append(previews, preview)
+	}
+	// One lookup names the users of every rule.
+	names := h.workflowRulePreviewUserIndex(r.Context(), sortedUint64Keys(userIDSet))
+	for i := range previews {
+		previews[i].ApprovalUsers = workflowRulePreviewUsersFrom(names, previews[i].Resolution.ApprovalUserIDs)
+		previews[i].ExecutorUsers = workflowRulePreviewUsersFrom(names, previews[i].Resolution.ExecutorUserIDs)
+		previews[i].AdminUsers = workflowRulePreviewUsersFrom(names, previews[i].Resolution.AdminUserIDs)
 	}
 	jsonOK(w, map[string]any{"previews": previews})
 }
@@ -341,6 +408,29 @@ func (h *SettingsHandler) SimulateWorkflowRule(w http.ResponseWriter, r *http.Re
 		return
 	}
 	jsonOK(w, map[string]any{"workflow_resolution": resolution})
+}
+
+// workflowRulePreviewUserIndex loads the given users once, keyed by id.
+func (h *SettingsHandler) workflowRulePreviewUserIndex(ctx context.Context, userIDs []uint64) map[uint64]model.WorkflowRuleUser {
+	index := map[uint64]model.WorkflowRuleUser{}
+	for _, user := range h.workflowRulePreviewUsers(ctx, userIDs) {
+		index[user.ID] = user
+	}
+	return index
+}
+
+// workflowRulePreviewUsersFrom picks userIDs out of the index, ordered by id
+// and skipping unknown ids, which is what a direct lookup returns.
+func workflowRulePreviewUsersFrom(index map[uint64]model.WorkflowRuleUser, userIDs []uint64) []model.WorkflowRuleUser {
+	ids := slices.Clone(userIDs)
+	slices.Sort(ids)
+	items := make([]model.WorkflowRuleUser, 0, len(ids))
+	for _, id := range slices.Compact(ids) {
+		if user, ok := index[id]; ok {
+			items = append(items, user)
+		}
+	}
+	return items
 }
 
 func (h *SettingsHandler) workflowRulePreviewUsers(ctx context.Context, userIDs []uint64) []model.WorkflowRuleUser {

@@ -96,19 +96,23 @@ function renderPage() {
   )
 }
 
-function seedAuthGroups() {
+// The page builds its group list from GET /auth-groups alone, so the list and
+// the single-group response are seeded from the same description of a group.
+function seedAuthGroupDetails(detail: (group: string) => Awaited<ReturnType<typeof getAuthGroup>>) {
+  mockedGetAuthGroup.mockImplementation(async (group) => detail(String(group)))
   mockedListAuthGroups.mockResolvedValue({
-    auth_groups: [
-      { name: 'developer', label: 'Developer', description: '', system_defined: true, user_count: 0, permission_count: 0, db_connection_count: 0 },
-      { name: 'reviewer', label: 'Reviewer', description: '', system_defined: true, user_count: 0, permission_count: 0, db_connection_count: 0 },
-      { name: 'dba', label: 'DBA', description: '', system_defined: true, user_count: 0, permission_count: 0, db_connection_count: 0 },
-      { name: 'admin', label: 'Admin', description: '', system_defined: true, user_count: 0, permission_count: 0, db_connection_count: 0 },
-    ],
+    auth_groups: ['developer', 'reviewer', 'dba', 'admin'].map((group) => {
+      const item = detail(group)
+      return { ...item, user_count: item.users.length, permission_count: item.permissions?.length ?? 0, db_connection_count: item.db_connection_ids?.length ?? 0 }
+    }),
   })
-  mockedGetAuthGroup.mockImplementation(async (group) => ({
+}
+
+function seedAuthGroups() {
+  seedAuthGroupDetails((group) => ({
     id: 1,
-    name: String(group),
-    label: String(group).charAt(0).toUpperCase() + String(group).slice(1),
+    name: group,
+    label: group.charAt(0).toUpperCase() + group.slice(1),
     description: '',
     system_defined: group !== 'ops',
     protected: group === 'admin',
@@ -719,7 +723,7 @@ describe('UsersPage', () => {
   })
 
   it('auth group 編輯顯示 created / updated 並用 patch 儲存', async () => {
-    mockedGetAuthGroup.mockImplementation(async (group) => ({
+    seedAuthGroupDetails((group) => ({
       id: 4,
       name: String(group),
       label: 'DBA',
@@ -761,7 +765,7 @@ describe('UsersPage', () => {
     { name: '一般群組可刪除', label: 'developer', group: 'developer', deletable: true },
     { name: 'DBA 群組不提供刪除', label: 'dba', group: 'dba', deletable: false },
   ])('auth group 編輯：$name', async ({ label, group, deletable }) => {
-    mockedGetAuthGroup.mockImplementation(async (name) => ({
+    seedAuthGroupDetails((name) => ({
       id: 4, name: String(name), label: String(name), description: '', system_defined: true, protected: false,
       users: [], permissions: ['tickets.execute'], db_connection_ids: [], created_at: '2026-06-10T00:00:00Z', updated_at: '2026-06-11T00:00:00Z',
     }))
@@ -802,7 +806,7 @@ describe('UsersPage', () => {
         },
       ],
     })
-    mockedGetAuthGroup.mockImplementation(async (group) => ({
+    seedAuthGroupDetails((group) => ({
       id: 4,
       name: String(group),
       label: 'Developer',
@@ -839,7 +843,7 @@ describe('UsersPage', () => {
 
   it('auth group 儲存失敗時會關閉確認彈窗並顯示錯誤', async () => {
     mockedPatchAuthGroup.mockRejectedValue(new Error('network down'))
-    mockedGetAuthGroup.mockImplementation(async (group) => ({
+    seedAuthGroupDetails((group) => ({
       id: 4,
       name: String(group),
       label: 'Developer',
@@ -1037,5 +1041,36 @@ describe('UsersPage', () => {
       table_pattern: '*',
       duration_minutes: 1440,
     })
+  })
+
+  // The page needs five lists and none depends on another. Waiting for the
+  // users before asking for the query-access rules and the bindings made the
+  // page load in four round trips instead of two.
+  it('開頁時不等使用者清單回來，就同時發出查詢權限規則與連線綁定的請求', async () => {
+    mockedListUsers.mockReturnValue(new Promise(() => undefined))
+
+    renderPage()
+
+    await waitFor(() => expect(mockedListUsers).toHaveBeenCalledTimes(1))
+    expect(mockedListQueryAccessRules).toHaveBeenCalledTimes(1)
+    expect(mockedGetDBConnectionBindingsBatch).toHaveBeenCalledTimes(1)
+  })
+
+  // The group list carries each group's members, permissions and DB scope.
+  // Asking for every group again on page load doubled the requests and made
+  // the page wait for a second round trip.
+  it('開頁只用群組清單，不逐一請求每個群組的細節', async () => {
+    seedAuthGroupDetails((group) => ({
+      id: 1, name: group, label: group, description: '', system_defined: true, protected: false,
+      users: group === 'dba' ? [{ id: 7, username: 'alice', email: 'alice@example.com', created_at: '', updated_at: '', protected: false }] : [],
+      permissions: [], db_connection_ids: [],
+    }))
+
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Auth Groups' }))
+    await screen.findAllByRole('button', { name: 'Manage' })
+
+    expect(mockedListAuthGroups).toHaveBeenCalledTimes(1)
+    expect(mockedGetAuthGroup).not.toHaveBeenCalled()
   })
 })

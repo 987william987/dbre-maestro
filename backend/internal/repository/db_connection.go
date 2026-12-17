@@ -133,6 +133,31 @@ func (r *DBConnectionRepo) getByID(ctx context.Context, id uint64, includeDelete
 	return &c, nil
 }
 
+// DBConnectionLabel is the part of a connection that lists need to label a row.
+type DBConnectionLabel struct {
+	ID     uint64 `db:"id"`
+	Name   string `db:"name"`
+	DBType string `db:"db_type"`
+}
+
+// ListLabelsByIDs returns name and type for the given connections in one
+// query. Deleted connections are included, because old tickets still point at
+// them; credentials are not loaded.
+func (r *DBConnectionRepo) ListLabelsByIDs(ctx context.Context, ids []uint64) ([]DBConnectionLabel, error) {
+	if len(ids) == 0 {
+		return []DBConnectionLabel{}, nil
+	}
+	query, args, err := sqlx.In(`SELECT id, name, db_type FROM db_connections WHERE id IN (?)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	var labels []DBConnectionLabel
+	if err := r.db.SelectContext(ctx, &labels, r.db.Rebind(query), args...); err != nil {
+		return nil, err
+	}
+	return labels, nil
+}
+
 func (r *DBConnectionRepo) List(ctx context.Context) ([]model.DBConnection, error) {
 	var conns []model.DBConnection
 	err := r.db.SelectContext(ctx, &conns, `SELECT * FROM db_connections WHERE deleted_at IS NULL ORDER BY name`)

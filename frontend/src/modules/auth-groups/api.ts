@@ -30,6 +30,7 @@ export function listAuthGroups() {
           ...group,
           permissions: Array.isArray(group.permissions) ? group.permissions : [],
           db_connection_ids: Array.isArray(group.db_connection_ids) ? group.db_connection_ids : [],
+          users: Array.isArray(group.users) ? group.users : [],
         }))
       : [],
   }))

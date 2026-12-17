@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, FilePlus2, KeyRound, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, KeyRound, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/shared/i18n/i18n'
 import { ApiError } from '@/shared/api/client'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import type { Ticket, TicketType } from '@/shared/types/ticket'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -150,10 +151,11 @@ function DistributionBar({ item, total }: { item: DashboardCount; total: number 
   )
 }
 
-function CountList({ items, empty = 'No data.' }: { items: DashboardCount[]; empty?: string }) {
+function CountList({ items, empty }: { items: DashboardCount[]; empty?: string }) {
+  const { t } = useTranslation()
   const total = items.reduce((sum, item) => sum + item.count, 0)
   if (items.length === 0) {
-    return <p className="text-[12px] text-muted">{empty}</p>
+    return <EmptyBlock size="compact">{empty ?? t('common.noData')}</EmptyBlock>
   }
   return (
     <div className="grid gap-3">
@@ -162,10 +164,10 @@ function CountList({ items, empty = 'No data.' }: { items: DashboardCount[]; emp
   )
 }
 
-function UserCountList({ items, empty = 'No data.' }: { items: DashboardUserCount[]; empty?: string }) {
+function UserCountList({ items, empty }: { items: DashboardUserCount[]; empty?: string }) {
   const { t } = useTranslation()
   if (items.length === 0) {
-    return <p className="text-[12px] text-muted">{empty}</p>
+    return <EmptyBlock size="compact">{empty ?? t('common.noData')}</EmptyBlock>
   }
   return (
     <div className="grid gap-2">
@@ -182,7 +184,7 @@ function UserCountList({ items, empty = 'No data.' }: { items: DashboardUserCoun
 function TicketTable({ tickets, empty }: { tickets: Ticket[]; empty: string }) {
   const { t } = useTranslation()
   if (tickets.length === 0) {
-    return <div className="rounded-lg border border-dashed border-border bg-panel-soft p-5 text-center text-[12px] text-muted">{empty}</div>
+    return <EmptyBlock size="compact">{empty}</EmptyBlock>
   }
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
@@ -237,7 +239,7 @@ function isRenewableQueryScope(scope: DashboardQueryAccessScope, renewableConnec
 function AccessTable({ scopes, renewableConnectionIDs }: { scopes: DashboardQueryAccessScope[]; renewableConnectionIDs: Set<number> }) {
   const { t } = useTranslation()
   if (scopes.length === 0) {
-    return <div className="rounded-lg border border-dashed border-border bg-panel-soft p-5 text-center text-[12px] text-muted">{t('dashboard.access.empty')}</div>
+    return <EmptyBlock size="compact">{t('dashboard.access.empty')}</EmptyBlock>
   }
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
@@ -286,7 +288,7 @@ function AccessTable({ scopes, renewableConnectionIDs }: { scopes: DashboardQuer
 function TicketTypeDistribution({ summary }: { summary: DashboardTicketSummary }) {
   const { t } = useTranslation()
   if (summary.by_type.length === 0) {
-    return <p className="text-[12px] text-muted">{t('dashboard.noTicketData')}</p>
+    return <EmptyBlock size="compact">{t('dashboard.noTicketData')}</EmptyBlock>
   }
   return (
     <div className="grid gap-3">
@@ -356,19 +358,8 @@ export function DashboardPage() {
   const platform = data.platform
 
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 p-3 sm:p-4">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-3 sm:p-4">
       {error ? <InlineAlert>{error}</InlineAlert> : null}
-
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[20px] font-semibold tracking-normal text-ink">{t('dashboard.title')}</h1>
-          <p className="mt-1 text-[12px] text-muted">{t('dashboard.subtitle')}</p>
-        </div>
-        <Link to="/tickets/new" className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90">
-          <FilePlus2 className="h-4 w-4" />
-          {t('dashboard.newTicket')}
-        </Link>
-      </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2 xl:grid-cols-4">
         <KpiCard title={t('dashboard.kpi.myTickets')} value={personal.total} helper={t('dashboard.kpi.myTicketsHelp')} icon={TicketIcon} />
@@ -395,7 +386,7 @@ export function DashboardPage() {
         <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
           <DashboardPanel title={t('dashboard.access.submissionScope')} action={<Link to="/account/access-scopes" className="text-[12px] font-semibold text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
             {data.personal.db_scopes.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border bg-panel-soft p-5 text-center text-[12px] text-muted">{t('dashboard.access.noDBScope')}</div>
+              <EmptyBlock size="compact">{t('dashboard.access.noDBScope')}</EmptyBlock>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2">
                 {data.personal.db_scopes.slice(0, 8).map((scope) => (
@@ -507,7 +498,7 @@ export function DashboardPage() {
             </DashboardPanel>
             <DashboardPanel title={t('dashboard.platform.connectionHealth')}>
               {platform.db_connection_failures.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border bg-panel-soft p-5 text-center text-[12px] text-muted">{t('dashboard.platform.noConnectionFailures')}</div>
+                <EmptyBlock size="compact">{t('dashboard.platform.noConnectionFailures')}</EmptyBlock>
               ) : (
                 <div className="grid gap-2">
                   {platform.db_connection_failures.slice(0, 8).map((conn) => (

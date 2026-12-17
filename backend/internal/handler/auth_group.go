@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"strconv"
@@ -54,8 +55,12 @@ func (h *AuthGroupHandler) List(w http.ResponseWriter, r *http.Request) {
 		DBConnectionCount int      `json:"db_connection_count"`
 		Permissions       []string `json:"permissions"`
 		DBConnectionIDs   []uint64 `json:"db_connection_ids"`
-		CreatedAt         string   `json:"created_at"`
-		UpdatedAt         string   `json:"updated_at"`
+		// Members, in the same shape GET /auth-groups/{group} returns them. The
+		// Users page needs them for every group; without this it asked for
+		// each group separately.
+		Users     []authGroupUserView `json:"users"`
+		CreatedAt string              `json:"created_at"`
+		UpdatedAt string              `json:"updated_at"`
 	}
 
 	groups, err := h.authGroups.List(r.Context())
@@ -101,12 +106,37 @@ func (h *AuthGroupHandler) List(w http.ResponseWriter, r *http.Request) {
 			DBConnectionCount: len(dbConnectionIDs),
 			Permissions:       permissions,
 			DBConnectionIDs:   dbConnectionIDs,
+			Users:             authGroupUserViews(users),
 			CreatedAt:         item.CreatedAt,
 			UpdatedAt:         item.UpdatedAt,
 		})
 	}
 
 	jsonOK(w, map[string]any{"auth_groups": views})
+}
+
+type authGroupUserView struct {
+	ID          uint64 `json:"id"`
+	Username    string `json:"username"`
+	Email       string `json:"email"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+	IsProtected bool   `json:"protected"`
+}
+
+func authGroupUserViews(users []model.User) []authGroupUserView {
+	views := make([]authGroupUserView, 0, len(users))
+	for _, user := range users {
+		views = append(views, authGroupUserView{
+			ID:          user.ID,
+			Username:    user.Username,
+			Email:       user.Email,
+			CreatedAt:   user.CreatedAt.Format("2006-01-02T15:04:05Z"),
+			UpdatedAt:   user.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+			IsProtected: user.IsProtected,
+		})
+	}
+	return views
 }
 
 func (h *AuthGroupHandler) Get(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +151,14 @@ func (h *AuthGroupHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	users, err := h.users.ListUsersByAuthGroup(r.Context(), model.AuthGroup(group.GroupKey))
+	h.writeAuthGroupDetail(w, r.Context(), group, http.StatusOK)
+}
+
+// writeAuthGroupDetail writes one auth group with its members, permissions and
+// DB scope. Get, Create and Patch all answer with it, so the page can use what
+// a create or update returns the same way it uses a read.
+func (h *AuthGroupHandler) writeAuthGroupDetail(w http.ResponseWriter, ctx context.Context, group *repository.AuthGroupEntity, status int) {
+	users, err := h.users.ListUsersByAuthGroup(ctx, model.AuthGroup(group.GroupKey))
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "list auth group users failed")
 		return
@@ -130,7 +167,7 @@ func (h *AuthGroupHandler) Get(w http.ResponseWriter, r *http.Request) {
 		users = []model.User{}
 	}
 
-	permissions, err := h.authGroups.ListPermissionKeys(r.Context(), group.ID)
+	permissions, err := h.authGroups.ListPermissionKeys(ctx, group.ID)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "list auth group permissions failed")
 		return
@@ -138,7 +175,7 @@ func (h *AuthGroupHandler) Get(w http.ResponseWriter, r *http.Request) {
 	if permissions == nil {
 		permissions = []string{}
 	}
-	dbConnectionIDs, err := h.authGroups.ListDBConnectionIDs(r.Context(), group.ID)
+	dbConnectionIDs, err := h.authGroups.ListDBConnectionIDs(ctx, group.ID)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "list auth group db scope failed")
 		return
@@ -147,28 +184,9 @@ func (h *AuthGroupHandler) Get(w http.ResponseWriter, r *http.Request) {
 		dbConnectionIDs = []uint64{}
 	}
 
-	type userView struct {
-		ID          uint64 `json:"id"`
-		Username    string `json:"username"`
-		Email       string `json:"email"`
-		CreatedAt   string `json:"created_at"`
-		UpdatedAt   string `json:"updated_at"`
-		IsProtected bool   `json:"protected"`
-	}
+	userViews := authGroupUserViews(users)
 
-	userViews := make([]userView, 0, len(users))
-	for _, user := range users {
-		userViews = append(userViews, userView{
-			ID:          user.ID,
-			Username:    user.Username,
-			Email:       user.Email,
-			CreatedAt:   user.CreatedAt.Format("2006-01-02T15:04:05Z"),
-			UpdatedAt:   user.UpdatedAt.Format("2006-01-02T15:04:05Z"),
-			IsProtected: user.IsProtected,
-		})
-	}
-
-	jsonOK(w, map[string]any{
+	detail := map[string]any{
 		"id":                group.ID,
 		"name":              group.GroupKey,
 		"label":             group.Name,
@@ -181,7 +199,12 @@ func (h *AuthGroupHandler) Get(w http.ResponseWriter, r *http.Request) {
 		"users":             userViews,
 		"permissions":       permissions,
 		"db_connection_ids": dbConnectionIDs,
-	})
+	}
+	if status == http.StatusCreated {
+		jsonCreated(w, detail)
+		return
+	}
+	jsonOK(w, detail)
 }
 
 func (h *AuthGroupHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -260,7 +283,7 @@ func (h *AuthGroupHandler) Create(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "reload auth group failed")
 		return
 	}
-	jsonCreated(w, created)
+	h.writeAuthGroupDetail(w, r.Context(), created, http.StatusCreated)
 }
 
 func (h *AuthGroupHandler) Patch(w http.ResponseWriter, r *http.Request) {
@@ -442,7 +465,7 @@ func (h *AuthGroupHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.usersAudit(r, actorID, "auth_group_update", group.ID, map[string]string{"group_key": updated.GroupKey})
-	jsonOK(w, updated)
+	h.writeAuthGroupDetail(w, r.Context(), updated, http.StatusOK)
 }
 
 func (h *AuthGroupHandler) Delete(w http.ResponseWriter, r *http.Request) {

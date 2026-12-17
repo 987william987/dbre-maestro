@@ -26,6 +26,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { Switch } from '@/shared/ui/Switch'
 import { useToast } from '@/shared/ui/ToastContext'
+import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 
 const RUN_STATUS_CLASS: Record<SlowQueryJobRun['status'], string> = {
   running: 'border-sky-200 bg-sky-50 text-sky-700',
@@ -397,28 +398,28 @@ function RunsTable({ runs }: { runs: SlowQueryJobRun[] }) {
   }
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-left text-[12px]">
-        <thead className="border-b border-border/80 text-muted">
+      <DataTable>
+        <DataTableHead>
           <tr>
-            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.startedAt')}</th>
-            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.job')}</th>
-            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.status')}</th>
-            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.triggeredBy')}</th>
-            <th className="px-4 py-2 font-semibold">{t('settingsPage.slowQuery.columns.result')}</th>
+            <DataTableHeaderCell>{t('settingsPage.slowQuery.columns.startedAt')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('settingsPage.slowQuery.columns.job')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('settingsPage.slowQuery.columns.status')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('settingsPage.slowQuery.columns.triggeredBy')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('settingsPage.slowQuery.columns.result')}</DataTableHeaderCell>
           </tr>
-        </thead>
-        <tbody>
+        </DataTableHead>
+        <DataTableBody>
           {runs.map((run) => (
-            <tr key={run.id} className="border-b border-border/60 last:border-0">
-              <td className="whitespace-nowrap px-4 py-2 text-ink">{formatDateTime(run.started_at, true)}</td>
-              <td className="px-4 py-2 text-ink">{t(`settingsPage.slowQuery.jobs.${run.job}`, { defaultValue: run.job })}</td>
-              <td className="px-4 py-2">
+            <DataTableRow key={run.id}>
+              <DataTableCell className="whitespace-nowrap text-ink">{formatDateTime(run.started_at, true)}</DataTableCell>
+              <DataTableCell className="text-ink">{t(`settingsPage.slowQuery.jobs.${run.job}`, { defaultValue: run.job })}</DataTableCell>
+              <DataTableCell>
                 <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${RUN_STATUS_CLASS[run.status] ?? ''}`}>
                   {t(`settingsPage.slowQuery.status.${run.status}`, { defaultValue: run.status })}
                 </span>
-              </td>
-              <td className="px-4 py-2 text-ink">{run.triggered_by}</td>
-              <td className="px-4 py-2 text-muted">
+              </DataTableCell>
+              <DataTableCell className="text-ink">{run.triggered_by}</DataTableCell>
+              <DataTableCell className="text-muted">
                 {run.error_message
                   ? <span className="text-rose-700">{run.error_message}</span>
                   : run.result
@@ -426,11 +427,11 @@ function RunsTable({ runs }: { runs: SlowQueryJobRun[] }) {
                       ? rollupResultText(run.result as SlowQueryRollupResult)
                       : t('settingsPage.slowQuery.digestResult', digestResultValues(run.result as SlowQueryDigestResult))
                     : null}
-              </td>
-            </tr>
+              </DataTableCell>
+            </DataTableRow>
           ))}
-        </tbody>
-      </table>
+        </DataTableBody>
+      </DataTable>
     </div>
   )
 }

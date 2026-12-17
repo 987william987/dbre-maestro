@@ -233,6 +233,8 @@ export function SQLReviewRulesPage() {
         }))}
       />
 
+      {error ? <InlineAlert>{error}</InlineAlert> : null}
+
       {ruleEngine === null ? (
         <div className="flex min-h-[220px] items-center justify-center rounded-xl border border-border bg-panel shadow-soft text-[13px] text-muted">
           {t('sqlReviewRulesPage.enginePending.redis')}
@@ -396,7 +398,6 @@ export function SQLReviewRulesPage() {
         />
       ) : null}
 
-      {error ? <InlineAlert>{error}</InlineAlert> : null}
     </div>
   )
 }
