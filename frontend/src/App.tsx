@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AppShell } from '@/app/layout/AppShell'
 import { ProtectedRoute } from '@/app/router/ProtectedRoute'
+import { pageLoaders } from '@/app/router/routeChunks'
 import { RoleRoute } from '@/app/router/RoleRoute'
 import { LoginPage } from '@/modules/auth/pages/LoginPage'
 import { SetupWizard } from '@/pages/setup/SetupWizard'
@@ -9,34 +10,34 @@ import { defaultRouteForPermissions, TICKET_WORKSPACE_PERMISSIONS } from '@/shar
 import { useAuth } from '@/shared/auth/AuthContext'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 
-const AuditLogsPage = lazy(() => import('@/modules/audit/pages/AuditLogsPage').then((module) => ({ default: module.AuditLogsPage })))
-const AccessScopesPage = lazy(() => import('@/modules/account/pages/AccessScopesPage').then((module) => ({ default: module.AccessScopesPage })))
-const AccountSessionsPage = lazy(() => import('@/modules/account/pages/SessionsPage').then((module) => ({ default: module.SessionsPage })))
-const DashboardPage = lazy(() => import('@/modules/dashboard/pages/DashboardPage').then((module) => ({ default: module.DashboardPage })))
-const DBConnectionsPage = lazy(() => import('@/modules/db-connections/pages/DBConnectionsPage').then((module) => ({ default: module.DBConnectionsPage })))
-const DBConnectionDetailPage = lazy(() => import('@/modules/db-connections/pages/DBConnectionDetailPage').then((module) => ({ default: module.DBConnectionDetailPage })))
-const DBMetadataInventoryPage = lazy(() => import('@/modules/db-metadata/pages/DBMetadataInventoryPage').then((module) => ({ default: module.DBMetadataInventoryPage })))
-const DBMetadataPartitionsPage = lazy(() => import('@/modules/db-metadata/pages/DBMetadataPartitionsPage').then((module) => ({ default: module.DBMetadataPartitionsPage })))
-const DBMetadataObjectsPage = lazy(() => import('@/modules/db-metadata/pages/DBMetadataObjectsPage').then((module) => ({ default: module.DBMetadataObjectsPage })))
-const MaskingDSLGuidePage = lazy(() => import('@/modules/masking-rules/pages/MaskingDSLGuidePage').then((module) => ({ default: module.MaskingDSLGuidePage })))
-const MaskingRulesPage = lazy(() => import('@/modules/masking-rules/pages/MaskingRulesPage').then((module) => ({ default: module.MaskingRulesPage })))
-const SettingsPage = lazy(() => import('@/modules/settings/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })))
-const SlowQuerySettingsPage = lazy(() => import('@/modules/settings/pages/SlowQuerySettingsPage').then((module) => ({ default: module.SlowQuerySettingsPage })))
-const ScheduledSQLReportsPage = lazy(() => import('@/modules/scheduled-sql-reports/pages/ScheduledSQLReportsPage').then((module) => ({ default: module.ScheduledSQLReportsPage })))
-const BinlogExportPage = lazy(() => import('@/modules/binlog-export/pages/BinlogExportPage').then((module) => ({ default: module.BinlogExportPage })))
-const SessionManagementPage = lazy(() => import('@/modules/session-management/pages/SessionManagementPage').then((module) => ({ default: module.SessionManagementPage })))
-const TableSchemasPage = lazy(() => import('@/modules/table-schemas/pages/TableSchemasPage').then((module) => ({ default: module.TableSchemasPage })))
-const DataArchivePage = lazy(() => import('@/modules/data-archive/pages/DataArchivePage').then((module) => ({ default: module.DataArchivePage })))
-const SlowQueriesPage = lazy(() => import('@/modules/slow-queries/pages/SlowQueriesPage').then((module) => ({ default: module.SlowQueriesPage })))
-const SQLEditorPage = lazy(() => import('@/modules/sql-editor/pages/SQLEditorPage').then((module) => ({ default: module.SQLEditorPage })))
-const SQLReviewRulesPage = lazy(() => import('@/modules/sql-review-rules/pages/SQLReviewRulesPage').then((module) => ({ default: module.SQLReviewRulesPage })))
-const TicketDetailPage = lazy(() => import('@/modules/tickets/pages/TicketDetailPage').then((module) => ({ default: module.TicketDetailPage })))
-const NewTicketPage = lazy(() => import('@/modules/tickets/pages/NewTicketPage').then((module) => ({ default: module.NewTicketPage })))
-const ChangePlanCreatePage = lazy(() => import('@/modules/tickets/pages/ChangePlanCreatePage').then((module) => ({ default: module.ChangePlanCreatePage })))
-const ChangePlanDetailPage = lazy(() => import('@/modules/tickets/pages/ChangePlanDetailPage').then((module) => ({ default: module.ChangePlanDetailPage })))
-const TicketsPage = lazy(() => import('@/modules/tickets/pages/TicketsPage').then((module) => ({ default: module.TicketsPage })))
-const ChangePlansPage = lazy(() => import('@/modules/tickets/pages/TicketsPage').then((module) => ({ default: module.ChangePlansPage })))
-const UsersPage = lazy(() => import('@/modules/users/pages/UsersPage').then((module) => ({ default: module.UsersPage })))
+const AuditLogsPage = lazy(() => pageLoaders.auditLogs().then((module) => ({ default: module.AuditLogsPage })))
+const AccessScopesPage = lazy(() => pageLoaders.accessScopes().then((module) => ({ default: module.AccessScopesPage })))
+const AccountSessionsPage = lazy(() => pageLoaders.accountSessions().then((module) => ({ default: module.SessionsPage })))
+const DashboardPage = lazy(() => pageLoaders.dashboard().then((module) => ({ default: module.DashboardPage })))
+const DBConnectionsPage = lazy(() => pageLoaders.dbConnections().then((module) => ({ default: module.DBConnectionsPage })))
+const DBConnectionDetailPage = lazy(() => pageLoaders.dbConnectionDetail().then((module) => ({ default: module.DBConnectionDetailPage })))
+const DBMetadataInventoryPage = lazy(() => pageLoaders.dbMetadataInventory().then((module) => ({ default: module.DBMetadataInventoryPage })))
+const DBMetadataPartitionsPage = lazy(() => pageLoaders.dbMetadataPartitions().then((module) => ({ default: module.DBMetadataPartitionsPage })))
+const DBMetadataObjectsPage = lazy(() => pageLoaders.dbMetadataObjects().then((module) => ({ default: module.DBMetadataObjectsPage })))
+const MaskingDSLGuidePage = lazy(() => pageLoaders.maskingDslGuide().then((module) => ({ default: module.MaskingDSLGuidePage })))
+const MaskingRulesPage = lazy(() => pageLoaders.maskingRules().then((module) => ({ default: module.MaskingRulesPage })))
+const SettingsPage = lazy(() => pageLoaders.settings().then((module) => ({ default: module.SettingsPage })))
+const SlowQuerySettingsPage = lazy(() => pageLoaders.slowQuerySettings().then((module) => ({ default: module.SlowQuerySettingsPage })))
+const ScheduledSQLReportsPage = lazy(() => pageLoaders.scheduledSqlReports().then((module) => ({ default: module.ScheduledSQLReportsPage })))
+const BinlogExportPage = lazy(() => pageLoaders.binlogExport().then((module) => ({ default: module.BinlogExportPage })))
+const SessionManagementPage = lazy(() => pageLoaders.sessionManagement().then((module) => ({ default: module.SessionManagementPage })))
+const TableSchemasPage = lazy(() => pageLoaders.tableSchemas().then((module) => ({ default: module.TableSchemasPage })))
+const DataArchivePage = lazy(() => pageLoaders.dataArchive().then((module) => ({ default: module.DataArchivePage })))
+const SlowQueriesPage = lazy(() => pageLoaders.slowQueries().then((module) => ({ default: module.SlowQueriesPage })))
+const SQLEditorPage = lazy(() => pageLoaders.sqlEditor().then((module) => ({ default: module.SQLEditorPage })))
+const SQLReviewRulesPage = lazy(() => pageLoaders.sqlReviewRules().then((module) => ({ default: module.SQLReviewRulesPage })))
+const TicketDetailPage = lazy(() => pageLoaders.ticketDetail().then((module) => ({ default: module.TicketDetailPage })))
+const NewTicketPage = lazy(() => pageLoaders.newTicket().then((module) => ({ default: module.NewTicketPage })))
+const ChangePlanCreatePage = lazy(() => pageLoaders.changePlanCreate().then((module) => ({ default: module.ChangePlanCreatePage })))
+const ChangePlanDetailPage = lazy(() => pageLoaders.changePlanDetail().then((module) => ({ default: module.ChangePlanDetailPage })))
+const TicketsPage = lazy(() => pageLoaders.tickets().then((module) => ({ default: module.TicketsPage })))
+const ChangePlansPage = lazy(() => pageLoaders.tickets().then((module) => ({ default: module.ChangePlansPage })))
+const UsersPage = lazy(() => pageLoaders.users().then((module) => ({ default: module.UsersPage })))
 
 function HomeRedirect() {
   const { user } = useAuth()

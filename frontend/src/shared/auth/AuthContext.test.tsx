@@ -1,5 +1,7 @@
+import { useEffect } from 'react'
 import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { apiClient } from '@/shared/api/client'
 import { AuthProvider, useAuth } from './AuthContext'
 
 // A second tab (e.g. one opened from a Lark ticket link) can race an
@@ -8,11 +10,13 @@ import { AuthProvider, useAuth } from './AuthContext'
 // winner's now-current cookie, instead of forcing a real logout.
 
 function Probe() {
-  const { status, accessToken } = useAuth()
+  const { status, accessToken, user } = useAuth()
   return (
     <div>
       <span data-testid="status">{status}</span>
       <span data-testid="token">{accessToken ?? ''}</span>
+      <span data-testid="username">{user?.username ?? ''}</span>
+      <span data-testid="permissions">{(user?.permissions ?? []).join(',')}</span>
     </div>
   )
 }
@@ -97,5 +101,110 @@ describe('AuthContext refreshAccessToken — 多分頁 refresh token 競態', ()
 
     const refreshCalls = fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/auth/refresh'))
     expect(refreshCalls).toHaveLength(1)
+  })
+})
+
+// Every page load (F5, new tab) starts with a refresh. When the refresh
+// response already carries the current user, asking /auth/me again only adds
+// a network round trip before any page data can load.
+describe('AuthContext bootstrap — 換憑證回應已帶使用者資料', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('回應帶 user 時直接使用，不再呼叫 /auth/me', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      if (path.endsWith('/api/auth/refresh')) {
+        return jsonResponse(200, {
+          access_token: 'token-1',
+          user: { id: 1, username: 'alice', auth_groups: [{ id: 3, group_key: 'dba', name: 'DBA' }], permissions: ['tickets.read'] },
+        })
+      }
+      return jsonResponse(404, { error: 'not found' })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toBe('authenticated')
+    })
+    expect(screen.getByTestId('username').textContent).toBe('alice')
+    expect(screen.getByTestId('permissions').textContent).toBe('tickets.read')
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/auth/me'))).toHaveLength(0)
+  })
+
+  // Without the /auth/me wait, the page mounts in the same render that marks
+  // the session authenticated. Its first request must already carry the new
+  // token; otherwise it gets a 401, triggers a second refresh and every
+  // request on the page is sent twice.
+  it('頁面一出現就發出的請求已帶新憑證，不會多換一次憑證', async () => {
+    function PageThatLoadsOnMount() {
+      const { status } = useAuth()
+      useEffect(() => {
+        if (status === 'authenticated') {
+          void apiClient.get('/tickets').catch(() => undefined)
+        }
+      }, [status])
+      return <span data-testid="status">{status}</span>
+    }
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (path.endsWith('/api/auth/refresh')) {
+        return jsonResponse(200, { access_token: 'token-1', user: { id: 1, username: 'alice', auth_groups: [], permissions: [] } })
+      }
+      if (path.endsWith('/api/tickets')) {
+        const authorized = new Headers(init?.headers).get('Authorization') === 'Bearer token-1'
+        return authorized ? jsonResponse(200, { tickets: [] }) : jsonResponse(401, { error: 'unauthorized' })
+      }
+      return jsonResponse(404, { error: 'not found' })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <AuthProvider>
+        <PageThatLoadsOnMount />
+      </AuthProvider>,
+    )
+
+    await vi.waitFor(() => {
+      expect(fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/tickets')).length).toBeGreaterThan(0)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/tickets'))).toHaveLength(1)
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/auth/refresh'))).toHaveLength(1)
+  })
+
+  it('舊版後端回應不帶 user 時，退回呼叫 /auth/me', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      if (path.endsWith('/api/auth/refresh')) {
+        return jsonResponse(200, { access_token: 'token-1' })
+      }
+      if (path.endsWith('/api/auth/me')) {
+        return jsonResponse(200, { id: 1, username: 'bob', auth_groups: [], permissions: [] })
+      }
+      return jsonResponse(404, { error: 'not found' })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toBe('authenticated')
+    })
+    expect(screen.getByTestId('username').textContent).toBe('bob')
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/api/auth/me'))).toHaveLength(1)
   })
 })

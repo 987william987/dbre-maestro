@@ -1478,7 +1478,21 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 
 	http.SetCookie(w, h.refreshCookie(r, rawRefresh, expiresAt))
 
-	jsonOK(w, map[string]string{"access_token": accessToken})
+	// The page boot always follows a refresh with GET /auth/me; returning the
+	// same payload here saves that round trip. A failure to build it must not
+	// fail the refresh: the client falls back to /auth/me when "user" is absent.
+	response := map[string]any{"access_token": accessToken}
+	if view, errMessage := h.currentUserView(r.Context(), currentUserViewInput{
+		UserID:       user.ID,
+		Username:     user.Username,
+		IsProtected:  user.IsProtected,
+		IsActive:     user.IsActive,
+		AuthMethod:   session.AuthMethod,
+		AuthProvider: session.AuthProvider,
+	}); errMessage == "" {
+		response["user"] = view
+	}
+	jsonOK(w, response)
 }
 
 // POST /auth/logout
@@ -1575,25 +1589,64 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authGroupRecords, err := h.users.GetAuthGroupRecords(r.Context(), userID)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load auth groups failed")
-		return
+	authMethod := ""
+	authProvider := ""
+	if h.sessions != nil {
+		session, err := h.sessions.GetByID(r.Context(), middleware.SessionIDFromCtx(r.Context()))
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "load session failed")
+			return
+		}
+		if session != nil {
+			authMethod = session.AuthMethod
+			authProvider = session.AuthProvider
+		}
 	}
 
-	permissions, err := h.users.GetEffectivePermissionKeys(r.Context(), userID)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load permissions failed")
+	view, errMessage := h.currentUserView(r.Context(), currentUserViewInput{
+		UserID:       userID,
+		Username:     middleware.UsernameFromCtx(r.Context()),
+		IsProtected:  user.IsProtected,
+		IsActive:     user.IsActive,
+		AuthMethod:   authMethod,
+		AuthProvider: authProvider,
+	})
+	if errMessage != "" {
+		jsonErr(w, http.StatusInternalServerError, errMessage)
 		return
+	}
+	jsonOK(w, view)
+}
+
+type currentUserViewInput struct {
+	UserID       uint64
+	Username     string
+	IsProtected  bool
+	IsActive     bool
+	AuthMethod   string
+	AuthProvider string
+}
+
+// currentUserView builds the "who am I" payload. GET /auth/me and POST
+// /auth/refresh both return it, so the frontend can skip the /auth/me round
+// trip when it boots from a refresh. Returns a non-empty message on failure.
+func (h *AuthHandler) currentUserView(ctx context.Context, in currentUserViewInput) (map[string]any, string) {
+	authGroupRecords, err := h.users.GetAuthGroupRecords(ctx, in.UserID)
+	if err != nil {
+		return nil, "load auth groups failed"
+	}
+
+	permissions, err := h.users.GetEffectivePermissionKeys(ctx, in.UserID)
+	if err != nil {
+		return nil, "load permissions failed"
 	}
 	if permissions == nil {
 		permissions = []string{}
 	}
 
-	dbConnectionIDs, err := h.users.GetEffectiveDBConnectionIDs(r.Context(), userID)
+	dbConnectionIDs, err := h.users.GetEffectiveDBConnectionIDs(ctx, in.UserID)
 	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load db scopes failed")
-		return
+		return nil, "load db scopes failed"
 	}
 	if dbConnectionIDs == nil {
 		dbConnectionIDs = []uint64{}
@@ -1618,31 +1671,17 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	authMethod := ""
-	authProvider := ""
-	if h.sessions != nil {
-		session, err := h.sessions.GetByID(r.Context(), middleware.SessionIDFromCtx(r.Context()))
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load session failed")
-			return
-		}
-		if session != nil {
-			authMethod = session.AuthMethod
-			authProvider = session.AuthProvider
-		}
-	}
-
-	jsonOK(w, map[string]any{
-		"id":                userID,
-		"username":          middleware.UsernameFromCtx(r.Context()),
-		"protected":         user.IsProtected,
-		"is_active":         user.IsActive,
+	return map[string]any{
+		"id":                in.UserID,
+		"username":          in.Username,
+		"protected":         in.IsProtected,
+		"is_active":         in.IsActive,
 		"auth_groups":       authGroupViews,
 		"permissions":       permissions,
 		"db_connection_ids": dbConnectionIDs,
-		"auth_method":       authMethod,
-		"auth_provider":     authProvider,
-	})
+		"auth_method":       in.AuthMethod,
+		"auth_provider":     in.AuthProvider,
+	}, ""
 }
 
 func validatePassword(pw string) error {
