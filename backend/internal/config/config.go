@@ -17,27 +17,31 @@ import (
 )
 
 type Config struct {
-	Port                      string
-	AppEnv                    string
-	MFAEnforcement            string
-	DBDSN                     string
-	MigrationDSN              string
-	JWTSecret                 []byte
-	EncryptionKey             []byte
-	AppBaseURL                string
-	StaticDir                 string
-	RunMigrationsOnStartup    bool
-	AWSSecretsManagerEnabled  bool
-	AWSSecretsManagerRegion   string
-	AWSSecretsManagerSecretID string
-	RefreshCookieSecure       bool
-	LarkWebhookURL            string // optional; empty = Lark notifications disabled
-	LarkOAuth                 LarkOAuthConfig
-	OIDCSSO                   OIDCSSOConfig
-	OIDCBearer                OIDCBearerConfig
-	PoolProfiles              map[pool.Profile]pool.ProfileConfig
-	ShadowReadonlyPoolEnabled bool
-	DBConnectionHostPolicy    netguard.Config
+	Port   string
+	AppEnv string
+	// Versions of the tools the image was built with (set by the Dockerfile).
+	// Empty outside the image: the tools are then probed instead.
+	BundledGhostVersion          string
+	BundledPerconaToolkitVersion string
+	MFAEnforcement               string
+	DBDSN                        string
+	MigrationDSN                 string
+	JWTSecret                    []byte
+	EncryptionKey                []byte
+	AppBaseURL                   string
+	StaticDir                    string
+	RunMigrationsOnStartup       bool
+	AWSSecretsManagerEnabled     bool
+	AWSSecretsManagerRegion      string
+	AWSSecretsManagerSecretID    string
+	RefreshCookieSecure          bool
+	LarkWebhookURL               string // optional; empty = Lark notifications disabled
+	LarkOAuth                    LarkOAuthConfig
+	OIDCSSO                      OIDCSSOConfig
+	OIDCBearer                   OIDCBearerConfig
+	PoolProfiles                 map[pool.Profile]pool.ProfileConfig
+	ShadowReadonlyPoolEnabled    bool
+	DBConnectionHostPolicy       netguard.Config
 	// SlowQueryDSN connects to the aurora_monitor schema (e.g. mainnet_dbms)
 	// read by slow query governance; empty disables the feature.
 	SlowQueryDSN string
@@ -97,15 +101,17 @@ func (c OIDCSSOConfig) ScopesOrDefault() []string {
 
 func Load() (*Config, error) {
 	c := &Config{
-		Port:                      getEnv("PORT", "8080"),
-		AppEnv:                    normalizeAppEnv(getEnv("APP_ENV", "development")),
-		DBDSN:                     os.Getenv("DB_DSN"),
-		MigrationDSN:              os.Getenv("MIGRATION_DSN"),
-		AppBaseURL:                strings.TrimRight(os.Getenv("APP_BASE_URL"), "/"),
-		StaticDir:                 strings.TrimSpace(os.Getenv("STATIC_DIR")),
-		RunMigrationsOnStartup:    true,
-		AWSSecretsManagerRegion:   strings.TrimSpace(os.Getenv("AWS_SM_REGION")),
-		AWSSecretsManagerSecretID: strings.TrimSpace(os.Getenv("AWS_SM_SECRET_ID")),
+		Port:                         getEnv("PORT", "8080"),
+		AppEnv:                       normalizeAppEnv(getEnv("APP_ENV", "development")),
+		BundledGhostVersion:          strings.TrimSpace(getEnv("GH_OST_VERSION", "")),
+		BundledPerconaToolkitVersion: strings.TrimSpace(getEnv("PERCONA_TOOLKIT_VERSION", "")),
+		DBDSN:                        os.Getenv("DB_DSN"),
+		MigrationDSN:                 os.Getenv("MIGRATION_DSN"),
+		AppBaseURL:                   strings.TrimRight(os.Getenv("APP_BASE_URL"), "/"),
+		StaticDir:                    strings.TrimSpace(os.Getenv("STATIC_DIR")),
+		RunMigrationsOnStartup:       true,
+		AWSSecretsManagerRegion:      strings.TrimSpace(os.Getenv("AWS_SM_REGION")),
+		AWSSecretsManagerSecretID:    strings.TrimSpace(os.Getenv("AWS_SM_SECRET_ID")),
 		DBConnectionHostPolicy: netguard.Config{
 			Enforcement:   os.Getenv("DB_CONNECTION_HOST_POLICY_ENFORCEMENT"),
 			HostAllowlist: netguard.SplitCSV(os.Getenv("DB_CONNECTION_HOST_ALLOWLIST")),

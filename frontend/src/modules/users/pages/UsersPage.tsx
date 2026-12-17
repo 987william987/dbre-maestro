@@ -322,13 +322,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       setLoading(true)
       setError('')
       try {
-        const [usersResponse, connectionsResponse, authGroupDetails] = await Promise.all([
+        // None of these depends on another's result, so they go out together.
+        const [usersResponse, connectionsResponse, authGroupDetails, queryAccessRulesResponse, bindingsResponse] = await Promise.all([
           listUsers(),
           listUserDBConnections(),
           loadAuthGroupDetails(),
+          listQueryAccessRules(),
+          getDBConnectionBindingsBatch(),
         ])
-        const queryAccessRulesResponse = await listQueryAccessRules()
-        const bindingsResponse = await getDBConnectionBindingsBatch()
         setUsers(usersResponse.users)
         setConnections(connectionsResponse.connections)
         setAuthGroups(authGroupDetails)

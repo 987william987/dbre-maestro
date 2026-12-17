@@ -183,7 +183,7 @@ func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64
 	group.Go(func() error {
 		tickets, err := h.tickets.RecentTicketsBySubmitter(groupCtx, userID, 5)
 		if err == nil {
-			result.RecentTickets, err = h.enrichDashboardTickets(groupCtx, tickets)
+			result.RecentTickets, err = h.buildTicketResponses(groupCtx, tickets)
 		}
 		if err != nil {
 			return fmt.Errorf("recent tickets: %w", err)
@@ -193,7 +193,7 @@ func (h *TicketHandler) loadDashboardPersonal(ctx context.Context, userID uint64
 	group.Go(func() error {
 		tickets, err := h.tickets.ActiveTicketsBySubmitter(groupCtx, userID, 5)
 		if err == nil {
-			result.ActiveTickets, err = h.enrichDashboardTickets(groupCtx, tickets)
+			result.ActiveTickets, err = h.buildTicketResponses(groupCtx, tickets)
 		}
 		if err != nil {
 			return fmt.Errorf("active tickets: %w", err)
@@ -286,21 +286,21 @@ func (h *TicketHandler) loadDashboardPlatform(ctx context.Context) (*dashboardPl
 	group.Go(func() error {
 		tickets, err := h.tickets.RecentPlatformAttentionTickets(groupCtx, 8)
 		if err == nil {
-			result.RecentAttention, err = h.enrichDashboardTickets(groupCtx, tickets)
+			result.RecentAttention, err = h.buildTicketResponses(groupCtx, tickets)
 		}
 		return err
 	})
 	group.Go(func() error {
 		tickets, err := h.tickets.LongPendingTickets(groupCtx, longPendingBefore, 8)
 		if err == nil {
-			result.LongPendingTickets, err = h.enrichDashboardTickets(groupCtx, tickets)
+			result.LongPendingTickets, err = h.buildTicketResponses(groupCtx, tickets)
 		}
 		return err
 	})
 	group.Go(func() error {
 		tickets, err := h.tickets.RecentFailedExecutionTickets(groupCtx, 8)
 		if err == nil {
-			result.RecentFailedTickets, err = h.enrichDashboardTickets(groupCtx, tickets)
+			result.RecentFailedTickets, err = h.buildTicketResponses(groupCtx, tickets)
 		}
 		return err
 	})
@@ -393,19 +393,6 @@ func buildDashboardTicketSummary(summary *repository.TicketDashboardSummary) das
 		}
 	}
 	return result
-}
-
-func (h *TicketHandler) enrichDashboardTickets(ctx context.Context, tickets []model.Ticket) ([]ticketResponse, error) {
-	responses := make([]ticketResponse, 0, len(tickets))
-	for _, ticket := range tickets {
-		t := ticket
-		enriched, err := h.buildTicketResponse(ctx, &t)
-		if err != nil {
-			return nil, err
-		}
-		responses = append(responses, enriched)
-	}
-	return responses, nil
 }
 
 func (h *TicketHandler) dashboardDBScopes(ctx context.Context, userID uint64, limit int) ([]dashboardDBScope, error) {

@@ -1038,4 +1038,17 @@ describe('UsersPage', () => {
       duration_minutes: 1440,
     })
   })
+
+  // The page needs five lists and none depends on another. Waiting for the
+  // users before asking for the query-access rules and the bindings made the
+  // page load in four round trips instead of two.
+  it('開頁時不等使用者清單回來，就同時發出查詢權限規則與連線綁定的請求', async () => {
+    mockedListUsers.mockReturnValue(new Promise(() => undefined))
+
+    renderPage()
+
+    await waitFor(() => expect(mockedListUsers).toHaveBeenCalledTimes(1))
+    expect(mockedListQueryAccessRules).toHaveBeenCalledTimes(1)
+    expect(mockedGetDBConnectionBindingsBatch).toHaveBeenCalledTimes(1)
+  })
 })

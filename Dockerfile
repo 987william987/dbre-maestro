@@ -1,3 +1,8 @@
+# Versions of the bundled online DDL and archive tools. Declared here so the
+# stage that downloads them and the runtime stage that reports them agree.
+ARG GH_OST_VERSION=1.1.6
+ARG PERCONA_TOOLKIT_VERSION=3.7.1
+
 FROM node:22.23.4-alpine AS frontend-builder
 
 WORKDIR /src/frontend
@@ -27,11 +32,11 @@ RUN git clone https://github.com/liuhr/my2sql.git . \
 FROM alpine:3.22.7 AS online-ddl-tools
 
 ARG TARGETARCH
-ARG GH_OST_VERSION=1.1.6
+ARG GH_OST_VERSION
 ARG GH_OST_RELEASE_DATE=20231207144046
 ARG GH_OST_SHA256_AMD64=5d15547f207e72591fd3a55c9cbea275396880a65a290742287a1ac84d0f4977
 ARG GH_OST_SHA256_ARM64=12f9d91a77774e85073fdea6bfb26f457424bf65b12043cb330e288231aa3465
-ARG PERCONA_TOOLKIT_VERSION=3.7.1
+ARG PERCONA_TOOLKIT_VERSION
 ARG PERCONA_TOOLKIT_SHA256=6ba6b31ec437a6bce10df15a4e577f49f605ff8cb886557d0c7176ba7018b0cb
 RUN apk --no-cache add ca-certificates curl tar \
     && mkdir -p /out \
@@ -59,8 +64,19 @@ COPY --from=online-ddl-tools /out/pt-archiver /usr/local/bin/pt-archiver
 COPY --from=backend-builder /src/backend/migrations /app/migrations
 COPY --from=frontend-builder /src/frontend/dist /app/public
 
+# The app reports these versions as-is instead of starting the tools to ask.
+# Running each tool here makes the build fail if one is missing, broken, or not
+# the version it is about to be reported as.
+ARG GH_OST_VERSION
+ARG PERCONA_TOOLKIT_VERSION
+RUN gh-ost --version | grep -F "$GH_OST_VERSION" \
+    && pt-online-schema-change --version | grep -F "$PERCONA_TOOLKIT_VERSION" \
+    && pt-archiver --version | grep -F "$PERCONA_TOOLKIT_VERSION"
+
 ENV PORT=8080 \
-    STATIC_DIR=/app/public
+    STATIC_DIR=/app/public \
+    GH_OST_VERSION=$GH_OST_VERSION \
+    PERCONA_TOOLKIT_VERSION=$PERCONA_TOOLKIT_VERSION
 
 EXPOSE 8080
 ENTRYPOINT ["/app/maestro"]

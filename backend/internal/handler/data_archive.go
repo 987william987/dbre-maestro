@@ -110,6 +110,12 @@ func writeDataArchiveFailure(w http.ResponseWriter, err error, message string) {
 }
 
 // GET /dba-tools/data-archive/readiness
+// UseToolReadiness replaces how the handler learns whether pt-archiver is
+// usable. The default starts the tool on every call.
+func (h *DataArchiveHandler) UseToolReadiness(readiness func(context.Context, string) dataarchive.Readiness) {
+	h.readiness = readiness
+}
+
 func (h *DataArchiveHandler) Readiness(w http.ResponseWriter, r *http.Request) {
 	settings, err := h.settings.Get(r.Context())
 	if err != nil {

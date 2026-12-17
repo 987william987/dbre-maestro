@@ -425,8 +425,12 @@ func main() {
 		handler.WithSettingsHandlerLarkCallbackReloader(larkCardCallbackManager),
 		handler.WithSettingsHandlerOnlineDDLAdapters(handler.OnlineDDLToolAdapters()),
 		handler.WithSettingsHandlerPTArchiverPath(dataarchive.BinaryPath),
+		handler.WithSettingsHandlerBundledToolVersions(cfg.BundledGhostVersion, cfg.BundledPerconaToolkitVersion),
 	)
 	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, auditRepo, eventBroker, dataarchive.BinaryPath)
+	// One shared answer for the page, the pre-run check and the runner.
+	ptArchiverReadiness := dataarchive.KnownReadiness(cfg.BundledPerconaToolkitVersion)
+	dataArchiveH.UseToolReadiness(ptArchiverReadiness)
 	dbMetadataH := handler.NewDBMetadataHandler(dbMetadataRepo, dbConnRepo, settingsRepo)
 	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo, eventBroker)
 	sessionManagementService := sessionmanagement.NewService(sessionmanagement.NewAWSDiscoverer(), dbConnectionHostPolicy)
@@ -455,6 +459,7 @@ func main() {
 	dataArchiveCtx, cancelDataArchive := context.WithCancel(context.Background())
 	dataArchiveDone := make(chan struct{})
 	dataArchiveRunner := dataarchive.NewRunner(dataArchiveRepo, dataarchive.BinaryPath, dbConnRepo.GetByID, dbConnRepo)
+	dataArchiveRunner.UseToolReadiness(ptArchiverReadiness)
 	dataArchiveRunner.OnRunChanged(dataArchiveH.NotifyRunChanged)
 	go func() {
 		defer close(dataArchiveDone)
