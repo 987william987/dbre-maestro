@@ -240,7 +240,7 @@ function GovernanceForm({ detail, canWrite, onSaved }: { detail: SlowQueryPatter
       </label>
       {canWrite ? (
         <div className="flex justify-end">
-          <button type="submit" disabled={saving} className="h-10 rounded-lg bg-ink px-4 text-[12px] font-semibold text-panel disabled:opacity-50">
+          <button type="submit" disabled={saving} className="h-10 rounded-lg bg-brand px-4 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:opacity-50">
             {saving ? t('slowQueriesPage.form.saving') : t('slowQueriesPage.form.save')}
           </button>
         </div>

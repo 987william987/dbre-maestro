@@ -32,7 +32,7 @@ describe('DashboardPage', () => {
     mockedGetDashboard.mockResolvedValue(personalDashboard)
     render(<MemoryRouter><DashboardPage /></MemoryRouter>)
 
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
+    expect(await screen.findByText('My Tickets')).toBeInTheDocument()
     expect(screen.getByText('Primary MySQL')).toBeInTheDocument()
     expect(screen.queryByText('Platform Operations')).not.toBeInTheDocument()
   })
@@ -40,11 +40,11 @@ describe('DashboardPage', () => {
   it('切換繁中只更新固定文案，不重新載入資料或改寫原始名稱', async () => {
     mockedGetDashboard.mockResolvedValue(personalDashboard)
     render(<MemoryRouter><DashboardPage /></MemoryRouter>)
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
+    expect(await screen.findByText('My Tickets')).toBeInTheDocument()
 
     await i18n.changeLanguage('zh-TW')
     try {
-      expect(await screen.findByRole('heading', { name: '儀表板' })).toBeInTheDocument()
+      expect(await screen.findByText('我的工單')).toBeInTheDocument()
       expect(screen.getByText('Primary MySQL')).toBeInTheDocument()
       expect(mockedGetDashboard).toHaveBeenCalledTimes(1)
     } finally {

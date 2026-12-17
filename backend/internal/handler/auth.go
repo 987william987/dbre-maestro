@@ -31,26 +31,27 @@ import (
 )
 
 type AuthHandler struct {
-	users                *repository.UserRepo
-	sessions             *repository.SessionRepo
-	audit                *repository.AuditRepo
-	settings             *repository.SettingsRepo
-	mfaChallenges        *repository.MFAChallengeRepo
-	larkLogins           *repository.LarkLoginRepo
-	ssoLogins            *repository.SSOLoginRepo
-	notifications        *NotificationRouter
-	jwtSecret            []byte
-	larkOAuth            config.LarkOAuthConfig
-	larkOAuthClient      larkoauth.Client
-	oidcSSO              config.OIDCSSOConfig
-	oidcClient           oidcsso.Client
-	refreshCookieSecure  bool
-	loginRateLimiter     requestRateLimiter
-	refreshRateLimiter   requestRateLimiter
-	mfaVerifyRateLimiter requestRateLimiter
-	larkLoginRateLimiter requestRateLimiter
-	ssoLoginRateLimiter  requestRateLimiter
-	mfaEnforcement       MFAEnforcement
+	users                  *repository.UserRepo
+	sessions               *repository.SessionRepo
+	audit                  *repository.AuditRepo
+	settings               *repository.SettingsRepo
+	mfaChallenges          *repository.MFAChallengeRepo
+	larkLogins             *repository.LarkLoginRepo
+	ssoLogins              *repository.SSOLoginRepo
+	notifications          *NotificationRouter
+	jwtSecret              []byte
+	larkOAuth              config.LarkOAuthConfig
+	larkOAuthClient        larkoauth.Client
+	oidcSSO                config.OIDCSSOConfig
+	oidcClient             oidcsso.Client
+	refreshCookieSecure    bool
+	loginRateLimiter       requestRateLimiter
+	refreshRateLimiter     requestRateLimiter
+	refreshUserRateLimiter requestRateLimiter
+	mfaVerifyRateLimiter   requestRateLimiter
+	larkLoginRateLimiter   requestRateLimiter
+	ssoLoginRateLimiter    requestRateLimiter
+	mfaEnforcement         MFAEnforcement
 }
 
 type MFAEnforcement string
@@ -119,25 +120,33 @@ func NewAuthHandler(users *repository.UserRepo, sessions *repository.SessionRepo
 		}
 	}
 	h := &AuthHandler{
-		users:                users,
-		sessions:             sessions,
-		audit:                audit,
-		settings:             settings,
-		mfaChallenges:        mfaChallenges,
-		larkLogins:           larkLogins,
-		ssoLogins:            ssoLogins,
-		notifications:        NewNotificationRouter(notifRepo, audit, users, broker, larkDispatcher),
-		jwtSecret:            jwtSecret,
-		larkOAuth:            larkOAuth,
-		larkOAuthClient:      larkOAuthClient,
-		oidcSSO:              oidcSSO,
-		oidcClient:           oidcClient,
-		refreshCookieSecure:  secure,
-		loginRateLimiter:     newRequestRateLimiter(5, time.Minute),
-		refreshRateLimiter:   newRequestRateLimiter(30, time.Minute),
-		mfaVerifyRateLimiter: newRequestRateLimiter(10, time.Minute),
-		larkLoginRateLimiter: newRequestRateLimiter(20, time.Minute),
-		ssoLoginRateLimiter:  newRequestRateLimiter(20, time.Minute),
+		users:               users,
+		sessions:            sessions,
+		audit:               audit,
+		settings:            settings,
+		mfaChallenges:       mfaChallenges,
+		larkLogins:          larkLogins,
+		ssoLogins:           ssoLogins,
+		notifications:       NewNotificationRouter(notifRepo, audit, users, broker, larkDispatcher),
+		jwtSecret:           jwtSecret,
+		larkOAuth:           larkOAuth,
+		larkOAuthClient:     larkOAuthClient,
+		oidcSSO:             oidcSSO,
+		oidcClient:          oidcClient,
+		refreshCookieSecure: secure,
+		loginRateLimiter:    newRequestRateLimiter(5, time.Minute),
+		// Everyone in an office reaches the platform from one address, and every
+		// page load refreshes once, so the per-address limit is only a ceiling
+		// against floods. The limit that matters is per user.
+		refreshRateLimiter:     newRequestRateLimiter(600, time.Minute),
+		refreshUserRateLimiter: newRequestRateLimiter(30, time.Minute),
+		mfaVerifyRateLimiter:   newRequestRateLimiter(10, time.Minute),
+		// Starting a Lark or SSO sign-in happens before the user is known, so it
+		// can only be counted per address. The provider checks the credentials;
+		// this only stops a flood of login-state rows, hence the same ceiling
+		// as refreshRateLimiter.
+		larkLoginRateLimiter: newRequestRateLimiter(600, time.Minute),
+		ssoLoginRateLimiter:  newRequestRateLimiter(600, time.Minute),
 		mfaEnforcement:       enforcement,
 	}
 	return h
@@ -1398,6 +1407,9 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnauthorized, "invalid refresh token")
 		return
 	}
+	if !h.allowRefreshForUser(w, r, session.UserID) {
+		return
+	}
 	if session.RevokedAt != nil {
 		if time.Since(*session.RevokedAt) <= refreshReuseGraceWindow {
 			// Benign multi-tab race: another tab (e.g. one opened from a
@@ -1478,7 +1490,21 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 
 	http.SetCookie(w, h.refreshCookie(r, rawRefresh, expiresAt))
 
-	jsonOK(w, map[string]string{"access_token": accessToken})
+	// The page boot always follows a refresh with GET /auth/me; returning the
+	// same payload here saves that round trip. A failure to build it must not
+	// fail the refresh: the client falls back to /auth/me when "user" is absent.
+	response := map[string]any{"access_token": accessToken}
+	if view, errMessage := h.currentUserView(r.Context(), currentUserViewInput{
+		UserID:       user.ID,
+		Username:     user.Username,
+		IsProtected:  user.IsProtected,
+		IsActive:     user.IsActive,
+		AuthMethod:   session.AuthMethod,
+		AuthProvider: session.AuthProvider,
+	}); errMessage == "" {
+		response["user"] = view
+	}
+	jsonOK(w, response)
 }
 
 // POST /auth/logout
@@ -1575,25 +1601,64 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authGroupRecords, err := h.users.GetAuthGroupRecords(r.Context(), userID)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load auth groups failed")
-		return
+	authMethod := ""
+	authProvider := ""
+	if h.sessions != nil {
+		session, err := h.sessions.GetByID(r.Context(), middleware.SessionIDFromCtx(r.Context()))
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "load session failed")
+			return
+		}
+		if session != nil {
+			authMethod = session.AuthMethod
+			authProvider = session.AuthProvider
+		}
 	}
 
-	permissions, err := h.users.GetEffectivePermissionKeys(r.Context(), userID)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load permissions failed")
+	view, errMessage := h.currentUserView(r.Context(), currentUserViewInput{
+		UserID:       userID,
+		Username:     middleware.UsernameFromCtx(r.Context()),
+		IsProtected:  user.IsProtected,
+		IsActive:     user.IsActive,
+		AuthMethod:   authMethod,
+		AuthProvider: authProvider,
+	})
+	if errMessage != "" {
+		jsonErr(w, http.StatusInternalServerError, errMessage)
 		return
+	}
+	jsonOK(w, view)
+}
+
+type currentUserViewInput struct {
+	UserID       uint64
+	Username     string
+	IsProtected  bool
+	IsActive     bool
+	AuthMethod   string
+	AuthProvider string
+}
+
+// currentUserView builds the "who am I" payload. GET /auth/me and POST
+// /auth/refresh both return it, so the frontend can skip the /auth/me round
+// trip when it boots from a refresh. Returns a non-empty message on failure.
+func (h *AuthHandler) currentUserView(ctx context.Context, in currentUserViewInput) (map[string]any, string) {
+	authGroupRecords, err := h.users.GetAuthGroupRecords(ctx, in.UserID)
+	if err != nil {
+		return nil, "load auth groups failed"
+	}
+
+	permissions, err := h.users.GetEffectivePermissionKeys(ctx, in.UserID)
+	if err != nil {
+		return nil, "load permissions failed"
 	}
 	if permissions == nil {
 		permissions = []string{}
 	}
 
-	dbConnectionIDs, err := h.users.GetEffectiveDBConnectionIDs(r.Context(), userID)
+	dbConnectionIDs, err := h.users.GetEffectiveDBConnectionIDs(ctx, in.UserID)
 	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load db scopes failed")
-		return
+		return nil, "load db scopes failed"
 	}
 	if dbConnectionIDs == nil {
 		dbConnectionIDs = []uint64{}
@@ -1618,31 +1683,17 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	authMethod := ""
-	authProvider := ""
-	if h.sessions != nil {
-		session, err := h.sessions.GetByID(r.Context(), middleware.SessionIDFromCtx(r.Context()))
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load session failed")
-			return
-		}
-		if session != nil {
-			authMethod = session.AuthMethod
-			authProvider = session.AuthProvider
-		}
-	}
-
-	jsonOK(w, map[string]any{
-		"id":                userID,
-		"username":          middleware.UsernameFromCtx(r.Context()),
-		"protected":         user.IsProtected,
-		"is_active":         user.IsActive,
+	return map[string]any{
+		"id":                in.UserID,
+		"username":          in.Username,
+		"protected":         in.IsProtected,
+		"is_active":         in.IsActive,
 		"auth_groups":       authGroupViews,
 		"permissions":       permissions,
 		"db_connection_ids": dbConnectionIDs,
-		"auth_method":       authMethod,
-		"auth_provider":     authProvider,
-	})
+		"auth_method":       in.AuthMethod,
+		"auth_provider":     in.AuthProvider,
+	}, ""
 }
 
 func validatePassword(pw string) error {
@@ -1683,6 +1734,26 @@ func (h *AuthHandler) allowAuthAttempt(w http.ResponseWriter, r *http.Request, l
 		},
 	})
 	jsonErr(w, http.StatusTooManyRequests, fmt.Sprintf("%s rate limit exceeded", action))
+	return false
+}
+
+// allowRefreshForUser limits how often one user may refresh, wherever the
+// requests come from. It runs after the session lookup because the user is
+// only known from the refresh token.
+func (h *AuthHandler) allowRefreshForUser(w http.ResponseWriter, r *http.Request, userID uint64) bool {
+	if h.refreshUserRateLimiter == nil || h.refreshUserRateLimiter.Allow(fmt.Sprintf("user:%d", userID), time.Now()) {
+		return true
+	}
+	h.logAudit(r, repository.AuditEntry{
+		ActorID:      &userID,
+		ActionType:   "auth_rate_limited",
+		ResourceType: "auth",
+		Details: map[string]any{
+			"action":  "refresh",
+			"subject": fmt.Sprintf("user:%d", userID),
+		},
+	})
+	jsonErr(w, http.StatusTooManyRequests, "refresh rate limit exceeded")
 	return false
 }
 

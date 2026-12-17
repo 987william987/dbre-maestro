@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
@@ -51,6 +52,68 @@ func resolveWorkflow(ctx context.Context, settings *repository.SettingsRepo, use
 }
 
 func resolveWorkflowWithMatcher(ctx context.Context, settings workflowRuleMatcher, users *repository.UserRepo, ticketType model.TicketType, dbConnectionID *uint64, exportSensitivity *string) (*model.WorkflowResolution, error) {
+	return resolveWorkflowWithDirectory(ctx, settings, workflowUserDirectoryOf(users), ticketType, dbConnectionID, exportSensitivity)
+}
+
+// workflowUserDirectory is what workflow resolution needs to know about
+// users: who holds a permission and who belongs to a group.
+type workflowUserDirectory interface {
+	ListActiveUserIDsByPermissionKeys(ctx context.Context, permissionKeys []string) ([]uint64, error)
+	ListUsersByAuthGroup(ctx context.Context, group model.AuthGroup) ([]model.User, error)
+}
+
+// workflowUserDirectoryOf keeps a nil repo a nil interface, so the "not
+// configured" checks below still see it as nil.
+func workflowUserDirectoryOf(users *repository.UserRepo) workflowUserDirectory {
+	if users == nil {
+		return nil
+	}
+	return users
+}
+
+// requestWorkflowUserDirectory answers each distinct question once. Previewing
+// every rule asks about the same few groups and permissions again and again;
+// it is created per request, so nothing outlives the request. Not safe for
+// concurrent use.
+type requestWorkflowUserDirectory struct {
+	source      workflowUserDirectory
+	byPermKeys  map[string][]uint64
+	byAuthGroup map[model.AuthGroup][]model.User
+}
+
+func newRequestWorkflowUserDirectory(users *repository.UserRepo) workflowUserDirectory {
+	if users == nil {
+		return nil
+	}
+	return &requestWorkflowUserDirectory{source: users, byPermKeys: map[string][]uint64{}, byAuthGroup: map[model.AuthGroup][]model.User{}}
+}
+
+func (d *requestWorkflowUserDirectory) ListActiveUserIDsByPermissionKeys(ctx context.Context, permissionKeys []string) ([]uint64, error) {
+	key := strings.Join(permissionKeys, "\x00")
+	if ids, ok := d.byPermKeys[key]; ok {
+		return ids, nil
+	}
+	ids, err := d.source.ListActiveUserIDsByPermissionKeys(ctx, permissionKeys)
+	if err != nil {
+		return nil, err
+	}
+	d.byPermKeys[key] = ids
+	return ids, nil
+}
+
+func (d *requestWorkflowUserDirectory) ListUsersByAuthGroup(ctx context.Context, group model.AuthGroup) ([]model.User, error) {
+	if users, ok := d.byAuthGroup[group]; ok {
+		return users, nil
+	}
+	users, err := d.source.ListUsersByAuthGroup(ctx, group)
+	if err != nil {
+		return nil, err
+	}
+	d.byAuthGroup[group] = users
+	return users, nil
+}
+
+func resolveWorkflowWithDirectory(ctx context.Context, settings workflowRuleMatcher, users workflowUserDirectory, ticketType model.TicketType, dbConnectionID *uint64, exportSensitivity *string) (*model.WorkflowResolution, error) {
 	resolution := &model.WorkflowResolution{
 		TicketType:            ticketType,
 		DBConnectionID:        dbConnectionID,
@@ -74,7 +137,7 @@ func resolveWorkflowWithMatcher(ctx context.Context, settings workflowRuleMatche
 		return nil, err
 	}
 	if rule == nil {
-		adminIDs, err := workflowAdminUserIDs(ctx, users)
+		adminIDs, err := workflowAdminUserIDsFrom(ctx, users)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +172,7 @@ func resolveWorkflowWithMatcher(ctx context.Context, settings workflowRuleMatche
 	}
 
 	if rule.ApprovalEnabled && len(resolution.ApprovalUserIDs) == 0 {
-		adminIDs, err := workflowAdminUserIDs(ctx, users)
+		adminIDs, err := workflowAdminUserIDsFrom(ctx, users)
 		if err != nil {
 			return nil, err
 		}
@@ -119,7 +182,7 @@ func resolveWorkflowWithMatcher(ctx context.Context, settings workflowRuleMatche
 		return resolution, nil
 	}
 	if isExecutableTicketType(ticketType) && resolution.ExecutionMode != workflowExecutionModeAutoApproval && len(resolution.ExecutorUserIDs) == 0 {
-		adminIDs, err := workflowAdminUserIDs(ctx, users)
+		adminIDs, err := workflowAdminUserIDsFrom(ctx, users)
 		if err != nil {
 			return nil, err
 		}
@@ -138,7 +201,7 @@ func normalizeWorkflowExecutionMode(mode string) string {
 	return workflowExecutionModeManual
 }
 
-func resolveWorkflowUsers(ctx context.Context, users *repository.UserRepo, groups []model.AuthGroup, requiredPermissions []string) ([]uint64, []model.AuthGroup, []model.WorkflowExcludedUser, error) {
+func resolveWorkflowUsers(ctx context.Context, users workflowUserDirectory, groups []model.AuthGroup, requiredPermissions []string) ([]uint64, []model.AuthGroup, []model.WorkflowExcludedUser, error) {
 	seen := map[uint64]struct{}{}
 	userIDs := []uint64{}
 	missingGroups := []model.AuthGroup{}
@@ -180,6 +243,10 @@ func resolveWorkflowUsers(ctx context.Context, users *repository.UserRepo, group
 }
 
 func workflowAdminUserIDs(ctx context.Context, users *repository.UserRepo) ([]uint64, error) {
+	return workflowAdminUserIDsFrom(ctx, workflowUserDirectoryOf(users))
+}
+
+func workflowAdminUserIDsFrom(ctx context.Context, users workflowUserDirectory) ([]uint64, error) {
 	if users == nil {
 		return []uint64{}, nil
 	}

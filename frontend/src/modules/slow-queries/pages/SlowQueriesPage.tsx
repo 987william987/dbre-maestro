@@ -20,7 +20,6 @@ import {
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
-import { PageIntro } from '@/shared/ui/PageIntro'
 import { Pagination } from '@/shared/ui/Pagination'
 import { SearchInput } from '@/shared/ui/SearchInput'
 import {
@@ -169,46 +168,45 @@ export function SlowQueriesPage() {
     setOffset(0)
   }
 
-  const header = (
-    <PageIntro
-      title={t('slowQueriesPage.title')}
-      description={t('slowQueriesPage.description')}
-      actions={!enabled ? null : (
-        <>
-          <div className="inline-flex h-9 items-center rounded-lg border border-border bg-panel-soft p-0.5" role="group" aria-label={t('slowQueriesPage.range.label')}>
-            {RANGES.map((item) => (
-              <button key={item} type="button" aria-pressed={range === item} onClick={() => changeRange(item)} className={cn('h-8 rounded-md px-3 text-[12px] font-semibold transition', range === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink')}>
-                {t(`slowQueriesPage.range.${item}`)}
-              </button>
-            ))}
-          </div>
-          <button type="button" onClick={() => setTimeWindow(windowFor(range))} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page">
-            <RefreshCw className="h-3.5 w-3.5" />{t('slowQueriesPage.refresh')}
+  // The page name and its description live in the shell's breadcrumb and "?"
+  // help. The page's own controls share a row with the totals line, so they do
+  // not sit alone in an otherwise empty row.
+  const controls = !enabled ? null : (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="inline-flex h-9 items-center rounded-lg border border-border bg-panel-soft p-0.5" role="group" aria-label={t('slowQueriesPage.range.label')}>
+        {RANGES.map((item) => (
+          <button key={item} type="button" aria-pressed={range === item} onClick={() => changeRange(item)} className={cn('h-8 rounded-md px-3 text-[12px] font-semibold transition', range === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink')}>
+            {t(`slowQueriesPage.range.${item}`)}
           </button>
-        </>
-      )}
-    />
+        ))}
+      </div>
+      <button type="button" onClick={() => setTimeWindow(windowFor(range))} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page">
+        <RefreshCw className="h-3.5 w-3.5" />{t('slowQueriesPage.refresh')}
+      </button>
+    </div>
   )
 
   if (statusError) {
-    return <div className="space-y-4 p-3 sm:p-4 lg:p-6">{header}<InlineAlert>{statusError}</InlineAlert></div>
+    return <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4"><InlineAlert>{statusError}</InlineAlert></div>
   }
   if (enabled === null) {
-    return <div className="space-y-4 p-3 sm:p-4 lg:p-6">{header}<LoadingBlock message={t('slowQueriesPage.loading')} className="min-h-[160px] rounded-xl border-border bg-panel" /></div>
+    return <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4"><LoadingBlock message={t('slowQueriesPage.loading')} className="min-h-[160px] rounded-xl border-border bg-panel" /></div>
   }
   if (!enabled) {
-    return <div className="space-y-4 p-3 sm:p-4 lg:p-6">{header}<InlineAlert tone="info">{t('slowQueriesPage.notEnabled')}</InlineAlert></div>
+    return <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4"><InlineAlert tone="info">{t('slowQueriesPage.notEnabled')}</InlineAlert></div>
   }
 
   const summary = overview?.summary
   return (
-    <div className="space-y-4 p-3 sm:p-4 lg:p-6">
-      {header}
+    <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="px-1 text-[12px] text-muted">{summary ? t('slowQueriesPage.totals', { cnt: formatNumber(summary.total_cnt), sec: sec(summary.total_sec) }) : null}</p>
+        {controls}
+      </div>
       {overviewError ? <InlineAlert>{overviewError}</InlineAlert> : null}
       {!overview && !overviewError ? <LoadingBlock message={t('slowQueriesPage.loading')} className="min-h-[160px] rounded-xl border-border bg-panel" /> : null}
       {summary ? (
         <>
-          <p className="px-1 text-[12px] text-muted">{t('slowQueriesPage.totals', { cnt: formatNumber(summary.total_cnt), sec: sec(summary.total_sec) })}</p>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
             {SLOW_QUERY_DISPLAY_STATUSES.map((status) => {
               const active = statuses.length === 1 && statuses[0] === status

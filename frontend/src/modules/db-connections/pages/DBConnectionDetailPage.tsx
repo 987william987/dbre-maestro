@@ -7,6 +7,7 @@ import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { formatDateTime } from '@/shared/lib/format'
 import type { DBConnection } from '@/shared/types/dbConnection'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow, DataTableScroll, DataTableSurface } from '@/shared/ui/DataTable'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -53,10 +54,8 @@ export function DBConnectionDetailPage({ view }: { view: DetailView }) {
 
   return (
     <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
-      <div>
-        <p className="text-[12px] text-muted">{t('dbConnections.title')} / {connection?.name ?? `#${connectionID}`}</p>
-        <h2 className="mt-1 text-[18px] font-semibold text-ink">{connection?.name ?? t('dbConnections.detail.title')}</h2>
-      </div>
+      {/* Which connection this is. The page itself is named by the shell's breadcrumb. */}
+      <h2 className="text-[18px] font-semibold text-ink">{connection?.name ?? t('dbConnections.detail.title')}</h2>
       <PageTabs items={tabs} />
       {error ? <InlineAlert>{error}</InlineAlert> : null}
       {loading ? <LoadingBlock message={t('dbConnections.detail.loading')} className="min-h-[280px] rounded-xl" /> : null}
@@ -141,5 +140,5 @@ function GrantList({ engine, grants }: { engine?: string; grants: DBAccountGrant
   return <div className="max-w-[720px] space-y-2 font-mono text-[11px] leading-5">{visibleGrants.map((grant, index) => <p key={`${grant.grant_kind}-${index}`} className="break-words">{grant.grant_statement || (grant.grant_kind === 'role_membership' ? `GRANT ${grant.granted_role} TO ${grant.principal_key}${grant.is_grantable ? ' WITH ADMIN OPTION' : ''}` : `GRANT ${grant.privilege_type} ON ${[grant.database_name, grant.schema_name, grant.object_name].filter(Boolean).join('.') || grant.scope_type} TO ${grant.principal_key}${grant.is_grantable ? ' WITH GRANT OPTION' : ''}`)}</p>)}</div>
 }
 
-function Empty({ text }: { text: string }) { return <div className="m-4 flex min-h-48 items-center justify-center rounded-lg border border-dashed border-border bg-panel-soft text-[13px] text-muted">{text}</div> }
+function Empty({ text }: { text: string }) { return <EmptyBlock>{text}</EmptyBlock> }
 function formatBytes(bytes: number) { if (bytes <= 0) return '0 B'; const units = ['B', 'KB', 'MB', 'GB', 'TB']; const power = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1); return `${(bytes / 1024 ** power).toFixed(power === 0 ? 0 : 2)} ${units[power]}` }

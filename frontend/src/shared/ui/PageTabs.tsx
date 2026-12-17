@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 
@@ -12,9 +13,12 @@ type PageTabItem = {
 export function PageTabs({
   items,
   className,
+  trailing,
 }: {
   items: PageTabItem[]
   className?: string
+  /** Shown at the right end of the tab row, e.g. a version or status note. */
+  trailing?: ReactNode
 }) {
   return (
     <div className={cn('border-b border-border px-1', className)}>
@@ -58,6 +62,7 @@ export function PageTabs({
             </button>
           )
         })}
+        {trailing ? <div className="ml-auto text-[12px] text-muted">{trailing}</div> : null}
       </div>
     </div>
   )

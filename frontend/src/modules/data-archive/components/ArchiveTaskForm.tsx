@@ -3,6 +3,7 @@ import { Eye, Loader2, Save } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/shared/api/client'
 import { formatNumber } from '@/shared/lib/format'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -193,7 +194,7 @@ export function ArchiveTaskForm({ task, canExecute, onSaved, onCancelEdit }: { t
 
 function PreviewPanel({ preview, remaining, expired, busy, canExecute, editing, onSave }: { preview: ArchivePreview | null; remaining: number; expired: boolean; busy: boolean; canExecute: boolean; editing: boolean; onSave: () => void }) {
   const { t } = useTranslation()
-  if (!preview) return <div className="grid min-h-[420px] place-items-center rounded-lg border border-dashed border-border bg-panel-soft/40 p-6 text-center text-sm text-muted">{t('dataArchivePage.preview.empty')}</div>
+  if (!preview) return <EmptyBlock className="m-0 min-h-[420px]">{t('dataArchivePage.preview.empty')}</EmptyBlock>
   const minutes = Math.floor(remaining / 60)
   const seconds = String(remaining % 60).padStart(2, '0')
   return <div className="min-w-0 space-y-0 overflow-hidden rounded-lg border border-border">

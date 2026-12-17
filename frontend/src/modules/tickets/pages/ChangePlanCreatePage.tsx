@@ -332,7 +332,7 @@ export function ChangePlanCreatePage() {
         </section> : null}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button type="button" onClick={() => { setSQLBlocks((current) => [...current, createSQLBlock(nextBlockID.current++)]); setPreview(null); setReviewErrorStatements([]) }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-[12px] font-semibold text-ink"><Plus className="h-4 w-4" />{t('tickets.changePlanCreate.addBlock')}</button>
-          <div className="flex items-center gap-2"><button type="button" onClick={() => void continueFromInput()} disabled={reviewDisabled} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{t('tickets.changePlanCreate.sqlReview')}</button><button type="button" onClick={() => setStep(2)} disabled={!preview || preview.full_review_status === 'failed'} className="h-10 rounded-lg bg-ink px-4 text-[13px] font-semibold text-panel disabled:cursor-not-allowed disabled:opacity-50">{t('tickets.changePlanCreate.continuePreview')}</button></div>
+          <div className="flex items-center gap-2"><button type="button" onClick={() => void continueFromInput()} disabled={reviewDisabled} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{t('tickets.changePlanCreate.sqlReview')}</button><button type="button" onClick={() => setStep(2)} disabled={!preview || preview.full_review_status === 'failed'} className="h-10 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50">{t('tickets.changePlanCreate.continuePreview')}</button></div>
         </div>
       </div> : null}
 
@@ -350,7 +350,7 @@ export function ChangePlanCreatePage() {
         </div>)}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <button type="button" onClick={() => setStep(1)} className="h-9 rounded-lg border border-border px-4 text-[12px] font-semibold text-ink">{t('tickets.changePlanCreate.back')}</button>
-          <button type="button" onClick={() => void handleSubmit()} disabled={loading || preview.full_review_status === 'failed'} className="inline-flex h-9 items-center gap-2 rounded-lg bg-ink px-4 text-[12px] font-semibold text-panel disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{t('tickets.changePlanCreate.submit')}</button>
+          <button type="button" onClick={() => void handleSubmit()} disabled={loading || preview.full_review_status === 'failed'} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-4 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:opacity-50">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{t('tickets.changePlanCreate.submit')}</button>
         </div>
       </section> : null}
     </div>

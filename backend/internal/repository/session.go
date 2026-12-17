@@ -144,6 +144,29 @@ func (r *SessionRepo) SummariesForUsers(ctx context.Context, userIDs []uint64, n
 	return summaries, nil
 }
 
+// PurgeStale deletes up to limit sessions that stopped being usable before
+// cutoff: revoked before it, or expired before it. Every token refresh adds a
+// row and revokes the previous one, so without this the table only grows.
+//
+// Each user's newest row is always kept, so "last login" stays known for
+// someone who has not signed in for a long time. Rows newer than cutoff are
+// kept because refresh-token reuse detection needs the revoked row to still
+// exist while the token could plausibly be replayed.
+func (r *SessionRepo) PurgeStale(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM sessions
+		WHERE ((revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ?)
+		  AND id NOT IN (SELECT id FROM (SELECT MAX(id) AS id FROM sessions GROUP BY user_id) newest)
+		ORDER BY id
+		LIMIT ?`,
+		cutoff.UTC(), cutoff.UTC(), limit,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("purge stale sessions: %w", err)
+	}
+	return res.RowsAffected()
+}
+
 func (r *SessionRepo) Revoke(ctx context.Context, tokenHash string) error {
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL`,

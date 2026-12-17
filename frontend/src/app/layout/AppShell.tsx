@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertTriangle, Archive, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
+import { readSidebarCollapsed, SIDEBAR_COLLAPSED_STORAGE_KEY } from '@/app/layout/ShellSkeleton'
+import { preloadRouteChunk } from '@/app/router/routeChunks'
 import { cn } from '@/lib/utils'
 import { listNotifications, listNotificationSummary, markAllNotificationsRead, markNotificationRead } from '@/modules/notifications/api'
 import { openEventStream } from '@/shared/api/client'
 import { hasAnyPermission, TICKET_WORKSPACE_PERMISSIONS } from '@/shared/auth/permissions'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { useLanguage } from '@/shared/i18n/LanguageContext'
 import { SUPPORTED_LOCALES, type AppLocale } from '@/shared/i18n/i18n'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
@@ -238,6 +241,11 @@ function formatAuthMethod(method: string | undefined, provider: string | undefin
   return normalizedMethod || t('shell.authMethod.unknown')
 }
 
+const ACCOUNT_PAGE_LABEL_KEYS: Record<string, string> = {
+  '/account/access-scopes': 'accessScopesPage.title',
+  '/account/sessions': 'accountSessionsPage.title',
+}
+
 const PAGE_HELP = [
   {
     match: (pathname: string) => pathname === '/tickets',
@@ -285,6 +293,26 @@ const PAGE_HELP = [
     match: (pathname: string) => pathname === '/dba-tools/binlog-export',
     titleKey: 'pageHelp.binlogExport.title',
     itemsKey: 'pageHelp.binlogExport.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/dashboard',
+    titleKey: 'pageHelp.dashboard.title',
+    itemsKey: 'pageHelp.dashboard.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/dba-tools/slow-queries',
+    titleKey: 'pageHelp.slowQueries.title',
+    itemsKey: 'pageHelp.slowQueries.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/dba-tools/table-schemas',
+    titleKey: 'pageHelp.tableSchemas.title',
+    itemsKey: 'pageHelp.tableSchemas.items',
+  },
+  {
+    match: (pathname: string) => pathname.startsWith('/db-connections/'),
+    titleKey: 'pageHelp.dbConnectionDetail.title',
+    itemsKey: 'pageHelp.dbConnectionDetail.items',
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/data-archive',
@@ -417,13 +445,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   const [presetOpen, setPresetOpen] = useState(false)
   const [languageOpen, setLanguageOpen] = useState(false)
   const [pageHelpOpen, setPageHelpOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem('dbre-maestro.sidebarCollapsed') === 'true'
-    } catch {
-      return false
-    }
-  })
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
   const [expandedNavKeys, setExpandedNavKeys] = useState<string[]>([])
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [notificationSummary, setNotificationSummary] = useState<NotificationSummary>({ pending: 0, review_required: 0, execution_required: 0 })
@@ -635,8 +657,22 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     if (activeNavChild?.labelKey && activeNavChild.labelKey !== activeNavItem?.labelKey) {
       items.push(t(activeNavChild.labelKey))
     }
+    // Account pages are opened from the user menu, not the sidebar, so they
+    // have no navigation item to take their name from.
+    const accountPageLabelKey = ACCOUNT_PAGE_LABEL_KEYS[location.pathname]
+    if (items.length === 1 && accountPageLabelKey) {
+      items.push(t(accountPageLabelKey))
+    }
     return items
-  }, [activeNavChild, activeNavItem, t])
+  }, [activeNavChild, activeNavItem, location.pathname, t])
+  // Name the browser tab after the page, so several open tabs can be told apart.
+  useEffect(() => {
+    const pageLabel = breadcrumbItems.length > 1 ? breadcrumbItems[breadcrumbItems.length - 1] : ''
+    document.title = pageLabel ? `${pageLabel} · DBRE Maestro` : 'DBRE Maestro'
+    return () => {
+      document.title = 'DBRE Maestro'
+    }
+  }, [breadcrumbItems])
   const headerNotice = useMemo(() => {
     return getReadOnlyHeaderNotice(location.pathname, user.permissions)
   }, [location.pathname, user.permissions])
@@ -677,7 +713,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
   useEffect(() => {
     try {
-      window.localStorage.setItem('dbre-maestro.sidebarCollapsed', sidebarCollapsed ? 'true' : 'false')
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, sidebarCollapsed ? 'true' : 'false')
     } catch {
       // Ignore storage failures; the sidebar still works for the current session.
     }
@@ -747,7 +783,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
                     if (!hasChildren && item.to) {
                       return (
-                        <NavLink key={item.key} to={item.to} aria-label={t(item.labelKey)} title={sidebarCollapsed ? t(item.labelKey) : undefined} className="group/navitem relative block">
+                        <NavLink key={item.key} to={item.to} onMouseEnter={() => { if (item.to) preloadRouteChunk(item.to) }} onFocus={() => { if (item.to) preloadRouteChunk(item.to) }} aria-label={t(item.labelKey)} title={sidebarCollapsed ? t(item.labelKey) : undefined} className="group/navitem relative block">
                           {({ isActive: linkActive }) => (
                             <>
                               <div
@@ -829,7 +865,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           <div className="ml-5 mt-1 border-l border-border pb-1 pl-3">
                             <div className="flex flex-col gap-0.5">
                               {item.children?.map((child) => (
-                                <NavLink key={child.to} to={child.to} className="block" end>
+                                <NavLink key={child.to} to={child.to} onMouseEnter={() => preloadRouteChunk(child.to)} onFocus={() => preloadRouteChunk(child.to)} className="block" end>
                                   {({ isActive: childActive }) => (
                                     <div
                                       className={cn(
@@ -1312,7 +1348,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             must resolve against this scroll container; otherwise they escape it and grow the document,
             letting the whole window scroll past the h-screen shell. */}
         <main className="relative min-h-0 flex-1 overflow-y-auto bg-page">
-          <Outlet />
+          {/* Inside the shell so the sidebar and header stay put while a page's code downloads. */}
+          <Suspense fallback={<div className="p-3 sm:p-4"><LoadingBlock className="min-h-[320px] rounded-xl" /></div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
