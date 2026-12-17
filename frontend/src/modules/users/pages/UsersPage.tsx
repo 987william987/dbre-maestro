@@ -1138,6 +1138,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         ) : null}
       </div>
 
+      {error ? <InlineAlert>{error}</InlineAlert> : null}
+
       {loading ? (
         <LoadingBlock message={t('usersPage.loading')} className="min-h-[320px] rounded-xl border-border bg-panel" />
       ) : viewMode === 'users' ? (
@@ -1512,7 +1514,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         onChange={currentOffsetSetter}
       />
 
-      {error ? <InlineAlert>{error}</InlineAlert> : null}
 
       {drawerState ? (
         <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">

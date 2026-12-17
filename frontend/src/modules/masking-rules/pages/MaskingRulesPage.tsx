@@ -26,6 +26,7 @@ import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import type { MaskingRule, MaskingWhitelist, RedisSensitiveKeyPrefix } from '@/shared/types/maskingRule'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -1377,7 +1378,7 @@ function Badge({ children }: { children: ReactNode }) {
 }
 
 function EmptyState({ message }: { message: string }) {
-  return <div className="flex h-[180px] items-center justify-center text-[12px] text-muted">{message}</div>
+  return <EmptyBlock>{message}</EmptyBlock>
 }
 
 function tableHeaders(t: TFunction, keys: string[], includeActions: boolean) {

@@ -13,6 +13,7 @@ import { useAuth } from '@/shared/auth/AuthContext'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import type { DBConnection } from '@/shared/types/dbConnection'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -390,13 +391,15 @@ export function DBConnectionsPage() {
         ) : null}
       </div>
 
+      {loadError || error ? <InlineAlert>{loadError || error}</InlineAlert> : null}
+
       <DataTableSurface>
             {loading ? (
               <LoadingBlock message={t('dbConnections.list.loading')} className="h-48 rounded-none border-0 bg-transparent" />
             ) : sortedConnections.length === 0 ? (
-              <div className="m-4 flex h-48 items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
+              <EmptyBlock>
                 {connections.length === 0 ? t('dbConnections.list.empty') : t('dbConnections.list.noMatches')}
-              </div>
+              </EmptyBlock>
             ) : (
               <DataTableScroll aria-busy={connectionsQuery.stale} className={connectionsQuery.stale ? STALE_ROWS_CLASS : undefined}>
                 <DataTable>
@@ -510,7 +513,6 @@ export function DBConnectionsPage() {
         onChange={setOffset}
       />
 
-      {loadError || error ? <InlineAlert>{loadError || error}</InlineAlert> : null}
 
       {drawerState ? createPortal(
         <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">

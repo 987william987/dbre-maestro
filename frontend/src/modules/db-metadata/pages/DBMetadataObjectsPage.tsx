@@ -9,6 +9,7 @@ import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import type { DBObjectSnapshot } from '@/shared/types/dbMetadata'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -295,13 +296,13 @@ export function DBMetadataObjectsPage() {
         {loading ? (
           <LoadingBlock message={t('dbMetadataPage.objects.loading')} className="min-h-[320px] rounded-none border-0 bg-transparent" />
         ) : items.length === 0 ? (
-          <div className="m-4 flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
+          <EmptyBlock>
             {t('dbMetadataPage.objects.empty')}
-          </div>
+          </EmptyBlock>
         ) : filteredItems.length === 0 ? (
-          <div className="m-4 flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
+          <EmptyBlock>
             {t('dbMetadataPage.objects.noMatches')}
-          </div>
+          </EmptyBlock>
         ) : (
           <DataTableContent>
             <DataTableScroll aria-busy={snapshotsQuery.stale} className={snapshotsQuery.stale ? STALE_ROWS_CLASS : undefined}>

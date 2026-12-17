@@ -10,6 +10,7 @@ import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import { useDebouncedValue } from '@/shared/lib/useDebouncedValue'
 import type { AuditLog } from '@/shared/types/audit'
+import { Pagination } from '@/shared/ui/Pagination'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -332,29 +333,7 @@ export function AuditLogsPage() {
         )}
       </DataTableSurface>
 
-      <div className="flex items-center justify-between px-1">
-        <p className="text-[12px] text-muted">
-          {t('auditLogsPage.pagination', { total, from: logs.length === 0 ? 0 : offset + 1, to: Math.min(offset + logs.length, total) })}
-        </p>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={offset === 0}
-            onClick={() => setOffset((current) => Math.max(0, current - PAGE_SIZE))}
-            className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
-          >
-            {t('auditLogsPage.previous')}
-          </button>
-          <button
-            type="button"
-            disabled={offset + PAGE_SIZE >= total}
-            onClick={() => setOffset((current) => current + PAGE_SIZE)}
-            className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
-          >
-            {t('auditLogsPage.next')}
-          </button>
-        </div>
-      </div>
+      <Pagination offset={offset} pageSize={PAGE_SIZE} count={logs.length} total={total} onChange={setOffset} />
 
       {selectedLog ? createPortal(
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">

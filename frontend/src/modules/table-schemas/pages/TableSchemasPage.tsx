@@ -5,6 +5,7 @@ import { SearchableMultiSelect } from '@/modules/binlog-export/components/Search
 import { SchemaJobsPanel } from '@/modules/table-schemas/components/SchemaJobsPanel'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -119,7 +120,7 @@ function Transformation({ value, onChange }: { value: TableSchemaTransformation;
 }
 function PreviewPanel({ preview, tab, busy, canSync, onDownload, onSync }: { preview: TableSchemaPreview | TableSchemaSyncPreview | null; tab: Tab; busy: boolean; canSync: boolean; onDownload: () => void; onSync: () => void }) {
   const { t } = useTranslation()
-  if (!preview) return <div className="grid min-h-[420px] place-items-center rounded-lg border border-dashed border-border bg-panel-soft/40 p-6 text-center text-sm text-muted">{t('tableSchemasPage.preview.empty')}</div>
+  if (!preview) return <EmptyBlock className="m-0 min-h-[420px]">{t('tableSchemasPage.preview.empty')}</EmptyBlock>
   const columns = ['table', 'engine', 'charset', 'collation', 'rowFormat'] as const
   return <div className="min-w-0 overflow-hidden rounded-lg border border-border"><div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3"><div><h2 className="text-[14px] font-semibold text-ink">{t('tableSchemasPage.preview.title')}</h2><p className="text-[12px] text-muted">{t('tableSchemasPage.preview.order')}: {preview.order.join(' → ')}</p></div><button type="button" disabled={busy || (tab === 'sync' && !canSync)} onClick={tab === 'export' ? onDownload : onSync} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white disabled:opacity-50">{tab === 'export' ? <Download className="h-4 w-4" /> : <Play className="h-4 w-4" />}{tab === 'export' ? t('tableSchemasPage.actions.download') : t('tableSchemasPage.actions.queueSync')}</button></div>{preview.warnings.map((warning) => <div key={warning} className="border-b border-border px-4 py-2 text-[12px] text-warning">{warning}</div>)}<div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-[12px]"><thead className="bg-panel-soft text-muted"><tr>{columns.map((name) => <th key={name} className="px-4 py-2.5 font-medium">{t(`tableSchemasPage.preview.columns.${name}`)}</th>)}</tr></thead><tbody>{preview.tables.map((table) => <tr key={table.name} className="border-t border-border"><td className="px-4 py-3 font-mono text-ink">{table.name}</td><td className="px-4 py-3">{table.output.engine || '—'}</td><td className="px-4 py-3">{table.output.charset || '—'}</td><td className="px-4 py-3">{table.output.collation || '—'}</td><td className="px-4 py-3">{table.output.row_format || '—'}</td></tr>)}</tbody></table></div><pre className="max-h-[360px] overflow-auto border-t border-border bg-code p-4 text-[12px] leading-5 text-code-foreground">{preview.script}</pre></div>
 }

@@ -9,6 +9,7 @@ import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
 import type { InventorySnapshot } from '@/shared/types/dbMetadata'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -309,9 +310,9 @@ export function DBMetadataInventoryPage() {
         {loading ? (
           <LoadingBlock message={t('dbMetadataPage.inventory.loading')} className="min-h-[320px] rounded-none border-0 bg-transparent" />
         ) : filteredItems.length === 0 ? (
-          <div className="m-4 flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border bg-panel-soft text-sm text-muted">
+          <EmptyBlock>
             {t('dbMetadataPage.inventory.empty')}
-          </div>
+          </EmptyBlock>
         ) : (
           <DataTableContent>
             <DataTableScroll aria-busy={snapshotsQuery.stale} className={snapshotsQuery.stale ? STALE_ROWS_CLASS : undefined}>
