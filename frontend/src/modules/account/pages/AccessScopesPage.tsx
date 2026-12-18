@@ -95,14 +95,10 @@ export function AccessScopesPage() {
   }, [normalizedKeyword])
 
   return (
-    <div className="flex min-h-full flex-col gap-4 p-3 sm:p-4">
+    <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
       {error ? <InlineAlert>{error}</InlineAlert> : null}
 
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[20px] font-semibold tracking-normal text-ink">{t('accessScopesPage.title')}</h1>
-          <p className="mt-1 text-[12px] text-muted">{t('accessScopesPage.description')}</p>
-        </div>
+      <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full sm:w-[320px]">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <input

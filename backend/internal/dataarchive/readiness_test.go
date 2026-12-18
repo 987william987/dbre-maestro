@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -37,5 +38,45 @@ func TestToolReadiness(t *testing.T) {
 				t.Fatalf("ToolReadiness()=%+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The Data Archive page, the pre-run check and the runner all ask whether
+// pt-archiver is usable. Inside the image that is fixed at build time, so
+// asking must not start the tool.
+func TestKnownReadinessReportsBundledVersionWithoutStartingTheTool(t *testing.T) {
+	readiness := KnownReadiness(" 3.7.1 ")
+
+	got := readiness(context.Background(), "/nonexistent/pt-archiver")
+	if !got.Available || got.Version != "3.7.1" {
+		t.Fatalf("readiness = %#v; a bundled version must be reported even though the path cannot run", got)
+	}
+	if unconfigured := readiness(context.Background(), " "); unconfigured.Available {
+		t.Fatalf("an unconfigured tool must stay unavailable: %#v", unconfigured)
+	}
+}
+
+// Outside the image the tool has to be asked, but only once per process.
+func TestKnownReadinessProbesOnceOutsideTheImage(t *testing.T) {
+	dir := t.TempDir()
+	counter := filepath.Join(dir, "calls")
+	tool := filepath.Join(dir, "pt-archiver")
+	script := "#!/bin/sh\necho x >> " + counter + "\necho 'pt-archiver 3.7.1'\n"
+	if err := os.WriteFile(tool, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake tool: %v", err)
+	}
+	readiness := KnownReadiness("")
+
+	for i := 0; i < 3; i++ {
+		if got := readiness(context.Background(), tool); !got.Available || got.Version != "3.7.1" {
+			t.Fatalf("readiness = %#v", got)
+		}
+	}
+	calls, err := os.ReadFile(counter)
+	if err != nil {
+		t.Fatalf("read call counter: %v", err)
+	}
+	if n := strings.Count(string(calls), "x"); n != 1 {
+		t.Fatalf("tool was started %d times, want 1", n)
 	}
 }

@@ -672,4 +672,17 @@ describe('SettingsPage', () => {
     expect(options.queryByRole('option', { name: 'analytics-ro' })).not.toBeInTheDocument()
     expect(options.queryByRole('option', { name: 'warehouse-ro' })).not.toBeInTheDocument()
   })
+
+  // The 250ms delay before recomputing the workflow preview is there for
+  // editing. Applying it to the first load only made the page finish later.
+  it('頁面載入後立即請求審批規則預覽，不套用編輯時的延遲', async () => {
+    mockedGetSettings.mockResolvedValue(makeSettings())
+    mockSettingsDependencies()
+
+    renderSettingsPage()
+
+    const startedAt = performance.now()
+    await waitFor(() => expect(mockedPreviewWorkflowRules).toHaveBeenCalledTimes(1), { interval: 10 })
+    expect(performance.now() - startedAt).toBeLessThan(200)
+  })
 })

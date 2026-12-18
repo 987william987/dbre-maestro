@@ -35,6 +35,27 @@ Refresh cookie 的固定行為：
 
 若舊 refresh token 在短時間內被重複使用，系統會套用 grace window，避免同一使用者多個 tab 同時 refresh 時誤判。超過 grace window 的 reuse 會被視為風險事件，系統會撤銷該使用者的所有 session，要求重新登入。
 
+### Refresh 限流
+
+`POST /api/auth/refresh` 有兩層限流，超過時回 `429`：
+
+- 每個使用者每分鐘 30 次。使用者要從 refresh token 查到 session 才知道，所以這層在 session 查詢之後。
+- 每個來源位址每分鐘 600 次，只是防洪上限。辦公室所有人對外是同一個位址，且每次開頁都會 refresh 一次，不能用位址當主要限制。
+
+### 舊 session 清理
+
+每次 refresh 都會新增一筆 session 並撤銷前一筆。平台啟動約 1 分鐘後及之後每 24 小時，分批刪除「撤銷或過期超過 30 天」的 session：
+
+- 每個使用者最新的一筆一律保留，Users 頁的最後登入時間不會因此消失。
+- Refresh token 效期 7 天，30 天內的撤銷紀錄仍在，reuse detection 不受影響；更舊的 token 被重放時回 `401 invalid refresh token`，不會觸發撤銷全部 sessions。
+- 登入、登出等歷史仍在 audit log。
+
+同一個清理工作也刪除過期超過 1 天的 Lark／SSO 登入暫存紀錄（`lark_login_states`、`sso_login_states`）。
+
+### Lark／SSO 開始登入的限流
+
+開始登入時還不知道使用者是誰，只能以來源位址計算：每個位址每分鐘 600 次，與 refresh 的位址上限相同。憑證由 Lark／IdP 驗證，這層只防止大量建立登入暫存紀錄。帳號密碼登入維持「位址＋帳號」每分鐘 5 次。
+
 ## MFA Enforcement
 
 MFA 由部署環境變數控制：

@@ -425,8 +425,12 @@ func main() {
 		handler.WithSettingsHandlerLarkCallbackReloader(larkCardCallbackManager),
 		handler.WithSettingsHandlerOnlineDDLAdapters(handler.OnlineDDLToolAdapters()),
 		handler.WithSettingsHandlerPTArchiverPath(dataarchive.BinaryPath),
+		handler.WithSettingsHandlerBundledToolVersions(cfg.BundledGhostVersion, cfg.BundledPerconaToolkitVersion),
 	)
 	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, auditRepo, eventBroker, dataarchive.BinaryPath)
+	// One shared answer for the page, the pre-run check and the runner.
+	ptArchiverReadiness := dataarchive.KnownReadiness(cfg.BundledPerconaToolkitVersion)
+	dataArchiveH.UseToolReadiness(ptArchiverReadiness)
 	dbMetadataH := handler.NewDBMetadataHandler(dbMetadataRepo, dbConnRepo, settingsRepo)
 	binlogExportH := handler.NewMySQLBinlogExportHandler(binlogExportRepo, dbConnRepo, userRepo, auditRepo, settingsRepo, eventBroker)
 	sessionManagementService := sessionmanagement.NewService(sessionmanagement.NewAWSDiscoverer(), dbConnectionHostPolicy)
@@ -444,6 +448,7 @@ func main() {
 
 	// Background scheduler: poll every 30s for due scheduled tickets
 	go runScheduler(ticketRepo, dbConnRepo, ticketH)
+	go runAuthCleanup(sessionRepo, larkLoginRepo, ssoLoginRepo)
 	go runScheduledSQLReportScheduler(scheduledReportH)
 	go runSlowQueryJobScheduler(slowQueryJobs)
 	go inventoryJob.Start(context.Background())
@@ -455,6 +460,7 @@ func main() {
 	dataArchiveCtx, cancelDataArchive := context.WithCancel(context.Background())
 	dataArchiveDone := make(chan struct{})
 	dataArchiveRunner := dataarchive.NewRunner(dataArchiveRepo, dataarchive.BinaryPath, dbConnRepo.GetByID, dbConnRepo)
+	dataArchiveRunner.UseToolReadiness(ptArchiverReadiness)
 	dataArchiveRunner.OnRunChanged(dataArchiveH.NotifyRunChanged)
 	go func() {
 		defer close(dataArchiveDone)
@@ -983,6 +989,62 @@ func setStaticCacheHeaders(w http.ResponseWriter, urlPath string) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")
+}
+
+const (
+	// How long a revoked or expired session row is kept. Refresh tokens live 7
+	// days, so after this a replayed token is long expired anyway.
+	sessionRetention = 30 * 24 * time.Hour
+	// Lark/SSO login attempts are only useful for the minutes a sign-in takes.
+	loginStateRetention   = 24 * time.Hour
+	authCleanupInterval   = 24 * time.Hour
+	authCleanupBatchSize  = 1000
+	authCleanupBatchPause = 200 * time.Millisecond
+)
+
+// runAuthCleanup removes auth rows nothing else deletes: sessions that stopped
+// being usable more than sessionRetention ago, and Lark/SSO login attempts
+// that expired more than loginStateRetention ago. It runs shortly after start
+// and then once a day.
+func runAuthCleanup(sessions *repository.SessionRepo, larkLogins *repository.LarkLoginRepo, ssoLogins *repository.SSOLoginRepo) {
+	time.Sleep(time.Minute)
+	for {
+		now := time.Now()
+		for _, target := range []struct {
+			name   string
+			purge  func(context.Context, time.Time, int) (int64, error)
+			cutoff time.Time
+		}{
+			{"sessions", sessions.PurgeStale, now.Add(-sessionRetention)},
+			{"lark_login_states", larkLogins.PurgeExpired, now.Add(-loginStateRetention)},
+			{"sso_login_states", ssoLogins.PurgeExpired, now.Add(-loginStateRetention)},
+		} {
+			deleted, err := purgeInBatches(context.Background(), target.purge, target.cutoff, authCleanupBatchSize, authCleanupBatchPause)
+			if err != nil {
+				slog.Error("auth cleanup failed", "table", target.name, "deleted", deleted, "error", err)
+			} else if deleted > 0 {
+				slog.Info("auth cleanup complete", "table", target.name, "deleted", deleted)
+			}
+		}
+		time.Sleep(authCleanupInterval)
+	}
+}
+
+// purgeInBatches deletes in batches, pausing between them, so a large backlog
+// (the first run after this ships) never holds one long lock.
+func purgeInBatches(ctx context.Context, purge func(context.Context, time.Time, int) (int64, error), cutoff time.Time, batchSize int, pause time.Duration) (int64, error) {
+	var total int64
+	for {
+		deleted, err := purge(ctx, cutoff, batchSize)
+		total += deleted
+		if err != nil {
+			return total, err
+		}
+		if deleted < int64(batchSize) {
+			return total, nil
+		}
+		time.Sleep(pause)
+	}
 }
 
 // runScheduler polls every 30 seconds for scheduled tickets whose scheduled_at has passed,

@@ -1,3 +1,12 @@
+export type AuthGroupUser = {
+  id: number
+  username: string
+  email: string
+  created_at: string
+  updated_at: string
+  protected: boolean
+}
+
 export type AuthGroupSummary = {
   id?: number
   name: string
@@ -12,17 +21,10 @@ export type AuthGroupSummary = {
   db_connection_count?: number
   permissions?: string[]
   db_connection_ids?: number[]
+  /** Members of the group; the list returns them so no per-group request is needed. */
+  users?: AuthGroupUser[]
   created_at?: string
   updated_at?: string
-}
-
-export type AuthGroupUser = {
-  id: number
-  username: string
-  email: string
-  created_at: string
-  updated_at: string
-  protected: boolean
 }
 
 export type AuthGroupDetail = {

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { configureApiClient, withApiPath } from '@/shared/api/client'
+import { clearPageCache } from '@/shared/lib/pageCache'
 import type { AuthStatus, CurrentAuthGroup, CurrentUser } from '@/shared/types/auth'
 
 type LoginParams = {
@@ -127,15 +128,20 @@ async function fetchJSON<T>(path: string, init: RequestInit = {}) {
 // retried — it means the session is genuinely gone.
 const REFRESH_STALE_RETRY_DELAY_MS = 500
 
-async function attemptRefresh(): Promise<{ token: string | null; staleRetryable: boolean }> {
-  const { response, data } = await fetchJSON<LoginResponse & { error?: string }>('/auth/refresh', {
+type RefreshedSession = { token: string; user: MeResponse | null }
+
+async function attemptRefresh(): Promise<{ session: RefreshedSession | null; staleRetryable: boolean }> {
+  const { response, data } = await fetchJSON<LoginResponse & { user?: MeResponse | null; error?: string }>('/auth/refresh', {
     method: 'POST',
   })
   if (response.ok && data?.access_token) {
-    return { token: data.access_token, staleRetryable: false }
+    // The backend includes the /auth/me payload so page boot needs one round
+    // trip instead of two. An older backend omits it; callers fall back.
+    const user = data.user && typeof data.user === 'object' ? data.user : null
+    return { session: { token: data.access_token, user }, staleRetryable: false }
   }
   return {
-    token: null,
+    session: null,
     staleRetryable: response.status === 401 && data?.error === 'stale refresh token',
   }
 }
@@ -144,15 +150,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [user, setUser] = useState<CurrentUser | null>(null)
   const [accessToken, setAccessToken] = useState<string | null>(null)
-  const refreshPromiseRef = useRef<Promise<string | null> | null>(null)
+  const refreshPromiseRef = useRef<Promise<RefreshedSession | null> | null>(null)
 
   const clearAuth = useCallback(() => {
+    clearPageCache()
     setAccessToken(null)
     setUser(null)
     setStatus('anonymous')
   }, [])
 
   const applyAccessToken = useCallback((token: string | null) => {
+    // Hand the token to the API client right away. The effect below only runs
+    // after render, which is too late for a page that mounts in the same
+    // render and sends its first request from its own effect.
+    configureApiClient({ getAccessToken: () => token })
     setAccessToken(token)
   }, [])
 
@@ -174,25 +185,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return normalizeMe(data)
   }, [])
 
-  const refreshAccessToken = useCallback(async () => {
+  const refreshSession = useCallback(async () => {
     if (refreshPromiseRef.current) {
       return refreshPromiseRef.current
     }
 
     refreshPromiseRef.current = (async () => {
       let result = await attemptRefresh()
-      if (!result.token && result.staleRetryable) {
+      if (!result.session && result.staleRetryable) {
         await new Promise((resolve) => setTimeout(resolve, REFRESH_STALE_RETRY_DELAY_MS))
         result = await attemptRefresh()
       }
 
-      if (!result.token) {
+      if (!result.session) {
         clearAuth()
         return null
       }
 
-      applyAccessToken(result.token)
-      return result.token
+      applyAccessToken(result.session.token)
+      return result.session
     })()
 
     try {
@@ -202,20 +213,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [applyAccessToken, clearAuth])
 
+  const refreshAccessToken = useCallback(async () => {
+    const session = await refreshSession()
+    return session ? session.token : null
+  }, [refreshSession])
+
   const bootstrap = useCallback(async () => {
-    const refreshedToken = await refreshAccessToken()
-    if (!refreshedToken) {
+    const session = await refreshSession()
+    if (!session) {
       return
     }
 
     try {
-      const currentUser = await fetchMe(refreshedToken)
+      const currentUser = session.user ? normalizeMe(session.user) : await fetchMe(session.token)
       setUser(currentUser)
       setStatus('authenticated')
     } catch {
       clearAuth()
     }
-  }, [clearAuth, fetchMe, refreshAccessToken])
+  }, [clearAuth, fetchMe, refreshSession])
 
   useEffect(() => {
     void bootstrap()

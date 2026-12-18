@@ -585,8 +585,16 @@ func (r *UserRepo) GetEffectiveDBConnectionIDs(ctx context.Context, userID uint6
 		return allIDs, nil
 	}
 
+	return r.ListAssignedDBConnectionIDs(ctx, userID)
+}
+
+// ListAssignedDBConnectionIDs returns the connections granted to the user
+// directly or through auth groups. It does not apply the "all permissions"
+// rule; GetEffectiveDBConnectionIDs does. Callers that already know the user
+// does not have all permissions use this to avoid checking again.
+func (r *UserRepo) ListAssignedDBConnectionIDs(ctx context.Context, userID uint64) ([]uint64, error) {
 	var ids []uint64
-	err = r.db.SelectContext(ctx, &ids, `
+	err := r.db.SelectContext(ctx, &ids, `
 		SELECT DISTINCT db_connection_id FROM (
 			SELECT udc.db_connection_id
 			FROM user_db_connections udc

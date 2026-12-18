@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -163,6 +163,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
   }, [])
 
   const workflowRules = form?.workflowRules
+  const firstPreviewRequestedRef = useRef(false)
 
   useEffect(() => {
     if (!workflowRules || workflowRules.length === 0) {
@@ -170,7 +171,11 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
       return
     }
     let active = true
+    // The delay exists so editing a rule does not recompute on every keystroke.
+    // The first preview after the page loads has nothing to wait for.
+    const delay = firstPreviewRequestedRef.current ? 250 : 0
     const timer = window.setTimeout(() => {
+      firstPreviewRequestedRef.current = true
       previewWorkflowRules(workflowRules)
         .then((response) => {
           if (active) {
@@ -182,7 +187,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             setWorkflowPreviews([])
           }
         })
-    }, 250)
+    }, delay)
     return () => {
       active = false
       window.clearTimeout(timer)

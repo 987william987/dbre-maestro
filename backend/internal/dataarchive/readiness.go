@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dbre-maestro/maestro/internal/toolexec"
@@ -44,4 +45,29 @@ func ToolReadiness(ctx context.Context, path string) Readiness {
 		return Readiness{}
 	}
 	return Readiness{Available: true, Version: match[1]}
+}
+
+// KnownReadiness returns a readiness check that does not start pt-archiver on
+// every call. The tool is part of the image and cannot change while the
+// process runs: when the image's Percona Toolkit version is given, that is the
+// answer; otherwise (running outside the image) the tool is started once and
+// the result kept for the life of the process.
+func KnownReadiness(bundledVersion string) func(context.Context, string) Readiness {
+	bundledVersion = strings.TrimSpace(bundledVersion)
+	var (
+		once  sync.Once
+		value Readiness
+	)
+	return func(ctx context.Context, path string) Readiness {
+		if strings.TrimSpace(path) == "" {
+			return Readiness{}
+		}
+		if bundledVersion != "" {
+			return Readiness{Available: true, Version: bundledVersion}
+		}
+		// Kept for the process lifetime, so it must not depend on whether the
+		// first caller's request gets cancelled.
+		once.Do(func() { value = ToolReadiness(context.WithoutCancel(ctx), path) })
+		return value
+	}
 }

@@ -50,7 +50,7 @@ describe('SessionManagementPage', () => {
 
   it('以 live AWS topology 選定 physical node 並呈現 protected session', async () => {
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalledWith(7, true))
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -65,7 +65,7 @@ describe('SessionManagementPage', () => {
 
   it('只有首次載入與手動刷新會重新掃描 AWS clusters', async () => {
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalledTimes(1))
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -78,7 +78,7 @@ describe('SessionManagementPage', () => {
 
   it('manual target 送出 host 與 port，由後端執行 policy validation', async () => {
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     fireEvent.click(screen.getByRole('button', { name: 'Manual' }))
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'db.internal' } })
@@ -96,7 +96,7 @@ describe('SessionManagementPage', () => {
   it('未配置 operations credential 時阻止查詢', async () => {
     listConnections.mockResolvedValue([{ id: 7, name: 'Orders', db_type: 'mysql', operations_configured: false }])
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     expect(await screen.findByText(/Configure an operations credential/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Refresh Sessions' })).toBeDisabled()
@@ -105,7 +105,7 @@ describe('SessionManagementPage', () => {
   it('Cancel Query 送出 target 與完整 expected identity，避免 session ID 重用誤殺', async () => {
     readSessions.mockResolvedValue({ items: [{ id: '42', user: 'app', database: 'orders', client: '10.0.0.8', state: 'Query', duration_seconds: 75, query: 'SELECT * FROM orders', query_hash: 'abc123', backend_start: '2026-10-02 12:00:00+00', protected: false }], truncated: false })
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -128,7 +128,7 @@ describe('SessionManagementPage', () => {
     auth.mockReturnValue({ user: { permissions: ['db_sessions.read'] } } as ReturnType<typeof useAuth>)
     readSessions.mockResolvedValue({ items: [{ id: '42', user: 'app', duration_seconds: 1, query_hash: 'hash', protected: false }, { id: '43', user: 'rdsadmin', duration_seconds: 1, query_hash: 'hash2', protected: true, protected_reason: 'system session' }], truncated: false })
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -145,7 +145,7 @@ describe('SessionManagementPage', () => {
     readSessions.mockResolvedValue({ items: [{ id: '42', user: 'app', duration_seconds: 1, query_hash: 'hash', protected: false }], truncated: false })
     terminate.mockRejectedValue(new Error('offline'))
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -163,7 +163,7 @@ describe('SessionManagementPage', () => {
   it('target 切換時取消尚未完成的 session request，避免舊資料覆蓋新 target', async () => {
     readSessions.mockImplementation(() => new Promise(() => undefined))
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -180,7 +180,7 @@ describe('SessionManagementPage', () => {
   it('prefix preview token 可執行一次性 cancel 或建立有界 loop job', async () => {
     auth.mockReturnValue({ user: { permissions: ['db_sessions.read', 'db_sessions.kill', 'db_sessions.loop_kill'] } } as ReturnType<typeof useAuth>)
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -206,7 +206,7 @@ describe('SessionManagementPage', () => {
   it('Redis 不顯示 SQL prefix controls', async () => {
     listConnections.mockResolvedValue([{ id: 8, name: 'Cache', db_type: 'redis', operations_configured: true }])
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Cache (redis)')
     expect(screen.queryByText('SQL Prefix Actions')).not.toBeInTheDocument()
   })
@@ -224,7 +224,7 @@ describe('SessionManagementPage', () => {
     const setIntervalSpy = vi.spyOn(window, 'setInterval')
     const clearIntervalSpy = vi.spyOn(window, 'clearInterval')
     const view = render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -241,7 +241,7 @@ describe('SessionManagementPage', () => {
   it('頁面進入 hidden 狀態時中止進行中的 refresh request', async () => {
     readSessions.mockImplementation(() => new Promise(() => undefined))
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -264,7 +264,7 @@ describe('SessionManagementPage', () => {
       { id: '43', user: 'reporter', database: 'analytics', state: 'Sleep', duration_seconds: 1, query_hash: 'b', protected: false },
     ], truncated: false })
     render(<SessionManagementPage />)
-    await screen.findByText('Session Management')
+    await screen.findByRole('button', { name: 'Auto refresh' })
     choose('DB Connection', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('Cluster', 'orders (ap-northeast-1)')
@@ -281,7 +281,7 @@ describe('SessionManagementPage', () => {
     await i18n.changeLanguage('zh-TW')
     readSessions.mockResolvedValue({ items: [{ id: '42', user: 'app_user', database: 'orders_db', client: '10.0.0.8', duration_seconds: 8, query: 'SELECT * FROM orders', query_hash: 'raw-hash', backend_start: '2026-10-02 12:00:00+00', protected: false }], truncated: false })
     render(<SessionManagementPage />)
-    await screen.findByText('連線階段管理')
+    await screen.findByRole('button', { name: '自動重新整理' })
     choose('資料庫連線', 'Orders (mysql)')
     await waitFor(() => expect(listClusters).toHaveBeenCalled())
     choose('叢集', 'orders (ap-northeast-1)')

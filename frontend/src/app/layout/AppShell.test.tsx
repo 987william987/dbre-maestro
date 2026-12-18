@@ -1,3 +1,4 @@
+import { lazy } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,6 +26,11 @@ vi.mock('@/shared/api/client', async () => {
   }
 })
 
+vi.mock('@/app/router/routeChunks', () => ({
+  preloadRouteChunk: vi.fn(),
+}))
+
+import { preloadRouteChunk } from '@/app/router/routeChunks'
 import { listNotifications, listNotificationSummary, markAllNotificationsRead, markNotificationRead } from '@/modules/notifications/api'
 import { openEventStream } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
@@ -36,6 +42,8 @@ const mockedMarkNotificationRead = vi.mocked(markNotificationRead)
 const mockedMarkAllNotificationsRead = vi.mocked(markAllNotificationsRead)
 const mockedOpenEventStream = vi.mocked(openEventStream)
 const storage = new Map<string, string>()
+// A routed page whose code never finishes downloading.
+const PendingPage = lazy(() => new Promise<never>(() => undefined))
 
 function createShell(initialEntry = '/tickets') {
   return (
@@ -47,6 +55,7 @@ function createShell(initialEntry = '/tickets') {
               <Route element={<AppShell />}>
             <Route path="/tickets" element={<div>tickets page<input aria-label="draft" defaultValue="preserved" /></div>} />
             <Route path="/tickets/new" element={<div>new ticket page</div>} />
+            <Route path="/audit-logs/pending" element={<PendingPage />} />
             <Route path="/tickets/change-plans/new" element={<div>new change plan page</div>} />
             <Route path="/tickets/:id" element={<div>ticket detail page</div>} />
             <Route path="/sql-editor" element={<div>sql editor page</div>} />
@@ -703,4 +712,72 @@ describe('AppShell notifications', () => {
     expect(screen.queryByText('Read-only mode')).not.toBeInTheDocument()
   })
 
+  function mockUserWithPermissions(permissions: string[]) {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: {
+        id: 1,
+        username: 'dba',
+        authGroups: ['dba'],
+        authGroupDetails: [],
+        permissions,
+        dbConnectionIds: [],
+        protected: false,
+        isActive: true,
+      },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+  }
+
+  // While a page's code downloads only the content area may wait. If the
+  // suspense boundary moves back outside the shell, the sidebar and header
+  // vanish on every first visit to a page.
+  it('頁面程式還在下載時外殼保留，只有內容區顯示載入骨架', async () => {
+    mockUserWithPermissions(['tickets.read', 'sql_editor.read'])
+
+    renderShell('/audit-logs/pending')
+
+    await waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument())
+    expect(screen.getAllByRole('link', { name: /SQL Editor/i }).length).toBeGreaterThan(0)
+  })
+
+  // Hovering a sidebar item is the earliest signal of where the user is going;
+  // starting the download there is what makes the first click feel instant.
+  it('滑鼠移到側邊欄項目時預先下載該頁程式', async () => {
+    mockUserWithPermissions(['tickets.read', 'sql_editor.read'])
+
+    renderShell('/tickets')
+    await waitFor(() => expect(mockedListNotifications).toHaveBeenCalled())
+
+    fireEvent.mouseEnter(screen.getAllByRole('link', { name: /SQL Editor/i })[0])
+
+    expect(vi.mocked(preloadRouteChunk)).toHaveBeenCalledWith('/sql-editor')
+  })
+
+  // Every tab used to be titled "DBRE Maestro", so several open tabs could not
+  // be told apart. The tab is named after the page the shell is showing.
+  it('瀏覽器分頁標題跟著目前頁面', async () => {
+    mockUserWithPermissions(['tickets.read', 'sql_editor.read'])
+
+    const view = renderShell('/sql-editor')
+    await waitFor(() => expect(document.title).toBe('SQL Editor · DBRE Maestro'))
+
+    view.unmount()
+    expect(document.title).toBe('DBRE Maestro')
+  })
+
+  // Pages no longer print their own title and description; the shell's "?"
+  // help is the only place a page is explained, so a page without an entry
+  // has no explanation at all.
+  it('原本沒有說明的頁面現在都有「?」說明', async () => {
+    mockUserWithPermissions(['tickets.read', 'table_schemas.read'])
+
+    renderShell('/dba-tools/table-schemas')
+
+    expect(await screen.findByRole('button', { name: /Table Schemas Guide/ })).toBeInTheDocument()
+  })
 })

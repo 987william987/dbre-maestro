@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Archive } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
@@ -40,13 +39,12 @@ export function DataArchivePage() {
 
   if (loading) return <div className="p-3 sm:p-4"><LoadingBlock message={t('dataArchivePage.loading')} className="min-h-[360px] rounded-lg border-border bg-panel" /></div>
   const usable = Boolean(readiness?.enabled && readiness.tool.available)
-  return <div className="space-y-4 p-3 sm:p-4 lg:p-6">
+  return <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
     {readiness && !readiness.enabled ? <InlineAlert tone="warning">{t('dataArchivePage.readiness.disabled')}</InlineAlert> : null}
     {readiness && !readiness.tool.available ? <InlineAlert tone="warning">{t('dataArchivePage.readiness.toolMissing')}</InlineAlert> : null}
     {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}{notice ? <InlineAlert tone="success">{notice}</InlineAlert> : null}
     <section className="rounded-lg border border-border bg-panel">
-      <header className="flex items-center gap-3 border-b border-border px-4 py-3"><span className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-panel-soft text-muted"><Archive className="h-4 w-4" /></span><div><h1 className="text-lg font-semibold text-ink">{t('dataArchivePage.title')}</h1>{readiness?.tool.version ? <p className="text-[12px] text-muted">pt-archiver {readiness.tool.version}</p> : null}</div></header>
-      <PageTabs className="px-4" items={[
+      <PageTabs className="px-4" trailing={readiness?.tool.version ? `pt-archiver ${readiness.tool.version}` : null} items={[
         { key: 'tasks', label: t('dataArchivePage.tabs.tasks'), active: tab === 'tasks', onClick: () => { setEditing(null); setTab('tasks') } },
         { key: 'editor', label: editing ? t('dataArchivePage.tabs.edit', { name: editing.name }) : t('dataArchivePage.tabs.new'), active: tab === 'editor', onClick: () => openEditor(editing) },
       ]} />

@@ -92,6 +92,12 @@ func (r *Runner) OnRunChanged(fn func(ctx context.Context, taskID, runID uint64)
 	r.onChange = fn
 }
 
+// UseToolReadiness replaces how the runner learns pt-archiver's version. The
+// default starts the tool each time a run begins.
+func (r *Runner) UseToolReadiness(readiness func(context.Context, string) Readiness) {
+	r.readiness = readiness
+}
+
 func (r *Runner) changed(ctx context.Context, taskID, runID uint64) {
 	if r.onChange != nil {
 		r.onChange(ctx, taskID, runID)

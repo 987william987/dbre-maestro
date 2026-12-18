@@ -14,6 +14,7 @@ import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
+import { useCachedQuery } from '@/shared/lib/useCachedQuery'
 import type { AuthGroup, CurrentUser } from '@/shared/types/auth'
 import type { AuthGroupDetail } from '@/shared/types/authGroup'
 import type { DBConnection, DBConnectionBindings } from '@/shared/types/dbConnection'
@@ -268,6 +269,35 @@ function minutesUntil(value?: string | null) {
   return String(Math.max(1, minutes))
 }
 
+type UsersWorkspace = {
+  users: UserSummary[]
+  authGroups: AuthGroupDetail[]
+  connections: DBConnection[]
+  connectionBindings: Record<number, DBConnectionBindings>
+  queryAccessRules: QueryAccessRule[]
+}
+
+const EMPTY_WORKSPACE: UsersWorkspace = { users: [], authGroups: [], connections: [], connectionBindings: {}, queryAccessRules: [] }
+
+// None of these depends on another's result, so they go out together. The
+// auth group list already carries each group's members.
+async function loadUsersWorkspace(): Promise<UsersWorkspace> {
+  const [usersResponse, connectionsResponse, authGroupsResponse, queryAccessRulesResponse, bindingsResponse] = await Promise.all([
+    listUsers(),
+    listUserDBConnections(),
+    listAuthGroups(),
+    listQueryAccessRules(),
+    getDBConnectionBindingsBatch(),
+  ])
+  return {
+    users: usersResponse.users,
+    connections: connectionsResponse.connections,
+    authGroups: authGroupsResponse.auth_groups.map((group) => ({ ...group, users: group.users ?? [] })),
+    queryAccessRules: queryAccessRulesResponse.rules,
+    connectionBindings: Object.fromEntries(bindingsResponse.bindings.map((bindings) => [bindings.db_connection_id, bindings])),
+  }
+}
+
 export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode }) {
   const { t } = useTranslation()
   const { user: currentUser } = useAuth()
@@ -282,11 +312,21 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   const [authGroupsSortState, setAuthGroupsSortState] = useState<{ key: AuthGroupsSortKey; direction: DataTableSortDirection }>({ key: 'authGroup', direction: 'asc' })
   const [resourcesSortState, setResourcesSortState] = useState<{ key: ResourcesSortKey; direction: DataTableSortDirection }>({ key: 'resource', direction: 'asc' })
   const [queryAccessSortState, setQueryAccessSortState] = useState<{ key: QueryAccessSortKey; direction: DataTableSortDirection }>({ key: 'expires', direction: 'asc' })
-  const [users, setUsers] = useState<UserSummary[]>([])
-  const [authGroups, setAuthGroups] = useState<AuthGroupDetail[]>([])
-  const [connections, setConnections] = useState<DBConnection[]>([])
-  const [connectionBindings, setConnectionBindings] = useState<Record<number, DBConnectionBindings>>({})
-  const [queryAccessRules, setQueryAccessRules] = useState<QueryAccessRule[]>([])
+  // Everything the page lists comes from one cached load: returning to the
+  // page shows the previous content at once and refreshes it in the background.
+  const workspace = useCachedQuery('users:workspace', loadUsersWorkspace)
+  const users = workspace.data?.users ?? EMPTY_WORKSPACE.users
+  const authGroups = workspace.data?.authGroups ?? EMPTY_WORKSPACE.authGroups
+  const connections = workspace.data?.connections ?? EMPTY_WORKSPACE.connections
+  const connectionBindings = workspace.data?.connectionBindings ?? EMPTY_WORKSPACE.connectionBindings
+  const queryAccessRules = workspace.data?.queryAccessRules ?? EMPTY_WORKSPACE.queryAccessRules
+  const loading = !workspace.loaded
+  const loadErrorMessage = workspace.error
+    ? (workspace.error instanceof ApiError ? workspace.error.message : i18n.t('usersPage.errors.loadWorkspace'))
+    : ''
+  // Every create, edit and delete on this page ends by reloading the workspace,
+  // which also refreshes what is remembered for the next visit.
+  const reloadAll = workspace.reload
   const [queryAccessOffset, setQueryAccessOffset] = useState(0)
   const [queryAccessRuleDraft, setQueryAccessRuleDraft] = useState<QueryAccessRuleDraft>(EMPTY_QUERY_ACCESS_RULE_DRAFT)
   const [editingQueryAccessRuleID, setEditingQueryAccessRuleID] = useState<number | null>(null)
@@ -294,7 +334,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   const [queryAccessTables, setQueryAccessTables] = useState<string[]>([])
   const [queryAccessMetadataLoading, setQueryAccessMetadataLoading] = useState(false)
   const [savingQueryAccessRule, setSavingQueryAccessRule] = useState(false)
-  const [loading, setLoading] = useState(true)
+  // Errors from actions; a failed load is reported through loadErrorMessage.
   const [error, setError] = useState('')
   const [drawerState, setDrawerState] = useState<DrawerState>(null)
   const [drawerLoading, setDrawerLoading] = useState(false)
@@ -316,33 +356,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   const [authGroupPermissionSearch, setAuthGroupPermissionSearch] = useState('')
   const [authGroupDBScopeSearch, setAuthGroupDBScopeSearch] = useState('')
   const [confirmState, setConfirmState] = useState<ConfirmState>(null)
-
-  useEffect(() => {
-    async function bootstrap() {
-      setLoading(true)
-      setError('')
-      try {
-        const [usersResponse, connectionsResponse, authGroupDetails] = await Promise.all([
-          listUsers(),
-          listUserDBConnections(),
-          loadAuthGroupDetails(),
-        ])
-        const queryAccessRulesResponse = await listQueryAccessRules()
-        const bindingsResponse = await getDBConnectionBindingsBatch()
-        setUsers(usersResponse.users)
-        setConnections(connectionsResponse.connections)
-        setAuthGroups(authGroupDetails)
-        setQueryAccessRules(queryAccessRulesResponse.rules)
-        setConnectionBindings(Object.fromEntries(bindingsResponse.bindings.map((bindings) => [bindings.db_connection_id, bindings])))
-      } catch (loadError) {
-        setError(loadError instanceof ApiError ? loadError.message : i18n.t('usersPage.errors.loadWorkspace'))
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    void bootstrap()
-  }, [])
 
   useEffect(() => {
     setViewMode(initialView)
@@ -417,19 +430,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       active = false
     }
   }, [queryAccessRuleDraft.connectionID, queryAccessRuleDraft.databasePattern])
-
-  async function loadAuthGroupDetails() {
-    const summary = await listAuthGroups()
-    const details = await Promise.all(summary.auth_groups.map((group) => getAuthGroup(group.name as AuthGroup)))
-    return details
-  }
-
-  async function reloadAll() {
-    const [usersResponse, authGroupDetails, queryAccessRulesResponse] = await Promise.all([listUsers(), loadAuthGroupDetails(), listQueryAccessRules()])
-    setUsers(usersResponse.users)
-    setAuthGroups(authGroupDetails)
-    setQueryAccessRules(queryAccessRulesResponse.rules)
-  }
 
   const authGroupLabelMap = useMemo(() => {
     return new Map(authGroups.map((group) => [group.name, group.label] as const))
@@ -712,7 +712,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       kind: authGroupDraft.pendingDelete ? 'delete-auth-group' : 'update-auth-group',
       title: authGroupDraft.pendingDelete ? t('usersPage.access.confirmDelete') : t('usersPage.access.confirmSave'),
       lines: changeSummary,
-      confirmLabel: authGroupDraft.pendingDelete ? t('usersPage.actions.deleteUser') : t('usersPage.actions.saveChanges'),
+      confirmLabel: authGroupDraft.pendingDelete ? t('usersPage.access.deleteAuthGroup') : t('usersPage.actions.saveChanges'),
       tone: authGroupDraft.pendingDelete ? 'danger' : 'default',
     })
   }
@@ -1137,6 +1137,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         ) : null}
       </div>
 
+      {error || loadErrorMessage ? <InlineAlert>{error || loadErrorMessage}</InlineAlert> : null}
+
       {loading ? (
         <LoadingBlock message={t('usersPage.loading')} className="min-h-[320px] rounded-xl border-border bg-panel" />
       ) : viewMode === 'users' ? (
@@ -1511,7 +1513,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         onChange={currentOffsetSetter}
       />
 
-      {error ? <InlineAlert>{error}</InlineAlert> : null}
 
       {drawerState ? (
         <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
@@ -1523,7 +1524,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('usersPage.accountDetail')}</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{drawerState.mode === 'create-auth-group' || drawerState.mode === 'edit-auth-group' ? t('usersPage.access.detail') : t('usersPage.accountDetail')}</p>
                 <h3 id="users-drawer-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
                   {drawerTitle}
                 </h3>

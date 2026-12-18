@@ -171,3 +171,76 @@ func TestValidateTicketDBType(t *testing.T) {
 		})
 	}
 }
+
+type countingSettingsToolAdapter struct {
+	mode, version string
+	calls         *int
+}
+
+func (a countingSettingsToolAdapter) Mode() string { return a.mode }
+func (a countingSettingsToolAdapter) Version(context.Context) (string, error) {
+	*a.calls++
+	return a.version, nil
+}
+func (a countingSettingsToolAdapter) Start(context.Context, onlineddl.ToolRequest) (onlineddl.ToolProcess, error) {
+	return nil, errors.New("not used")
+}
+
+// Reading the settings used to start gh-ost, pt-online-schema-change and
+// pt-archiver on every request just to print their versions. Inside the image
+// those versions are fixed at build time, so the tools must not be started.
+func TestSettingsToolReadinessUsesBundledVersionsWithoutStartingTools(t *testing.T) {
+	calls := 0
+	handler := &SettingsHandler{
+		onlineDDLAdapters: map[string]onlineddl.Adapter{
+			onlineddl.ModeGhost: countingSettingsToolAdapter{mode: onlineddl.ModeGhost, version: "gh-ost version 9.9.9", calls: &calls},
+			onlineddl.ModePTOSC: countingSettingsToolAdapter{mode: onlineddl.ModePTOSC, version: "pt-online-schema-change 9.9.9", calls: &calls},
+		},
+		ptArchiverPath:               "/nonexistent/pt-archiver",
+		bundledGhostVersion:          "1.1.6",
+		bundledPerconaToolkitVersion: "3.7.1",
+	}
+
+	readiness := handler.toolReadiness(context.Background())
+
+	if calls != 0 {
+		t.Fatalf("tools were started %d times; bundled versions must be reported without running them", calls)
+	}
+	if got := readiness.onlineDDL[onlineddl.ModeGhost]; !got.Available || got.Version != "1.1.6" {
+		t.Fatalf("gh-ost readiness = %#v", got)
+	}
+	if got := readiness.onlineDDL[onlineddl.ModePTOSC]; !got.Available || got.Version != "3.7.1" {
+		t.Fatalf("pt-osc readiness = %#v", got)
+	}
+	if !readiness.dataArchive.Available || readiness.dataArchive.Version != "3.7.1" {
+		t.Fatalf("pt-archiver readiness = %#v", readiness.dataArchive)
+	}
+}
+
+// Outside the image (local development) the versions are unknown, so the tools
+// are asked, but only once per process however often settings are read.
+func TestSettingsToolReadinessProbesOnceWhenVersionsAreNotBundled(t *testing.T) {
+	calls := 0
+	handler := &SettingsHandler{
+		onlineDDLAdapters: map[string]onlineddl.Adapter{
+			onlineddl.ModeGhost: countingSettingsToolAdapter{mode: onlineddl.ModeGhost, version: "gh-ost version 1.1.6", calls: &calls},
+		},
+	}
+
+	for i := 0; i < 3; i++ {
+		readiness := handler.toolReadiness(context.Background())
+		if got := readiness.onlineDDL[onlineddl.ModeGhost]; !got.Available || got.Version != "1.1.6" {
+			t.Fatalf("gh-ost readiness = %#v", got)
+		}
+		// A tool that is not configured stays unavailable.
+		if got := readiness.onlineDDL[onlineddl.ModePTOSC]; got.Available {
+			t.Fatalf("pt-osc readiness = %#v", got)
+		}
+		if readiness.dataArchive.Available {
+			t.Fatalf("pt-archiver readiness = %#v", readiness.dataArchive)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("gh-ost was started %d times, want 1", calls)
+	}
+}
