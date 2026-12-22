@@ -69,26 +69,32 @@ func (h *AuthGroupHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Members, permissions and DB scope for all groups: three queries in total
+	// rather than three per group.
+	usersByGroup, err := h.users.ListUsersByAuthGroups(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list auth group users failed")
+		return
+	}
+	permissionsByGroup, err := h.authGroups.ListPermissionKeysByGroup(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list auth group permissions failed")
+		return
+	}
+	dbConnectionIDsByGroup, err := h.authGroups.ListDBConnectionIDsByGroup(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list auth group db scope failed")
+		return
+	}
+
 	views := make([]authGroupView, 0, len(groups))
 	for _, item := range groups {
-		users, err := h.users.ListUsersByAuthGroup(r.Context(), model.AuthGroup(item.GroupKey))
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "list auth group users failed")
-			return
-		}
-		permissions, err := h.authGroups.ListPermissionKeys(r.Context(), item.ID)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "list auth group permissions failed")
-			return
-		}
+		users := usersByGroup[item.GroupKey]
+		permissions := permissionsByGroup[item.ID]
 		if permissions == nil {
 			permissions = []string{}
 		}
-		dbConnectionIDs, err := h.authGroups.ListDBConnectionIDs(r.Context(), item.ID)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "list auth group db scope failed")
-			return
-		}
+		dbConnectionIDs := dbConnectionIDsByGroup[item.ID]
 		if dbConnectionIDs == nil {
 			dbConnectionIDs = []uint64{}
 		}

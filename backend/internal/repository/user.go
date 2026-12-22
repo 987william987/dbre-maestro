@@ -862,6 +862,40 @@ func (r *UserRepo) ListUsersByAuthGroup(ctx context.Context, group model.AuthGro
 	return users, err
 }
 
+// ListUsersByAuthGroups returns the members of every auth group in one query,
+// keyed by group key. Membership is decided exactly as in ListUsersByAuthGroup:
+// either source counts, and an expired membership does not.
+func (r *UserRepo) ListUsersByAuthGroups(ctx context.Context) (map[string][]model.User, error) {
+	var rows []struct {
+		MembershipGroupKey string `db:"membership_group_key"`
+		model.User
+	}
+	now := timeutil.NowUTC()
+	err := r.db.SelectContext(ctx, &rows, `
+		SELECT m.membership_group_key, u.*
+		FROM (
+			SELECT ag.group_key AS membership_group_key, uag.user_id
+			FROM user_auth_groups uag
+			INNER JOIN auth_groups ag ON ag.id = uag.auth_group_id
+			WHERE uag.expires_at IS NULL OR uag.expires_at > ?
+			UNION
+			SELECT agm.auth_group AS membership_group_key, agm.user_id
+			FROM auth_group_memberships agm
+			WHERE agm.expires_at IS NULL OR agm.expires_at > ?
+		) m
+		INNER JOIN users u ON u.id = m.user_id
+		ORDER BY m.membership_group_key, u.username
+	`, now, now)
+	if err != nil {
+		return nil, err
+	}
+	byGroup := map[string][]model.User{}
+	for _, row := range rows {
+		byGroup[row.MembershipGroupKey] = append(byGroup[row.MembershipGroupKey], row.User)
+	}
+	return byGroup, nil
+}
+
 func (r *UserRepo) ListDirectUsersByDBConnection(ctx context.Context, dbConnectionID uint64) ([]ResourceBoundUser, error) {
 	var users []ResourceBoundUser
 	err := r.db.SelectContext(ctx, &users, `

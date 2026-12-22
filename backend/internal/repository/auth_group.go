@@ -111,6 +111,51 @@ func (r *AuthGroupRepo) ListPermissionKeys(ctx context.Context, authGroupID uint
 	return keys, err
 }
 
+// ListPermissionKeysByGroup returns every group's permission keys in one
+// query, keyed by group id. Same rows and order as ListPermissionKeys per group.
+func (r *AuthGroupRepo) ListPermissionKeysByGroup(ctx context.Context) (map[uint64][]string, error) {
+	var rows []struct {
+		AuthGroupID   uint64 `db:"auth_group_id"`
+		PermissionKey string `db:"permission_key"`
+	}
+	err := r.db.SelectContext(ctx, &rows, `
+		SELECT agp.auth_group_id, p.permission_key
+		FROM permissions p
+		INNER JOIN auth_group_permissions agp ON agp.permission_id = p.id
+		ORDER BY agp.auth_group_id, p.permission_key
+	`)
+	if err != nil {
+		return nil, err
+	}
+	byGroup := map[uint64][]string{}
+	for _, row := range rows {
+		byGroup[row.AuthGroupID] = append(byGroup[row.AuthGroupID], row.PermissionKey)
+	}
+	return byGroup, nil
+}
+
+// ListDBConnectionIDsByGroup returns every group's DB scope in one query,
+// keyed by group id. Same rows and order as ListDBConnectionIDs per group.
+func (r *AuthGroupRepo) ListDBConnectionIDsByGroup(ctx context.Context) (map[uint64][]uint64, error) {
+	var rows []struct {
+		AuthGroupID    uint64 `db:"auth_group_id"`
+		DBConnectionID uint64 `db:"db_connection_id"`
+	}
+	err := r.db.SelectContext(ctx, &rows, `
+		SELECT auth_group_id, db_connection_id
+		FROM auth_group_db_connections
+		ORDER BY auth_group_id, db_connection_id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	byGroup := map[uint64][]uint64{}
+	for _, row := range rows {
+		byGroup[row.AuthGroupID] = append(byGroup[row.AuthGroupID], row.DBConnectionID)
+	}
+	return byGroup, nil
+}
+
 func (r *AuthGroupRepo) ListDBConnectionIDs(ctx context.Context, authGroupID uint64) ([]uint64, error) {
 	var ids []uint64
 	err := r.db.SelectContext(ctx, &ids, `
