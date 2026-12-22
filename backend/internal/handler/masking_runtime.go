@@ -45,17 +45,6 @@ func newMaskingRuntime(
 	}
 }
 
-func (m *maskingRuntime) isSensitiveConnection(ctx context.Context, conn *model.DBConnection) (bool, error) {
-	if !supportsSQLMasking(conn) {
-		return false, nil
-	}
-	rules, err := m.rules.ListForConnection(ctx, conn.ID)
-	if err != nil {
-		return false, err
-	}
-	return len(rules) > 0, nil
-}
-
 func (m *maskingRuntime) hasSensitiveOverride(ctx context.Context, userID uint64) (bool, error) {
 	if userID == 0 || m.users == nil {
 		return false, nil

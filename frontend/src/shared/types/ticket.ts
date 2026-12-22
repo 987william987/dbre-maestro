@@ -347,15 +347,3 @@ export type TicketDetail = {
   workflow_resolution_trace?: TicketWorkflowTrace | null
   capabilities: TicketCapabilities
 }
-
-export type WorkflowDashboardSummary = {
-  normal_exports: number
-  sensitive_exports: number
-  auto_approved_exports: number
-  needs_admin_attention: number
-  by_type: Array<{ key: string; count: number }>
-  by_submitter: Array<{ user_id?: number | null; username?: string | null; count: number }>
-  by_reviewer: Array<{ user_id?: number | null; username?: string | null; count: number }>
-  by_executor: Array<{ user_id?: number | null; username?: string | null; count: number }>
-  by_workflow_error: Array<{ error_code: string; count: number }>
-}

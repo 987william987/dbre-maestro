@@ -20,10 +20,6 @@ type PermissionEntity struct {
 	Category      string `db:"category"`
 }
 
-func NewPermissionRepo(db *sqlx.DB) *PermissionRepo {
-	return &PermissionRepo{db: db}
-}
-
 func (r *PermissionRepo) List(ctx context.Context) ([]PermissionEntity, error) {
 	var permissions []PermissionEntity
 	err := r.db.SelectContext(ctx, &permissions, `

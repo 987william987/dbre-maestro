@@ -12,8 +12,7 @@ type TerminalError struct {
 	Artifacts                ArtifactSummary
 }
 
-func (e *TerminalError) Error() string          { return e.Code }
-func TerminalOutcome(status, code string) error { return &TerminalError{Status: status, Code: code} }
+func (e *TerminalError) Error() string { return e.Code }
 func VerifiedTerminalOutcome(status, code string, artifacts ArtifactSummary) error {
 	return VerifiedTerminalOutcomeWithDetail(status, code, "", artifacts)
 }

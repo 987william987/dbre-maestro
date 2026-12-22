@@ -50,7 +50,7 @@ Refresh cookie 的固定行為：
 - Refresh token 效期 7 天，30 天內的撤銷紀錄仍在，reuse detection 不受影響；更舊的 token 被重放時回 `401 invalid refresh token`，不會觸發撤銷全部 sessions。
 - 登入、登出等歷史仍在 audit log。
 
-同一個清理工作也刪除過期超過 1 天的 Lark／SSO 登入暫存紀錄（`lark_login_states`、`sso_login_states`）。
+同一個清理工作也刪除過期超過 1 天的 Lark／SSO 登入暫存紀錄（`lark_login_states`、`sso_login_states`）與 MFA 驗證紀錄（`mfa_challenges`）。
 
 ### Lark／SSO 開始登入的限流
 

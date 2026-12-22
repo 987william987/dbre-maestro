@@ -337,10 +337,6 @@ func WithTicketHandlerShadowReadonlyPool(manager *pool.CredentialPoolManager, en
 	}
 }
 
-func WithTicketHandlerOnlineDDL(service TicketOnlineDDLService) TicketHandlerOption {
-	return func(h *TicketHandler) { h.onlineDDL = service }
-}
-
 // WithTicketHandlerSlowQuery routes slow_query_status Lark card buttons, which
 // share the ticket card callback endpoint and long connection.
 func WithTicketHandlerSlowQuery(slowQuery *SlowQueryHandler) TicketHandlerOption {
@@ -5093,14 +5089,6 @@ func (h *TicketHandler) openTicketSQLDBWithConnection(
 	return db, func() { _ = db.Close() }, resolvedConn, nil
 }
 
-func buildPassThroughReviewItems(statements []sqlparse.ParsedStatement) []ticketReviewItem {
-	items := make([]ticketReviewItem, 0)
-	for _, stmt := range statements {
-		items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodStaticRule, nil, string(stmt.Kind), inferReviewObjectType(stmt), 0, nil))
-	}
-	return items
-}
-
 func buildSyntaxErrorReviewItems(parseErr error, sqlContent string) []ticketReviewItem {
 	message := parseErr.Error()
 	if syntaxErr, ok := parseErr.(*sqlparse.SyntaxError); ok {
@@ -5200,17 +5188,6 @@ func (h *TicketHandler) logForbiddenTicketAccess(r *http.Request, ticket *model.
 	}); err != nil {
 		slog.Warn("write forbidden ticket access audit failed", "err", err)
 	}
-}
-
-func hasGroup(groups []model.AuthGroup, targets ...model.AuthGroup) bool {
-	for _, g := range groups {
-		for _, t := range targets {
-			if g == t {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func dedupeUint64(values []uint64) []uint64 {

@@ -380,11 +380,3 @@ func workflowExportSensitivity(ticket *model.Ticket) *string {
 	}
 	return &value
 }
-
-func workflowExportSensitivityFromBool(containsSensitive bool) *string {
-	value := "normal"
-	if containsSensitive {
-		value = "sensitive"
-	}
-	return &value
-}

@@ -590,10 +590,6 @@ func (h *TableSchemaHandler) auditSyncJob(r *http.Request, job *model.TableSchem
 	})
 }
 
-func tableSchemaNotReady(w http.ResponseWriter) {
-	tableSchemaError(w, http.StatusNotImplemented, tableschema.ErrorFeatureNotReady, "table schema endpoint is not available yet")
-}
-
 func tableSchemaError(w http.ResponseWriter, status int, code tableschema.ErrorCode, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

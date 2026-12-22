@@ -1,6 +1,6 @@
 import { apiClient } from '@/shared/api/client'
 import type { DBConnection } from '@/shared/types/dbConnection'
-import type { ApprovalResolutionWorkflow, PlatformSettings, WorkflowResolution, WorkflowRule, WorkflowRulePreview, WorkflowSimulationRequest } from '@/shared/types/settings'
+import type { PlatformSettings, WorkflowRule, WorkflowRulePreview } from '@/shared/types/settings'
 
 function normalizeSettings(settings: PlatformSettings): PlatformSettings {
   return {
@@ -149,40 +149,12 @@ export function patchSettings(payload: PlatformSettings) {
   return apiClient.patch<PlatformSettings>('/settings', payload).then(normalizeSettings)
 }
 
-export function getApprovalResolution() {
-  return apiClient.get<{ workflows: ApprovalResolutionWorkflow[] }>('/settings/approval-resolution').then((response) => ({
-    workflows: Array.isArray(response.workflows) ? response.workflows : [],
-  }))
-}
-
-export function listWorkflowRules() {
-  return apiClient.get<{ workflow_rules: WorkflowRule[] }>('/settings/workflow-rules').then((response) => ({
-    workflow_rules: Array.isArray(response.workflow_rules) ? response.workflow_rules.map(normalizeWorkflowRule) : [],
-  }))
-}
-
-export function replaceWorkflowRules(workflowRules: WorkflowRule[]) {
-  return apiClient.put<{ workflow_rules: WorkflowRule[] }>('/settings/workflow-rules', {
-    workflow_rules: workflowRules,
-  }).then((response) => ({
-    workflow_rules: Array.isArray(response.workflow_rules) ? response.workflow_rules.map(normalizeWorkflowRule) : [],
-  }))
-}
-
-export function previewWorkflowRule(rule: WorkflowRule) {
-  return apiClient.post<{ workflow_resolution: WorkflowResolution }>('/settings/workflow-rules/preview', rule)
-}
-
 export function previewWorkflowRules(workflowRules: WorkflowRule[]) {
   return apiClient.post<{ previews: WorkflowRulePreview[] }>('/settings/workflow-rules/effective-preview', {
     workflow_rules: workflowRules,
   }).then((response) => ({
     previews: Array.isArray(response.previews) ? response.previews : [],
   }))
-}
-
-export function simulateWorkflowRule(payload: WorkflowSimulationRequest) {
-  return apiClient.post<{ workflow_resolution: WorkflowResolution }>('/settings/workflow-rules/simulate', payload)
 }
 
 type SettingsDBConnectionsResponse = {

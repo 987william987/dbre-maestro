@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 
@@ -161,15 +160,4 @@ func listAccessibleConnections(ctx context.Context, dbConns *repository.DBConnec
 		}
 	}
 	return filtered, nil
-}
-
-func openConnectionForTicket(ctx context.Context, dbConns *repository.DBConnectionRepo, connectionID uint64) (*model.DBConnection, error) {
-	conn, err := dbConns.GetByID(ctx, connectionID)
-	if err != nil {
-		return nil, err
-	}
-	if conn == nil {
-		return nil, sql.ErrNoRows
-	}
-	return conn, nil
 }

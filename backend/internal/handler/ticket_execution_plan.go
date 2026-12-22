@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -98,6 +99,13 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 	plans := make([]model.TicketExecutionPlan, 0, len(executions))
 	for _, execution := range executions {
 		issues, rows := executionPlanInputs(reviewResults, execution.Seq)
+		if target, ok := targets[execution.ID]; ok && rows == nil && onlineddl.PartitionRebuildOnly(execution.SQLStmt) {
+			// The review only records a row count with its probe result, and partition statements are not
+			// probed. The size just read for the plan is the same estimate (information_schema).
+			if size, known := sizes[planTableKey(target.Database, target.Table)]; known && (size.Rows > 0 || size.Bytes > 0) {
+				rows = &size.Rows
+			}
+		}
 		plan := buildExecutionPlanItem(execution, onlineddl.PlanInput{
 			SQL: execution.SQLStmt, Issues: issues, Rows: rows, Threshold: threshold,
 			GhostAvailable: ghostAvailable, PTOSCAvailable: ptoscAvailable, ProbeRuleDisabled: probeRuleDisabled,
@@ -392,7 +400,10 @@ func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.R
 			planError(w, http.StatusUnprocessableEntity, "mode_disabled", planModeDisabledMessage(req.Mode))
 			return
 		}
-		if _, parseErr := onlineddl.ParseApprovedAlter(execution.SQLStmt, nullableStringValue(ticket.DatabaseName)); parseErr != nil {
+		if _, parseErr := onlineddl.ParseToolAlter(execution.SQLStmt, nullableStringValue(ticket.DatabaseName)); errors.Is(parseErr, onlineddl.ErrPartitionNativeOnly) {
+			planError(w, http.StatusUnprocessableEntity, "partition_native_only", "This statement works on existing partitions (for example DROP, TRUNCATE or ADD PARTITION). gh-ost / pt-osc would report success without removing or changing the data, so it can only run natively. Choose native for it.")
+			return
+		} else if parseErr != nil {
 			planError(w, http.StatusUnprocessableEntity, "unsupported_statement", fmt.Sprintf("%s can only run a single-table ALTER TABLE; this statement is something else. Choose native for it.", req.Mode))
 			return
 		}

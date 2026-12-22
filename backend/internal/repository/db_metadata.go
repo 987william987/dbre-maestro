@@ -339,23 +339,6 @@ func (r *DBMetadataRepo) DeleteObjectSnapshotsForConnection(ctx context.Context,
 	return nil
 }
 
-func (r *DBMetadataRepo) ReplaceDatabaseSnapshotsForConnection(ctx context.Context, snapshotAt time.Time, connectionID uint64, items []model.DBDatabaseSnapshot) error {
-	tx, err := r.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM db_database_snapshots WHERE db_connection_id = ?`, connectionID); err != nil {
-		return err
-	}
-	for _, item := range items {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_database_snapshots (snapshot_at, db_connection_id, engine, database_name, character_set_name, collation_name, table_count, data_size_bytes, index_size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshotAt.UTC(), connectionID, item.Engine, item.DatabaseName, item.CharacterSetName, item.CollationName, item.TableCount, item.DataSizeBytes, item.IndexSizeBytes); err != nil {
-			return fmt.Errorf("insert database snapshot %s: %w", item.DatabaseName, err)
-		}
-	}
-	return tx.Commit()
-}
-
 func (r *DBMetadataRepo) DeleteObjectSnapshotsExceptConnectionIDs(ctx context.Context, connectionIDs []uint64) error {
 	if len(connectionIDs) == 0 {
 		if _, err := r.db.ExecContext(ctx, `DELETE FROM db_object_snapshots`); err != nil {

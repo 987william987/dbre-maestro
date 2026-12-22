@@ -1419,18 +1419,6 @@ func (r *TicketRepo) MarkCompleted(ctx context.Context, id uint64, status model.
 	return err
 }
 
-func (r *TicketRepo) CreateExecution(ctx context.Context, e *model.TicketExecution) (uint64, error) {
-	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO ticket_executions (ticket_id, seq, sql_stmt, status, started_at) VALUES (?, ?, ?, 'pending', NULL)`,
-		e.TicketID, e.Seq, e.SQLStmt,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("create ticket_execution: %w", err)
-	}
-	id, _ := res.LastInsertId()
-	return uint64(id), nil
-}
-
 func (r *TicketRepo) EnsureExecutions(ctx context.Context, ticketID uint64, statements []model.TicketExecution) error {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -1538,22 +1526,6 @@ func (r *TicketRepo) MarkExecutionRunningIfPending(ctx context.Context, id uint6
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
-}
-
-func (r *TicketRepo) MarkExecutionRunning(ctx context.Context, id uint64) error {
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE ticket_executions
-		 SET status = 'running',
-		     started_at = ?,
-		     sent_to_db_at = NULL,
-		     db_process_type = NULL,
-		     db_process_id = NULL,
-		     interruption_reason = NULL,
-		     outcome_confidence = NULL
-		 WHERE id = ?`,
-		timeutil.NowUTC(), id,
-	)
-	return err
 }
 
 func (r *TicketRepo) MarkExecutionSentToDB(ctx context.Context, id uint64, processType string, processID uint64) error {

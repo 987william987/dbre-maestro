@@ -511,6 +511,8 @@ def group_d():
     finally:
         set_rule("high_row_count", *RULE_BASELINE["high_row_count"])
     table_comment_plan()
+    partition_plan()
+    partition_rebuild_plan()
     plan_driven_execution()
     auto_execution_by_plan()
 
@@ -661,6 +663,53 @@ def table_comment_plan():
           [] if len(items) == 1 and items[0].get("mode") == "native" and items[0].get("status") == "confirmed" and reasons == ["metadata_only"]
           else [f"items={[(i.get('mode'), i.get('status'), (i.get('reasons') or {}).get('reason')) for i in items]}"])
     call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+
+
+def partition_plan():
+    """D6p：分區維護語句只能原生執行（gh-ost／pt-osc 不支援），計畫要自動確認為 Native，不可要求人選方式。
+    testnet 的 TK-20261222-125821000-46BB01：兩句 DROP PARTITION 因沒有探測結果被判為需人工，自動執行沒有啟動。"""
+    s, b = create_ticket("D6p partition plan", "ddl",
+                         "ALTER TABLE t_part DROP PARTITION p1;\nALTER TABLE t_part ADD PARTITION (PARTITION p4 VALUES LESS THAN (40))")
+    if s >= 300:
+        check("D6p 分區維護語句自動確認為 Native", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+    got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+    check("D6p 分區維護語句自動確認為 Native",
+          [] if got == [("native", "confirmed", "partition")] * 2 else [f"items={got}"])
+    # gh-ost／pt-osc 把 ALTER 套在空的新表上再搬資料：DROP／TRUNCATE PARTITION 會回報成功但資料一筆都沒刪
+    # （本機以 gh-ost 1.1.6、pt-osc 3.7.1 實測），所以人也不能把這類語句改成外部工具。
+    if items:
+        ps, pb = call("PUT", f"/tickets/{no}/execution-plan/items/{items[0].get('execution_id')}",
+                      {"mode": "gh-ost", "version": items[0].get("version")})
+        after = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+        check("D6q 刪除分區的語句不可改選外部工具，並說明原因",
+              [] if ps == 422 and (pb or {}).get("code") == "partition_native_only" and after and after[0].get("mode") == "native"
+              else [f"PUT HTTP {ps} {pb}; mode={after[0].get('mode') if after else None}"])
+    if ticket_status(no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+
+
+def partition_rebuild_plan():
+    """D6r：重新切分分區（REORGANIZE 等）會搬動整張表，和其他重建表的 ALTER 用同一套規則：
+    小表自動確認為 Native；大表才交給外部工具。這裡的 t_part 只有 3 列。"""
+    s, b = create_ticket("D6r partition rebuild plan", "ddl",
+                         "ALTER TABLE t_part REORGANIZE PARTITION p3 INTO (PARTITION p3a VALUES LESS THAN (25), PARTITION p3 VALUES LESS THAN (30))")
+    if s >= 300:
+        check("D6r 小表重新切分分區自動確認為 Native", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+    got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+    check("D6r 小表重新切分分區自動確認為 Native",
+          [] if got == [("native", "confirmed", "partition_rebuild")] else [f"items={got} reasons={[i.get('reasons') for i in items]}"])
+    if ticket_status(no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
 
 
 def plan_driven_execution():

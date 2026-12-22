@@ -56,19 +56,3 @@ export function patchAuthGroup(group: AuthGroup, payload: PatchAuthGroupPayload)
 export function deleteAuthGroup(group: AuthGroup) {
   return apiClient.delete<void>(`/auth-groups/${group}`)
 }
-
-export function addAuthGroupPermission(group: AuthGroup, permissionKey: string) {
-  return apiClient.post<void>(`/auth-groups/${group}/permissions`, { permission_key: permissionKey })
-}
-
-export function removeAuthGroupPermission(group: AuthGroup, permissionKey: string) {
-  return apiClient.delete<void>(`/auth-groups/${group}/permissions/${encodeURIComponent(permissionKey)}`)
-}
-
-export function addAuthGroupDBConnection(group: AuthGroup, dbConnectionId: number) {
-  return apiClient.post<void>(`/auth-groups/${group}/db-connections`, { db_connection_id: dbConnectionId })
-}
-
-export function removeAuthGroupDBConnection(group: AuthGroup, dbConnectionId: number) {
-  return apiClient.delete<void>(`/auth-groups/${group}/db-connections/${dbConnectionId}`)
-}

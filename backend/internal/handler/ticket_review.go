@@ -98,10 +98,6 @@ type reviewTableMetadata struct {
 	instantRowVersions *int
 }
 
-func (h *TicketHandler) runTicketSQLReview(ctx context.Context, dbConnID uint64, sqlContent string, databaseName *string) []ticketReviewItem {
-	return h.runTicketSQLReviewWithType(ctx, dbConnID, model.TicketTypeDDL, sqlContent, databaseName)
-}
-
 func (h *TicketHandler) runTicketSQLReviewWithType(ctx context.Context, dbConnID uint64, ticketType model.TicketType, sqlContent string, databaseName *string) (results []ticketReviewItem) {
 	startedAt := time.Now()
 	var dialect sqlparse.Dialect
