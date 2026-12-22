@@ -1,6 +1,9 @@
 package onlineddl
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func rows(n int64) *int64 { return &n }
 
@@ -53,10 +56,24 @@ func TestSuggestPlan(t *testing.T) {
 			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
 		{name: "TRUNCATE PARTITION runs natively", sql: "ALTER TABLE t TRUNCATE PARTITION p202407",
 			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
-		{name: "REORGANIZE PARTITION runs natively", sql: "ALTER TABLE t REORGANIZE PARTITION pmax INTO (PARTITION p202701 VALUES LESS THAN (202702), PARTITION pmax VALUES LESS THAN MAXVALUE)", rows: large,
+		{name: "EXCHANGE PARTITION runs natively", sql: "ALTER TABLE t EXCHANGE PARTITION p202407 WITH TABLE t_archive", rows: large,
 			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
-		{name: "REMOVE PARTITIONING runs natively", sql: "ALTER TABLE t REMOVE PARTITIONING", rows: large,
-			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
+		// Re-partitioning rewrites the whole table. gh-ost and pt-osc give the same rows and partitions as the
+		// native ALTER (measured), without blocking writes, so it follows the size rule of any rebuild.
+		{name: "REORGANIZE PARTITION on a small table runs natively", sql: "ALTER TABLE t REORGANIZE PARTITION pmax INTO (PARTITION p202701 VALUES LESS THAN (202702), PARTITION pmax VALUES LESS THAN MAXVALUE)", rows: small,
+			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
+		{name: "REORGANIZE PARTITION on a large table goes to gh-ost", sql: "ALTER TABLE t REORGANIZE PARTITION pmax INTO (PARTITION p202701 VALUES LESS THAN (202702), PARTITION pmax VALUES LESS THAN MAXVALUE)", rows: large,
+			category: PlanCategoryPartition, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
+		{name: "REMOVE PARTITIONING on a large table goes to gh-ost", sql: "ALTER TABLE t REMOVE PARTITIONING", rows: large,
+			category: PlanCategoryPartition, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
+		{name: "PARTITION BY on a large table goes to pt-osc without gh-ost", sql: "ALTER TABLE t PARTITION BY HASH (id) PARTITIONS 8", rows: large, noGhost: true,
+			category: PlanCategoryPartition, mode: ModePTOSC, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
+		{name: "COALESCE PARTITION on a large table goes to gh-ost", sql: "ALTER TABLE t COALESCE PARTITION 2", rows: large,
+			category: PlanCategoryPartition, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
+		{name: "re-partitioning a large table without any tool waits for a person", sql: "ALTER TABLE t REBUILD PARTITION p1", rows: large, noGhost: true, noPTOSC: true,
+			category: PlanCategoryPartition, status: PlanStatusNeedsManual, reason: PlanReasonPartitionRebuild, detail: PlanDetailToolsUnavailable},
+		{name: "re-partitioning a table of unknown size waits for a person", sql: "ALTER TABLE t REMOVE PARTITIONING",
+			category: PlanCategoryNotProbed, status: PlanStatusNeedsManual, reason: PlanReasonNotProbed, detail: PlanDetailRowsUnknown},
 		{name: "a column change next to a partition clause is not partition-only", sql: "ALTER TABLE t ADD COLUMN c INT, DROP PARTITION p1", rows: small,
 			category: PlanCategoryNotProbed, status: PlanStatusNeedsManual, reason: PlanReasonNotProbed, detail: PlanDetailNoProbeResult},
 
@@ -148,7 +165,7 @@ func TestSuggestPlan(t *testing.T) {
 		{name: "COPY without tools waits for a person instead of blocking writes natively", sql: "ALTER TABLE t ENGINE=InnoDB", rows: small, noGhost: true, noPTOSC: true,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolsUnavailable},
-		{name: "partition management runs natively even when a probe says COPY", sql: "ALTER TABLE t REORGANIZE PARTITION p0 INTO (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20))", rows: large,
+		{name: "dropping a partition runs natively even when a probe says COPY", sql: "ALTER TABLE t DROP PARTITION p0", rows: large,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
 		{name: "RENAME TO cannot go to a tool", sql: "ALTER TABLE t RENAME TO t2, ADD INDEX i (c)", rows: large,
@@ -240,5 +257,59 @@ func TestSuggestPlanAsksForConfirmationOnlyWhenDataIsAtRisk(t *testing.T) {
 	}
 	if got := suggest("ALTER TABLE t ADD UNIQUE KEY uk (c)", PlanIssue{Code: IssueCodeRebuildInplace, Params: map[string]any{"lock": "NONE", "detail": "no_rebuild"}}); got.Status != PlanStatusNeedsConfirm {
 		t.Errorf("a new unique key must wait for a person, got %+v", got)
+	}
+}
+
+// gh-ost 1.1.6 and pt-osc 3.7.1 both "succeeded" at DROP PARTITION and TRUNCATE PARTITION on MySQL 8.0 while
+// every row was still there: the ALTER runs on an empty copy and the rows are copied over afterwards. Such a
+// statement must never reach a tool, whoever picks the mode.
+func TestPartitionStatementsOnExistingPartitionsNeverGoToATool(t *testing.T) {
+	for sql, nativeOnly := range map[string]bool{
+		"ALTER TABLE t DROP PARTITION p1":                                  true,
+		"ALTER TABLE t TRUNCATE PARTITION p1":                              true,
+		"ALTER TABLE t ADD PARTITION (PARTITION p9 VALUES LESS THAN (99))": true,
+		"ALTER TABLE t EXCHANGE PARTITION p1 WITH TABLE t2":                true,
+		"ALTER TABLE t OPTIMIZE PARTITION p1":                              true,
+		"ALTER TABLE t ADD COLUMN c INT, DROP PARTITION p1":                true,
+		"ALTER TABLE t REMOVE PARTITIONING":                                false,
+		"ALTER TABLE t PARTITION BY HASH (id) PARTITIONS 8":                false,
+		"ALTER TABLE t REORGANIZE PARTITION p1 INTO (PARTITION p1 VALUES LESS THAN (5), PARTITION p1b VALUES LESS THAN (10))": false,
+		"ALTER TABLE t REBUILD PARTITION p1": false,
+		"ALTER TABLE t ADD COLUMN c INT":     false,
+		"DROP TABLE t":                       false,
+	} {
+		if got := PartitionNativeOnly(sql); got != nativeOnly {
+			t.Errorf("PartitionNativeOnly(%q) = %v, want %v", sql, got, nativeOnly)
+		}
+		_, err := ParseToolAlter(sql, "db")
+		if nativeOnly && !errors.Is(err, ErrPartitionNativeOnly) {
+			t.Errorf("ParseToolAlter(%q) err = %v, want ErrPartitionNativeOnly", sql, err)
+		}
+		if !nativeOnly && errors.Is(err, ErrPartitionNativeOnly) {
+			t.Errorf("ParseToolAlter(%q) refused a statement the tools can run", sql)
+		}
+		// The plan still needs the table name and size of a native-only statement.
+		if nativeOnly {
+			if stmt, err := ParseApprovedAlter(sql, "db"); err != nil || stmt.Table != "t" {
+				t.Errorf("ParseApprovedAlter(%q) = %+v, %v", sql, stmt, err)
+			}
+		}
+	}
+}
+
+// The review records a row count only next to a probe result. Re-partitioning statements are not probed, so
+// the plan asks for the table size itself; it must do so for exactly these statements and no others.
+func TestPartitionRebuildOnlyMarksTheStatementsThatNeedThePlanTimeRowCount(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"ALTER TABLE t REMOVE PARTITIONING":                 true,
+		"ALTER TABLE t PARTITION BY HASH (id) PARTITIONS 8": true,
+		"ALTER TABLE t REBUILD PARTITION p1":                true,
+		"ALTER TABLE t DROP PARTITION p1":                   false,
+		"ALTER TABLE t ADD COLUMN c INT":                    false,
+		"ALTER TABLE t ADD UNIQUE KEY uk (c)":               false,
+	} {
+		if got := PartitionRebuildOnly(sql); got != want {
+			t.Errorf("PartitionRebuildOnly(%q) = %v, want %v", sql, got, want)
+		}
 	}
 }

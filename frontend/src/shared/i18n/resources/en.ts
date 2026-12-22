@@ -153,6 +153,7 @@ export const en = {
       instant: 'Runs natively as INSTANT.',
       metadata_only: 'Only changes metadata; no rebuild and writes are not blocked.',
       partition: "Partition maintenance can only run natively; gh-ost and pt-osc do not support it.",
+      partition_rebuild: "Re-partitioning rewrites the whole table (about {{rows}} rows, threshold {{threshold}}).",
       add_index: 'Adds an index without rebuilding the table (about {{rows}} rows, threshold {{threshold}}).',
       inplace_rebuild: 'A native run rebuilds the table without blocking writes (about {{rows}} rows, threshold {{threshold}}).',
       instant_limit: 'The table reached its INSTANT limit, so a native run rebuilds it.',

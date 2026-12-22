@@ -36,4 +36,4 @@ PARTITION BY RANGE (d) (
   PARTITION p3 VALUES LESS THAN (30)
 );
 INSERT INTO t_part (id, d) VALUES (1, 5), (2, 15), (3, 25);
-ANALYZE TABLE t_order, t_small;
+ANALYZE TABLE t_order, t_small, t_part;

@@ -149,6 +149,7 @@ export const zhTW = {
       instant: '原生可用 INSTANT，瞬間完成。',
       metadata_only: '只改 metadata，不重建表也不擋寫入。',
       partition: "分區維護只能以原生方式執行，gh-ost 與 pt-osc 不支援。",
+      partition_rebuild: "重新切分分區會搬動整張表的資料（表約 {{rows}} 列，門檻 {{threshold}}）。",
       add_index: '新增索引，不重建表（表約 {{rows}} 列，門檻 {{threshold}}）。',
       inplace_rebuild: '原生會重建整張表但不擋寫入（表約 {{rows}} 列，門檻 {{threshold}}）。',
       instant_limit: '此表 INSTANT 次數已達上限，原生會重建整張表。',

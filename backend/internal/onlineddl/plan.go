@@ -30,18 +30,19 @@ const (
 
 // Reason codes shown to the executor next to the suggested mode.
 const (
-	PlanReasonNotAlter        = "not_alter"
-	PlanReasonNotProbed       = "not_probed"
-	PlanReasonUniqueKeyChange = "unique_key_change"
-	PlanReasonNarrowingChange = "narrowing_change"
-	PlanReasonInstant         = "instant"
-	PlanReasonMetadataOnly    = "metadata_only"
-	PlanReasonAddIndex        = "add_index"
-	PlanReasonInplaceRebuild  = "inplace_rebuild"
-	PlanReasonInstantLimit    = "instant_limit"
-	PlanReasonBlocksWrites    = "blocks_writes"
-	PlanReasonUnclassified    = "unclassified"
-	PlanReasonPartition       = "partition"
+	PlanReasonNotAlter         = "not_alter"
+	PlanReasonNotProbed        = "not_probed"
+	PlanReasonUniqueKeyChange  = "unique_key_change"
+	PlanReasonNarrowingChange  = "narrowing_change"
+	PlanReasonInstant          = "instant"
+	PlanReasonMetadataOnly     = "metadata_only"
+	PlanReasonAddIndex         = "add_index"
+	PlanReasonInplaceRebuild   = "inplace_rebuild"
+	PlanReasonInstantLimit     = "instant_limit"
+	PlanReasonBlocksWrites     = "blocks_writes"
+	PlanReasonUnclassified     = "unclassified"
+	PlanReasonPartition        = "partition"
+	PlanReasonPartitionRebuild = "partition_rebuild"
 )
 
 // Details that narrow a reason down (why a statement counts as not probed, or why no mode was suggested).
@@ -114,12 +115,18 @@ func SuggestPlan(in PlanInput) PlanSuggestion {
 		return confirmedNative(PlanCategoryNotAlter, PlanReasonNotAlter)
 	}
 	if stmt.partitionOnly {
-		// Partition maintenance has one way to run: gh-ost and pt-osc work on a new empty copy of the
-		// table, where dropping, adding or reorganizing a partition means nothing. There is no mode for
-		// a person to choose, so the platform picks native. It cannot be probed either: MySQL reads an
-		// ALGORITHM clause after DROP PARTITION as one more partition name. Whether and when the
-		// statement runs stays with the workflow rule and the executor.
-		return confirmedNative(PlanCategoryPartition, PlanReasonPartition)
+		// Partition statements cannot be probed: MySQL reads an ALGORITHM clause after DROP PARTITION as one
+		// more partition name. They do not need a probe either. Whether and when the statement runs stays
+		// with the workflow rule and the executor; the platform only picks the mode.
+		if stmt.partitionNativeOnly {
+			// Statements on existing partitions (DROP, TRUNCATE, ADD, EXCHANGE...) have one way to run.
+			// gh-ost and pt-osc apply the ALTER to an empty copy of the table and then copy every row, so
+			// a dropped or truncated partition's rows come back and the tool still reports success.
+			return confirmedNative(PlanCategoryPartition, PlanReasonPartition)
+		}
+		// Re-partitioning (PARTITION BY, REMOVE PARTITIONING, REORGANIZE, COALESCE, REBUILD) rewrites the
+		// table and blocks writes natively; the tools do it online with the same result, like any rebuild.
+		return nativeOrTool(in, stmt, PlanCategoryPartition, PlanReasonPartitionRebuild)
 	}
 	probe := readPlanProbe(in.Issues)
 	if stmt.kind == planStatementAlter {
@@ -318,6 +325,8 @@ type planStatement struct {
 	toolUnsupported bool
 	// partitionOnly: every spec is partition management.
 	partitionOnly bool
+	// partitionNativeOnly: at least one spec works on existing partitions, which the tools cannot do.
+	partitionNativeOnly bool
 }
 
 func parsePlanStatement(sqlText string) planStatement {
@@ -394,8 +403,9 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 		case tidbast.AlterTableRenameTable:
 			stmt.toolUnsupported = true
 		default:
-			if isPartitionSpec(spec.Tp) {
+			if isPartitionSpec(spec.Tp) && !isPartitionRebuildSpec(spec.Tp) {
 				stmt.toolUnsupported = true
+				stmt.partitionNativeOnly = true
 			}
 		}
 		if isPartitionSpec(spec.Tp) {
@@ -461,6 +471,30 @@ func columnDefinesUniqueKey(column *tidbast.ColumnDef) bool {
 		if option != nil && (option.Tp == tidbast.ColumnOptionPrimaryKey || option.Tp == tidbast.ColumnOptionUniqKey) {
 			return true
 		}
+	}
+	return false
+}
+
+// PartitionNativeOnly reports whether the statement works on existing partitions and so must not be handed
+// to gh-ost / pt-osc.
+func PartitionNativeOnly(sqlText string) bool {
+	return parsePlanStatement(sqlText).partitionNativeOnly
+}
+
+// PartitionRebuildOnly reports whether the statement only re-partitions the table. Such a statement is never
+// probed, so the review records no row count for it; the plan reads the count when it is built instead.
+func PartitionRebuildOnly(sqlText string) bool {
+	stmt := parsePlanStatement(sqlText)
+	return stmt.partitionOnly && !stmt.partitionNativeOnly
+}
+
+// isPartitionRebuildSpec lists the partition clauses that rewrite the whole table into a new layout. Applied
+// to an empty copy they give the copy the new layout, and the copied rows land in the right partitions.
+func isPartitionRebuildSpec(tp tidbast.AlterTableType) bool {
+	switch tp {
+	case tidbast.AlterTablePartition, tidbast.AlterTableRemovePartitioning, tidbast.AlterTableReorganizePartition,
+		tidbast.AlterTableCoalescePartitions, tidbast.AlterTableRebuildPartition:
+		return true
 	}
 	return false
 }
