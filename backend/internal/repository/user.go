@@ -445,6 +445,23 @@ func (r *UserRepo) GetEffectivePermissionKeys(ctx context.Context, userID uint64
 	if err != nil {
 		return nil, err
 	}
+	return r.effectivePermissionKeys(ctx, userID, hasAllPermissions)
+}
+
+// GetEffectivePermissionKeysForUser is GetEffectivePermissionKeys for a user row the caller has just read,
+// so the row is not read again. It also returns whether the user has all permissions, which the permission
+// list is derived from anyway. Request middleware uses it: the active-user check already loaded the row.
+func (r *UserRepo) GetEffectivePermissionKeysForUser(ctx context.Context, user *model.User) ([]string, bool, error) {
+	hasAllPermissions, err := r.hasAllPermissions(ctx, user, user.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	permissionKeys, err := r.effectivePermissionKeys(ctx, user.ID, hasAllPermissions)
+	return permissionKeys, hasAllPermissions, err
+}
+
+func (r *UserRepo) effectivePermissionKeys(ctx context.Context, userID uint64, hasAllPermissions bool) ([]string, error) {
+	var err error
 	if hasAllPermissions {
 		var permissionKeys []string
 		err := r.db.SelectContext(ctx, &permissionKeys, `SELECT permission_key FROM permissions ORDER BY permission_key`)
@@ -482,6 +499,12 @@ func (r *UserRepo) HasAllPermissions(ctx context.Context, userID uint64) (bool, 
 	if err != nil {
 		return false, err
 	}
+	return r.hasAllPermissions(ctx, user, userID)
+}
+
+// hasAllPermissions answers for a user row already read; user is nil when the row does not exist.
+func (r *UserRepo) hasAllPermissions(ctx context.Context, user *model.User, userID uint64) (bool, error) {
+	var err error
 	if user != nil && user.IsProtected {
 		return true, nil
 	}
