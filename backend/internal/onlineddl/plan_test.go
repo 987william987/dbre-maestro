@@ -44,6 +44,22 @@ func TestSuggestPlan(t *testing.T) {
 		{name: "DROP TABLE is not an alter", sql: "DROP TABLE t",
 			category: PlanCategoryNotAlter, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonNotAlter},
 
+		// Partition maintenance has no probe result (the probe's ALGORITHM clause is a syntax error after
+		// DROP PARTITION) and no tool that can run it, so there is nothing for a person to choose. Testnet
+		// TK-20261222-125821000-46BB01: two DROP PARTITION statements kept an auto-executed ticket waiting.
+		{name: "DROP PARTITION runs natively without a probe", sql: "ALTER TABLE t DROP PARTITION p202407, p202408", rows: large,
+			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
+		{name: "ADD PARTITION runs natively", sql: "ALTER TABLE t ADD PARTITION (PARTITION p202701 VALUES LESS THAN (202702))", rows: large,
+			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
+		{name: "TRUNCATE PARTITION runs natively", sql: "ALTER TABLE t TRUNCATE PARTITION p202407",
+			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
+		{name: "REORGANIZE PARTITION runs natively", sql: "ALTER TABLE t REORGANIZE PARTITION pmax INTO (PARTITION p202701 VALUES LESS THAN (202702), PARTITION pmax VALUES LESS THAN MAXVALUE)", rows: large,
+			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
+		{name: "REMOVE PARTITIONING runs natively", sql: "ALTER TABLE t REMOVE PARTITIONING", rows: large,
+			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
+		{name: "a column change next to a partition clause is not partition-only", sql: "ALTER TABLE t ADD COLUMN c INT, DROP PARTITION p1", rows: small,
+			category: PlanCategoryNotProbed, status: PlanStatusNeedsManual, reason: PlanReasonNotProbed, detail: PlanDetailNoProbeResult},
+
 		{name: "alter without a probe result waits for a person", sql: "ALTER TABLE t ADD COLUMN c INT", rows: small,
 			category: PlanCategoryNotProbed, status: PlanStatusNeedsManual, reason: PlanReasonNotProbed, detail: PlanDetailNoProbeResult},
 		{name: "rebuild unknown counts as not probed", sql: "ALTER TABLE t ADD INDEX i (c)", rows: small,
@@ -132,9 +148,9 @@ func TestSuggestPlan(t *testing.T) {
 		{name: "COPY without tools waits for a person instead of blocking writes natively", sql: "ALTER TABLE t ENGINE=InnoDB", rows: small, noGhost: true, noPTOSC: true,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolsUnavailable},
-		{name: "partition management cannot go to a tool", sql: "ALTER TABLE t REORGANIZE PARTITION p0 INTO (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20))", rows: large,
+		{name: "partition management runs natively even when a probe says COPY", sql: "ALTER TABLE t REORGANIZE PARTITION p0 INTO (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20))", rows: large,
 			issues:   []PlanIssue{copyIssue},
-			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolUnsupported},
+			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
 		{name: "RENAME TO cannot go to a tool", sql: "ALTER TABLE t RENAME TO t2, ADD INDEX i (c)", rows: large,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolUnsupported},

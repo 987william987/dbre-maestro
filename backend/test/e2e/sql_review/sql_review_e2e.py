@@ -511,6 +511,7 @@ def group_d():
     finally:
         set_rule("high_row_count", *RULE_BASELINE["high_row_count"])
     table_comment_plan()
+    partition_plan()
     plan_driven_execution()
     auto_execution_by_plan()
 
@@ -661,6 +662,25 @@ def table_comment_plan():
           [] if len(items) == 1 and items[0].get("mode") == "native" and items[0].get("status") == "confirmed" and reasons == ["metadata_only"]
           else [f"items={[(i.get('mode'), i.get('status'), (i.get('reasons') or {}).get('reason')) for i in items]}"])
     call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+
+
+def partition_plan():
+    """D6p：分區維護語句只能原生執行（gh-ost／pt-osc 不支援），計畫要自動確認為 Native，不可要求人選方式。
+    testnet 的 TK-20261222-125821000-46BB01：兩句 DROP PARTITION 因沒有探測結果被判為需人工，自動執行沒有啟動。"""
+    s, b = create_ticket("D6p partition plan", "ddl",
+                         "ALTER TABLE t_part DROP PARTITION p1;\nALTER TABLE t_part ADD PARTITION (PARTITION p4 VALUES LESS THAN (40))")
+    if s >= 300:
+        check("D6p 分區維護語句自動確認為 Native", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+    got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+    check("D6p 分區維護語句自動確認為 Native",
+          [] if got == [("native", "confirmed", "partition")] * 2 else [f"items={got}"])
+    if ticket_status(no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
 
 
 def plan_driven_execution():

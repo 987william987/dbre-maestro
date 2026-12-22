@@ -67,6 +67,7 @@ var larkPlanReasonLabels = map[string]string{
 	onlineddl.PlanReasonInstantLimit:    "INSTANT 次數已達上限，原生會重建整張表",
 	onlineddl.PlanReasonBlocksWrites:    "原生執行會整段擋住寫入",
 	onlineddl.PlanReasonUnclassified:    "平台沒有這類變更的建議方式",
+	onlineddl.PlanReasonPartition:       "分區維護只能以原生方式執行",
 }
 
 func larkPlanModeLabel(mode string) string {

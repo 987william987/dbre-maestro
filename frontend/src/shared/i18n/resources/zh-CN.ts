@@ -148,6 +148,7 @@ export const zhCN = {
       narrowing_change: '字段变更可能丢失或改变现有数据（表约 {{rows}} 列，阈值 {{threshold}}）。',
       instant: '原生可用 INSTANT，瞬间完成。',
       metadata_only: '只改 metadata，不重建表也不挡写入。',
+      partition: "分区维护只能以原生方式执行，gh-ost 与 pt-osc 不支持。",
       add_index: '新增索引，不重建表（表约 {{rows}} 列，阈值 {{threshold}}）。',
       inplace_rebuild: '原生会重建整张表但不挡写入（表约 {{rows}} 列，阈值 {{threshold}}）。',
       instant_limit: '此表 INSTANT 次数已达上限，原生会重建整张表。',

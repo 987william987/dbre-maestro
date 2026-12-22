@@ -24,6 +24,8 @@ const (
 	PlanCategoryInplaceRebuild = 7
 	PlanCategoryBlocksWrites   = 8
 	PlanCategoryUnclassified   = 9
+	// Checked first for an ALTER; numbered last so stored categories keep their meaning.
+	PlanCategoryPartition = 10
 )
 
 // Reason codes shown to the executor next to the suggested mode.
@@ -39,6 +41,7 @@ const (
 	PlanReasonInstantLimit    = "instant_limit"
 	PlanReasonBlocksWrites    = "blocks_writes"
 	PlanReasonUnclassified    = "unclassified"
+	PlanReasonPartition       = "partition"
 )
 
 // Details that narrow a reason down (why a statement counts as not probed, or why no mode was suggested).
@@ -109,6 +112,14 @@ func SuggestPlan(in PlanInput) PlanSuggestion {
 	stmt := parsePlanStatement(in.SQL)
 	if stmt.kind == planStatementOther {
 		return confirmedNative(PlanCategoryNotAlter, PlanReasonNotAlter)
+	}
+	if stmt.partitionOnly {
+		// Partition maintenance has one way to run: gh-ost and pt-osc work on a new empty copy of the
+		// table, where dropping, adding or reorganizing a partition means nothing. There is no mode for
+		// a person to choose, so the platform picks native. It cannot be probed either: MySQL reads an
+		// ALGORITHM clause after DROP PARTITION as one more partition name. Whether and when the
+		// statement runs stays with the workflow rule and the executor.
+		return confirmedNative(PlanCategoryPartition, PlanReasonPartition)
 	}
 	probe := readPlanProbe(in.Issues)
 	if stmt.kind == planStatementAlter {
@@ -305,6 +316,8 @@ type planStatement struct {
 	onlyIndexAndMetadata bool
 	// toolUnsupported: gh-ost and pt-osc cannot run the statement (RENAME TO, partition management).
 	toolUnsupported bool
+	// partitionOnly: every spec is partition management.
+	partitionOnly bool
 }
 
 func parsePlanStatement(sqlText string) planStatement {
@@ -333,6 +346,7 @@ func parsePlanStatement(sqlText string) planStatement {
 
 func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 	stmt := planStatement{kind: planStatementAlter, metadataOnly: true, onlyIndexAndMetadata: true}
+	partitionSpecs, otherSpecs := 0, 0
 	for _, spec := range alter.Specs {
 		if spec == nil {
 			continue
@@ -384,6 +398,11 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 				stmt.toolUnsupported = true
 			}
 		}
+		if isPartitionSpec(spec.Tp) {
+			partitionSpecs++
+		} else {
+			otherSpecs++
+		}
 		if !metadata {
 			stmt.metadataOnly = false
 		}
@@ -391,6 +410,7 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 			stmt.onlyIndexAndMetadata = false
 		}
 	}
+	stmt.partitionOnly = partitionSpecs > 0 && otherSpecs == 0
 	return stmt
 }
 
