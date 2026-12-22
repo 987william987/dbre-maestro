@@ -448,7 +448,7 @@ func main() {
 
 	// Background scheduler: poll every 30s for due scheduled tickets
 	go runScheduler(ticketRepo, dbConnRepo, ticketH)
-	go runAuthCleanup(sessionRepo, larkLoginRepo, ssoLoginRepo)
+	go runAuthCleanup(sessionRepo, larkLoginRepo, ssoLoginRepo, mfaChallengeRepo)
 	go runScheduledSQLReportScheduler(scheduledReportH)
 	go runSlowQueryJobScheduler(slowQueryJobs)
 	go inventoryJob.Start(context.Background())
@@ -995,7 +995,8 @@ const (
 	// How long a revoked or expired session row is kept. Refresh tokens live 7
 	// days, so after this a replayed token is long expired anyway.
 	sessionRetention = 30 * 24 * time.Hour
-	// Lark/SSO login attempts are only useful for the minutes a sign-in takes.
+	// Lark/SSO login attempts and MFA challenges are only useful for the
+	// minutes a sign-in takes.
 	loginStateRetention   = 24 * time.Hour
 	authCleanupInterval   = 24 * time.Hour
 	authCleanupBatchSize  = 1000
@@ -1003,10 +1004,10 @@ const (
 )
 
 // runAuthCleanup removes auth rows nothing else deletes: sessions that stopped
-// being usable more than sessionRetention ago, and Lark/SSO login attempts
-// that expired more than loginStateRetention ago. It runs shortly after start
+// being usable more than sessionRetention ago, and Lark/SSO login attempts and
+// MFA challenges that expired more than loginStateRetention ago. It runs shortly after start
 // and then once a day.
-func runAuthCleanup(sessions *repository.SessionRepo, larkLogins *repository.LarkLoginRepo, ssoLogins *repository.SSOLoginRepo) {
+func runAuthCleanup(sessions *repository.SessionRepo, larkLogins *repository.LarkLoginRepo, ssoLogins *repository.SSOLoginRepo, mfaChallenges *repository.MFAChallengeRepo) {
 	time.Sleep(time.Minute)
 	for {
 		now := time.Now()
@@ -1018,6 +1019,7 @@ func runAuthCleanup(sessions *repository.SessionRepo, larkLogins *repository.Lar
 			{"sessions", sessions.PurgeStale, now.Add(-sessionRetention)},
 			{"lark_login_states", larkLogins.PurgeExpired, now.Add(-loginStateRetention)},
 			{"sso_login_states", ssoLogins.PurgeExpired, now.Add(-loginStateRetention)},
+			{"mfa_challenges", mfaChallenges.PurgeExpired, now.Add(-loginStateRetention)},
 		} {
 			deleted, err := purgeInBatches(context.Background(), target.purge, target.cutoff, authCleanupBatchSize, authCleanupBatchPause)
 			if err != nil {

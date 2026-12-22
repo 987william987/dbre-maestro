@@ -80,10 +80,13 @@ func (r *MFAChallengeRepo) MarkUsed(ctx context.Context, id uint64) (bool, error
 	return rows > 0, nil
 }
 
-func (r *MFAChallengeRepo) RevokeExpired(ctx context.Context, before time.Time) error {
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE mfa_challenges SET revoked_at = ? WHERE expires_at <= ? AND used_at IS NULL AND revoked_at IS NULL`,
-		timeutil.NowUTC(), before.UTC(),
-	)
-	return err
+// PurgeExpired deletes up to limit challenges that expired before cutoff. A
+// challenge only matters for the minutes a sign-in takes, used or not, and
+// nothing else removes it afterwards.
+func (r *MFAChallengeRepo) PurgeExpired(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM mfa_challenges WHERE expires_at < ? ORDER BY id LIMIT ?`, cutoff.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("purge mfa_challenges: %w", err)
+	}
+	return res.RowsAffected()
 }
