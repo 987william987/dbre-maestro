@@ -133,28 +133,3 @@ export type WorkflowRulePreview = {
   conflict_rule_ids: number[]
   conflict_rule_names: string[]
 }
-
-export type WorkflowSimulationRequest = {
-  ticket_type: WorkflowRule['ticket_type']
-  db_connection_id?: number | null
-  export_sensitivity?: 'normal' | 'sensitive' | null
-}
-
-export type ApprovalResolutionUser = {
-  id: number
-  username: string
-  sources?: string[]
-  reason?: string
-}
-
-export type ApprovalResolutionWorkflow = {
-  workflow_type: ApprovalWorkflowType
-  enabled: boolean
-  required_permissions: string[]
-  reviewer_user_ids: number[]
-  reviewer_auth_groups: string[]
-  candidate_reviewers: ApprovalResolutionUser[]
-  effective_reviewers: ApprovalResolutionUser[]
-  excluded_reviewers: ApprovalResolutionUser[]
-  missing_reviewer_user_ids: number[]
-}

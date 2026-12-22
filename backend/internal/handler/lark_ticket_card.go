@@ -409,17 +409,6 @@ func larkTicketCardContextHandled(ticket *model.Ticket, cardStage string, handle
 	}
 }
 
-func larkTicketCardStageForStatus(status model.TicketStatus) string {
-	switch status {
-	case model.TicketStatusPendingReview:
-		return larkTicketCardStageReview
-	case model.TicketStatusApproved, model.TicketStatusPendingExecution:
-		return larkTicketCardStageExecution
-	default:
-		return larkTicketCardStageResult
-	}
-}
-
 func normalizeLarkTicketCardStage(stage string) string {
 	switch strings.TrimSpace(stage) {
 	case larkTicketCardStageReview, "ticket_pending_review":

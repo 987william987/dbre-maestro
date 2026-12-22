@@ -1146,17 +1146,11 @@ func requireSQLEditorSensitiveApply(next http.Handler) http.Handler {
 func requireSensitiveReview(next http.Handler) http.Handler {
 	return middleware.RequirePermission("sql_editor.sensitive_review")(next)
 }
-func requireSQLEditorExportReview(next http.Handler) http.Handler {
-	return middleware.RequirePermission("sql_editor.export_review")(next)
-}
 func requireTicketsApply(next http.Handler) http.Handler {
 	return middleware.RequirePermission("tickets.apply")(next)
 }
 func requireTicketsRead(next http.Handler) http.Handler {
 	return middleware.RequirePermission("tickets.read")(next)
-}
-func requireTicketsReview(next http.Handler) http.Handler {
-	return middleware.RequirePermission("tickets.review")(next)
 }
 func requireTicketsExecute(next http.Handler) http.Handler {
 	return middleware.RequirePermission("tickets.execute")(next)

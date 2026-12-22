@@ -976,16 +976,6 @@ func buildMySQLPriorBackupRestoreSQLForTarget(plan *mysqlPriorBackupPlan, target
 	return base + " ON DUPLICATE KEY UPDATE " + strings.Join(assigns, ", ") + ";"
 }
 
-func (p *mysqlPriorBackupPlan) aliasOrTable() string {
-	if p != nil && strings.TrimSpace(p.alias) != "" {
-		return p.alias
-	}
-	if p == nil {
-		return ""
-	}
-	return p.table
-}
-
 func mysqlPriorBackupTargetQualifier(target mysqlPriorBackupTablePlan) string {
 	if strings.TrimSpace(target.qualifier) != "" {
 		return target.qualifier

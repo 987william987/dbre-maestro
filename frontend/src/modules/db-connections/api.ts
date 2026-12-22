@@ -54,7 +54,6 @@ type CreateConnectionPayload = {
 }
 
 type PatchConnectionPayload = Partial<CreateConnectionPayload>
-type ConnectionBindingsResponse = DBConnectionBindings
 
 export type DBDatabaseSummary = {
   snapshot_at: string
@@ -133,10 +132,6 @@ export function deleteDBConnection(id: number) {
 
 export function patchDBConnection(id: number, payload: PatchConnectionPayload) {
   return apiClient.patch<DBConnection>(`/db-connections/${id}`, payload)
-}
-
-export function getDBConnectionBindings(id: number) {
-  return apiClient.get<ConnectionBindingsResponse>(`/db-connections/${id}/bindings`)
 }
 
 export function getDBConnectionBindingsBatch() {
