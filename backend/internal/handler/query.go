@@ -116,6 +116,28 @@ type sqlQueryExecutionOptions struct {
 	UserID           uint64
 	Registry         *activeSQLQueryRegistry
 	CancelDBOpener   sqlCancelDBOpener
+	// RowSink, when set, receives the rows of the last statement as they are read instead of having them
+	// collected: the returned result then carries the columns and no rows. A result of any size uses the
+	// same memory. Column origins are not resolved, so the rows cannot be masked afterwards.
+	RowSink *queryRowSink
+}
+
+// queryRowSink takes a result set row by row. Header is called once, before the first row and also when
+// there are no rows. An error from either stops the statement and is returned to the caller.
+type queryRowSink struct {
+	Header func(columns []string) error
+	Row    func(values []any) error
+}
+
+// lastStatementIndex is the index of the last non-empty statement, the one whose result is returned.
+func lastStatementIndex(statements []string) int {
+	last := -1
+	for i, statement := range statements {
+		if strings.TrimSpace(statement) != "" {
+			last = i
+		}
+	}
+	return last
 }
 
 type activeSQLQuery struct {
@@ -1029,14 +1051,19 @@ func executeSQLQuery(
 	threadID := currentMySQLConnectionID(ctx, pinnedConn)
 
 	statements := splitSQLStatementsForLimit(sqlStr)
+	last := lastStatementIndex(statements)
 	var result *masking.QueryResult
-	for _, statement := range statements {
+	for i, statement := range statements {
 		trimmed := strings.TrimSpace(statement)
 		if trimmed == "" {
 			continue
 		}
 
-		statementResult, err := executeSingleSQLStatement(ctx, pinnedConn, conn, trimmed, queryCtx, threadID, options)
+		statementOptions := options
+		if i != last {
+			statementOptions.RowSink = nil
+		}
+		statementResult, err := executeSingleSQLStatement(ctx, pinnedConn, conn, trimmed, queryCtx, threadID, statementOptions)
 		if err != nil {
 			return nil, err
 		}
@@ -1087,13 +1114,18 @@ func executePostgresQuery(
 		pgxConn := driverConn.(*stdlib.Conn).Conn()
 		backendPID := uint64(pgxConn.PgConn().PID())
 		statements := splitSQLStatementsForLimit(sqlStr)
-		for _, statement := range statements {
+		last := lastStatementIndex(statements)
+		for i, statement := range statements {
 			trimmed := strings.TrimSpace(statement)
 			if trimmed == "" {
 				continue
 			}
 
-			queryResult, err := executeSinglePostgresStatement(ctx, pgxConn, connModel, trimmed, queryCtx, backendPID, options)
+			statementOptions := options
+			if i != last {
+				statementOptions.RowSink = nil
+			}
+			queryResult, err := executeSinglePostgresStatement(ctx, pgxConn, connModel, trimmed, queryCtx, backendPID, statementOptions)
 			if err != nil {
 				return err
 			}
@@ -1183,6 +1215,13 @@ func executeSingleSQLStatement(
 		Dependencies: dependencies,
 		Rows:         make([][]any, 0),
 	}
+	sink := options.RowSink
+	if sink != nil {
+		if err := sink.Header(result.Columns); err != nil {
+			rows.Close()
+			return nil, err
+		}
+	}
 	for rows.Next() {
 		vals := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -1195,6 +1234,13 @@ func executeSingleSQLStatement(
 		for i, v := range vals {
 			vals[i] = queryResultCellValueForDatabaseType(v, databaseTypes[i])
 		}
+		if sink != nil {
+			if err := sink.Row(vals); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			continue
+		}
 		result.Rows = append(result.Rows, vals)
 	}
 	if err := rows.Err(); err != nil {
@@ -1203,6 +1249,9 @@ func executeSingleSQLStatement(
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	if sink != nil {
+		return result, nil
 	}
 
 	if !isMySQLMetadataStatement(statement) && shouldResolveMySQLOrigins(cols) {
@@ -1487,9 +1536,43 @@ func executeSinglePostgresStatement(
 		return nil, err
 	}
 
+	if options.RowSink != nil {
+		return streamPostgresQueryResult(rows, options.RowSink)
+	}
 	return collectPostgresQueryResult(statementCtx, rows, connModel, queryCtx, func(ctx context.Context, fields []pgconn.FieldDescription) ([]masking.ColumnOrigin, error) {
 		return resolvePostgresOrigins(ctx, pgxConn, fields)
 	})
+}
+
+// streamPostgresQueryResult hands each row to the sink as it is read, with the same cell values
+// collectPostgresQueryResult produces.
+func streamPostgresQueryResult(rows pgx.Rows, sink *queryRowSink) (*masking.QueryResult, error) {
+	defer rows.Close()
+	fieldDescriptions := rows.FieldDescriptions()
+	columns := make([]string, len(fieldDescriptions))
+	for i, field := range fieldDescriptions {
+		columns[i] = field.Name
+	}
+	result := &masking.QueryResult{Columns: buildDisplayColumns(columns, nil), RawColumns: columns, Rows: make([][]any, 0)}
+	if err := sink.Header(result.Columns); err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		values, err := rows.Values()
+		if err != nil {
+			return nil, err
+		}
+		for i, value := range values {
+			values[i] = queryResultCellValueForPostgresField(value, fieldDescriptions[i])
+		}
+		if err := sink.Row(values); err != nil {
+			return nil, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func collectPostgresQueryResult(

@@ -193,7 +193,7 @@ Change Plan 來源的 DDL／DML child ticket 在所有 execution 入口共用 St
 | API | Gate | 備註 |
 |---|---|---|
 | `POST /api/exports` | `sql_editor.export` | 從 SQL Editor 建立 export ticket，需填寫導出原因 |
-| `GET /api/exports/{id}/download` | authenticated user | 24 小時內可重複下載；限 requester、approver 或 `sql_editor.export_review`；每個使用者對每個 export 每分鐘最多 5 次 |
+| `GET /api/exports/{id}/download` | authenticated user | 24 小時內可重複下載；限 requester、approver 或 `sql_editor.export_review`；每個使用者對每個 export 每分鐘最多 5 次；每個 DB 連線同時最多 2 個匯出，超過回 `429` |
 | `GET /api/exports/download/{token}` | authenticated user | legacy download route；不再由新 UI 產生 |
 
 ### MySQL Binlog Export
