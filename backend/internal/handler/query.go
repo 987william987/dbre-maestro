@@ -29,6 +29,7 @@ import (
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/redis/go-redis/v9"
 )
@@ -1531,7 +1532,7 @@ func executeSinglePostgresStatement(
 		}()
 	}
 
-	rows, err := pgxConn.Query(statementCtx, statement)
+	rows, err := pgxConn.Query(statementCtx, statement, postgresResultFormats)
 	if err != nil {
 		return nil, err
 	}
@@ -1558,12 +1559,9 @@ func streamPostgresQueryResult(rows pgx.Rows, sink *queryRowSink) (*masking.Quer
 		return nil, err
 	}
 	for rows.Next() {
-		values, err := rows.Values()
+		values, err := postgresRowCells(rows, fieldDescriptions)
 		if err != nil {
 			return nil, err
-		}
-		for i, value := range values {
-			values[i] = queryResultCellValueForPostgresField(value, fieldDescriptions[i])
 		}
 		if err := sink.Row(values); err != nil {
 			return nil, err
@@ -1590,13 +1588,10 @@ func collectPostgresQueryResult(
 
 	resultRows := make([][]any, 0)
 	for rows.Next() {
-		values, err := rows.Values()
+		values, err := postgresRowCells(rows, fieldDescriptions)
 		if err != nil {
 			rows.Close()
 			return nil, err
-		}
-		for i, value := range values {
-			values[i] = queryResultCellValueForPostgresField(value, fieldDescriptions[i])
 		}
 		resultRows = append(resultRows, values)
 	}
@@ -1634,6 +1629,9 @@ func queryResultCellValueForDatabaseType(value any, databaseType string) any {
 		return string(v)
 	case time.Time:
 		return v.Format(time.RFC3339Nano)
+	case [16]byte:
+		// A uuid decoded from the binary format.
+		return fmt.Sprintf("%x-%x-%x-%x-%x", v[0:4], v[4:6], v[6:8], v[8:10], v[10:16])
 	case driver.Valuer:
 		driverValue, err := v.Value()
 		if err != nil {
@@ -1643,6 +1641,76 @@ func queryResultCellValueForDatabaseType(value any, databaseType string) any {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// postgresTextResultOIDs asks PostgreSQL to send these types as text. pgx decodes them into Go maps, slices and
+// structs, and printing those gave values nobody can use: a JSON object as "map[k:1]", an array as "[1 2 3]"
+// with its dimensions lost, a uuid as a list of 16 numbers, a range as "{1 10 i e true}". The server's own text
+// is what psql shows and what can be loaded back.
+var postgresTextResultOIDs = func() pgx.QueryResultFormatsByOID {
+	formats := pgx.QueryResultFormatsByOID{}
+	for _, oid := range []uint32{
+		pgtype.JSONOID, pgtype.JSONBOID, pgtype.UUIDOID,
+		pgtype.XMLArrayOID, pgtype.JSONArrayOID, pgtype.XID8ArrayOID, pgtype.LineArrayOID, pgtype.CIDRArrayOID,
+		pgtype.CircleArrayOID, pgtype.BoolArrayOID, pgtype.QCharArrayOID, pgtype.NameArrayOID, pgtype.Int2ArrayOID,
+		pgtype.Int4ArrayOID, pgtype.TextArrayOID, pgtype.TIDArrayOID, pgtype.ByteaArrayOID, pgtype.XIDArrayOID,
+		pgtype.CIDArrayOID, pgtype.BPCharArrayOID, pgtype.VarcharArrayOID, pgtype.Int8ArrayOID, pgtype.PointArrayOID,
+		pgtype.LsegArrayOID, pgtype.PathArrayOID, pgtype.BoxArrayOID, pgtype.Float4ArrayOID, pgtype.Float8ArrayOID,
+		pgtype.PolygonArrayOID, pgtype.OIDArrayOID, pgtype.ACLItemArrayOID, pgtype.MacaddrArrayOID, pgtype.InetArrayOID,
+		pgtype.TimestampArrayOID, pgtype.DateArrayOID, pgtype.TimeArrayOID, pgtype.TimestamptzArrayOID,
+		pgtype.IntervalArrayOID, pgtype.NumericArrayOID, pgtype.TimetzArrayOID, pgtype.BitArrayOID, pgtype.VarbitArrayOID,
+		pgtype.RecordArrayOID, pgtype.UUIDArrayOID, pgtype.TSVectorArrayOID, pgtype.JSONBArrayOID, pgtype.JSONPathArrayOID,
+		pgtype.DaterangeOID, pgtype.DaterangeArrayOID, pgtype.Int4rangeOID, pgtype.Int4rangeArrayOID,
+		pgtype.NumrangeOID, pgtype.NumrangeArrayOID, pgtype.TsrangeOID, pgtype.TsrangeArrayOID,
+		pgtype.TstzrangeOID, pgtype.TstzrangeArrayOID, pgtype.Int8rangeOID, pgtype.Int8rangeArrayOID,
+		pgtype.Int4multirangeOID, pgtype.NummultirangeOID, pgtype.TsmultirangeOID, pgtype.TstzmultirangeOID,
+		pgtype.DatemultirangeOID, pgtype.Int8multirangeOID,
+	} {
+		formats[oid] = pgx.TextFormatCode
+	}
+	return formats
+}()
+
+// postgresResultFormats is what every PostgreSQL query asks for: the text types above, and for all other
+// types the format pgx picks on its own. Passing a by-OID list makes pgx request text for every type the
+// list leaves out, which would change how timestamps and other binary-decoded types come back, so the
+// defaults are written out here.
+var postgresResultFormats = func() pgx.QueryResultFormatsByOID {
+	formats := pgx.QueryResultFormatsByOID{}
+	defaults := pgtype.NewMap()
+	for oid := uint32(1); oid < 10000; oid++ {
+		if defaults.FormatCodeForOID(oid) == pgx.BinaryFormatCode {
+			formats[oid] = pgx.BinaryFormatCode
+		}
+	}
+	for oid, format := range postgresTextResultOIDs {
+		formats[oid] = format
+	}
+	return formats
+}()
+
+// postgresRowCells returns the current row as the values shown to the user. Types listed in
+// postgresTextResultOIDs keep the text PostgreSQL sent; every other type is rendered as before.
+func postgresRowCells(rows pgx.Rows, fields []pgconn.FieldDescription) ([]any, error) {
+	values, err := rows.Values()
+	if err != nil {
+		return nil, err
+	}
+	raw := rows.RawValues()
+	for i, value := range values {
+		if i < len(raw) && i < len(fields) && fields[i].Format == pgx.TextFormatCode {
+			if _, asText := postgresTextResultOIDs[fields[i].DataTypeOID]; asText {
+				if raw[i] == nil {
+					values[i] = nil
+				} else {
+					values[i] = string(raw[i])
+				}
+				continue
+			}
+		}
+		values[i] = queryResultCellValueForPostgresField(value, fields[i])
+	}
+	return values, nil
 }
 
 func queryResultCellValueForPostgresField(value any, field pgconn.FieldDescription) any {
