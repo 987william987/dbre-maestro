@@ -68,7 +68,7 @@ var larkPlanReasonLabels = map[string]string{
 	onlineddl.PlanReasonBlocksWrites:     "原生執行會整段擋住寫入",
 	onlineddl.PlanReasonUnclassified:     "平台沒有這類變更的建議方式",
 	onlineddl.PlanReasonPartition:        "分區維護只能以原生方式執行",
-	onlineddl.PlanReasonPartitionRebuild: "重新切分分區會搬動整張表的資料",
+	onlineddl.PlanReasonPartitionRebuild: "重新切分分區會搬動整張表的資料，原生執行期間擋住寫入",
 }
 
 func larkPlanModeLabel(mode string) string {

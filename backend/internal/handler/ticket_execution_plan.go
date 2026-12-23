@@ -99,13 +99,6 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 	plans := make([]model.TicketExecutionPlan, 0, len(executions))
 	for _, execution := range executions {
 		issues, rows := executionPlanInputs(reviewResults, execution.Seq)
-		if target, ok := targets[execution.ID]; ok && rows == nil && onlineddl.PartitionRebuildOnly(execution.SQLStmt) {
-			// The review only records a row count with its probe result, and partition statements are not
-			// probed. The size just read for the plan is the same estimate (information_schema).
-			if size, known := sizes[planTableKey(target.Database, target.Table)]; known && (size.Rows > 0 || size.Bytes > 0) {
-				rows = &size.Rows
-			}
-		}
 		plan := buildExecutionPlanItem(execution, onlineddl.PlanInput{
 			SQL: execution.SQLStmt, Issues: issues, Rows: rows, Threshold: threshold,
 			GhostAvailable: ghostAvailable, PTOSCAvailable: ptoscAvailable, ProbeRuleDisabled: probeRuleDisabled,

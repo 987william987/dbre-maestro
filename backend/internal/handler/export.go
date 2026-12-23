@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dbre-maestro/maestro/internal/masking"
@@ -37,6 +38,7 @@ type ExportHandler struct {
 	lark                *notification.Dispatcher
 	notifications       *NotificationRouter
 	downloadRateLimiter requestRateLimiter
+	exportSlots         *exportSlots
 	appBaseURL          string
 	jwtSecret           []byte
 }
@@ -72,9 +74,60 @@ func NewExportHandler(
 		lark:                lark,
 		notifications:       NewNotificationRouter(notifRepo, audit, users, broker, lark),
 		downloadRateLimiter: newRequestRateLimiter(5, time.Minute),
+		exportSlots:         newExportSlots(maxConcurrentExportsPerConnection),
 		appBaseURL:          strings.TrimRight(appBaseURL, "/"),
 		jwtSecret:           append([]byte(nil), jwtSecret...),
 	}
+}
+
+// maxConcurrentExportsPerConnection caps the exports running against one database connection at a time. An
+// export holds a connection of the query pool the SQL Editor shares (10 per connection) for as long as it
+// runs, and its query loads the target database; two leaves the pool to interactive queries.
+const maxConcurrentExportsPerConnection = 2
+
+// exportSlots counts the exports running per database connection in this process.
+type exportSlots struct {
+	mu     sync.Mutex
+	limit  int
+	active map[uint64]int
+}
+
+func newExportSlots(limit int) *exportSlots {
+	return &exportSlots{limit: limit, active: map[uint64]int{}}
+}
+
+// acquire takes a slot for the connection; the caller releases it when the export ends.
+func (s *exportSlots) acquire(connectionID uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active[connectionID] >= s.limit {
+		return false
+	}
+	s.active[connectionID]++
+	return true
+}
+
+func (s *exportSlots) release(connectionID uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active[connectionID] <= 1 {
+		delete(s.active, connectionID)
+		return
+	}
+	s.active[connectionID]--
+}
+
+// exportCSVRecord renders one result row the way the export has always written it.
+func exportCSVRecord(row []any) []string {
+	record := make([]string, len(row))
+	for i, v := range row {
+		if v == nil {
+			record[i] = ""
+		} else {
+			record[i] = fmt.Sprintf("%v", v)
+		}
+	}
+	return record
 }
 
 func buildTicketNotificationBody(ticket *model.Ticket, connName *string, submitterName string, currentStatus, link string) string {
@@ -640,48 +693,86 @@ func (h *ExportHandler) downloadExportRequest(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	result, err := executeQueryForConnection(ctx, resolvedConn, password, pools.QueryPool, req.SQLContent, queryCtx, timeoutSettings, sqlQueryExecutionOptions{})
-	if err != nil {
-		h.auditExportDownloadFailure(r, userID, req, "query_failed")
-		http.Error(w, "query failed", http.StatusInternalServerError)
+	if !h.exportSlots.acquire(conn.ID) {
+		h.auditExportDownloadFailure(r, userID, req, "too_many_exports")
+		http.Error(w, fmt.Sprintf("%d exports are already running on this database connection, which is the limit. Wait for one to finish, then download again.", maxConcurrentExportsPerConnection), http.StatusTooManyRequests)
 		return
 	}
+	defer h.exportSlots.release(conn.ID)
 
 	shouldApplyMasking := true
 	if ticket != nil && ticket.TicketType == model.TicketTypeSQLExport && ticket.Status == model.TicketStatusApproved {
 		shouldApplyMasking = false
 	}
+
+	filename := exportDownloadFilename(req, ticket)
+	rowCount := 0
 	if shouldApplyMasking {
+		// Masking needs the whole result and its column origins, so this path still collects the rows.
+		// Every export created today belongs to an approved export ticket and takes the other path.
+		result, err := executeQueryForConnection(ctx, resolvedConn, password, pools.QueryPool, req.SQLContent, queryCtx, timeoutSettings, sqlQueryExecutionOptions{})
+		if err != nil {
+			h.auditExportDownloadFailure(r, userID, req, "query_failed")
+			http.Error(w, "query failed", http.StatusInternalServerError)
+			return
+		}
 		if _, _, err := h.masking.applyResult(r.Context(), resolvedConn, req.RequesterID, result); err != nil {
 			h.auditExportDownloadFailure(r, userID, req, "masking_failed")
 			http.Error(w, "masking failed", http.StatusUnprocessableEntity)
 			return
 		}
-	}
-
-	if err := h.exports.MarkDownloaded(r.Context(), req.ID); err != nil {
-		h.auditExportDownloadFailure(r, userID, req, "mark_downloaded_failed")
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, exportDownloadFilename(req, ticket)))
-
-	cw := csv.NewWriter(w)
-	_ = cw.Write(result.Columns)
-	for _, row := range result.Rows {
-		record := make([]string, len(row))
-		for i, v := range row {
-			if v == nil {
-				record[i] = ""
-			} else {
-				record[i] = fmt.Sprintf("%v", v)
-			}
+		if err := h.exports.MarkDownloaded(r.Context(), req.ID); err != nil {
+			h.auditExportDownloadFailure(r, userID, req, "mark_downloaded_failed")
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
 		}
-		_ = cw.Write(record)
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+		cw := csv.NewWriter(w)
+		_ = cw.Write(result.Columns)
+		for _, row := range result.Rows {
+			_ = cw.Write(exportCSVRecord(row))
+		}
+		cw.Flush()
+		rowCount = len(result.Rows)
+	} else {
+		// Each row is written to the response as it is read, so the export uses the same memory whatever
+		// its size. The status line is sent with the first bytes; a failure after that cannot change it.
+		cw := csv.NewWriter(w)
+		started := false
+		sink := &queryRowSink{
+			Header: func(columns []string) error {
+				w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+				w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+				started = true
+				return cw.Write(columns)
+			},
+			Row: func(values []any) error {
+				rowCount++
+				return cw.Write(exportCSVRecord(values))
+			},
+		}
+		_, err := executeQueryForConnection(ctx, resolvedConn, password, pools.QueryPool, req.SQLContent, queryCtx, timeoutSettings, sqlQueryExecutionOptions{RowSink: sink})
+		if err == nil {
+			cw.Flush()
+			err = cw.Error()
+		}
+		if err != nil && !started {
+			h.auditExportDownloadFailure(r, userID, req, "query_failed")
+			http.Error(w, "query failed", http.StatusInternalServerError)
+			return
+		}
+		if err != nil {
+			// Part of the file is already on its way. Cut the connection instead of ending the response
+			// normally, so the browser reports a failed download rather than saving a short file.
+			slog.Warn("export download interrupted", "export_id", req.ID, "rows_sent", rowCount, "err", err)
+			h.auditExportDownloadInterrupted(r, userID, req, rowCount)
+			panic(http.ErrAbortHandler)
+		}
+		if err := h.exports.MarkDownloaded(r.Context(), req.ID); err != nil {
+			slog.Warn("export downloaded but not marked", "export_id", req.ID, "err", err)
+		}
 	}
-	cw.Flush()
 
 	resourceType := "export"
 	reqID := req.ID
@@ -691,7 +782,7 @@ func (h *ExportHandler) downloadExportRequest(w http.ResponseWriter, r *http.Req
 		resourceID = req.TicketID
 	}
 	details := h.exportDownloadAuditDetails(r.Context(), req, ticket, conn, queryCtx)
-	details["rows"] = len(result.Rows)
+	details["rows"] = rowCount
 	h.audit.Log(r.Context(), repository.AuditEntry{
 		ActorID:      &userID,
 		ActorName:    middleware.UsernameFromCtx(r.Context()),
@@ -737,6 +828,31 @@ func (h *ExportHandler) auditExportDownloadFailure(r *http.Request, userID uint6
 		}
 	}
 	_ = h.audit.Log(r.Context(), repository.AuditEntry{
+		ActorID:      &userID,
+		ActorName:    middleware.UsernameFromCtx(r.Context()),
+		ActionType:   "export_download_failed",
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Details:      details,
+		IPAddress:    clientIP(r),
+	})
+}
+
+// auditExportDownloadInterrupted records an export that stopped after part of it was sent. The request may
+// already be cancelled (timeout, client gone), so the entry is written without the request's deadline.
+func (h *ExportHandler) auditExportDownloadInterrupted(r *http.Request, userID uint64, req *model.ExportRequest, rowsSent int) {
+	if h.audit == nil {
+		return
+	}
+	ctx := context.WithoutCancel(r.Context())
+	resourceType, resourceID := "export", &req.ID
+	if req.TicketID != nil {
+		resourceType, resourceID = "ticket", req.TicketID
+	}
+	details := h.exportDownloadAuditDetails(ctx, req, nil, nil, queryExecutionContext{})
+	details["reason"] = "interrupted"
+	details["rows_sent"] = rowsSent
+	_ = h.audit.Log(ctx, repository.AuditEntry{
 		ActorID:      &userID,
 		ActorName:    middleware.UsernameFromCtx(r.Context()),
 		ActionType:   "export_download_failed",

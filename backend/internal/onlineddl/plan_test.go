@@ -58,10 +58,11 @@ func TestSuggestPlan(t *testing.T) {
 			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
 		{name: "EXCHANGE PARTITION runs natively", sql: "ALTER TABLE t EXCHANGE PARTITION p202407 WITH TABLE t_archive", rows: large,
 			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
-		// Re-partitioning rewrites the whole table. gh-ost and pt-osc give the same rows and partitions as the
-		// native ALTER (measured), without blocking writes, so it follows the size rule of any rebuild.
-		{name: "REORGANIZE PARTITION on a small table runs natively", sql: "ALTER TABLE t REORGANIZE PARTITION pmax INTO (PARTITION p202701 VALUES LESS THAN (202702), PARTITION pmax VALUES LESS THAN MAXVALUE)", rows: small,
-			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
+		// Re-partitioning copies every row and blocks writes meanwhile, on any table size. gh-ost and pt-osc
+		// give the same rows and partitions as the native ALTER (measured) without blocking, so it always goes
+		// to a tool, like every other ALTER that blocks writes.
+		{name: "REORGANIZE PARTITION on a small table goes to gh-ost too", sql: "ALTER TABLE t REORGANIZE PARTITION pmax INTO (PARTITION p202701 VALUES LESS THAN (202702), PARTITION pmax VALUES LESS THAN MAXVALUE)", rows: small,
+			category: PlanCategoryPartition, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
 		{name: "REORGANIZE PARTITION on a large table goes to gh-ost", sql: "ALTER TABLE t REORGANIZE PARTITION pmax INTO (PARTITION p202701 VALUES LESS THAN (202702), PARTITION pmax VALUES LESS THAN MAXVALUE)", rows: large,
 			category: PlanCategoryPartition, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
 		{name: "REMOVE PARTITIONING on a large table goes to gh-ost", sql: "ALTER TABLE t REMOVE PARTITIONING", rows: large,
@@ -72,8 +73,8 @@ func TestSuggestPlan(t *testing.T) {
 			category: PlanCategoryPartition, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
 		{name: "re-partitioning a large table without any tool waits for a person", sql: "ALTER TABLE t REBUILD PARTITION p1", rows: large, noGhost: true, noPTOSC: true,
 			category: PlanCategoryPartition, status: PlanStatusNeedsManual, reason: PlanReasonPartitionRebuild, detail: PlanDetailToolsUnavailable},
-		{name: "re-partitioning a table of unknown size waits for a person", sql: "ALTER TABLE t REMOVE PARTITIONING",
-			category: PlanCategoryNotProbed, status: PlanStatusNeedsManual, reason: PlanReasonNotProbed, detail: PlanDetailRowsUnknown},
+		{name: "re-partitioning does not need the table size", sql: "ALTER TABLE t REMOVE PARTITIONING",
+			category: PlanCategoryPartition, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonPartitionRebuild},
 		{name: "a column change next to a partition clause is not partition-only", sql: "ALTER TABLE t ADD COLUMN c INT, DROP PARTITION p1", rows: small,
 			category: PlanCategoryNotProbed, status: PlanStatusNeedsManual, reason: PlanReasonNotProbed, detail: PlanDetailNoProbeResult},
 
@@ -168,6 +169,14 @@ func TestSuggestPlan(t *testing.T) {
 		{name: "dropping a partition runs natively even when a probe says COPY", sql: "ALTER TABLE t DROP PARTITION p0", rows: large,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
+		// Other changes may be combined with PARTITION BY / REMOVE PARTITIONING only. The probe now reaches these
+		// statements (its ALGORITHM clause goes first), MySQL answers COPY, and the usual rule sends them to a tool.
+		{name: "a column added while removing partitioning follows the probe", sql: "ALTER TABLE t ADD COLUMN c INT REMOVE PARTITIONING", rows: small,
+			issues:   []PlanIssue{copyIssue},
+			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonBlocksWrites},
+		{name: "a column and an index added while re-partitioning follow the probe", sql: "ALTER TABLE t ADD COLUMN c INT, ADD INDEX i (c) PARTITION BY HASH (id) PARTITIONS 4", rows: large, noGhost: true,
+			issues:   []PlanIssue{copyIssue},
+			category: PlanCategoryBlocksWrites, mode: ModePTOSC, status: PlanStatusConfirmed, reason: PlanReasonBlocksWrites},
 		{name: "RENAME TO cannot go to a tool", sql: "ALTER TABLE t RENAME TO t2, ADD INDEX i (c)", rows: large,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolUnsupported},
@@ -293,23 +302,6 @@ func TestPartitionStatementsOnExistingPartitionsNeverGoToATool(t *testing.T) {
 			if stmt, err := ParseApprovedAlter(sql, "db"); err != nil || stmt.Table != "t" {
 				t.Errorf("ParseApprovedAlter(%q) = %+v, %v", sql, stmt, err)
 			}
-		}
-	}
-}
-
-// The review records a row count only next to a probe result. Re-partitioning statements are not probed, so
-// the plan asks for the table size itself; it must do so for exactly these statements and no others.
-func TestPartitionRebuildOnlyMarksTheStatementsThatNeedThePlanTimeRowCount(t *testing.T) {
-	for sql, want := range map[string]bool{
-		"ALTER TABLE t REMOVE PARTITIONING":                 true,
-		"ALTER TABLE t PARTITION BY HASH (id) PARTITIONS 8": true,
-		"ALTER TABLE t REBUILD PARTITION p1":                true,
-		"ALTER TABLE t DROP PARTITION p1":                   false,
-		"ALTER TABLE t ADD COLUMN c INT":                    false,
-		"ALTER TABLE t ADD UNIQUE KEY uk (c)":               false,
-	} {
-		if got := PartitionRebuildOnly(sql); got != want {
-			t.Errorf("PartitionRebuildOnly(%q) = %v, want %v", sql, got, want)
 		}
 	}
 }
