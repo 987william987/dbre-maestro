@@ -854,14 +854,6 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 	return nil
 }
 
-func (r *SettingsRepo) IsSensitiveExportReviewer(ctx context.Context, userID uint64) (bool, error) {
-	return r.containsUserID(ctx, settingSensitiveExportReviewers, userID)
-}
-
-func (r *SettingsRepo) IsSensitiveQueryAccessReviewer(ctx context.Context, userID uint64) (bool, error) {
-	return r.containsUserID(ctx, settingSensitiveQueryAccessReviewers, userID)
-}
-
 func (r *SettingsRepo) RequireNonSensitiveExportReview(ctx context.Context) (bool, error) {
 	value, err := r.getBool(ctx, settingRequireNonSensitiveExportRev)
 	if err != nil {
@@ -871,62 +863,6 @@ func (r *SettingsRepo) RequireNonSensitiveExportReview(ctx context.Context) (boo
 		return true, nil
 	}
 	return *value, nil
-}
-
-func (r *SettingsRepo) ListApprovalPolicies(ctx context.Context) ([]model.ApprovalPolicy, error) {
-	var rows []struct {
-		WorkflowType       model.ApprovalWorkflowType `db:"workflow_type"`
-		ReviewerUserIDs    string                     `db:"reviewer_user_ids"`
-		ReviewerAuthGroups string                     `db:"reviewer_auth_groups"`
-		Enabled            bool                       `db:"enabled"`
-	}
-	if err := r.db.SelectContext(ctx, &rows, `SELECT workflow_type, reviewer_user_ids, reviewer_auth_groups, enabled FROM approval_policies ORDER BY workflow_type`); err != nil {
-		return nil, fmt.Errorf("list approval policies: %w", err)
-	}
-	if len(rows) == 0 {
-		return defaultApprovalPolicies(), nil
-	}
-	policiesByType := make(map[model.ApprovalWorkflowType]model.ApprovalPolicy, len(rows))
-	for _, row := range rows {
-		var userIDs []uint64
-		if row.ReviewerUserIDs != "" {
-			if err := json.Unmarshal([]byte(row.ReviewerUserIDs), &userIDs); err != nil {
-				return nil, fmt.Errorf("decode approval policy users %s: %w", row.WorkflowType, err)
-			}
-		}
-		var authGroups []model.AuthGroup
-		if row.ReviewerAuthGroups != "" {
-			if err := json.Unmarshal([]byte(row.ReviewerAuthGroups), &authGroups); err != nil {
-				return nil, fmt.Errorf("decode approval policy auth groups %s: %w", row.WorkflowType, err)
-			}
-		}
-		policiesByType[row.WorkflowType] = model.ApprovalPolicy{
-			WorkflowType:       row.WorkflowType,
-			ReviewerUserIDs:    userIDs,
-			ReviewerAuthGroups: authGroups,
-			Enabled:            row.Enabled,
-		}
-	}
-	policies := defaultApprovalPolicies()
-	for index, policy := range policies {
-		if stored, ok := policiesByType[policy.WorkflowType]; ok {
-			policies[index] = stored
-		}
-	}
-	return policies, nil
-}
-
-func (r *SettingsRepo) GetApprovalPolicy(ctx context.Context, workflowType model.ApprovalWorkflowType) (*model.ApprovalPolicy, error) {
-	policies, err := r.ListApprovalPolicies(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for i := range policies {
-		if policies[i].WorkflowType == workflowType {
-			return &policies[i], nil
-		}
-	}
-	return nil, nil
 }
 
 func (r *SettingsRepo) GetLarkAppSecret(ctx context.Context) (string, error) {
@@ -1080,44 +1016,6 @@ func (r *SettingsRepo) MatchWorkflowRule(ctx context.Context, ticketType model.T
 	return best, nil
 }
 
-func defaultApprovalPolicies() []model.ApprovalPolicy {
-	return []model.ApprovalPolicy{
-		{WorkflowType: model.ApprovalWorkflowDDL, ReviewerAuthGroups: []model.AuthGroup{model.AuthGroupDataOwner}, Enabled: true},
-		{WorkflowType: model.ApprovalWorkflowDML, ReviewerAuthGroups: []model.AuthGroup{model.AuthGroupDataOwner}, Enabled: true},
-		{WorkflowType: model.ApprovalWorkflowRedisCommand, ReviewerAuthGroups: []model.AuthGroup{model.AuthGroupDataOwner}, Enabled: true},
-		{WorkflowType: model.ApprovalWorkflowQueryAccess, ReviewerAuthGroups: []model.AuthGroup{model.AuthGroupDataOwner}, Enabled: true},
-		{WorkflowType: model.ApprovalWorkflowSQLExportNormal, ReviewerAuthGroups: []model.AuthGroup{model.AuthGroupSecurity}, Enabled: true},
-		{WorkflowType: model.ApprovalWorkflowSQLExportSensitive, ReviewerAuthGroups: []model.AuthGroup{model.AuthGroupSecurity}, Enabled: true},
-		{WorkflowType: model.ApprovalWorkflowSensitiveQueryAccess, ReviewerAuthGroups: []model.AuthGroup{model.AuthGroupSecurity}, Enabled: true},
-	}
-}
-
-func replaceApprovalPolicies(ctx context.Context, tx *sqlx.Tx, policies []model.ApprovalPolicy) error {
-	if len(policies) == 0 {
-		policies = defaultApprovalPolicies()
-	}
-	now := timeutil.NowUTC()
-	for _, policy := range policies {
-		userIDsRaw, err := json.Marshal(policy.ReviewerUserIDs)
-		if err != nil {
-			return fmt.Errorf("encode approval policy users %s: %w", policy.WorkflowType, err)
-		}
-		authGroupsRaw, err := json.Marshal(policy.ReviewerAuthGroups)
-		if err != nil {
-			return fmt.Errorf("encode approval policy auth groups %s: %w", policy.WorkflowType, err)
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO approval_policies (workflow_type, reviewer_user_ids, reviewer_auth_groups, enabled, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?)
-			 ON DUPLICATE KEY UPDATE reviewer_user_ids = VALUES(reviewer_user_ids), reviewer_auth_groups = VALUES(reviewer_auth_groups), enabled = VALUES(enabled), updated_at = VALUES(updated_at)`,
-			policy.WorkflowType, string(userIDsRaw), string(authGroupsRaw), policy.Enabled, now, now,
-		); err != nil {
-			return fmt.Errorf("upsert approval policy %s: %w", policy.WorkflowType, err)
-		}
-	}
-	return nil
-}
-
 func replaceWorkflowRules(ctx context.Context, tx *sqlx.Tx, rules []model.WorkflowRule) error {
 	now := timeutil.NowUTC()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM workflow_rules`); err != nil {
@@ -1198,19 +1096,6 @@ func normalizeAuthGroups(groups []model.AuthGroup) []model.AuthGroup {
 		return normalized[i] < normalized[j]
 	})
 	return normalized
-}
-
-func (r *SettingsRepo) containsUserID(ctx context.Context, key string, userID uint64) (bool, error) {
-	items, err := r.getUint64List(ctx, key)
-	if err != nil {
-		return false, err
-	}
-	for _, item := range items {
-		if item == userID {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func (r *SettingsRepo) getUint64List(ctx context.Context, key string) ([]uint64, error) {

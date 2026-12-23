@@ -17,6 +17,19 @@ type Statement struct {
 	SQLSHA256   string `json:"sql_sha256"`
 }
 
+// ParseToolAlter is ParseApprovedAlter for a statement about to be handed to gh-ost / pt-osc. It also
+// refuses partition statements the tools would run without doing what the statement says.
+func ParseToolAlter(sqlText, selectedDatabase string) (Statement, error) {
+	statement, err := ParseApprovedAlter(sqlText, selectedDatabase)
+	if err != nil {
+		return Statement{}, err
+	}
+	if PartitionNativeOnly(sqlText) {
+		return Statement{}, ErrPartitionNativeOnly
+	}
+	return statement, nil
+}
+
 func ParseApprovedAlter(sqlText, selectedDatabase string) (Statement, error) {
 	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, sqlText)
 	if err != nil || len(parsed.Statements) != 1 {

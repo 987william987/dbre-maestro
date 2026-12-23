@@ -24,4 +24,16 @@ CREATE TABLE t_small (
   v INT NOT NULL DEFAULT 0 COMMENT 'v'
 ) COMMENT='small';
 INSERT INTO t_small (v) VALUES (1), (2), (3);
-ANALYZE TABLE t_order, t_small;
+-- 分區表：分區維護語句無法探測演算法（ALGORITHM 子句接在 DROP PARTITION 後是語法錯誤），計畫要直接選 Native。
+CREATE TABLE t_part (
+  id BIGINT UNSIGNED NOT NULL COMMENT 'pk',
+  d INT NOT NULL DEFAULT 0 COMMENT 'd',
+  PRIMARY KEY (id, d)
+) COMMENT='partitioned'
+PARTITION BY RANGE (d) (
+  PARTITION p1 VALUES LESS THAN (10),
+  PARTITION p2 VALUES LESS THAN (20),
+  PARTITION p3 VALUES LESS THAN (30)
+);
+INSERT INTO t_part (id, d) VALUES (1, 5), (2, 15), (3, 25);
+ANALYZE TABLE t_order, t_small, t_part;

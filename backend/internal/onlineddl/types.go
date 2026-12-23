@@ -45,13 +45,17 @@ var (
 	ErrInvalidTransition    = errors.New("invalid_online_ddl_transition")
 	ErrModeDisabled         = errors.New("mode_disabled")
 	ErrUnsupportedStatement = errors.New("unsupported_statement")
-	ErrPreflightChanged     = errors.New("preflight_changed")
-	ErrToolUnavailable      = errors.New("tool_unavailable")
-	ErrInvalidParameters    = errors.New("invalid_tool_parameters")
-	ErrControlNotSupported  = errors.New("control_not_supported")
-	ErrToolProcessFailed    = errors.New("tool_process_failed")
-	ErrCancelledArtifacts   = errors.New("cancelled_with_artifacts")
-	ErrOutcomeUnknown       = errors.New("outcome_unknown")
+	// ErrPartitionNativeOnly: the statement works on existing partitions (DROP, TRUNCATE, ADD, EXCHANGE...).
+	// gh-ost and pt-osc apply it to an empty copy and then copy every row over, so they report success
+	// while no data was removed. Measured with gh-ost 1.1.6 and pt-osc 3.7.1 on MySQL 8.0.
+	ErrPartitionNativeOnly = errors.New("partition_native_only")
+	ErrPreflightChanged    = errors.New("preflight_changed")
+	ErrToolUnavailable     = errors.New("tool_unavailable")
+	ErrInvalidParameters   = errors.New("invalid_tool_parameters")
+	ErrControlNotSupported = errors.New("control_not_supported")
+	ErrToolProcessFailed   = errors.New("tool_process_failed")
+	ErrCancelledArtifacts  = errors.New("cancelled_with_artifacts")
+	ErrOutcomeUnknown      = errors.New("outcome_unknown")
 )
 
 type Adapter interface {

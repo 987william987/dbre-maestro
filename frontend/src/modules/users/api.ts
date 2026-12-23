@@ -1,6 +1,5 @@
 import { apiClient } from '@/shared/api/client'
 import type { AccountSession } from '@/modules/account/api'
-import type { AuthGroup } from '@/shared/types/auth'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import type { QueryAccessEffect } from '@/shared/types/ticket'
 import type { UserDetail, UserSummary } from '@/shared/types/user'
@@ -38,18 +37,6 @@ type PatchUserPayload = {
   auth_groups?: string[]
   direct_permissions?: string[]
   direct_db_connection_ids?: number[]
-}
-
-type AddMembershipPayload = {
-  auth_group: AuthGroup
-}
-
-type DirectPermissionPayload = {
-  permission_key: string
-}
-
-type DirectDBConnectionPayload = {
-  db_connection_id: number
 }
 
 type UserDBConnectionsResponse = {
@@ -132,32 +119,8 @@ export function patchUser(id: number, payload: PatchUserPayload) {
   return apiClient.patch<CreateUserResponse>(`/users/${id}`, payload)
 }
 
-export function addUserMembership(id: number, payload: AddMembershipPayload) {
-  return apiClient.post<void>(`/users/${id}/memberships`, payload)
-}
-
-export function removeUserMembership(id: number, authGroup: AuthGroup) {
-  return apiClient.delete<void>(`/users/${id}/memberships/${authGroup}`)
-}
-
 export function deleteUser(id: number) {
   return apiClient.delete<void>(`/users/${id}`)
-}
-
-export function addUserDirectPermission(id: number, payload: DirectPermissionPayload) {
-  return apiClient.post<void>(`/users/${id}/permissions`, payload)
-}
-
-export function removeUserDirectPermission(id: number, permissionKey: string) {
-  return apiClient.delete<void>(`/users/${id}/permissions/${encodeURIComponent(permissionKey)}`)
-}
-
-export function addUserDirectDBConnection(id: number, payload: DirectDBConnectionPayload) {
-  return apiClient.post<void>(`/users/${id}/db-connections`, payload)
-}
-
-export function removeUserDirectDBConnection(id: number, dbConnectionId: number) {
-  return apiClient.delete<void>(`/users/${id}/db-connections/${dbConnectionId}`)
 }
 
 export function listUserDBConnections() {

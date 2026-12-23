@@ -56,7 +56,7 @@ vi.mock('@/modules/sql-editor/api', () => ({
   listMetadata: vi.fn(),
 }))
 
-import { createAuthGroup, getAuthGroup, listAuthGroups, patchAuthGroup } from '@/modules/auth-groups/api'
+import { createAuthGroup, deleteAuthGroup, getAuthGroup, listAuthGroups, patchAuthGroup } from '@/modules/auth-groups/api'
 import { getDBConnectionBindingsBatch } from '@/modules/db-connections/api'
 import { listMetadata } from '@/modules/sql-editor/api'
 import { createQueryAccessRule, createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions } from '@/modules/users/api'
@@ -582,7 +582,7 @@ describe('UsersPage', () => {
     expect(username).toBeDisabled()
     expect(email).toBeDisabled()
     expect(password).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Mark Delete' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
     expect(screen.getByText(/Your account cannot change password/)).toBeInTheDocument()
   })
@@ -782,9 +782,9 @@ describe('UsersPage', () => {
     expect(await screen.findByRole('button', { name: 'Save Auth Group' })).toBeInTheDocument()
     expect(mockedGetAuthGroup).toHaveBeenLastCalledWith(group)
     if (deletable) {
-      expect(screen.getByText('Confirm Delete Auth Group')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
     } else {
-      expect(screen.queryByText('Confirm Delete Auth Group')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
     }
   })
 
@@ -908,12 +908,12 @@ describe('UsersPage', () => {
     renderPage()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark Delete' }))
+    // Two steps: the Delete button opens the confirmation, confirming deletes.
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
 
     expect(mockedDeleteUser).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }))
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Delete User' }))[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete User' }))
 
     await waitFor(() => {
       expect(mockedDeleteUser).toHaveBeenCalledWith(6)
@@ -1072,5 +1072,24 @@ describe('UsersPage', () => {
 
     expect(mockedListAuthGroups).toHaveBeenCalledTimes(1)
     expect(mockedGetAuthGroup).not.toHaveBeenCalled()
+  })
+
+  // Deleting a group used to take three clicks: mark it, press the footer
+  // button, then confirm. One confirmation is what protects against a slip;
+  // the marking step only added a click.
+  it('刪除權限群組只需兩步：按刪除、再確認', async () => {
+    vi.mocked(deleteAuthGroup).mockResolvedValue(undefined)
+
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Auth Groups' }))
+    await screen.findAllByRole('button', { name: 'Manage' })
+    const manage = screen.getAllByRole('button', { name: 'Manage' }).find((button) => (button.parentElement?.parentElement?.textContent || '').startsWith('Developer'))
+    fireEvent.click(manage!)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    expect(vi.mocked(deleteAuthGroup)).not.toHaveBeenCalled()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Auth Group' }))
+    await waitFor(() => expect(vi.mocked(deleteAuthGroup)).toHaveBeenCalledWith('developer'))
   })
 })

@@ -208,7 +208,7 @@ func truncateRunnerDetail(detail string) string {
 }
 
 func runnerErrorCode(err error) string {
-	for _, candidate := range []error{ErrModeDisabled, ErrUnsupportedStatement, ErrPreflightChanged, ErrToolUnavailable, ErrConflict, ErrInvalidParameters, ErrToolProcessFailed} {
+	for _, candidate := range []error{ErrModeDisabled, ErrUnsupportedStatement, ErrPartitionNativeOnly, ErrPreflightChanged, ErrToolUnavailable, ErrConflict, ErrInvalidParameters, ErrToolProcessFailed} {
 		if errors.Is(err, candidate) {
 			return candidate.Error()
 		}

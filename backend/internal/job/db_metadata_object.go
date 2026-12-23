@@ -286,7 +286,20 @@ func (j *DBMetadataObjectJob) collectMySQLObjects(
 	queryCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	rows, err := db.QueryContext(queryCtx, `SELECT
+	// MySQL 8.0 caches the row counts, sizes and DATA_FREE of information_schema.TABLES for
+	// information_schema_stats_expiry (24h by default), and a rebuild (ALTER TABLE ... ENGINE=InnoDB) does
+	// not refresh them, so a rebuilt table kept its old size and reclaimable space for a day. The setting is
+	// per session: pin one connection, turn the cache off there and read both size queries through it.
+	pinned, err := db.Conn(queryCtx)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("open mysql metadata connection %d: %w", conn.ID, err)
+	}
+	// The pool holds a single connection; it is released before the later collectors need it.
+	defer pinned.Close()
+	// Older servers have no such variable; the cached statistics are then the best available.
+	_, _ = pinned.ExecContext(queryCtx, `SET SESSION information_schema_stats_expiry = 0`)
+
+	rows, err := pinned.QueryContext(queryCtx, `SELECT
 		TABLE_SCHEMA,
 		TABLE_NAME,
 		S.DEFAULT_CHARACTER_SET_NAME,
@@ -343,7 +356,7 @@ func (j *DBMetadataObjectJob) collectMySQLObjects(
 	if err := rows.Err(); err != nil {
 		return nil, nil, nil, fmt.Errorf("iterate mysql object rows for connection %d: %w", conn.ID, err)
 	}
-	databaseRows, err := db.QueryContext(queryCtx, `SELECT S.SCHEMA_NAME, S.DEFAULT_CHARACTER_SET_NAME, S.DEFAULT_COLLATION_NAME, COUNT(T.TABLE_NAME), COALESCE(SUM(T.DATA_LENGTH), 0), COALESCE(SUM(T.INDEX_LENGTH), 0) FROM information_schema.SCHEMATA S LEFT JOIN information_schema.TABLES T ON T.TABLE_SCHEMA = S.SCHEMA_NAME AND T.TABLE_TYPE = 'BASE TABLE' WHERE S.SCHEMA_NAME NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') GROUP BY S.SCHEMA_NAME, S.DEFAULT_CHARACTER_SET_NAME, S.DEFAULT_COLLATION_NAME ORDER BY S.SCHEMA_NAME`)
+	databaseRows, err := pinned.QueryContext(queryCtx, `SELECT S.SCHEMA_NAME, S.DEFAULT_CHARACTER_SET_NAME, S.DEFAULT_COLLATION_NAME, COUNT(T.TABLE_NAME), COALESCE(SUM(T.DATA_LENGTH), 0), COALESCE(SUM(T.INDEX_LENGTH), 0) FROM information_schema.SCHEMATA S LEFT JOIN information_schema.TABLES T ON T.TABLE_SCHEMA = S.SCHEMA_NAME AND T.TABLE_TYPE = 'BASE TABLE' WHERE S.SCHEMA_NAME NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') GROUP BY S.SCHEMA_NAME, S.DEFAULT_CHARACTER_SET_NAME, S.DEFAULT_COLLATION_NAME ORDER BY S.SCHEMA_NAME`)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -359,6 +372,8 @@ func (j *DBMetadataObjectJob) collectMySQLObjects(
 	if err := databaseRows.Err(); err != nil {
 		return nil, nil, nil, err
 	}
+	_ = databaseRows.Close()
+	_ = pinned.Close()
 
 	versions, versionsSupported, err := collectMySQLInstantRowVersions(queryCtx, db)
 	if err != nil {

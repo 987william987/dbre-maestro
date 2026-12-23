@@ -59,14 +59,16 @@ var larkPlanStatusLabels = map[string]string{
 
 // larkPlanReasonLabels says, in the language of the cards, why a statement got its suggestion.
 var larkPlanReasonLabels = map[string]string{
-	onlineddl.PlanReasonNotProbed:       "平台無法判斷這一句的執行方式",
-	onlineddl.PlanReasonUniqueKeyChange: "新增唯一鍵或主鍵，原生與外部工具各有風險",
-	onlineddl.PlanReasonNarrowingChange: "欄位變更可能遺失或改變現有資料",
-	onlineddl.PlanReasonAddIndex:        "大表新增索引",
-	onlineddl.PlanReasonInplaceRebuild:  "原生執行會重建整張表",
-	onlineddl.PlanReasonInstantLimit:    "INSTANT 次數已達上限，原生會重建整張表",
-	onlineddl.PlanReasonBlocksWrites:    "原生執行會整段擋住寫入",
-	onlineddl.PlanReasonUnclassified:    "平台沒有這類變更的建議方式",
+	onlineddl.PlanReasonNotProbed:        "平台無法判斷這一句的執行方式",
+	onlineddl.PlanReasonUniqueKeyChange:  "新增唯一鍵或主鍵，原生與外部工具各有風險",
+	onlineddl.PlanReasonNarrowingChange:  "欄位變更可能遺失或改變現有資料",
+	onlineddl.PlanReasonAddIndex:         "大表新增索引",
+	onlineddl.PlanReasonInplaceRebuild:   "原生執行會重建整張表",
+	onlineddl.PlanReasonInstantLimit:     "INSTANT 次數已達上限，原生會重建整張表",
+	onlineddl.PlanReasonBlocksWrites:     "原生執行會整段擋住寫入",
+	onlineddl.PlanReasonUnclassified:     "平台沒有這類變更的建議方式",
+	onlineddl.PlanReasonPartition:        "分區維護只能以原生方式執行",
+	onlineddl.PlanReasonPartitionRebuild: "重新切分分區會搬動整張表的資料，原生執行期間擋住寫入",
 }
 
 func larkPlanModeLabel(mode string) string {

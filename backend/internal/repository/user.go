@@ -445,6 +445,23 @@ func (r *UserRepo) GetEffectivePermissionKeys(ctx context.Context, userID uint64
 	if err != nil {
 		return nil, err
 	}
+	return r.effectivePermissionKeys(ctx, userID, hasAllPermissions)
+}
+
+// GetEffectivePermissionKeysForUser is GetEffectivePermissionKeys for a user row the caller has just read,
+// so the row is not read again. It also returns whether the user has all permissions, which the permission
+// list is derived from anyway. Request middleware uses it: the active-user check already loaded the row.
+func (r *UserRepo) GetEffectivePermissionKeysForUser(ctx context.Context, user *model.User) ([]string, bool, error) {
+	hasAllPermissions, err := r.hasAllPermissions(ctx, user, user.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	permissionKeys, err := r.effectivePermissionKeys(ctx, user.ID, hasAllPermissions)
+	return permissionKeys, hasAllPermissions, err
+}
+
+func (r *UserRepo) effectivePermissionKeys(ctx context.Context, userID uint64, hasAllPermissions bool) ([]string, error) {
+	var err error
 	if hasAllPermissions {
 		var permissionKeys []string
 		err := r.db.SelectContext(ctx, &permissionKeys, `SELECT permission_key FROM permissions ORDER BY permission_key`)
@@ -482,6 +499,12 @@ func (r *UserRepo) HasAllPermissions(ctx context.Context, userID uint64) (bool, 
 	if err != nil {
 		return false, err
 	}
+	return r.hasAllPermissions(ctx, user, userID)
+}
+
+// hasAllPermissions answers for a user row already read; user is nil when the row does not exist.
+func (r *UserRepo) hasAllPermissions(ctx context.Context, user *model.User, userID uint64) (bool, error) {
+	var err error
 	if user != nil && user.IsProtected {
 		return true, nil
 	}
@@ -860,6 +883,40 @@ func (r *UserRepo) ListUsersByAuthGroup(ctx context.Context, group model.AuthGro
 		ORDER BY u.username
 	`, group, timeutil.NowUTC(), group, timeutil.NowUTC())
 	return users, err
+}
+
+// ListUsersByAuthGroups returns the members of every auth group in one query,
+// keyed by group key. Membership is decided exactly as in ListUsersByAuthGroup:
+// either source counts, and an expired membership does not.
+func (r *UserRepo) ListUsersByAuthGroups(ctx context.Context) (map[string][]model.User, error) {
+	var rows []struct {
+		MembershipGroupKey string `db:"membership_group_key"`
+		model.User
+	}
+	now := timeutil.NowUTC()
+	err := r.db.SelectContext(ctx, &rows, `
+		SELECT m.membership_group_key, u.*
+		FROM (
+			SELECT ag.group_key AS membership_group_key, uag.user_id
+			FROM user_auth_groups uag
+			INNER JOIN auth_groups ag ON ag.id = uag.auth_group_id
+			WHERE uag.expires_at IS NULL OR uag.expires_at > ?
+			UNION
+			SELECT agm.auth_group AS membership_group_key, agm.user_id
+			FROM auth_group_memberships agm
+			WHERE agm.expires_at IS NULL OR agm.expires_at > ?
+		) m
+		INNER JOIN users u ON u.id = m.user_id
+		ORDER BY m.membership_group_key, u.username
+	`, now, now)
+	if err != nil {
+		return nil, err
+	}
+	byGroup := map[string][]model.User{}
+	for _, row := range rows {
+		byGroup[row.MembershipGroupKey] = append(byGroup[row.MembershipGroupKey], row.User)
+	}
+	return byGroup, nil
 }
 
 func (r *UserRepo) ListDirectUsersByDBConnection(ctx context.Context, dbConnectionID uint64) ([]ResourceBoundUser, error) {

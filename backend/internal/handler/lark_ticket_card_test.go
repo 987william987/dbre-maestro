@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -178,5 +179,62 @@ func TestBuildLarkTicketDetailCardShowsQueryAccessRules(t *testing.T) {
 	}
 	if strings.Contains(content, "QUERY ACCESS REQUEST") || strings.Contains(content, "74") {
 		t.Fatalf("card must not show the SQL placeholder or rule row ids: %q", content)
+	}
+}
+
+// Sensitive-access tickets are mostly submitted by a shared bot account, so the card is all the reviewer has
+// to judge the request: why it is needed, which sensitive columns the query reads, and for how long.
+func TestLarkAccessReviewBlocksShowReasonAndSensitiveColumns(t *testing.T) {
+	minutes := 10
+	description := "申請原因：Alice 查用戶 123 的提現紀錄，需要核對收款地址"
+	database, table := "acme_sys_main", "t_user"
+	ticket := &model.Ticket{ID: 13, TicketNo: "TK-13", TicketType: model.TicketTypeSensitiveQueryAccess, Description: &description, ApprovedDurationMinutes: &minutes}
+	scopes := []model.TicketScope{
+		{DatabaseName: &database, TableName: &table, ColumnName: "email", IsSensitive: true},
+		{DatabaseName: &database, TableName: &table, ColumnName: "email", IsSensitive: true},
+		{DatabaseName: &database, TableName: &table, ColumnName: "phone", IsSensitive: true},
+		{DatabaseName: &database, TableName: &table, ColumnName: "id"},
+	}
+	content := strings.Join(larkAccessReviewBlocks(ticket, scopes, true), "\n")
+	for _, want := range []string{"Alice 查用戶 123 的提現紀錄", "**命中敏感欄位**（存取期限：10 分鐘）", "- acme_sys_main.t_user.email", "- acme_sys_main.t_user.phone"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("blocks %q missing %q", content, want)
+		}
+	}
+	if strings.Count(content, "t_user.email") != 1 || strings.Contains(content, "t_user.id") {
+		t.Fatalf("blocks must list each sensitive column once and no other column: %q", content)
+	}
+	// The detail card already shows the description; repeating it would push the SQL further down.
+	if detail := strings.Join(larkAccessReviewBlocks(ticket, scopes, false), "\n"); strings.Contains(detail, "Alice") || !strings.Contains(detail, "t_user.phone") {
+		t.Fatalf("detail blocks = %q, want columns without the description", detail)
+	}
+}
+
+// A request without a reason must be visible as such, and other ticket types keep their short card.
+func TestLarkAccessReviewBlocksOnlyForAccessTickets(t *testing.T) {
+	queryAccess := larkAccessReviewBlocks(&model.Ticket{TicketType: model.TicketTypeQueryAccess}, nil, true)
+	if len(queryAccess) != 1 || !strings.Contains(queryAccess[0], "未填寫") || strings.Contains(queryAccess[0], "敏感欄位") {
+		t.Fatalf("query access blocks = %q, want only a missing-reason note", queryAccess)
+	}
+	// Expanding the card must not make the note disappear: the detail card only shows a description that exists.
+	if detail := larkAccessReviewBlocks(&model.Ticket{TicketType: model.TicketTypeQueryAccess}, nil, false); len(detail) != 1 || !strings.Contains(detail[0], "未填寫") {
+		t.Fatalf("detail blocks without a description = %q, want the missing-reason note", detail)
+	}
+	description := "加索引"
+	if blocks := larkAccessReviewBlocks(&model.Ticket{TicketType: model.TicketTypeDDL, Description: &description}, nil, true); len(blocks) != 0 {
+		t.Fatalf("ddl blocks = %q, want none", blocks)
+	}
+}
+
+// A wide SELECT * must not push the approve / reject buttons off the card.
+func TestLarkAccessReviewBlocksLimitColumns(t *testing.T) {
+	scopes := []model.TicketScope{}
+	for index := 0; index < larkSensitiveColumnsLimit+5; index++ {
+		scopes = append(scopes, model.TicketScope{ColumnName: "c" + strconv.Itoa(index), IsSensitive: true})
+	}
+	description := "核對提現紀錄"
+	blocks := larkAccessReviewBlocks(&model.Ticket{TicketType: model.TicketTypeSensitiveQueryAccess, Description: &description}, scopes, false)
+	if len(blocks) != 1 || strings.Count(blocks[0], "\n- ") != larkSensitiveColumnsLimit || !strings.Contains(blocks[0], "另有 5 個欄位") {
+		t.Fatalf("blocks = %q, want %d columns and a remainder note", blocks, larkSensitiveColumnsLimit)
 	}
 }

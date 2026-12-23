@@ -1,7 +1,6 @@
 package queryaccess
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/model"
@@ -316,8 +315,4 @@ func effectiveDatabaseName(conn *model.DBConnection, checkCtx CheckContext) stri
 		return ""
 	}
 	return strings.TrimSpace(*conn.DatabaseName)
-}
-
-func debugUnsupported(msg string, args ...any) error {
-	return fmt.Errorf(msg, args...)
 }

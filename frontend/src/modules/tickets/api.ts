@@ -12,7 +12,6 @@ import type {
   TicketReviewResult,
   TicketStatus,
   TicketType,
-  WorkflowDashboardSummary,
   TicketExecutionRollback,
   OnlineDDLMode,
   OnlineDDLParameters,
@@ -477,16 +476,6 @@ export async function revokeTicket(ticketRef: string | number) {
 
 export async function retryWorkflowResolution(ticketRef: string | number) {
   return apiClient.post<{ ticket: Ticket }>(`/tickets/${ticketRef}/retry-workflow-resolution`)
-}
-
-export async function retryWorkflowResolutionBatch(ticketIDs?: number[]) {
-  return apiClient.post<{ results: Array<Record<string, unknown>> }>('/tickets/retry-workflow-resolution-batch', {
-    ticket_ids: ticketIDs ?? [],
-  })
-}
-
-export async function getWorkflowDashboardSummary() {
-  return apiClient.get<{ summary: WorkflowDashboardSummary }>('/tickets/workflow-dashboard-summary')
 }
 
 export async function listConnections() {

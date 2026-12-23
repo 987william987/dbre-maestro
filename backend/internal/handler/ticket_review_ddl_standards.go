@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/model"
+	"github.com/dbre-maestro/maestro/internal/onlineddl"
 	"github.com/dbre-maestro/maestro/internal/sqlparse"
 	"github.com/go-sql-driver/mysql"
 	tidbast "github.com/pingcap/tidb/pkg/parser/ast"
@@ -127,7 +128,10 @@ func (h *TicketHandler) executeMySQLShadowTableDDL(
 ) error {
 	alter, isAlter := stmt.AST.(*tidbast.AlterTableStmt)
 	_, isCreate := stmt.AST.(*tidbast.CreateTableStmt)
-	probeAlgorithm := isAlter && rules.enabled["ddl_table_rebuild"]
+	// Statements on existing partitions (DROP, TRUNCATE, ADD PARTITION...) always run natively and the tools
+	// cannot run them, so there is no mode to advise on; the rebuild check would also misread a dropped
+	// partition as a rebuilt table. They run on the shadow as written.
+	probeAlgorithm := isAlter && rules.enabled["ddl_table_rebuild"] && !onlineddl.PartitionNativeOnly(stmt.RawSQL)
 	checkIndexes := (isAlter || isCreate) && rules.anyEnabled(mysqlShadowIndexRuleNames...)
 	if !probeAlgorithm && !checkIndexes {
 		return session.exec(ctx, rewrittenSQL)
@@ -197,11 +201,15 @@ func probeMySQLAlterAlgorithm(ctx context.Context, session *mysqlShadowSession, 
 		{tidbast.AlgorithmTypeCopy, tidbast.LockTypeDefault, ddlAlgorithmProbe{algorithm: "COPY"}},
 	}
 	for _, attempt := range attempts {
-		specs := append(append([]*tidbast.AlterTableSpec{}, base...), &tidbast.AlterTableSpec{Tp: tidbast.AlterTableAlgorithm, Algorithm: attempt.algorithm})
+		// The clauses go first: after a partition clause MySQL rejects them as a syntax error (it reads
+		// "DROP PARTITION p1, ALGORITHM = INSTANT" as one more partition name, and nothing may follow
+		// PARTITION BY / REMOVE PARTITIONING), so such statements were never probed. In front they are
+		// accepted for every ALTER and mean the same.
+		specs := []*tidbast.AlterTableSpec{{Tp: tidbast.AlterTableAlgorithm, Algorithm: attempt.algorithm}}
 		if attempt.lock != tidbast.LockTypeDefault {
 			specs = append(specs, &tidbast.AlterTableSpec{Tp: tidbast.AlterTableLock, LockType: attempt.lock})
 		}
-		alter.Specs = specs
+		alter.Specs = append(specs, base...)
 		err := session.exec(ctx, restoreMySQLNode(alter))
 		if err == nil {
 			label := attempt.label
