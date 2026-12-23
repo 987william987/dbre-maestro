@@ -41,7 +41,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 ## 最近完成（2026-12）
 
-- **12-22** 分區語句（整句只有分區操作的 `ALTER TABLE`）的執行計畫不再等人選方式（原本因沒有演算法探測結果被判為需人工，審批後自動執行不會啟動，testnet `TK-20261222-125821000-46BB01`）：針對既有分區的操作（DROP／TRUNCATE／ADD／EXCHANGE PARTITION 等）一律原生，且不可改選 gh-ost／pt-osc（實測兩個工具會回報成功但資料未刪，回 `partition_native_only`）；重新切分（PARTITION BY、REMOVE PARTITIONING、REORGANIZE、COALESCE、REBUILD）比照重建表的規則，小表原生、超過門檻交給外部工具。Metadata 物件採集改在關閉 `information_schema_stats_expiry` 的連線上讀取表與資料庫大小：重建表後頁面不再顯示最多 24 小時前的大小與可回收空間。
+- **12-22** 分區語句（整句只有分區操作的 `ALTER TABLE`）的執行計畫不再等人選方式（原本因沒有演算法探測結果被判為需人工，審批後自動執行不會啟動，testnet `TK-20261222-125821000-46BB01`）：針對既有分區的操作（DROP／TRUNCATE／ADD／EXCHANGE PARTITION 等）一律原生，且不可改選 gh-ost／pt-osc（實測兩個工具會回報成功但資料未刪，回 `partition_native_only`）；重新切分（PARTITION BY、REMOVE PARTITIONING、REORGANIZE、COALESCE、REBUILD）比照重建表的規則，小表原生、超過門檻交給外部工具。審查的演算法探測改把 `ALGORITHM`／`LOCK` 子句放在語句最前面（放在分區子句後是語法錯誤），其他變更與 `PARTITION BY`／`REMOVE PARTITIONING` 寫在同一句時也能依探測結果自動選方式；只能原生的分區語句不做探測。Metadata 物件採集改在關閉 `information_schema_stats_expiry` 的連線上讀取表與資料庫大小：重建表後頁面不再顯示最多 24 小時前的大小與可回收空間。
 - **12-16** Objects 頁顯示碎片率與可回收空間（migration `115`）；內建審批群組 `data_owner`、`security` 補上 `tickets.read`（migration `116`）；以示範資料自動產生文件截圖（`make screenshots`）；新增工單頁在 1440px 寬視窗溢出的修正；深色模式選取反白。Git 歷史移除誤提交的 `frontend/node_modules` 與 `backend/.gocache`，所有 commit hash 已改寫。
 - **12-14** DB 連線憑證可改由 AWS Secrets Manager 提供（migration `114`）；PostgreSQL 審查規則獨立設定（migration `113`）；PostgreSQL 工單可建庫、刪庫；工單類型不接受的語句逐句標示；只改表註解的 ALTER 自動確認為原生；MR !166 review 的項目全部修正（Dry-run 期間停止、PostgreSQL 改名與改 owner 限表層級、CTE 檢查 WHERE、重試套用分權規則、卡片等鎖重試、卡片重發、`pg_blocking_ddl` 漏報、API token 不能恢復工具）。
 - **12-09** PostgreSQL 工單支援常用 DDL／DML，加上等鎖上限、擋讀寫寫法的審查提醒（migration `112`）與 INVALID 索引提示；審查後直接送單重用影子表驗證結果；目標庫不允許建 trigger 時不建議 pt-osc；只有可能影響資料的語句需要人確認；慢查詢的排除設定套用到治理頁。

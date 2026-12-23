@@ -513,6 +513,7 @@ def group_d():
     table_comment_plan()
     partition_plan()
     partition_rebuild_plan()
+    mixed_partition_plan()
     plan_driven_execution()
     auto_execution_by_plan()
 
@@ -708,6 +709,28 @@ def partition_rebuild_plan():
     got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
     check("D6r 小表重新切分分區自動確認為 Native",
           [] if got == [("native", "confirmed", "partition_rebuild")] else [f"items={got} reasons={[i.get('reasons') for i in items]}"])
+    if ticket_status(no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+
+
+def mixed_partition_plan():
+    """D6u：其他變更與 REMOVE PARTITIONING／PARTITION BY 寫在同一句時，審查的演算法探測要拿得到結果
+    （探測的 ALGORITHM 子句放在語句最前面；放在分區子句後面 MySQL 會回報語法錯誤），計畫依探測結果自動選方式，
+    不可因為沒有探測結果而要求人選。MySQL 對這類語句只支援 COPY，所以審查提示擋寫入、計畫選外部工具。"""
+    sql = "ALTER TABLE t_part ADD COLUMN c INT NOT NULL DEFAULT 0 COMMENT 'c' REMOVE PARTITIONING"
+    _, review = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": "ddl", "db_connection_id": connection_id, "database_name": DB})
+    codes = [i.get("code") for r in (review or {}).get("results") or [] for i in (r.get("issues") or [])]
+    s, b = create_ticket("D6u mixed partition plan", "ddl", sql)
+    if s >= 300:
+        check("D6u 混合分區語句依影子表探測結果自動選執行方式", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+    got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+    ok = "ddl_table_rebuild.copy" in codes and len(got) == 1 and got[0][0] in ("gh-ost", "pt-osc") and got[0][1:] == ("confirmed", "blocks_writes")
+    check("D6u 混合分區語句依影子表探測結果自動選執行方式", [] if ok else [f"review codes={codes} items={got}"])
     if ticket_status(no) in ("pending_review", "pending_execution"):
         call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
 

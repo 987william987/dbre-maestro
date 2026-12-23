@@ -168,6 +168,14 @@ func TestSuggestPlan(t *testing.T) {
 		{name: "dropping a partition runs natively even when a probe says COPY", sql: "ALTER TABLE t DROP PARTITION p0", rows: large,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryPartition, mode: ModeNative, status: PlanStatusConfirmed, reason: PlanReasonPartition},
+		// Other changes may be combined with PARTITION BY / REMOVE PARTITIONING only. The probe now reaches these
+		// statements (its ALGORITHM clause goes first), MySQL answers COPY, and the usual rule sends them to a tool.
+		{name: "a column added while removing partitioning follows the probe", sql: "ALTER TABLE t ADD COLUMN c INT REMOVE PARTITIONING", rows: small,
+			issues:   []PlanIssue{copyIssue},
+			category: PlanCategoryBlocksWrites, mode: ModeGhost, status: PlanStatusConfirmed, reason: PlanReasonBlocksWrites},
+		{name: "a column and an index added while re-partitioning follow the probe", sql: "ALTER TABLE t ADD COLUMN c INT, ADD INDEX i (c) PARTITION BY HASH (id) PARTITIONS 4", rows: large, noGhost: true,
+			issues:   []PlanIssue{copyIssue},
+			category: PlanCategoryBlocksWrites, mode: ModePTOSC, status: PlanStatusConfirmed, reason: PlanReasonBlocksWrites},
 		{name: "RENAME TO cannot go to a tool", sql: "ALTER TABLE t RENAME TO t2, ADD INDEX i (c)", rows: large,
 			issues:   []PlanIssue{copyIssue},
 			category: PlanCategoryBlocksWrites, status: PlanStatusNeedsManual, reason: PlanReasonBlocksWrites, detail: PlanDetailToolUnsupported},
