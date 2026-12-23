@@ -135,6 +135,7 @@ func (h *TicketHandler) HandleLarkCardAction(ctx context.Context, actionReq lark
 		handled := actionReq.Action != larkTicketActionConfirmPlan || larkTicketCardContextHandled(updated, actionReq.CardStage, false)
 		card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, updated, h.ticketStateLabel(updated.Status), actionReq.CardStage, handled)
 		h.applyLarkExecutionState(ctx, updated, card, actionReq.CardStage, handled, false)
+		h.applyLarkAccessReviewInfo(ctx, updated, card, false)
 		if toast, ok := larkTicketActionToasts[actionReq.Action]; ok {
 			resp = larkCardToast("success", toast)
 		}
@@ -169,6 +170,7 @@ func (h *TicketHandler) larkTicketSummaryResponse(ctx context.Context, action la
 	handled := larkTicketCardContextHandled(ticket, action.CardStage, action.Handled)
 	card := buildLarkTicketSummaryCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), action.CardStage, handled)
 	h.applyLarkExecutionState(actionCtx, ticket, card, action.CardStage, handled, false)
+	h.applyLarkAccessReviewInfo(actionCtx, ticket, card, false)
 	resp := larkCardToast("success", "工單詳情已收起。")
 	if card != nil {
 		resp["card"] = notification.BuildCardContent(*card)
@@ -206,6 +208,7 @@ func (h *TicketHandler) larkTicketDetailsResponse(ctx context.Context, action la
 	card := buildLarkTicketDetailCard(actionCtx, h.dbConns, h.users, h.appBaseURL, ticket, h.ticketStateLabel(ticket.Status), action.CardStage, handled, queryAccessItems)
 	// The expanded card keeps the same plan / progress section and buttons as the summary card.
 	h.applyLarkExecutionState(actionCtx, ticket, card, action.CardStage, handled, true)
+	h.applyLarkAccessReviewInfo(actionCtx, ticket, card, true)
 	resp := larkCardToast("success", "工單詳情已載入。")
 	if card != nil {
 		resp["card"] = notification.BuildCardContent(*card)

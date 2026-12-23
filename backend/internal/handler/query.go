@@ -749,7 +749,7 @@ func (h *QueryHandler) CreateSensitiveAccessTicket(w http.ResponseWriter, r *htt
 			NotifType:    "ticket_needs_admin_attention",
 			Title:        "工單需要管理員處理",
 			Body:         body,
-			LarkCard: buildLarkTicketCard(
+			LarkCard: withLarkAccessReviewBlocks(buildLarkTicketCard(
 				r.Context(),
 				h.settings,
 				h.dbConns,
@@ -759,7 +759,7 @@ func (h *QueryHandler) CreateSensitiveAccessTicket(w http.ResponseWriter, r *htt
 				"工單需要管理員處理",
 				"ticket_needs_admin_attention",
 				exportTicketStateLabel(ticket.Status),
-			),
+			), ticket, analysis.Scopes),
 		})
 		publishTicketRealtimeEvent(r.Context(), h.broker, ticket, resolution, &userID)
 		jsonCreated(w, map[string]any{
@@ -802,7 +802,7 @@ func (h *QueryHandler) CreateSensitiveAccessTicket(w http.ResponseWriter, r *htt
 		NotifType:    "ticket_pending_review",
 		Title:        exportPendingReviewTitle(),
 		Body:         body,
-		LarkCard: buildLarkTicketCard(
+		LarkCard: withLarkAccessReviewBlocks(buildLarkTicketCard(
 			r.Context(),
 			h.settings,
 			h.dbConns,
@@ -812,7 +812,7 @@ func (h *QueryHandler) CreateSensitiveAccessTicket(w http.ResponseWriter, r *htt
 			exportPendingReviewTitle(),
 			"ticket_pending_review",
 			exportTicketStateLabel(model.TicketStatusPendingReview),
-		),
+		), ticket, analysis.Scopes),
 	})
 	publishTicketRealtimeEvent(r.Context(), h.broker, ticket, resolution, &userID)
 
