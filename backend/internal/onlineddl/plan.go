@@ -124,9 +124,12 @@ func SuggestPlan(in PlanInput) PlanSuggestion {
 			// a dropped or truncated partition's rows come back and the tool still reports success.
 			return confirmedNative(PlanCategoryPartition, PlanReasonPartition)
 		}
-		// Re-partitioning (PARTITION BY, REMOVE PARTITIONING, REORGANIZE, COALESCE, REBUILD) rewrites the
-		// table and blocks writes natively; the tools do it online with the same result, like any rebuild.
-		return nativeOrTool(in, stmt, PlanCategoryPartition, PlanReasonPartitionRebuild)
+		// Re-partitioning (PARTITION BY, REMOVE PARTITIONING, REORGANIZE, COALESCE, REBUILD) copies every row
+		// and blocks writes for as long as that takes (MySQL only accepts COPY or a shared lock; REMOVE
+		// PARTITIONING on a million rows took 25s). The tools give the same result online, so it goes to a
+		// tool whatever the table size, like any other ALTER that blocks writes. A person can still switch a
+		// small table to native.
+		return toolOnly(in, stmt, PlanCategoryPartition, PlanReasonPartitionRebuild)
 	}
 	probe := readPlanProbe(in.Issues)
 	if stmt.kind == planStatementAlter {
@@ -479,13 +482,6 @@ func columnDefinesUniqueKey(column *tidbast.ColumnDef) bool {
 // to gh-ost / pt-osc.
 func PartitionNativeOnly(sqlText string) bool {
 	return parsePlanStatement(sqlText).partitionNativeOnly
-}
-
-// PartitionRebuildOnly reports whether the statement only re-partitions the table. Such a statement is never
-// probed, so the review records no row count for it; the plan reads the count when it is built instead.
-func PartitionRebuildOnly(sqlText string) bool {
-	stmt := parsePlanStatement(sqlText)
-	return stmt.partitionOnly && !stmt.partitionNativeOnly
 }
 
 // isPartitionRebuildSpec lists the partition clauses that rewrite the whole table into a new layout. Applied

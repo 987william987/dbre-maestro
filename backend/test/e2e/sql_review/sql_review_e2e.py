@@ -695,20 +695,26 @@ def partition_plan():
 
 
 def partition_rebuild_plan():
-    """D6r：重新切分分區（REORGANIZE 等）會搬動整張表，和其他重建表的 ALTER 用同一套規則：
-    小表自動確認為 Native；大表才交給外部工具。這裡的 t_part 只有 3 列。"""
+    """D6r：重新切分分區（REORGANIZE 等）會搬動整張表、原生執行期間擋住寫入，不論表大小都自動選外部工具
+    （與其他會擋寫入的 ALTER 相同）；小表想用原生時，執行人可以自己改。這裡的 t_part 只有 3 列。"""
     s, b = create_ticket("D6r partition rebuild plan", "ddl",
                          "ALTER TABLE t_part REORGANIZE PARTITION p3 INTO (PARTITION p3a VALUES LESS THAN (25), PARTITION p3 VALUES LESS THAN (30))")
     if s >= 300:
-        check("D6r 小表重新切分分區自動確認為 Native", [f"create HTTP {s} {b}"])
+        check("D6r 重新切分分區自動選外部工具，可人工改為 Native", [f"create HTTP {s} {b}"])
         return
     no = b["ticket_no"]
     if ticket_status(no) == "pending_review":
         call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
     items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
     got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
-    check("D6r 小表重新切分分區自動確認為 Native",
-          [] if got == [("native", "confirmed", "partition_rebuild")] else [f"items={got} reasons={[i.get('reasons') for i in items]}"])
+    problems = [] if len(got) == 1 and got[0][0] in ("gh-ost", "pt-osc") and got[0][1:] == ("confirmed", "partition_rebuild") else [f"items={got}"]
+    if items and not problems:
+        ps, pb = call("PUT", f"/tickets/{no}/execution-plan/items/{items[0].get('execution_id')}",
+                      {"mode": "native", "version": items[0].get("version")})
+        after = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+        if ps >= 300 or not after or after[0].get("mode") != "native":
+            problems.append(f"switch to native: HTTP {ps} {pb}; mode={after[0].get('mode') if after else None}")
+    check("D6r 重新切分分區自動選外部工具，可人工改為 Native", problems)
     if ticket_status(no) in ("pending_review", "pending_execution"):
         call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
 
