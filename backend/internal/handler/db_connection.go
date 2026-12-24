@@ -1141,6 +1141,7 @@ func (h *DBConnectionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		"query_access_rules",
 		"query_access_grants",
 		"scheduled_sql_reports",
+		"workflow_rules",
 		"metadata_scan_settings",
 	}
 	details["retained_history_types"] = []string{

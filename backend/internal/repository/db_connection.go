@@ -211,7 +211,6 @@ func cleanupDBConnectionReferences(ctx context.Context, tx *sqlx.Tx, connectionI
 		return err
 	}
 
-	now := timeutil.NowUTC()
 	statements := []struct {
 		query string
 		args  []any
@@ -229,7 +228,10 @@ func cleanupDBConnectionReferences(ctx context.Context, tx *sqlx.Tx, connectionI
 		{query: `DELETE FROM query_access_grants WHERE connection_id = ?`, args: []any{connectionID}, label: "legacy query access grants"},
 		{query: `DELETE FROM scheduled_sql_report_runs WHERE report_id IN (SELECT id FROM scheduled_sql_reports WHERE db_connection_id = ?)`, args: []any{connectionID}, label: "scheduled sql report runs"},
 		{query: `DELETE FROM scheduled_sql_reports WHERE db_connection_id = ?`, args: []any{connectionID}, label: "scheduled sql reports"},
-		{query: `UPDATE workflow_rules SET db_connection_id = NULL, updated_at = ? WHERE db_connection_id = ?`, args: []any{now, connectionID}, label: "workflow rules"},
+		// A rule written for this connection goes with it. Clearing its connection instead would turn it into
+		// a rule for every connection (a rule without a connection matches all of them), and with a higher
+		// priority than the global rule it would silently take over approval and execution everywhere.
+		{query: `DELETE FROM workflow_rules WHERE db_connection_id = ?`, args: []any{connectionID}, label: "workflow rules"},
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {
