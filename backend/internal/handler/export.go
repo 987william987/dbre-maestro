@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -22,6 +23,8 @@ import (
 	"github.com/dbre-maestro/maestro/internal/sqlparse"
 	"github.com/dbre-maestro/maestro/internal/sqlreview"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type ExportHandler struct {
@@ -115,6 +118,25 @@ func (s *exportSlots) release(connectionID uint64) {
 		return
 	}
 	s.active[connectionID]--
+}
+
+// writeExportQueryError answers an export whose query failed before any of the file was sent. The SQL was
+// approved earlier, so an error from the database usually means the table, a column or the account's access
+// changed since then; saying so (422, with the database's message) tells the requester to submit a new export
+// instead of retrying a "server error". Only a failure the platform cannot explain stays a 500.
+func writeExportQueryError(w http.ResponseWriter, err error, timeout time.Duration) {
+	var mysqlErr *mysql.MySQLError
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		http.Error(w, fmt.Sprintf("The export did not finish within the export time limit (%s). Narrow the query, or ask an administrator to raise the limit in Settings.", timeout), http.StatusRequestTimeout)
+	case errors.Is(err, context.Canceled):
+		http.Error(w, "The export was cancelled before it started.", http.StatusRequestTimeout)
+	case errors.As(err, &mysqlErr), errors.As(err, &pgErr):
+		http.Error(w, "The database rejected the export query: "+err.Error()+". The table, a column or the account's access may have changed since the export was approved; submit a new export.", http.StatusUnprocessableEntity)
+	default:
+		http.Error(w, "query failed", http.StatusInternalServerError)
+	}
 }
 
 // exportCSVRecord renders one result row the way the export has always written it.
@@ -661,9 +683,14 @@ func (h *ExportHandler) downloadExportRequest(w http.ResponseWriter, r *http.Req
 	}
 
 	conn, err := h.dbConns.GetByID(r.Context(), req.DBConnectionID)
-	if err != nil || conn == nil {
+	if err != nil {
+		h.auditExportDownloadFailure(r, userID, req, "connection_lookup_failed")
+		http.Error(w, "connection lookup failed", http.StatusInternalServerError)
+		return
+	}
+	if conn == nil {
 		h.auditExportDownloadFailure(r, userID, req, "connection_not_found")
-		http.Error(w, "connection not found", http.StatusInternalServerError)
+		http.Error(w, "The database connection of this export was deleted, so it can no longer be downloaded. Submit a new export on a current connection.", http.StatusNotFound)
 		return
 	}
 
@@ -713,7 +740,7 @@ func (h *ExportHandler) downloadExportRequest(w http.ResponseWriter, r *http.Req
 		result, err := executeQueryForConnection(ctx, resolvedConn, password, pools.QueryPool, req.SQLContent, queryCtx, timeoutSettings, sqlQueryExecutionOptions{})
 		if err != nil {
 			h.auditExportDownloadFailure(r, userID, req, "query_failed")
-			http.Error(w, "query failed", http.StatusInternalServerError)
+			writeExportQueryError(w, err, timeoutSettings.AppTimeout)
 			return
 		}
 		if _, _, err := h.masking.applyResult(r.Context(), resolvedConn, req.RequesterID, result); err != nil {
@@ -759,7 +786,7 @@ func (h *ExportHandler) downloadExportRequest(w http.ResponseWriter, r *http.Req
 		}
 		if err != nil && !started {
 			h.auditExportDownloadFailure(r, userID, req, "query_failed")
-			http.Error(w, "query failed", http.StatusInternalServerError)
+			writeExportQueryError(w, err, timeoutSettings.AppTimeout)
 			return
 		}
 		if err != nil {

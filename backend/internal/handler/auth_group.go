@@ -261,6 +261,10 @@ func (h *AuthGroupHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	group, err := h.authGroups.Create(r.Context(), groupKey, strings.TrimSpace(req.Name), strings.TrimSpace(req.Description), false, false)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "An auth group with this name already exists. Choose another name.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "create auth group failed")
 		return
 	}

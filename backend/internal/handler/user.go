@@ -621,6 +621,17 @@ func (h *UserHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.users.Update(r.Context(), id, username, email, larkRecipient, larkRecipientType, larkUnionID); err != nil {
+		if repository.IsDuplicate(err) {
+			field := "username or email"
+			switch key := repository.DuplicateKeyName(err); {
+			case strings.Contains(key, "username"):
+				field = "username"
+			case strings.Contains(key, "email"):
+				field = "email"
+			}
+			jsonErr(w, http.StatusConflict, "Another user already has this "+field+". Use a different one.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "update user failed")
 		return
 	}

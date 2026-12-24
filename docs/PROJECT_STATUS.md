@@ -41,6 +41,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 ## 最近完成（2026-12）
 
+- **12-24** 呼叫端可自行處理的錯誤不再回 `5xx`：查表結構時資料庫或表不存在回 `404`（生產 3 天 12 筆 `500`）、名稱重複回 `409`、匯出下載時資料庫拒絕 SQL 回 `422` 並帶出原因、資料歸檔表清單的名稱檢查回 `400`；瀏覽器自行中斷的請求在 request log 記為 `499`。規則見 [API 參考](reference/backend-api-and-permissions.md)。
 - **12-23** 查詢權限與敏感欄位查詢權限工單的 Lark 卡片顯示申請說明，敏感欄位工單另外列出命中的敏感欄位與存取期限，審批人不必開平台即可判斷。
 - **12-23** SQL 匯出下載改為邊讀邊寫（記憶體用量與匯出大小無關，沒有筆數上限），每個 DB 連線同時最多 2 個匯出；中途失敗時切斷連線並記錄已送出的列數。PostgreSQL 的 JSON／JSONB、陣列、UUID、範圍型別在 SQL Editor 與匯出檔改為顯示資料庫自己的文字（原本是 `map[k:1]`、`[1 2 3]`、16 個數字）。
 - **12-22** 分區語句（整句只有分區操作的 `ALTER TABLE`）的執行計畫不再等人選方式（原本因沒有演算法探測結果被判為需人工，審批後自動執行不會啟動，testnet `TK-20261222-125821000-46BB01`）：針對既有分區的操作（DROP／TRUNCATE／ADD／EXCHANGE PARTITION 等）一律原生，且不可改選 gh-ost／pt-osc（實測兩個工具會回報成功但資料未刪，回 `partition_native_only`）；重新切分（PARTITION BY、REMOVE PARTITIONING、REORGANIZE、COALESCE、REBUILD）原生執行會搬動整張表並擋住寫入，不論表大小都交給外部工具（執行人可改為原生）。審查的演算法探測改把 `ALGORITHM`／`LOCK` 子句放在語句最前面（放在分區子句後是語法錯誤），其他變更與 `PARTITION BY`／`REMOVE PARTITIONING` 寫在同一句時也能依探測結果自動選方式；只能原生的分區語句不做探測。Metadata 物件採集改在關閉 `information_schema_stats_expiry` 的連線上讀取表與資料庫大小：重建表後頁面不再顯示最多 24 小時前的大小與可回收空間。

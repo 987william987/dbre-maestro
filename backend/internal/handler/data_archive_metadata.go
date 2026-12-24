@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -68,6 +69,12 @@ func (h *DataArchiveHandler) Tables(w http.ResponseWriter, r *http.Request) {
 	defer h.closeDB(connection.db)
 	tables, err := tableschema.ListTables(r.Context(), connection.db, database)
 	if err != nil {
+		var stable *tableschema.StableError
+		if errors.As(err, &stable) {
+			// The database name itself is not valid (too long, control characters): the request's fault.
+			dataArchiveError(w, http.StatusBadRequest, string(stable.Code), stable.Message)
+			return
+		}
 		dataArchiveError(w, http.StatusBadGateway, "metadata_query_failed", "read MySQL tables failed")
 		return
 	}

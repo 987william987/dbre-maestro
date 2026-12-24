@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -101,6 +102,21 @@ func isExportDownloadPath(path string) bool {
 		(strings.HasPrefix(path, "/api/exports/") && strings.HasSuffix(path, "/download"))
 }
 
+// statusClientClosedRequest is the conventional code for a request the client gave up on.
+const statusClientClosedRequest = 499
+
+// loggedRequestStatus is the status to record for a request. A browser that aborts its own request (a page
+// that refreshes every second cancels the refresh still in flight, a poll stops when the user navigates
+// away) cancels the request context; the handler's database call then fails and it answers 5xx to a client
+// that is no longer there. Nobody saw that error and nothing is wrong with the server, so it is recorded as
+// a closed request and does not count as a server failure.
+func loggedRequestStatus(status int, requestErr error) int {
+	if status >= 500 && errors.Is(requestErr, context.Canceled) {
+		return statusClientClosedRequest
+	}
+	return status
+}
+
 func redactingRequestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -111,6 +127,7 @@ func redactingRequestLogger(next http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
+			status = loggedRequestStatus(status, r.Context().Err())
 			slog.Info("request complete",
 				"method", r.Method,
 				"path", redactedRequestURI(r),

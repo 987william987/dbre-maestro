@@ -182,8 +182,7 @@ func (h *MetadataHandler) Tables(w http.ResponseWriter, r *http.Request) {
 
 	response, err := h.loadMetadata(ctx, resolvedConn, password, selectedDatabase, selectedSchema)
 	if err != nil {
-		logMetadataQueryError("tables", resolvedConn, selectedDatabase, selectedSchema, "", err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "tables", resolvedConn, selectedDatabase, selectedSchema, "", err)
 		return
 	}
 
@@ -226,8 +225,7 @@ func (h *MetadataHandler) SearchIndex(w http.ResponseWriter, r *http.Request) {
 
 	response, err := h.loadSearchIndex(ctx, resolvedConn, password, metadataSearchIndexLimit)
 	if err != nil {
-		logMetadataQueryError("search_index", resolvedConn, "", "", "", err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "search_index", resolvedConn, "", "", "", err)
 		return
 	}
 
@@ -278,8 +276,7 @@ func (h *MetadataHandler) Columns(w http.ResponseWriter, r *http.Request) {
 
 	columns, resolvedDatabase, err := h.loadColumns(ctx, resolvedConn, password, selectedDatabase, schema, table)
 	if err != nil {
-		logMetadataQueryError("columns", resolvedConn, selectedDatabase, schema, table, err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "columns", resolvedConn, selectedDatabase, schema, table, err)
 		return
 	}
 
@@ -339,8 +336,7 @@ func (h *MetadataHandler) Definition(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusNotFound, "table definition not found")
 			return
 		}
-		logMetadataQueryError("definition", resolvedConn, selectedDatabase, schema, table, err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "definition", resolvedConn, selectedDatabase, schema, table, err)
 		return
 	}
 
@@ -929,7 +925,7 @@ func (h *MetadataHandler) loadDefinition(
 		}
 		return definition, selectedDatabase, nil
 	case "redis":
-		return "", "", fmt.Errorf("redis does not support table definitions")
+		return "", "", errMetadataNotSupported
 	default:
 		queryDB, cleanup, err := h.openQueryDB(conn, password, "")
 		if err != nil {
