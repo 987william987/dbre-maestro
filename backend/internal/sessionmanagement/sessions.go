@@ -274,6 +274,10 @@ func SignalSession(ctx context.Context, conn *model.DBConnection, password, sess
 	}
 }
 
+// ErrSignalRejected: PostgreSQL answered false to pg_cancel_backend / pg_terminate_backend, which it does
+// when no backend has that pid any more.
+var ErrSignalRejected = errors.New("database rejected session signal")
+
 func SignalSQLSession(ctx context.Context, db *sql.DB, conn *model.DBConnection, sessionID, action string) error {
 	if action != "cancel" && action != "terminate" {
 		return errors.New("unsupported session action")
@@ -304,7 +308,7 @@ func SignalSQLSession(ctx context.Context, db *sql.DB, conn *model.DBConnection,
 			return err
 		}
 		if !ok {
-			return errors.New("database rejected session signal")
+			return ErrSignalRejected
 		}
 		return nil
 	default:

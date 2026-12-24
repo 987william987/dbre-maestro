@@ -90,6 +90,7 @@ type EditorTab = {
   searchIndexStatus: 'idle' | 'loading' | 'ready' | 'error' | 'stale'
   searchIndexItems: MetadataItem[]
   searchIndexTruncated: boolean
+  searchIndexSkippedDatabases?: string[]
   searchIndexError: string
   assetPickerOpen: boolean
   assetPickerSearch: string
@@ -1645,6 +1646,7 @@ export function SQLEditorPage() {
       searchIndexStatus: 'loading',
       searchIndexError: '',
       searchIndexTruncated: false,
+      searchIndexSkippedDatabases: [],
     })
 
     void listMetadataSearchIndex(connection.id)
@@ -1653,6 +1655,7 @@ export function SQLEditorPage() {
           searchIndexStatus: 'ready',
           searchIndexItems: response.items,
           searchIndexTruncated: response.truncated,
+          searchIndexSkippedDatabases: response.skipped_databases ?? [],
           searchIndexError: '',
         })
       })
@@ -3212,6 +3215,9 @@ export function SQLEditorPage() {
                   <RefreshCw className={`h-3.5 w-3.5 ${activeSearchIndexStatus === 'loading' || activeExplorerRootLoading ? 'animate-spin' : ''}`} />
                 </button>
               </div>
+              {activeExplorerSearch.trim() && activeTab?.searchIndexStatus === 'ready' && activeTab.searchIndexSkippedDatabases?.length ? (
+                <p className="mt-2 px-1 text-[12px] text-warning-strong">{t('sqlEditorPage.searchSkippedDatabases', { names: activeTab.searchIndexSkippedDatabases.join(', ') })}</p>
+              ) : null}
               <div ref={explorerTreeContainerRef} className="mt-2 min-h-0 flex-1 overflow-auto" style={{ maxHeight: explorerTreeMaxHeight }}>
                 {connectionsLoading ? (
                   <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.loadingConnections')}</p>

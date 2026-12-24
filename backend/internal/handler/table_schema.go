@@ -170,6 +170,10 @@ func writeTableSchemaMetadataError(w http.ResponseWriter, err error, message str
 		tableSchemaError(w, http.StatusBadRequest, stable.Code, stable.Message)
 		return
 	}
+	if status, refusal, ok := targetRefusal(err); ok {
+		tableSchemaError(w, status, tableschema.ErrorMetadataQueryFailed, refusal)
+		return
+	}
 	tableSchemaError(w, http.StatusBadGateway, tableschema.ErrorMetadataQueryFailed, message)
 }
 
@@ -244,6 +248,10 @@ func writeTableSchemaExportError(w http.ResponseWriter, err error, code tablesch
 	}
 	if errors.Is(err, context.Canceled) {
 		tableSchemaError(w, http.StatusRequestTimeout, code, "table schema export was cancelled")
+		return
+	}
+	if status, refusal, ok := targetRefusal(err); ok {
+		tableSchemaError(w, status, code, refusal)
 		return
 	}
 	tableSchemaError(w, http.StatusBadGateway, code, "read or transform table schema failed")
