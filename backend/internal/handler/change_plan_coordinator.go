@@ -25,7 +25,7 @@ type ChangePlanCoordinator struct {
 	getUser        func(context.Context, uint64) (*model.User, error)
 	getPermissions func(context.Context, uint64) ([]string, error)
 	createTicket   func(context.Context, createDDLOrDMLTicketCommand) (*createDDLOrDMLTicketResult, error)
-	buildPreview   func(context.Context, uint64, repository.ChangePlanCreateInput, map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError)
+	buildPreview   func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError)
 	logAudit       func(context.Context, repository.AuditEntry) error
 	autoExecute    func(context.Context, *model.Ticket) error
 	notify         func(ctx context.Context, planID, submitterID uint64)
@@ -87,7 +87,7 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 		return
 	}
 	if changePlanRequiresDeferredPreview(plan) {
-		preview, previewErr := c.buildPreview(ctx, plan.SubmitterID, changePlanInputFromModel(plan), c.appliedItems(ctx, plan, stage))
+		preview, previewErr := c.buildPreview(ctx, plan.SubmitterID, changePlanInputFromModel(plan))
 		if previewErr != nil {
 			c.block(ctx, plan, stage, nil, previewErr.code, previewErr.message)
 			return
@@ -170,51 +170,6 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 			}
 		}
 	}
-}
-
-// appliedItems lists the items whose SQL the re-check must not apply to a copy of the real schema again:
-// every item of the stages already completed, and the current stage's items whose ticket has completed.
-// While a ticket is running, or stopped part-way, some of its statements are applied and some are not, so
-// neither replaying nor skipping it describes the schema: every item is left out for that pass.
-func (c *ChangePlanCoordinator) appliedItems(ctx context.Context, plan *model.ChangePlan, current *model.ChangePlanStage) map[changePlanItemKey]bool {
-	applied := map[changePlanItemKey]bool{}
-	partlyApplied := false
-	for stageIndex := range plan.Stages {
-		stage := &plan.Stages[stageIndex]
-		if stage.Position > current.Position {
-			continue
-		}
-		for itemIndex := range stage.Items {
-			item := &stage.Items[itemIndex]
-			key := changePlanItemKey{stage.Position, item.Position}
-			if stage.Position < current.Position {
-				applied[key] = true
-				continue
-			}
-			if item.Status != model.ChangePlanItemStatusTicketCreated {
-				continue
-			}
-			ticket, err := c.getTicket(ctx, item.ID)
-			if err != nil || ticket == nil {
-				continue
-			}
-			switch ticket.Status {
-			case model.TicketStatusCompleted:
-				applied[key] = true
-			case model.TicketStatusPendingReview, model.TicketStatusApproved, model.TicketStatusPendingExecution, model.TicketStatusRejected, model.TicketStatusWithdrawn:
-			default:
-				partlyApplied = true
-			}
-		}
-	}
-	if partlyApplied {
-		for stageIndex := range plan.Stages {
-			for itemIndex := range plan.Stages[stageIndex].Items {
-				applied[changePlanItemKey{plan.Stages[stageIndex].Position, plan.Stages[stageIndex].Items[itemIndex].Position}] = true
-			}
-		}
-	}
-	return applied
 }
 
 func changePlanRequiresDeferredPreview(plan *model.ChangePlan) bool {

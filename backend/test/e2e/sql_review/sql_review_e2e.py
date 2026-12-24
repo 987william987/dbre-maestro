@@ -374,6 +374,15 @@ def target_tables(pattern):
     return [line for line in out.stdout.split() if line]
 
 
+def target_table_definition_reads():
+    """目標 MySQL 啟動以來執行過幾次 SHOW CREATE TABLE（平台每複製一次表結構到影子庫就會讀）。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", "SHOW GLOBAL STATUS LIKE 'Com_show_create_table'"],
+                         capture_output=True, text=True, timeout=30)
+    return int(out.stdout.split()[-1])
+
+
 def persisted_review(ticket_id):
     return ticket_detail(ticket_id).get("review_results") or []
 
@@ -1259,7 +1268,8 @@ def mixed_engine_plan(pg_id):
         {"position": 2, "name": "postgres", "items": [{"position": 1, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app", "title": f"{TITLE} PC1 pg", "description": "",
                                                        "sql_content": "ALTER TABLE users ADD COLUMN pc1_flag boolean NOT NULL DEFAULT false"}]},
     ]}
-    label = "PC1 變更計畫：MySQL DDL 階段執行後，PostgreSQL 階段仍可繼續到完成"
+    label = "PC1 跨 MySQL／PostgreSQL 的變更計畫：等待期間不碰目標庫，MySQL 階段後能走到完成"
+    reads_before_preview = target_table_definition_reads()
     s, preview = call("POST", "/change-plans/preview", plan)
     if s != 200:
         check(label, [f"preview HTTP {s} {json.dumps(preview, ensure_ascii=False)[:300]}"])
@@ -1271,6 +1281,14 @@ def mixed_engine_plan(pg_id):
         return must(*call("GET", f"/change-plans/{plan_id}"), "PC1 get plan")
     problems = []
     mysql_ticket = str(read()["stages"][0]["items"][0]["ticket_id"])
+    # 計畫等待審批期間，協調程式每 2 秒重新檢查一次；這個檢查不能再到目標 MySQL 讀表結構重驗。
+    before = target_table_definition_reads()
+    if before == reads_before_preview:
+        problems.append("the counter did not see the preview read the target; the check below proves nothing")
+    time.sleep(7)
+    reads = target_table_definition_reads() - before
+    if reads:
+        problems.append(f"the waiting plan read table definitions from the target {reads} times in 7s")
     approve_and_execute(mysql_ticket)
     done = wait_for(lambda: ticket_status(mysql_ticket) in ("completed", "failed") and ticket_status(mysql_ticket))
     if done != "completed":
