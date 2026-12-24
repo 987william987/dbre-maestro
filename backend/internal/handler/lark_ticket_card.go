@@ -60,7 +60,7 @@ func buildLarkTicketCard(
 	}
 	if ticket.DBConnectionID != nil && dbConns != nil {
 		if conn, err := dbConns.GetAnyByID(ctx, *ticket.DBConnectionID); err == nil && conn != nil {
-			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: conn.Name})
+			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: connectionDisplayName(conn.Name, conn.DeletedAt)})
 		}
 	}
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -121,7 +121,7 @@ func buildLarkTicketSummaryFields(
 	}
 	if ticket.DBConnectionID != nil && dbConns != nil {
 		if conn, err := dbConns.GetAnyByID(ctx, *ticket.DBConnectionID); err == nil && conn != nil {
-			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: conn.Name})
+			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: connectionDisplayName(conn.Name, conn.DeletedAt)})
 		}
 	}
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -460,7 +460,7 @@ func buildLarkTicketDetailCard(
 	}
 	if ticket.DBConnectionID != nil && dbConns != nil {
 		if conn, err := dbConns.GetAnyByID(ctx, *ticket.DBConnectionID); err == nil && conn != nil {
-			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: conn.Name})
+			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: connectionDisplayName(conn.Name, conn.DeletedAt)})
 		}
 	}
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -597,7 +597,7 @@ func larkQueryAccessRulesBlock(ticket *model.Ticket, items []model.QueryAccessTi
 		}
 		connection := strconv.FormatUint(item.ConnectionID, 10)
 		if item.DBConnectionName != nil && strings.TrimSpace(*item.DBConnectionName) != "" {
-			connection = *item.DBConnectionName
+			connection = connectionDisplayName(*item.DBConnectionName, item.DBConnectionDeletedAt)
 		}
 		database := item.DatabasePattern
 		if database == "" {

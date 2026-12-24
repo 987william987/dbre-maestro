@@ -227,7 +227,7 @@ func (r *ChangePlanRepo) getVisibleByID(ctx context.Context, id uint64, ownerID 
 	}
 	for i := range stages {
 		stages[i].Items = []model.ChangePlanItem{}
-		if err := r.db.SelectContext(ctx, &stages[i].Items, `SELECT i.*,c.name AS db_connection_name,t.ticket_no AS child_ticket_no,t.status AS child_ticket_status,
+		if err := r.db.SelectContext(ctx, &stages[i].Items, `SELECT i.*,c.name AS db_connection_name,c.deleted_at AS db_connection_deleted_at,t.ticket_no AS child_ticket_no,t.status AS child_ticket_status,
 			(SELECT e.error_msg FROM ticket_executions e WHERE e.ticket_id=i.ticket_id AND e.error_msg IS NOT NULL AND e.error_msg<>'' ORDER BY e.seq DESC,e.id DESC LIMIT 1) AS child_ticket_error
 			FROM change_plan_items i JOIN db_connections c ON c.id=i.db_connection_id LEFT JOIN tickets t ON t.id=i.ticket_id WHERE i.change_plan_stage_id=? ORDER BY i.position`, stages[i].ID); err != nil {
 			return nil, err

@@ -22,7 +22,7 @@ import type {
 
 export type TicketListItem = Pick<Ticket,
   | 'id' | 'ticket_no' | 'title' | 'description' | 'ticket_type'
-  | 'db_connection_id' | 'db_connection_name' | 'database_name' | 'schema_name'
+  | 'db_connection_id' | 'db_connection_name' | 'db_connection_deleted_at' | 'database_name' | 'schema_name'
   | 'status' | 'submitter_id' | 'submitter_name'
   | 'reviewer_id' | 'reviewer_name' | 'executor_id' | 'executor_name'
   | 'revoked_by' | 'revoked_by_name'
@@ -160,6 +160,7 @@ export type ChangePlan = {
       change_plan_stage_id: number
       status: 'draft' | 'waiting_dependency' | 'reviewing' | 'review_failed' | 'materializing' | 'ticket_created' | 'blocked' | 'cancelled'
       db_connection_name: string
+      db_connection_deleted_at?: string | null
       review_snapshot_state?: 'legacy_deferred' | 'deferred' | 'snapshotted'
       execution_precheck_status?: 'not_required' | 'pending' | 'passed' | 'failed'
       execution_prechecked_at?: string | null

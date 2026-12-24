@@ -17,4 +17,7 @@ type AuditLog struct {
 	Details      json.RawMessage `db:"details"       json:"details,omitempty"`
 	IPAddress    *string         `db:"ip_address"    json:"ip_address,omitempty"`
 	CreatedAt    time.Time       `db:"created_at"    json:"created_at"`
+	// ConnectionDeletedAt is filled in when the entry is listed and the connection it is about has been
+	// deleted; that connection's name may be in use again.
+	ConnectionDeletedAt *time.Time `db:"-" json:"connection_deleted_at,omitempty"`
 }

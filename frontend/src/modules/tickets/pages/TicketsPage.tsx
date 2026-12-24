@@ -20,6 +20,7 @@ import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { Pagination } from '@/shared/ui/Pagination'
 import { SearchInput } from '@/shared/ui/SearchInput'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
+import { connectionLabel, connectionLabelTitle } from '@/shared/lib/connectionLabel'
 import {
   DataTable,
   DataTableBody,
@@ -560,7 +561,7 @@ function TicketList() {
                     {visibleColumns.includes('submitter') ? <DataTableCell><p className="truncate" title={String(ticket.submitter_name || ticket.submitter_id)}>{ticket.submitter_name || ticket.submitter_id}</p></DataTableCell> : null}
                     {visibleColumns.includes('dbConnection') ? (
                       <DataTableCell>
-                        <p className="truncate" title={ticket.db_connection_name || undefined}>{ticket.db_connection_name || '-'}</p>
+                        <p className="truncate" title={connectionLabelTitle(ticket.db_connection_name, ticket.db_connection_deleted_at)}>{connectionLabel(ticket.db_connection_name, ticket.db_connection_deleted_at) || '-'}</p>
                       </DataTableCell>
                     ) : null}
                     {visibleColumns.includes('database') ? (
@@ -656,7 +657,7 @@ function ChangePlanList() {
             return <div key={stage.id} aria-label={t('tickets.changePlanList.childSummary', { number: stage.position })} className="grid min-h-10 grid-cols-[minmax(260px,320px)_160px_minmax(220px,300px)_minmax(140px,220px)] items-center gap-4 border-b border-border/70 py-1.5 text-[12px] last:border-b-0">
               <span className="truncate">{item?.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : <span className="text-muted">{t('tickets.changePlanList.notCreated')}</span>}</span>
               <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 font-medium text-ink">{t('tickets.changePlanList.stage', { number: stage.position })}</span><span className={cn('inline-flex min-w-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold', planStatusClass(status))}>{changePlanStatusLabel(status)}</span></div>
-              <span className="truncate text-muted" title={item?.db_connection_name}>{item?.db_connection_name || '-'}</span>
+              <span className="truncate text-muted" title={connectionLabelTitle(item?.db_connection_name, item?.db_connection_deleted_at)}>{connectionLabel(item?.db_connection_name, item?.db_connection_deleted_at) || '-'}</span>
               <span className="truncate text-muted" title={item?.database_name}>{item?.database_name || '-'}</span>
             </div>
           })}</div> : <span className="text-[12px] text-muted">{t('tickets.changePlanList.loadingChildren')}</span>}</td></tr> : null}</Fragment>)}</DataTableBody>

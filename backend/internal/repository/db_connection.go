@@ -138,6 +138,9 @@ type DBConnectionLabel struct {
 	ID     uint64 `db:"id"`
 	Name   string `db:"name"`
 	DBType string `db:"db_type"`
+	// DeletedAt is set for a deleted connection. A deleted connection's name can be in use again, so
+	// wherever its name is shown the deletion date goes with it.
+	DeletedAt *time.Time `db:"deleted_at"`
 }
 
 // ListLabelsByIDs returns name and type for the given connections in one
@@ -147,7 +150,7 @@ func (r *DBConnectionRepo) ListLabelsByIDs(ctx context.Context, ids []uint64) ([
 	if len(ids) == 0 {
 		return []DBConnectionLabel{}, nil
 	}
-	query, args, err := sqlx.In(`SELECT id, name, db_type FROM db_connections WHERE id IN (?)`, ids)
+	query, args, err := sqlx.In(`SELECT id, name, db_type, deleted_at FROM db_connections WHERE id IN (?)`, ids)
 	if err != nil {
 		return nil, err
 	}

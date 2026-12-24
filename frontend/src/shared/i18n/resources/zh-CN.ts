@@ -2,6 +2,8 @@ export const zhCN = {
   common: {
     date: { previousMonth: '上个月', nextMonth: '下个月', today: '今天', yesterday: '昨天', last7Days: '最近 7 天', thisMonth: '本月', now: '现在', endToday: '今天结束', endYesterday: '昨天结束', endMonth: '本月结束', clear: '清除' },
     noData: "暂无数据。",
+    deletedConnection: "{{name}}（已删除 {{date}}）",
+    unavailableConnection: "{{name}}（已无法使用）",
     loadFailed: "无法加载数据，请刷新页面后重试。",
     actions: { confirm: '确认', cancel: '取消', processing: '处理中…' },
     loading: '加载中...',

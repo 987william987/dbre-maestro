@@ -12,10 +12,10 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 2026-12-16 在本機驗證：
 
 - 後端：`go vet ./...`、`go test ./...` 通過。全速平行時 `my2sql` 的兩個 5 秒逾時測試偶爾失敗，`-p 2` 或單獨執行皆通過。
-- 前端：`npm run lint` 0 errors、0 warnings；`npm test` 52 個檔案、552 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
+- 前端：`npm run lint` 0 errors、0 warnings；`npm test` 53 個檔案、556 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
 - 真實提交測試：`make test-sql-review-e2e` 110/110 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
 - 整合測試：`make test-change-plan-integration`（含 Lark 卡片動作權限）、`make test-db-metadata-bloat-integration` 通過。
-- Migration 最新為 `117`。
+- Migration 最新為 `118`。
 - `AppErrorBoundary` 測試會刻意把 `NotFoundError` 的 stack trace 寫到 stderr；suite 通過時不是測試失敗。
 
 新增或刪除測試後請更新上面的數字。
@@ -41,6 +41,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 ## 最近完成（2026-12）
 
+- **12-24** 已刪除的 DB 連線不再佔用名稱（migration `118`：唯一性只算未刪除的連線，需 MySQL 8.0.13 以上）；已刪除的連線在工單、變更計畫、儀表板統計、稽核紀錄、Lark 卡片與通知上顯示為「名稱（已刪除 日期）」，同名的新舊連線與多次刪除重建都分得出來；SQL 編輯器的查詢歷史與已儲存查詢，連線已不可用時標示。
 - **12-24** 呼叫端可自行處理的錯誤不再回 `5xx`：查表結構時資料庫或表不存在回 `404`（生產 3 天 12 筆 `500`）、名稱重複回 `409`、匯出下載時資料庫拒絕 SQL 回 `422` 並帶出原因、資料歸檔表清單的名稱檢查回 `400`；瀏覽器自行中斷的請求在 request log 記為 `499`。規則見 [API 參考](reference/backend-api-and-permissions.md)。
 - **12-23** 查詢權限與敏感欄位查詢權限工單的 Lark 卡片顯示申請說明，敏感欄位工單另外列出命中的敏感欄位與存取期限，審批人不必開平台即可判斷。
 - **12-23** SQL 匯出下載改為邊讀邊寫（記憶體用量與匯出大小無關，沒有筆數上限），每個 DB 連線同時最多 2 個匯出；中途失敗時切斷連線並記錄已送出的列數。PostgreSQL 的 JSON／JSONB、陣列、UUID、範圍型別在 SQL Editor 與匯出檔改為顯示資料庫自己的文字（原本是 `map[k:1]`、`[1 2 3]`、16 個數字）。

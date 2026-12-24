@@ -251,7 +251,8 @@ func (h *ExportHandler) loadTicketNotificationContext(ctx context.Context, ticke
 	if err != nil || conn == nil {
 		return nil
 	}
-	return &conn.Name
+	name := connectionDisplayName(conn.Name, conn.DeletedAt)
+	return &name
 }
 
 func (h *ExportHandler) ticketSubmitterName(ctx context.Context, ticket *model.Ticket) string {

@@ -19,6 +19,7 @@ import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { exportAuditLogs, listAuditLogs } from '@/modules/audit/api'
 import { useToast } from '@/shared/ui/ToastContext'
 import { SearchInput } from '@/shared/ui/SearchInput'
+import { connectionLabel } from '@/shared/lib/connectionLabel'
 import {
   DataTable,
   DataTableBody,
@@ -513,7 +514,8 @@ function formatResource(log: AuditLog, t: TFunction) {
   const exportID = stringDetail(detailsRecord, 'export_id')
 
   if (detailName) {
-    return `${label} · ${detailName}`
+    // Connection events carry the connection's name as details.name.
+    return `${label} · ${log.resource_type === 'db_connection' ? connectionLabel(detailName, log.connection_deleted_at) : detailName}`
   }
   if (ticketNo) {
     return `${label} · ${ticketNo}`
@@ -522,7 +524,7 @@ function formatResource(log: AuditLog, t: TFunction) {
     return `${label} · ${t('auditLogsPage.exportNumber', { id: exportID })}`
   }
   if (connectionName) {
-    return `${label} · ${connectionName}`
+    return `${label} · ${connectionLabel(connectionName, log.connection_deleted_at)}`
   }
   if (!log.resource_type && log.resource_id) {
     return `${label} · ${log.resource_id}`
@@ -558,7 +560,11 @@ function parseAuditDetails(value: unknown): Record<string, unknown> | null {
 }
 
 function buildDetailSummary(log: AuditLog, t: TFunction) {
-  const details = parseAuditDetails(log.details) ?? {}
+  const parsed = parseAuditDetails(log.details) ?? {}
+  // A deleted connection is shown with its deletion date wherever its name appears.
+  const details = log.connection_deleted_at && typeof parsed.connection_name === 'string'
+    ? { ...parsed, connection_name: connectionLabel(parsed.connection_name, log.connection_deleted_at) }
+    : parsed
   const usedKeys = new Set<string>()
   const items = [
     { label: t('auditLogsPage.action'), value: formatActionType(log.action_type, t) },

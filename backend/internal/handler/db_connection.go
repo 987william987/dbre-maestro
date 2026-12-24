@@ -280,7 +280,7 @@ func (h *DBConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	created, err := h.repo.Create(r.Context(), c, req.Password, credentials)
 	if err != nil {
 		if repository.IsDuplicate(err) {
-			jsonErr(w, http.StatusConflict, "A connection with this name already exists. A deleted connection keeps its name, so a name used before cannot be reused yet; choose another name.")
+			jsonErr(w, http.StatusConflict, "A connection with this name already exists. Choose another name.")
 			return
 		}
 		jsonErr(w, http.StatusInternalServerError, "create failed")
@@ -512,7 +512,7 @@ func (h *DBConnectionHandler) Patch(w http.ResponseWriter, r *http.Request) {
 
 	if err := h.repo.Update(r.Context(), id, name, dbType, host, port, readonlyHost, readonlyPort, readwriteHost, readwritePort, databaseName, username, sslMode); err != nil {
 		if repository.IsDuplicate(err) {
-			jsonErr(w, http.StatusConflict, "Another connection already uses this name (a deleted connection keeps its name). Choose another name.")
+			jsonErr(w, http.StatusConflict, "Another connection already uses this name. Choose another name.")
 			return
 		}
 		jsonErr(w, http.StatusInternalServerError, "update failed")

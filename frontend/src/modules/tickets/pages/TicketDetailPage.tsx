@@ -25,6 +25,7 @@ import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
 import { useToast } from '@/shared/ui/ToastContext'
+import { connectionLabel } from '@/shared/lib/connectionLabel'
 import { approveTicket, confirmExecutionPlan, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatement, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, updateExecutionPlanItem, withdrawTicket } from '@/modules/tickets/api'
 import { apiErrorText } from '@/modules/tickets/executionPlanErrors'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
@@ -187,7 +188,7 @@ function buildReadableResolutionTrace(trace: TicketWorkflowTrace, ticket: Ticket
     rule_id: trace.workflow_rule_id ?? raw.rule_id,
     rule_name: trace.workflow_rule_name || raw.rule_name,
     db_connection_id: ticket.db_connection_id != null && ticket.db_connection_name
-      ? `${ticket.db_connection_id} (${ticket.db_connection_name})`
+      ? `${ticket.db_connection_id} (${connectionLabel(ticket.db_connection_name, ticket.db_connection_deleted_at)})`
       : raw.db_connection_id ?? ticket.db_connection_id ?? null,
     approval_user_ids: annotateIDList(trace.approval_user_ids, trace.approval_users),
     executor_user_ids: annotateIDList(trace.executor_user_ids, trace.executor_users),
@@ -391,7 +392,7 @@ function formatQueryAccessPattern(value?: string | null, allLabel = 'All') {
 }
 
 function formatQueryAccessConnection(item: QueryAccessTicketItem) {
-  return item.db_connection_name || `${i18n.t('tickets.detail.queryAccess.connection')} #${item.connection_id}`
+  return connectionLabel(item.db_connection_name, item.db_connection_deleted_at) || `${i18n.t('tickets.detail.queryAccess.connection')} #${item.connection_id}`
 }
 
 function formatQueryAccessRuleSummary(item: QueryAccessTicketItem) {
@@ -1680,7 +1681,7 @@ export function TicketDetailPage() {
                 ]}
                 rows={[[
                   formatTicketTypeLabel(ticket.ticket_type),
-                  ticket.ticket_type === 'query_access' ? queryAccessConnections : ticket.db_connection_name || ticket.db_connection_id || t('tickets.detail.notSpecified'),
+                  ticket.ticket_type === 'query_access' ? queryAccessConnections : connectionLabel(ticket.db_connection_name, ticket.db_connection_deleted_at) || ticket.db_connection_id || t('tickets.detail.notSpecified'),
                   formatTicketDatabaseScope(ticket, queryAccessScopeSummary),
                   formatTicketActor(ticket.submitter_name, ticket.submitter_id),
                   formatTicketReviewerActor(ticket, detail.workflow_resolution),
@@ -2416,11 +2417,11 @@ function ScopeRow({ scope, ticket }: { scope: TicketScope; ticket: Ticket }) {
     )
   }
 
-  const connectionLabel = scope.connection_id === ticket.db_connection_id && ticket.db_connection_name
-    ? ticket.db_connection_name
+  const scopeConnectionLabel = scope.connection_id === ticket.db_connection_id && ticket.db_connection_name
+    ? connectionLabel(ticket.db_connection_name, ticket.db_connection_deleted_at)
     : `${i18n.t('tickets.detail.scope.connection')} #${scope.connection_id}`
   const scopeParts = [
-    { label: i18n.t('tickets.detail.scope.connection'), value: connectionLabel },
+    { label: i18n.t('tickets.detail.scope.connection'), value: scopeConnectionLabel },
     { label: i18n.t('tickets.detail.scope.database'), value: scope.database_name || '—' },
     ...(scope.schema_name ? [{ label: i18n.t('tickets.detail.scope.schema'), value: scope.schema_name }] : []),
     { label: i18n.t('tickets.detail.scope.table'), value: scope.table_name || '—' },

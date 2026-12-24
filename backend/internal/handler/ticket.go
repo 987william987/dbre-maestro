@@ -85,6 +85,8 @@ type ticketCardSyncLock struct {
 type ticketResponse struct {
 	model.Ticket
 	DBConnectionName *string `json:"db_connection_name,omitempty"`
+	// DBConnectionDeletedAt is set when the ticket's connection was deleted; its name may be in use again.
+	DBConnectionDeletedAt *time.Time `json:"db_connection_deleted_at,omitempty"`
 	// DBConnectionType lets the UI format SQL with the target's dialect.
 	DBConnectionType *string `json:"db_connection_type,omitempty"`
 	SubmitterName    string  `json:"submitter_name"`
@@ -523,7 +525,7 @@ func (h *TicketHandler) buildTicketNotificationBody(ctx context.Context, ticket 
 	if ticket.DBConnectionID != nil && h.dbConns != nil {
 		conn, err := h.dbConns.GetAnyByID(ctx, *ticket.DBConnectionID)
 		if err == nil && conn != nil {
-			parts = append(parts, fmt.Sprintf("數據庫實例：%s", conn.Name))
+			parts = append(parts, fmt.Sprintf("數據庫實例：%s", connectionDisplayName(conn.Name, conn.DeletedAt)))
 		}
 	}
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -2328,6 +2330,7 @@ func (h *TicketHandler) buildTicketResponse(ctx context.Context, ticket *model.T
 		}
 		if conn != nil {
 			response.DBConnectionName = &conn.Name
+			response.DBConnectionDeletedAt = conn.DeletedAt
 			response.DBConnectionType = &conn.DBType
 		}
 	}
@@ -2419,6 +2422,7 @@ func (h *TicketHandler) buildTicketResponses(ctx context.Context, tickets []mode
 			if label, ok := connLabels[*ticket.DBConnectionID]; ok {
 				name, dbType := label.Name, label.DBType
 				response.DBConnectionName = &name
+				response.DBConnectionDeletedAt = label.DeletedAt
 				response.DBConnectionType = &dbType
 			}
 		}
@@ -4895,6 +4899,7 @@ func (h *TicketHandler) mustListQueryAccessItems(ctx context.Context, ticketID u
 		return []model.QueryAccessTicketItem{}
 	}
 	connectionNames := make(map[uint64]*string)
+	connectionDeletedAt := make(map[uint64]*time.Time)
 	for i := range items {
 		connectionID := items[i].ConnectionID
 		if _, ok := connectionNames[connectionID]; !ok {
@@ -4903,9 +4908,11 @@ func (h *TicketHandler) mustListQueryAccessItems(ctx context.Context, ticketID u
 			if err == nil && conn != nil {
 				name := conn.Name
 				connectionNames[connectionID] = &name
+				connectionDeletedAt[connectionID] = conn.DeletedAt
 			}
 		}
 		items[i].DBConnectionName = connectionNames[connectionID]
+		items[i].DBConnectionDeletedAt = connectionDeletedAt[connectionID]
 	}
 	return items
 }

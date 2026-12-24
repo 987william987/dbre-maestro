@@ -2,6 +2,8 @@ export const zhTW = {
   common: {
     date: { previousMonth: '上個月', nextMonth: '下個月', today: '今天', yesterday: '昨天', last7Days: '最近 7 天', thisMonth: '本月', now: '現在', endToday: '今天結束', endYesterday: '昨天結束', endMonth: '本月結束', clear: '清除' },
     noData: "目前沒有資料。",
+    deletedConnection: "{{name}}（已刪除 {{date}}）",
+    unavailableConnection: "{{name}}（已無法使用）",
     loadFailed: "無法載入資料，請重新整理頁面再試一次。",
     actions: { confirm: '確認', cancel: '取消', processing: '處理中…' },
     loading: '載入中...',

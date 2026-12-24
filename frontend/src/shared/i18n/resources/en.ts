@@ -2,6 +2,8 @@ export const en = {
   common: {
     date: { previousMonth: 'Previous month', nextMonth: 'Next month', today: 'Today', yesterday: 'Yesterday', last7Days: 'Last 7 Days', thisMonth: 'This Month', now: 'Now', endToday: 'End of Today', endYesterday: 'End of Yesterday', endMonth: 'End of This Month', clear: 'Clear' },
     noData: "No data.",
+    deletedConnection: "{{name}} (deleted {{date}})",
+    unavailableConnection: "{{name}} (no longer available)",
     loadFailed: "Could not load the data. Reload the page to try again.",
     actions: { confirm: 'Confirm', cancel: 'Cancel', processing: 'Processing…' },
     loading: 'Loading...',
