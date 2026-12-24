@@ -84,6 +84,18 @@
 
 所有主要 API 都掛在 `/api` 下，路由集中定義於 `backend/cmd/server/main.go`。
 
+### 錯誤回覆的狀態碼
+
+`5xx` 只用在平台自己出問題，或平台解釋不了的失敗（中繼資料庫錯誤、目標資料庫連不上）。呼叫端可以自行處理的情況回 `4xx`，並在 `error` 說明原因與下一步：
+
+- **目標資料庫說物件不存在或沒有權限**：SQL Editor Metadata（表清單、欄位、表定義）與遮罩白名單的 metadata 讀取，資料庫／schema／表不存在（MySQL 1049／1051／1146，PostgreSQL `3D000`／`3F000`／`42P01`）回 `404`；平台的唯讀帳號沒有權限（MySQL 1044／1142／1143，PostgreSQL `42501`）回 `403`；逾時或請求被取消回 `408`；Redis 連線查表定義回 `422`。
+- **名稱重複**：建立或修改遮罩規則、遮罩白名單、Redis 敏感 key 前綴、DB 連線、權限群組，以及修改使用者的 username／email，與既有資料衝突時回 `409`。DB 連線的名稱只在未刪除的連線之間不可重複，已刪除的連線不佔用名稱。
+- **匯出下載**：見 [tickets](tickets.md) 的 Export Download。
+- **資料歸檔的表清單**：資料庫名稱不合法回 `400`。
+- **DBA 工具對目標庫的操作**（資料表結構匯出與同步預覽、DDL 統計預熱、資料歸檔預覽、Binlog 匯出、連線階段的取消／終止）：目標庫回報資料庫或表不存在回 `404`、帳號沒有權限回 `403`，訊息帶出目標庫的原文；資料歸檔的 WHERE 在目標庫執行時被拒回 `422`（`statement_rejected`）；目標庫沒開 binlog 回 `422`；要終止的連線已經結束回 `409`。目標庫連不上仍是 `502`。
+- **PostgreSQL 的 Metadata 搜尋索引**：唯讀帳號連不進去的資料庫會被略過並列在 `skipped_databases`，其餘資料庫照常回傳；全部都讀不到時才回錯誤。
+- **用戶端自行中斷的請求**：瀏覽器取消仍在進行的請求（例如自動重新整理的頁面取消上一次請求）時，handler 可能已經寫出 `5xx`；request log 把這種請求記為 `499`，不算伺服器錯誤。
+
 ### Auth
 
 | API | Gate |
@@ -193,7 +205,7 @@ Change Plan 來源的 DDL／DML child ticket 在所有 execution 入口共用 St
 | API | Gate | 備註 |
 |---|---|---|
 | `POST /api/exports` | `sql_editor.export` | 從 SQL Editor 建立 export ticket，需填寫導出原因 |
-| `GET /api/exports/{id}/download` | authenticated user | 24 小時內可重複下載；限 requester、approver 或 `sql_editor.export_review`；每個使用者對每個 export 每分鐘最多 5 次 |
+| `GET /api/exports/{id}/download` | authenticated user | 24 小時內可重複下載；限 requester、approver 或 `sql_editor.export_review`；每個使用者對每個 export 每分鐘最多 5 次；每個 DB 連線同時最多 2 個匯出，超過回 `429` |
 | `GET /api/exports/download/{token}` | authenticated user | legacy download route；不再由新 UI 產生 |
 
 ### MySQL Binlog Export
@@ -332,6 +344,14 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `POST /api/db-connections/{id}/test` | `requireDBConnectionsWrite` |
 | `POST /api/db-connections/{id}/test-rollback` | `requireDBConnectionsWrite` |
 | `DELETE /api/db-connections/{id}` | `requireDBConnectionsWrite` |
+
+**已刪除的連線**：刪除是軟刪除，工單、變更計畫、稽核紀錄等仍指向原本的連線。名稱可以被新的連線重用（migration `118`），所以回傳連線名稱的地方同時帶出刪除時間，前端顯示為「名稱（已刪除 日期）」：
+
+- 工單列表與詳情、Dashboard 的工單清單：`db_connection_deleted_at`
+- 查詢權限工單的項目、變更計畫的項目：`db_connection_deleted_at`
+- Dashboard 的 `db_connections_by_tickets`／`failed_db_connections`：每筆的 `deleted_at`（同名的每一代各自一筆）
+- 稽核紀錄列表：`connection_deleted_at`（依紀錄的 resource 或 details 裡的 connection id 查出）
+- Lark 卡片與通知文字直接寫成「名稱（已刪除 YYYY-MM-DD）」（Asia/Taipei 日期）
 
 ### DB Metadata
 

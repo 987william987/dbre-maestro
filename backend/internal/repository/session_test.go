@@ -38,8 +38,8 @@ func TestSessionRepoPurgeStaleKeepsRecentRowsAndEachUsersNewest(t *testing.T) {
 	}
 }
 
-// Each Lark or SSO sign-in leaves a login-state row that is useless minutes
-// later and was never removed.
+// Each Lark or SSO sign-in leaves a login-state row, and each MFA prompt a
+// challenge row, that is useless minutes later and was never removed.
 func TestLoginStateReposPurgeOnlyRowsExpiredBeforeCutoff(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -53,12 +53,17 @@ func TestLoginStateReposPurgeOnlyRowsExpiredBeforeCutoff(t *testing.T) {
 		WithArgs(cutoff.UTC(), 1000).WillReturnResult(sqlmock.NewResult(0, 12))
 	mock.ExpectExec(`DELETE FROM sso_login_states WHERE expires_at < \? ORDER BY id LIMIT \?`).
 		WithArgs(cutoff.UTC(), 1000).WillReturnResult(sqlmock.NewResult(0, 7))
+	mock.ExpectExec(`DELETE FROM mfa_challenges WHERE expires_at < \? ORDER BY id LIMIT \?`).
+		WithArgs(cutoff.UTC(), 1000).WillReturnResult(sqlmock.NewResult(0, 3))
 
 	if deleted, err := NewLarkLoginRepo(sqlxDB).PurgeExpired(context.Background(), cutoff, 1000); err != nil || deleted != 12 {
 		t.Fatalf("lark purge = %d, %v", deleted, err)
 	}
 	if deleted, err := NewSSOLoginRepo(sqlxDB).PurgeExpired(context.Background(), cutoff, 1000); err != nil || deleted != 7 {
 		t.Fatalf("sso purge = %d, %v", deleted, err)
+	}
+	if deleted, err := NewMFAChallengeRepo(sqlxDB).PurgeExpired(context.Background(), cutoff, 1000); err != nil || deleted != 3 {
+		t.Fatalf("mfa purge = %d, %v", deleted, err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)

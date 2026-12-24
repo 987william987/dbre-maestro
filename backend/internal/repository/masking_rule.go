@@ -39,7 +39,7 @@ func (r *MaskingRuleRepo) Create(ctx context.Context, rule *model.MaskingRule) (
 		return nil, fmt.Errorf("check masking rule exists: %w", err)
 	}
 	if exists {
-		return nil, fmt.Errorf("masking rule already exists")
+		return nil, fmt.Errorf("masking rule: %w", ErrAlreadyExists)
 	}
 
 	res, err := r.db.ExecContext(ctx,
@@ -83,7 +83,7 @@ func (r *MaskingRuleRepo) Patch(ctx context.Context, rule *model.MaskingRule) (*
 		return nil, fmt.Errorf("check masking rule exists: %w", err)
 	}
 	if exists {
-		return nil, fmt.Errorf("masking rule already exists")
+		return nil, fmt.Errorf("masking rule: %w", ErrAlreadyExists)
 	}
 
 	_, err = r.db.ExecContext(ctx,

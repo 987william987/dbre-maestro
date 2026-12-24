@@ -211,6 +211,10 @@ func (h *TicketHandler) DDLStatsWarmup(w http.ResponseWriter, r *http.Request) {
 	}
 	db, cleanup, resolvedConn, err := h.openTicketSQLDBWithConnection(r.Context(), *ticket.DBConnectionID, model.DBCredentialRoleReadwrite, ticket.DatabaseName)
 	if err != nil {
+		if status, message, ok := targetRefusal(err); ok {
+			jsonErr(w, status, message)
+			return
+		}
 		jsonErr(w, http.StatusBadGateway, "open database connection failed")
 		return
 	}
@@ -221,6 +225,10 @@ func (h *TicketHandler) DDLStatsWarmup(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, err := db.Conn(r.Context())
 	if err != nil {
+		if status, message, ok := targetRefusal(err); ok {
+			jsonErr(w, status, message)
+			return
+		}
 		jsonErr(w, http.StatusBadGateway, "open database connection failed")
 		return
 	}

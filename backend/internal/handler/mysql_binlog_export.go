@@ -165,11 +165,19 @@ func (h *MySQLBinlogExportHandler) Create(w http.ResponseWriter, r *http.Request
 	defer cancel()
 	files, err := readBinlogFiles(ctx, db)
 	if err != nil {
+		if status, message, ok := binlogRefusal(err); ok {
+			jsonBinlogMessageErr(w, status, message)
+			return
+		}
 		jsonBinlogMessageErr(w, http.StatusBadGateway, "read MySQL binlog inventory failed")
 		return
 	}
 	active, err := readMySQLBinlogPosition(ctx, db)
 	if err != nil {
+		if status, message, ok := binlogRefusal(err); ok {
+			jsonBinlogMessageErr(w, status, message)
+			return
+		}
 		jsonBinlogMessageErr(w, http.StatusBadGateway, "read active MySQL binlog position failed")
 		return
 	}
@@ -328,6 +336,10 @@ func (h *MySQLBinlogExportHandler) ListBinlogs(w http.ResponseWriter, r *http.Re
 	}
 	items, err := readBinlogFiles(ctx, db)
 	if err != nil {
+		if status, message, ok := binlogRefusal(err); ok {
+			jsonBinlogMessageErr(w, status, message)
+			return
+		}
 		jsonBinlogMessageErr(w, http.StatusBadGateway, "list MySQL binlogs failed")
 		return
 	}

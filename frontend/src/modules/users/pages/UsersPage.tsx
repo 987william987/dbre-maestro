@@ -14,7 +14,7 @@ import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatDateTime } from '@/shared/lib/format'
-import { useCachedQuery } from '@/shared/lib/useCachedQuery'
+import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import type { AuthGroup, CurrentUser } from '@/shared/types/auth'
 import type { AuthGroupDetail } from '@/shared/types/authGroup'
 import type { DBConnection, DBConnectionBindings } from '@/shared/types/dbConnection'
@@ -135,7 +135,6 @@ type UserDraft = {
   authGroups: AuthGroup[]
   directPermissions: string[]
   directDBConnectionIDs: number[]
-  pendingDelete: boolean
 }
 
 type AuthGroupDraft = {
@@ -144,7 +143,6 @@ type AuthGroupDraft = {
   userIDs: number[]
   permissions: string[]
   dbConnectionIDs: number[]
-  pendingDelete: boolean
 }
 
 type ConfirmState =
@@ -168,7 +166,6 @@ const EMPTY_USER_DRAFT: UserDraft = {
   authGroups: [],
   directPermissions: [],
   directDBConnectionIDs: [],
-  pendingDelete: false,
 }
 
 const EMPTY_AUTH_GROUP_DRAFT: AuthGroupDraft = {
@@ -177,7 +174,6 @@ const EMPTY_AUTH_GROUP_DRAFT: AuthGroupDraft = {
   userIDs: [],
   permissions: [],
   dbConnectionIDs: [],
-  pendingDelete: false,
 }
 
 const QUERY_ACCESS_DURATION_OPTIONS = [
@@ -521,7 +517,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         authGroups: detail.memberships.map((membership) => membership.auth_group),
         directPermissions: detail.direct_permissions ?? [],
         directDBConnectionIDs: detail.direct_db_connection_ids ?? [],
-        pendingDelete: false,
       })
       setPendingUserAuthGroup(authGroupOptions.find((group) => !detail.memberships.some((membership) => membership.auth_group === group)) ?? authGroupOptions[0] ?? '')
     } catch (loadError) {
@@ -622,7 +617,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         userIDs: detail.users.map((user) => user.id),
         permissions: detail.permissions ?? [],
         dbConnectionIDs: detail.db_connection_ids ?? [],
-        pendingDelete: false,
       })
       setPendingAuthGroupUserID('')
     } catch (loadError) {
@@ -668,11 +662,39 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       return
     }
     setConfirmState({
-      kind: userDraft.pendingDelete ? 'delete-user' : 'update-user',
-      title: userDraft.pendingDelete ? t('usersPage.confirm.deleteTitle') : t('usersPage.confirm.saveTitle'),
+      kind: 'update-user',
+      title: t('usersPage.confirm.saveTitle'),
       lines: changeSummary,
-      confirmLabel: userDraft.pendingDelete ? t('usersPage.actions.deleteUser') : t('usersPage.actions.saveChanges'),
-      tone: userDraft.pendingDelete ? 'danger' : 'default',
+      confirmLabel: t('usersPage.actions.saveChanges'),
+      tone: 'default',
+    })
+  }
+
+  // Deleting asks once: the button opens this confirmation directly. It used
+  // to mark the draft for deletion first, which took three clicks in all.
+  function requestDeleteUser() {
+    if (!selectedUser || !canWrite) {
+      return
+    }
+    setConfirmState({
+      kind: 'delete-user',
+      title: t('usersPage.confirm.deleteTitle'),
+      lines: [t('usersPage.confirm.deleteUser', { value: selectedUser.username })],
+      confirmLabel: t('usersPage.actions.deleteUser'),
+      tone: 'danger',
+    })
+  }
+
+  function requestDeleteAuthGroup() {
+    if (!selectedAuthGroup || !canWrite) {
+      return
+    }
+    setConfirmState({
+      kind: 'delete-auth-group',
+      title: t('usersPage.access.confirmDelete'),
+      lines: [`${t('usersPage.access.confirmDelete')}: ${selectedAuthGroup.label}`],
+      confirmLabel: t('usersPage.access.deleteAuthGroup'),
+      tone: 'danger',
     })
   }
 
@@ -709,11 +731,11 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       return
     }
     setConfirmState({
-      kind: authGroupDraft.pendingDelete ? 'delete-auth-group' : 'update-auth-group',
-      title: authGroupDraft.pendingDelete ? t('usersPage.access.confirmDelete') : t('usersPage.access.confirmSave'),
+      kind: 'update-auth-group',
+      title: t('usersPage.access.confirmSave'),
       lines: changeSummary,
-      confirmLabel: authGroupDraft.pendingDelete ? t('usersPage.access.deleteAuthGroup') : t('usersPage.actions.saveChanges'),
-      tone: authGroupDraft.pendingDelete ? 'danger' : 'default',
+      confirmLabel: t('usersPage.actions.saveChanges'),
+      tone: 'default',
     })
   }
 
@@ -1143,7 +1165,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         <LoadingBlock message={t('usersPage.loading')} className="min-h-[320px] rounded-xl border-border bg-panel" />
       ) : viewMode === 'users' ? (
             <DataTableSurface>
-              <DataTableScroll>
+              <DataTableScroll aria-busy={workspace.stale} className={workspace.stale ? STALE_ROWS_CLASS : undefined}>
                 <DataTable>
                   <DataTableHead>
                     <tr>
@@ -1214,7 +1236,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             </DataTableSurface>
           ) : viewMode === 'auth-groups' ? (
             <DataTableSurface>
-              <DataTableScroll>
+              <DataTableScroll aria-busy={workspace.stale} className={workspace.stale ? STALE_ROWS_CLASS : undefined}>
                 <DataTable>
                   <DataTableHead>
                     <tr>
@@ -1267,7 +1289,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             </DataTableSurface>
           ) : viewMode === 'resources' ? (
             <DataTableSurface>
-              <DataTableScroll>
+              <DataTableScroll aria-busy={workspace.stale} className={workspace.stale ? STALE_ROWS_CLASS : undefined}>
                 <DataTable>
                   <DataTableHead>
                     <tr>
@@ -1437,7 +1459,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
               ) : null}
 
               <DataTableSurface>
-                <DataTableScroll>
+                <DataTableScroll aria-busy={workspace.stale} className={workspace.stale ? STALE_ROWS_CLASS : undefined}>
                   <DataTable>
                     <DataTableHead>
                       <tr>
@@ -1658,7 +1680,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 onRemove={() => setUserDraft((current) => ({
                                   ...current,
                                   authGroups: current.authGroups.filter((item) => item !== group),
-                                  pendingDelete: false,
                                 }))}
                               />
                             ))
@@ -1690,7 +1711,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             setUserDraft((current) => ({
                               ...current,
                               authGroups: [...current.authGroups, pendingUserAuthGroup],
-                              pendingDelete: false,
                             }))
                             setPendingUserAuthGroup('')
                           }}
@@ -1715,7 +1735,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         onRemove={(permissionKey) => setUserDraft((current) => ({
                           ...current,
                           directPermissions: current.directPermissions.filter((item) => item !== permissionKey),
-                          pendingDelete: false,
                         }))}
                       />
                       <PermissionSearchPanel
@@ -1729,7 +1748,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         onAdd={(permissionKey) => setUserDraft((current) => ({
                           ...current,
                           directPermissions: [...current.directPermissions, permissionKey],
-                          pendingDelete: false,
                         }))}
                       />
                     </CardSection>
@@ -1748,7 +1766,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         onRemove={(connectionId) => setUserDraft((current) => ({
                           ...current,
                           directDBConnectionIDs: current.directDBConnectionIDs.filter((item) => item !== connectionId),
-                          pendingDelete: false,
                         }))}
                       />
                       <DBScopePanel
@@ -1762,7 +1779,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         onAdd={(connectionId) => setUserDraft((current) => ({
                           ...current,
                           directDBConnectionIDs: [...current.directDBConnectionIDs, connectionId],
-                          pendingDelete: false,
                         }))}
                       />
                     </CardSection>
@@ -1901,7 +1917,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           </div>
                           <button
                             type="button"
-                            onClick={() => setUserDraft((current) => ({ ...current, isActive: !current.isActive, pendingDelete: false }))}
+                            onClick={() => setUserDraft((current) => ({ ...current, isActive: !current.isActive }))}
                             disabled={saving || !canWrite}
                             className={`inline-flex h-10 items-center justify-center rounded-lg px-4 text-[13px] font-semibold transition disabled:opacity-50 ${
                               userDraft.isActive
@@ -1919,15 +1935,11 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           </div>
                           <button
                             type="button"
-                            onClick={() => setUserDraft((current) => ({ ...current, pendingDelete: !current.pendingDelete }))}
+                            onClick={requestDeleteUser}
                             disabled={saving || !canWrite}
-                            className={`inline-flex h-10 items-center justify-center rounded-lg px-4 text-[13px] font-semibold transition ${
-                              userDraft.pendingDelete
-                                ? 'border border-border bg-panel text-ink hover:bg-page'
-                                : 'border border-danger/20 bg-red-100 text-danger hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80'
-                            }`}
+                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-semibold text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
                           >
-                            {userDraft.pendingDelete ? t('usersPage.controls.cancelDelete') : t('usersPage.controls.markDelete')}
+                            {t('usersPage.controls.delete')}
                           </button>
                         </div>
                       </div>
@@ -1948,7 +1960,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       className="inline-flex h-10 min-w-[180px] items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
                     >
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                      {drawerState.mode === 'create-user' ? t('usersPage.actions.confirmCreate') : userDraft.pendingDelete ? t('usersPage.actions.confirmDelete') : t('usersPage.actions.saveChanges')}
+                      {drawerState.mode === 'create-user' ? t('usersPage.actions.confirmCreate') : t('usersPage.actions.saveChanges')}
                     </button>
                   </div>
                   ) : null}
@@ -2001,7 +2013,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 onRemove={() => setAuthGroupDraft((current) => ({
                                   ...current,
                                   userIDs: current.userIDs.filter((id) => id !== userID),
-                                  pendingDelete: false,
                                 }))}
                               />
                             )
@@ -2035,7 +2046,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           setAuthGroupDraft((current) => ({
                             ...current,
                             userIDs: [...current.userIDs, userID],
-                            pendingDelete: false,
                           }))
                           setPendingAuthGroupUserID('')
                         }}
@@ -2058,7 +2068,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       onRemove={(permissionKey) => setAuthGroupDraft((current) => ({
                         ...current,
                         permissions: current.permissions.filter((item) => item !== permissionKey),
-                        pendingDelete: false,
                       }))}
                     />
                     <PermissionSearchPanel
@@ -2072,7 +2081,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       onAdd={(permissionKey) => setAuthGroupDraft((current) => ({
                         ...current,
                         permissions: [...current.permissions, permissionKey],
-                        pendingDelete: false,
                       }))}
                     />
                   </CardSection>
@@ -2089,7 +2097,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       onRemove={(connectionId) => setAuthGroupDraft((current) => ({
                         ...current,
                         dbConnectionIDs: current.dbConnectionIDs.filter((item) => item !== connectionId),
-                        pendingDelete: false,
                       }))}
                     />
                     <DBScopePanel
@@ -2103,7 +2110,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       onAdd={(connectionId) => setAuthGroupDraft((current) => ({
                         ...current,
                         dbConnectionIDs: [...current.dbConnectionIDs, connectionId],
-                        pendingDelete: false,
                       }))}
                     />
                   </CardSection>
@@ -2114,19 +2120,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-danger">{t('usersPage.access.confirmDelete')}</p>
+                            <p className="text-[12px] font-semibold text-danger">{t('usersPage.access.deleteAuthGroup')}</p>
+                            <p className="mt-1 text-[11px] text-danger/80">{t('usersPage.controls.deleteHelp')}</p>
                           </div>
                           <button
                             type="button"
-                            onClick={() => setAuthGroupDraft((current) => ({ ...current, pendingDelete: !current.pendingDelete }))}
+                            onClick={requestDeleteAuthGroup}
                             disabled={saving || !canWrite}
-                            className={`inline-flex h-10 items-center justify-center rounded-lg px-4 text-[13px] font-semibold transition ${
-                              authGroupDraft.pendingDelete
-                                ? 'border border-border bg-panel text-ink hover:bg-page'
-                                : 'border border-danger/20 bg-red-100 text-danger hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80'
-                            }`}
+                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-semibold text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
                           >
-                            {authGroupDraft.pendingDelete ? t('common.actions.cancel') : t('usersPage.actions.confirmDelete')}
+                            {t('usersPage.controls.delete')}
                           </button>
                         </div>
                       </div>
@@ -2141,7 +2144,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       className="inline-flex h-10 min-w-[180px] items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
                     >
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                      {drawerState.mode === 'create-auth-group' ? t('usersPage.access.createAuthGroup') : authGroupDraft.pendingDelete ? t('usersPage.actions.confirmDelete') : t('usersPage.access.saveAuthGroup')}
+                      {drawerState.mode === 'create-auth-group' ? t('usersPage.access.createAuthGroup') : t('usersPage.access.saveAuthGroup')}
                     </button>
                   </div>
                   ) : null}
@@ -2183,10 +2186,6 @@ function summarizeUserChanges(
   connections: DBConnection[],
   t: TFunction,
 ) {
-  if (draft.pendingDelete) {
-    return [t('usersPage.confirm.deleteUser', { value: original.username })]
-  }
-
   const lines: string[] = []
   const originalGroups = original.memberships.map((membership) => membership.auth_group)
   const originalDirectPermissions = original.direct_permissions ?? []
@@ -2249,10 +2248,6 @@ function summarizeAuthGroupChanges(
   connections: DBConnection[],
   t: TFunction,
 ) {
-  if (draft.pendingDelete) {
-    return [`${t('usersPage.access.confirmDelete')}: ${original.label}`]
-  }
-
   const lines: string[] = []
   const originalUserIDs = original.users.map((user) => user.id)
   const originalPermissions = original.permissions ?? []

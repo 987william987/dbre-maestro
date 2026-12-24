@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -392,7 +393,10 @@ func (h *TicketHandler) UpdateExecutionPlanItem(w http.ResponseWriter, r *http.R
 			planError(w, http.StatusUnprocessableEntity, "mode_disabled", planModeDisabledMessage(req.Mode))
 			return
 		}
-		if _, parseErr := onlineddl.ParseApprovedAlter(execution.SQLStmt, nullableStringValue(ticket.DatabaseName)); parseErr != nil {
+		if _, parseErr := onlineddl.ParseToolAlter(execution.SQLStmt, nullableStringValue(ticket.DatabaseName)); errors.Is(parseErr, onlineddl.ErrPartitionNativeOnly) {
+			planError(w, http.StatusUnprocessableEntity, "partition_native_only", "This statement works on existing partitions (for example DROP, TRUNCATE or ADD PARTITION). gh-ost / pt-osc would report success without removing or changing the data, so it can only run natively. Choose native for it.")
+			return
+		} else if parseErr != nil {
 			planError(w, http.StatusUnprocessableEntity, "unsupported_statement", fmt.Sprintf("%s can only run a single-table ALTER TABLE; this statement is something else. Choose native for it.", req.Mode))
 			return
 		}

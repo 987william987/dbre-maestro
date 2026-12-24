@@ -279,6 +279,10 @@ func (h *DBConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	created, err := h.repo.Create(r.Context(), c, req.Password, credentials)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "A connection with this name already exists. Choose another name.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "create failed")
 		return
 	}
@@ -507,6 +511,10 @@ func (h *DBConnectionHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.repo.Update(r.Context(), id, name, dbType, host, port, readonlyHost, readonlyPort, readwriteHost, readwritePort, databaseName, username, sslMode); err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "Another connection already uses this name. Choose another name.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "update failed")
 		return
 	}
@@ -1133,6 +1141,7 @@ func (h *DBConnectionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		"query_access_rules",
 		"query_access_grants",
 		"scheduled_sql_reports",
+		"workflow_rules",
 		"metadata_scan_settings",
 	}
 	details["retained_history_types"] = []string{

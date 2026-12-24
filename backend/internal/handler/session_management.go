@@ -198,6 +198,17 @@ func (h *SessionManagementHandler) signalSession(w http.ResponseWriter, r *http.
 	}
 	signalDuration = time.Since(signalStartedAt)
 	if err != nil {
+		if status, message, ended, ok := sessionSignalRefusal(err); ok {
+			if ended {
+				outcome = "skipped"
+				audit(current, "skipped", "session already ended")
+			} else {
+				audit(current, "failed", "database refused the signal")
+			}
+			jsonErr(w, status, message)
+			return
+		}
+		slog.Warn("session signal failed", "connection_id", conn.ID, "session_id", sessionID, "action", action, "err", err)
 		audit(current, "failed", "database signal failed")
 		jsonErr(w, http.StatusBadGateway, "database session action failed")
 		return

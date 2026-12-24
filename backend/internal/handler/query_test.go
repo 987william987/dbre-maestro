@@ -950,6 +950,8 @@ type fakePGXRows struct {
 	index  int
 	closed bool
 	err    error
+	// raw, when set, is what RawValues returns for each row (the bytes PostgreSQL sent).
+	raw [][][]byte
 }
 
 func (r *fakePGXRows) Close() {
@@ -989,7 +991,10 @@ func (r *fakePGXRows) Values() ([]any, error) {
 }
 
 func (r *fakePGXRows) RawValues() [][]byte {
-	return nil
+	if r.index == 0 || r.index > len(r.raw) {
+		return nil
+	}
+	return r.raw[r.index-1]
 }
 
 func (r *fakePGXRows) Conn() *pgx.Conn {

@@ -12,10 +12,10 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 2026-12-16 在本機驗證：
 
 - 後端：`go vet ./...`、`go test ./...` 通過。全速平行時 `my2sql` 的兩個 5 秒逾時測試偶爾失敗，`-p 2` 或單獨執行皆通過。
-- 前端：`npm run lint` 0 errors、0 warnings；`npm test` 52 個檔案、551 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
-- 真實提交測試：`make test-sql-review-e2e` 110/110 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
+- 前端：`npm run lint` 0 errors、0 warnings；`npm test` 53 個檔案、556 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
+- 真實提交測試：`make test-sql-review-e2e` 115/115 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
 - 整合測試：`make test-change-plan-integration`（含 Lark 卡片動作權限）、`make test-db-metadata-bloat-integration` 通過。
-- Migration 最新為 `117`。
+- Migration 最新為 `118`。
 - `AppErrorBoundary` 測試會刻意把 `NotFoundError` 的 stack trace 寫到 stderr；suite 通過時不是測試失敗。
 
 新增或刪除測試後請更新上面的數字。
@@ -41,6 +41,15 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 ## 最近完成（2026-12）
 
+- **12-24** 進行中的變更計畫重新檢查時不再連目標庫：含 PostgreSQL 項目的計畫每 2 秒重新預審一次，原本連 MySQL 語句也重驗（讀目標庫的表結構、在影子驗證庫建庫套用再刪除），既是不必要的負擔，也會在語句執行後因 Duplicate column 把計畫卡成「需要管理員處理」。現在這個檢查只做連線範圍、靜態審查與 preview hash；MySQL 語句沿用送出時的審查結果，子工單執行前的檢查不變。e2e 補 PC1。
+- **12-24** 文件截圖由 10 個畫面擴充到 31 個（執行計畫與工具參數、執行前檢查、SQL Editor 管理員模式、遮罩與敏感欄位申請、分區表檢查、DBA 工具各頁、變更計畫、工作流程規則、權限群組、稽核日誌、排程報表），見[畫面導覽](explanation/product-tour.md)。製作截圖時發現並修正的介面問題：連線階段管理的操作按鈕折行、保護原因與 SQL 展開按鈕未翻譯、分區表修復提示仍寫外部工具不支援分區操作、排程報表啟用中顯示「已完成」、資料表結構同步工作顯示連線編號。
+- **12-24** 刪除 DB 連線時一併刪除只適用於它的工作流程規則。原本是把規則的連線清空，而沒有連線的規則適用所有連線，刪除一個連線可能讓它的專屬規則（例如測試連線的免審批、自動執行）接管其他連線的工單。
+- **12-24** 已刪除的 DB 連線不再佔用名稱（migration `118`：唯一性只算未刪除的連線，需 MySQL 8.0.13 以上）；已刪除的連線在工單、變更計畫、儀表板統計、稽核紀錄、Lark 卡片與通知上顯示為「名稱（已刪除 日期）」，同名的新舊連線與多次刪除重建都分得出來；SQL 編輯器的查詢歷史與已儲存查詢，連線已不可用時標示。
+- **12-24** 第二輪誤回 `5xx`：DBA 工具對目標庫的操作（資料表結構匯出／同步預覽、DDL 統計預熱、資料歸檔預覽、Binlog 匯出、連線階段的取消／終止）在目標庫回報「不存在」「沒有權限」「語句被拒」「沒開 binlog」「連線已結束」時回對應的 `4xx` 並帶出原因；PostgreSQL 的 Metadata 搜尋略過讀不到的資料庫（`skipped_databases`），不再整個失敗。
+- **12-24** 呼叫端可自行處理的錯誤不再回 `5xx`：查表結構時資料庫或表不存在回 `404`（生產 3 天 12 筆 `500`）、名稱重複回 `409`、匯出下載時資料庫拒絕 SQL 回 `422` 並帶出原因、資料歸檔表清單的名稱檢查回 `400`；瀏覽器自行中斷的請求在 request log 記為 `499`。規則見 [API 參考](reference/backend-api-and-permissions.md)。
+- **12-23** 查詢權限與敏感欄位查詢權限工單的 Lark 卡片顯示申請說明，敏感欄位工單另外列出命中的敏感欄位與存取期限，審批人不必開平台即可判斷。
+- **12-23** SQL 匯出下載改為邊讀邊寫（記憶體用量與匯出大小無關，沒有筆數上限），每個 DB 連線同時最多 2 個匯出；中途失敗時切斷連線並記錄已送出的列數。PostgreSQL 的 JSON／JSONB、陣列、UUID、範圍型別在 SQL Editor 與匯出檔改為顯示資料庫自己的文字（原本是 `map[k:1]`、`[1 2 3]`、16 個數字）。
+- **12-22** 分區語句（整句只有分區操作的 `ALTER TABLE`）的執行計畫不再等人選方式（原本因沒有演算法探測結果被判為需人工，審批後自動執行不會啟動，testnet `TK-20261222-125821000-46BB01`）：針對既有分區的操作（DROP／TRUNCATE／ADD／EXCHANGE PARTITION 等）一律原生，且不可改選 gh-ost／pt-osc（實測兩個工具會回報成功但資料未刪，回 `partition_native_only`）；重新切分（PARTITION BY、REMOVE PARTITIONING、REORGANIZE、COALESCE、REBUILD）原生執行會搬動整張表並擋住寫入，不論表大小都交給外部工具（執行人可改為原生）。審查的演算法探測改把 `ALGORITHM`／`LOCK` 子句放在語句最前面（放在分區子句後是語法錯誤），其他變更與 `PARTITION BY`／`REMOVE PARTITIONING` 寫在同一句時也能依探測結果自動選方式；只能原生的分區語句不做探測。Metadata 物件採集改在關閉 `information_schema_stats_expiry` 的連線上讀取表與資料庫大小：重建表後頁面不再顯示最多 24 小時前的大小與可回收空間。
 - **12-16** Objects 頁顯示碎片率與可回收空間（migration `115`）；內建審批群組 `data_owner`、`security` 補上 `tickets.read`（migration `116`）；以示範資料自動產生文件截圖（`make screenshots`）；新增工單頁在 1440px 寬視窗溢出的修正；深色模式選取反白。Git 歷史移除誤提交的 `frontend/node_modules` 與 `backend/.gocache`，所有 commit hash 已改寫。
 - **12-14** DB 連線憑證可改由 AWS Secrets Manager 提供（migration `114`）；PostgreSQL 審查規則獨立設定（migration `113`）；PostgreSQL 工單可建庫、刪庫；工單類型不接受的語句逐句標示；只改表註解的 ALTER 自動確認為原生；MR !166 review 的項目全部修正（Dry-run 期間停止、PostgreSQL 改名與改 owner 限表層級、CTE 檢查 WHERE、重試套用分權規則、卡片等鎖重試、卡片重發、`pg_blocking_ddl` 漏報、API token 不能恢復工具）。
 - **12-09** PostgreSQL 工單支援常用 DDL／DML，加上等鎖上限、擋讀寫寫法的審查提醒（migration `112`）與 INVALID 索引提示；審查後直接送單重用影子表驗證結果；目標庫不允許建 trigger 時不建議 pt-osc；只有可能影響資料的語句需要人確認；慢查詢的排除設定套用到治理頁。

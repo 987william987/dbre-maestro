@@ -97,11 +97,12 @@ func TestBuildTicketResponsesLabelsAListInTwoQueries(t *testing.T) {
 		{ID: 4, SubmitterID: 3},
 	}
 
-	mock.ExpectQuery(`SELECT id, name, db_type FROM db_connections WHERE id IN \(\?, \?, \?\)`).
+	retiredAt := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+	mock.ExpectQuery(`SELECT id, name, db_type, deleted_at FROM db_connections WHERE id IN \(\?, \?, \?\)`).
 		WithArgs(connA, connDeleted, connMissing).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "db_type"}).
-			AddRow(connA, "orders", "mysql").
-			AddRow(connDeleted, "retired", "postgres"))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "db_type", "deleted_at"}).
+			AddRow(connA, "orders", "mysql", nil).
+			AddRow(connDeleted, "retired", "postgres", retiredAt))
 	mock.ExpectQuery(`SELECT \* FROM users WHERE id IN \(\?, \?, \?, \?\)`).
 		WithArgs(uint64(1), uint64(2), uint64(3), uint64(99)).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "username"}).
@@ -120,7 +121,11 @@ func TestBuildTicketResponsesLabelsAListInTwoQueries(t *testing.T) {
 	if got[0].SubmitterName != "alice" || got[0].ReviewerName == nil || *got[0].ReviewerName != "bob" {
 		t.Fatalf("ticket 1 people = %q/%v", got[0].SubmitterName, got[0].ReviewerName)
 	}
-	// A deleted connection still labels the old tickets that used it.
+	// A deleted connection still labels the old tickets that used it, and says when it was deleted: its
+	// name can be in use again, and without the date the old tickets would look like the new connection's.
+	if got[1].DBConnectionDeletedAt == nil || !got[1].DBConnectionDeletedAt.Equal(retiredAt) || got[0].DBConnectionDeletedAt != nil {
+		t.Fatalf("deleted_at: retired = %v, active = %v", got[1].DBConnectionDeletedAt, got[0].DBConnectionDeletedAt)
+	}
 	if got[1].DBConnectionName == nil || *got[1].DBConnectionName != "retired" || got[1].ExecutorName == nil || *got[1].ExecutorName != "carol" {
 		t.Fatalf("ticket 2 = %v/%v", got[1].DBConnectionName, got[1].ExecutorName)
 	}
@@ -158,9 +163,9 @@ func TestLabelDashboardTicketsNamesAllListsWithOneLookup(t *testing.T) {
 		recentFailedRaw:    []model.Ticket{{ID: 5, SubmitterID: 3}},
 	}
 
-	mock.ExpectQuery(`SELECT id, name, db_type FROM db_connections WHERE id IN \(\?\)`).
+	mock.ExpectQuery(`SELECT id, name, db_type, deleted_at FROM db_connections WHERE id IN \(\?\)`).
 		WithArgs(conn).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "db_type"}).AddRow(conn, "orders", "mysql"))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "db_type", "deleted_at"}).AddRow(conn, "orders", "mysql", nil))
 	mock.ExpectQuery(`SELECT \* FROM users WHERE id IN \(\?, \?, \?\)`).
 		WithArgs(uint64(1), uint64(2), uint64(3)).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "username"}).AddRow(1, "alice").AddRow(2, "bob").AddRow(3, "carol"))

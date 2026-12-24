@@ -60,7 +60,7 @@ func buildLarkTicketCard(
 	}
 	if ticket.DBConnectionID != nil && dbConns != nil {
 		if conn, err := dbConns.GetAnyByID(ctx, *ticket.DBConnectionID); err == nil && conn != nil {
-			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: conn.Name})
+			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: connectionDisplayName(conn.Name, conn.DeletedAt)})
 		}
 	}
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -121,7 +121,7 @@ func buildLarkTicketSummaryFields(
 	}
 	if ticket.DBConnectionID != nil && dbConns != nil {
 		if conn, err := dbConns.GetAnyByID(ctx, *ticket.DBConnectionID); err == nil && conn != nil {
-			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: conn.Name})
+			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: connectionDisplayName(conn.Name, conn.DeletedAt)})
 		}
 	}
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -202,6 +202,9 @@ func (h *TicketHandler) syncLarkTicketCardsByID(ctx context.Context, ticketID ui
 		}
 		return
 	}
+	// The same for every reviewer's card, so it is read once per sync and only when a card needs it.
+	var accessReviewBlocks []string
+	accessReviewLoaded := false
 	for _, stage := range []string{larkTicketCardStageReview, larkTicketCardStageExecution} {
 		renderState, statusLabel := larkTicketCardRenderState(stage, ticket.Status)
 		if renderState == "" {
@@ -229,6 +232,10 @@ func (h *TicketHandler) syncLarkTicketCardsByID(ctx context.Context, ticketID ui
 				handled := larkTicketCardContextHandled(ticket, stage, false)
 				card := buildLarkTicketSummaryCard(ctx, h.dbConns, h.users, h.appBaseURL, ticket, statusLabel, stage, handled)
 				h.applyLarkExecutionState(ctx, ticket, card, stage, handled, false)
+				if !accessReviewLoaded {
+					accessReviewBlocks, accessReviewLoaded = h.larkAccessReviewBlocksFor(ctx, ticket, false), true
+				}
+				card.MarkdownBlocks = append(card.MarkdownBlocks, accessReviewBlocks...)
 				result = h.lark.UpdateMessage(ctx, saved.MessageID, *card)
 				seen[saved.MessageID] = result
 			}
@@ -409,17 +416,6 @@ func larkTicketCardContextHandled(ticket *model.Ticket, cardStage string, handle
 	}
 }
 
-func larkTicketCardStageForStatus(status model.TicketStatus) string {
-	switch status {
-	case model.TicketStatusPendingReview:
-		return larkTicketCardStageReview
-	case model.TicketStatusApproved, model.TicketStatusPendingExecution:
-		return larkTicketCardStageExecution
-	default:
-		return larkTicketCardStageResult
-	}
-}
-
 func normalizeLarkTicketCardStage(stage string) string {
 	switch strings.TrimSpace(stage) {
 	case larkTicketCardStageReview, "ticket_pending_review":
@@ -464,7 +460,7 @@ func buildLarkTicketDetailCard(
 	}
 	if ticket.DBConnectionID != nil && dbConns != nil {
 		if conn, err := dbConns.GetAnyByID(ctx, *ticket.DBConnectionID); err == nil && conn != nil {
-			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: conn.Name})
+			fields = append(fields, notification.CardField{Label: "數據庫實例", Value: connectionDisplayName(conn.Name, conn.DeletedAt)})
 		}
 	}
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -601,7 +597,7 @@ func larkQueryAccessRulesBlock(ticket *model.Ticket, items []model.QueryAccessTi
 		}
 		connection := strconv.FormatUint(item.ConnectionID, 10)
 		if item.DBConnectionName != nil && strings.TrimSpace(*item.DBConnectionName) != "" {
-			connection = *item.DBConnectionName
+			connection = connectionDisplayName(*item.DBConnectionName, item.DBConnectionDeletedAt)
 		}
 		database := item.DatabasePattern
 		if database == "" {
@@ -620,6 +616,90 @@ func larkQueryAccessRulesBlock(ticket *model.Ticket, items []model.QueryAccessTi
 		lines = append(lines, fmt.Sprintf("%d. %s %s / %s / %s", index+1, effect, escapeLarkCardText(connection), escapeLarkCardText(database), escapeLarkCardText(table)))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// larkSensitiveColumnsLimit keeps a wide query from pushing the buttons off the card.
+const larkSensitiveColumnsLimit = 20
+
+// larkAccessReviewBlocks tells a reviewer why an access ticket was requested and, for sensitive access,
+// which sensitive columns the query reads, so the request can be judged on the card itself.
+// The detail card already shows a description that was filled in, so withDescription is false there; a missing
+// description is noted on both cards, otherwise the note would disappear when the card is expanded.
+func larkAccessReviewBlocks(ticket *model.Ticket, scopes []model.TicketScope, withDescription bool) []string {
+	if ticket == nil || (ticket.TicketType != model.TicketTypeQueryAccess && ticket.TicketType != model.TicketTypeSensitiveQueryAccess) {
+		return nil
+	}
+	blocks := []string{}
+	if ticket.Description == nil || strings.TrimSpace(*ticket.Description) == "" {
+		blocks = append(blocks, "**說明**\n（未填寫）")
+	} else if withDescription {
+		blocks = append(blocks, "**說明**\n"+escapeLarkCardText(*ticket.Description))
+	}
+	if ticket.TicketType != model.TicketTypeSensitiveQueryAccess {
+		return blocks
+	}
+	lines := []string{"**命中敏感欄位**"}
+	if ticket.ApprovedDurationMinutes != nil && *ticket.ApprovedDurationMinutes > 0 {
+		lines[0] += "（存取期限：" + larkDurationLabel(*ticket.ApprovedDurationMinutes) + "）"
+	}
+	columns := []string{}
+	seen := map[string]struct{}{}
+	for _, scope := range scopes {
+		if !scope.IsSensitive {
+			continue
+		}
+		parts := []string{}
+		for _, part := range []*string{scope.DatabaseName, scope.SchemaName, scope.TableName, &scope.ColumnName} {
+			if part != nil && strings.TrimSpace(*part) != "" {
+				parts = append(parts, strings.TrimSpace(*part))
+			}
+		}
+		column := strings.Join(parts, ".")
+		if _, ok := seen[column]; ok || column == "" {
+			continue
+		}
+		seen[column] = struct{}{}
+		columns = append(columns, column)
+	}
+	if len(columns) == 0 {
+		return append(blocks, lines[0]+"\n（無法載入欄位，請開啟工單查看）")
+	}
+	for index, column := range columns {
+		if index == larkSensitiveColumnsLimit {
+			lines = append(lines, fmt.Sprintf("…另有 %d 個欄位，請開啟工單查看", len(columns)-larkSensitiveColumnsLimit))
+			break
+		}
+		lines = append(lines, "- "+escapeLarkCardText(column))
+	}
+	return append(blocks, strings.Join(lines, "\n"))
+}
+
+// withLarkAccessReviewBlocks adds larkAccessReviewBlocks to the first card of a ticket whose scopes are at hand.
+func withLarkAccessReviewBlocks(card *notification.Card, ticket *model.Ticket, scopes []model.TicketScope) *notification.Card {
+	if card != nil {
+		card.MarkdownBlocks = append(card.MarkdownBlocks, larkAccessReviewBlocks(ticket, scopes, true)...)
+	}
+	return card
+}
+
+// larkAccessReviewBlocksFor is larkAccessReviewBlocks for a saved ticket: it reads the ticket's scopes.
+func (h *TicketHandler) larkAccessReviewBlocksFor(ctx context.Context, ticket *model.Ticket, expanded bool) []string {
+	if h == nil || ticket == nil {
+		return nil
+	}
+	var scopes []model.TicketScope
+	if ticket.TicketType == model.TicketTypeSensitiveQueryAccess && h.tickets != nil {
+		scopes, _ = h.tickets.ListScopes(ctx, ticket.ID)
+	}
+	return larkAccessReviewBlocks(ticket, scopes, !expanded)
+}
+
+// applyLarkAccessReviewInfo adds larkAccessReviewBlocks to a card of a saved access ticket.
+func (h *TicketHandler) applyLarkAccessReviewInfo(ctx context.Context, ticket *model.Ticket, card *notification.Card, expanded bool) {
+	if card == nil {
+		return
+	}
+	card.MarkdownBlocks = append(card.MarkdownBlocks, h.larkAccessReviewBlocksFor(ctx, ticket, expanded)...)
 }
 
 func larkDurationLabel(minutes int) string {
@@ -674,6 +754,7 @@ func (h *TicketHandler) resendLarkTicketCard(ctx context.Context, ticket *model.
 		return
 	}
 	h.applyLarkExecutionState(ctx, ticket, card, stage, handled, false)
+	h.applyLarkAccessReviewInfo(ctx, ticket, card, false)
 	// The new card is sent in the background and replaces this record only once it is delivered. Retire the
 	// old card first, so the syncs in between (every progress update of a running tool) do not send it again,
 	// and a delivery that fails (no Lark account, blocked bot) is not retried on every sync.

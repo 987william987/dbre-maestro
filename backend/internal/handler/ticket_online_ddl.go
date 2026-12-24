@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -241,6 +242,7 @@ func writeOnlineDDLError(w http.ResponseWriter, err error) {
 		{onlineddl.ErrInvalidTransition, http.StatusConflict, "This action is not possible in the run's current state (for example pausing a run that has already finished). Reload the ticket to see the current state."},
 		{onlineddl.ErrInvalidParameters, http.StatusUnprocessableEntity, "The request or the tool parameters are not valid. Check each value against its allowed range, or use the standard preset."},
 		{onlineddl.ErrUnsupportedStatement, http.StatusUnprocessableEntity, "gh-ost / pt-osc can only run a single-table ALTER TABLE on MySQL, and this is something else. Run this statement natively."},
+		{onlineddl.ErrPartitionNativeOnly, http.StatusUnprocessableEntity, "This statement works on existing partitions (for example DROP, TRUNCATE or ADD PARTITION). gh-ost / pt-osc would report success without removing or changing the data, so it can only run natively. Choose native for it."},
 		{onlineddl.ErrPreflightChanged, http.StatusUnprocessableEntity, "The table or the tool environment changed since it was last checked. Run the dry-run again, then execute."},
 		{onlineddl.ErrModeDisabled, http.StatusUnprocessableEntity, "This tool is not enabled on this platform. Ask an administrator to enable it in Settings, or choose another mode."},
 		{onlineddl.ErrControlNotSupported, http.StatusUnprocessableEntity, "This run does not support that action: pt-osc parameters cannot be changed while it runs, and native statements cannot be paused. Wait for it to finish, or cancel it."},
@@ -250,6 +252,10 @@ func writeOnlineDDLError(w http.ResponseWriter, err error) {
 			status, code, message = known.status, known.err.Error(), known.message
 			break
 		}
+	}
+	if status == http.StatusInternalServerError && !errors.Is(err, context.Canceled) {
+		// The answer stays generic; without this line a server error here left no trace of its cause.
+		slog.Error("online ddl request failed", "err", err)
 	}
 	planError(w, status, code, message)
 }

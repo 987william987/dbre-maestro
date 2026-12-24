@@ -173,7 +173,7 @@ func (c *ticketOnlineDDLCoordinator) preparePlan(ctx context.Context, ticket *mo
 	if adapter == nil {
 		return onlineddl.Statement{}, "", "", nil, onlineddl.ErrInvalidParameters
 	}
-	statement, err := onlineddl.ParseApprovedAlter(execution.SQLStmt, strings.TrimSpace(*ticket.DatabaseName))
+	statement, err := onlineddl.ParseToolAlter(execution.SQLStmt, strings.TrimSpace(*ticket.DatabaseName))
 	if err != nil {
 		return onlineddl.Statement{}, "", "", nil, err
 	}
@@ -434,7 +434,7 @@ func (h *TicketHandler) queueOnlineDDL(ctx context.Context, ticket *model.Ticket
 }
 
 func onlineDDLQueueErrorCode(err error) string {
-	for _, candidate := range []error{onlineddl.ErrModeDisabled, onlineddl.ErrUnsupportedStatement, onlineddl.ErrPreflightChanged, onlineddl.ErrToolUnavailable, onlineddl.ErrConflict, onlineddl.ErrInvalidParameters, onlineddl.ErrStaleVersion} {
+	for _, candidate := range []error{onlineddl.ErrModeDisabled, onlineddl.ErrUnsupportedStatement, onlineddl.ErrPartitionNativeOnly, onlineddl.ErrPreflightChanged, onlineddl.ErrToolUnavailable, onlineddl.ErrConflict, onlineddl.ErrInvalidParameters, onlineddl.ErrStaleVersion} {
 		if errors.Is(err, candidate) {
 			return candidate.Error()
 		}
@@ -452,7 +452,7 @@ var _ ticketOnlineDDLQueue = (*ticketOnlineDDLCoordinator)(nil)
 func onlineDDLEligibleExecutions(executions []model.TicketExecution, database string) []uint64 {
 	eligible := []uint64{}
 	for _, execution := range executions {
-		if _, err := onlineddl.ParseApprovedAlter(execution.SQLStmt, database); err == nil {
+		if _, err := onlineddl.ParseToolAlter(execution.SQLStmt, database); err == nil {
 			eligible = append(eligible, execution.ID)
 		}
 	}

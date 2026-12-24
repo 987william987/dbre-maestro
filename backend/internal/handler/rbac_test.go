@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -398,22 +399,12 @@ func TestAuthGroupHandlerList(t *testing.T) {
 	mock.ExpectQuery(`SELECT id, group_key, name, description, is_system, is_protected`).
 		WillReturnRows(authGroupRows())
 
-	for _, group := range []model.AuthGroup{
-		model.AuthGroupDeveloper,
-		model.AuthGroupReviewer,
-		model.AuthGroupDBA,
-		model.AuthGroupAdmin,
-	} {
-		mock.ExpectQuery(`SELECT DISTINCT u\.\*`).
-			WithArgs(group, sqlmock.AnyArg(), group, sqlmock.AnyArg()).
-			WillReturnRows(sqlmock.NewRows([]string{"id", "username", "email", "password", "is_setup", "is_protected", "is_active", "created_at", "updated_at"}))
-		mock.ExpectQuery(`SELECT p\.permission_key`).
-			WithArgs(sqlmock.AnyArg()).
-			WillReturnRows(sqlmock.NewRows([]string{"permission_key"}))
-		mock.ExpectQuery(`SELECT db_connection_id`).
-			WithArgs(sqlmock.AnyArg()).
-			WillReturnRows(sqlmock.NewRows([]string{"db_connection_id"}))
-	}
+	mock.ExpectQuery(`SELECT m\.membership_group_key, u\.\*`).
+		WillReturnRows(sqlmock.NewRows([]string{"membership_group_key", "id", "username"}))
+	mock.ExpectQuery(`SELECT agp\.auth_group_id, p\.permission_key`).
+		WillReturnRows(sqlmock.NewRows([]string{"auth_group_id", "permission_key"}))
+	mock.ExpectQuery(`SELECT auth_group_id, db_connection_id`).
+		WillReturnRows(sqlmock.NewRows([]string{"auth_group_id", "db_connection_id"}))
 
 	req := routeRequest(http.MethodGet, "/auth-groups")
 	rec := httptest.NewRecorder()
@@ -446,17 +437,18 @@ func TestAuthGroupHandlerListIncludesMembers(t *testing.T) {
 
 	mock.ExpectQuery(`SELECT id, group_key, name, description, is_system, is_protected`).
 		WillReturnRows(authGroupRows())
-	for index, group := range []model.AuthGroup{model.AuthGroupDeveloper, model.AuthGroupReviewer, model.AuthGroupDBA, model.AuthGroupAdmin} {
-		members := sqlmock.NewRows([]string{"id", "username", "email", "password", "is_setup", "is_protected", "is_active", "created_at", "updated_at"})
-		if index == 0 {
-			members = userRows()
-		}
-		mock.ExpectQuery(`SELECT DISTINCT u\.\*`).
-			WithArgs(group, sqlmock.AnyArg(), group, sqlmock.AnyArg()).
-			WillReturnRows(members)
-		mock.ExpectQuery(`SELECT p\.permission_key`).WillReturnRows(sqlmock.NewRows([]string{"permission_key"}))
-		mock.ExpectQuery(`SELECT db_connection_id`).WillReturnRows(sqlmock.NewRows([]string{"db_connection_id"}))
-	}
+	// Three queries serve every group; the number must not grow with the groups.
+	now := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	mock.ExpectQuery(`SELECT m\.membership_group_key, u\.\*`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"membership_group_key", "id", "username", "email", "is_protected", "is_active", "created_at", "updated_at"}).
+			AddRow(string(model.AuthGroupDeveloper), 7, "alice", "alice@example.com", 0, 1, now, now).
+			AddRow(string(model.AuthGroupDeveloper), 8, "bob", "bob@example.com", 0, 1, now, now).
+			AddRow(string(model.AuthGroupDBA), 7, "alice", "alice@example.com", 0, 1, now, now))
+	mock.ExpectQuery(`SELECT agp\.auth_group_id, p\.permission_key`).
+		WillReturnRows(sqlmock.NewRows([]string{"auth_group_id", "permission_key"}).AddRow(1, "tickets.apply").AddRow(1, "tickets.read"))
+	mock.ExpectQuery(`SELECT auth_group_id, db_connection_id`).
+		WillReturnRows(sqlmock.NewRows([]string{"auth_group_id", "db_connection_id"}).AddRow(1, 11))
 
 	rec := httptest.NewRecorder()
 	handler.List(rec, routeRequest(http.MethodGet, "/auth-groups"))
@@ -480,9 +472,21 @@ func TestAuthGroupHandlerListIncludesMembers(t *testing.T) {
 	if len(got.AuthGroups) != 4 {
 		t.Fatalf("groups = %d, want 4", len(got.AuthGroups))
 	}
-	first := got.AuthGroups[0]
-	if len(first.Users) == 0 || first.UserCount != len(first.Users) || first.Users[0].Username == "" {
-		t.Fatalf("first group members = %+v (user_count %d)", first.Users, first.UserCount)
+	members := map[string][]string{}
+	for _, group := range got.AuthGroups {
+		if group.UserCount != len(group.Users) {
+			t.Fatalf("%s: user_count %d but %d users", group.Name, group.UserCount, len(group.Users))
+		}
+		for _, user := range group.Users {
+			members[group.Name] = append(members[group.Name], user.Username)
+		}
+	}
+	// Each group gets its own members, and a user in two groups appears in both.
+	if !slices.Equal(members["developer"], []string{"alice", "bob"}) || !slices.Equal(members["dba"], []string{"alice"}) || len(members) != 2 {
+		t.Fatalf("members by group = %v", members)
+	}
+	if !strings.Contains(rec.Body.String(), `"permissions":["tickets.apply","tickets.read"]`) || !strings.Contains(rec.Body.String(), `"db_connection_ids":[11]`) {
+		t.Fatalf("first group's permissions or DB scope missing: %s", rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), `"users":null`) {
 		t.Fatalf("a group without members must return [], body = %s", rec.Body.String())

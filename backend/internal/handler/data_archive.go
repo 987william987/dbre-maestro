@@ -106,6 +106,14 @@ func writeDataArchiveFailure(w http.ResponseWriter, err error, message string) {
 		dataArchiveError(w, http.StatusUnprocessableEntity, validation.Code, validation.Message)
 		return
 	}
+	if refusal, ok := statementRefusal(err); ok {
+		dataArchiveError(w, http.StatusUnprocessableEntity, "statement_rejected", "MySQL rejected the condition: "+refusal+". Fix the WHERE clause and preview again.")
+		return
+	}
+	if status, refusal, ok := targetRefusal(err); ok {
+		dataArchiveError(w, status, "metadata_query_failed", refusal)
+		return
+	}
 	dataArchiveError(w, http.StatusBadGateway, "metadata_query_failed", message)
 }
 

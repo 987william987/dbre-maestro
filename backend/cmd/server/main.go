@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -101,6 +102,21 @@ func isExportDownloadPath(path string) bool {
 		(strings.HasPrefix(path, "/api/exports/") && strings.HasSuffix(path, "/download"))
 }
 
+// statusClientClosedRequest is the conventional code for a request the client gave up on.
+const statusClientClosedRequest = 499
+
+// loggedRequestStatus is the status to record for a request. A browser that aborts its own request (a page
+// that refreshes every second cancels the refresh still in flight, a poll stops when the user navigates
+// away) cancels the request context; the handler's database call then fails and it answers 5xx to a client
+// that is no longer there. Nobody saw that error and nothing is wrong with the server, so it is recorded as
+// a closed request and does not count as a server failure.
+func loggedRequestStatus(status int, requestErr error) int {
+	if status >= 500 && errors.Is(requestErr, context.Canceled) {
+		return statusClientClosedRequest
+	}
+	return status
+}
+
 func redactingRequestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -111,6 +127,7 @@ func redactingRequestLogger(next http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
+			status = loggedRequestStatus(status, r.Context().Err())
 			slog.Info("request complete",
 				"method", r.Method,
 				"path", redactedRequestURI(r),
@@ -399,7 +416,7 @@ func main() {
 	}
 	dbConnH := handler.NewDBConnectionHandler(dbConnRepo, userRepo, authGroupRepo, auditRepo, handler.WithDBConnectionHandlerHostPolicy(dbConnectionHostPolicy), handler.WithDBConnectionHandlerSettings(settingsRepo), handler.WithDBConnectionHandlerMetadata(dbMetadataRepo))
 	exportH := handler.NewExportHandler(exportRepo, ticketRepo, dbConnRepo, userRepo, auditRepo, settingsRepo, queryAccessRepo, maskingRuleRepo, whitelistRepo, maskingEngine, notifRepo, eventBroker, larkDispatcher, cfg.AppBaseURL, cfg.JWTSecret)
-	auditH := handler.NewAuditHandler(auditRepo)
+	auditH := handler.NewAuditHandler(auditRepo, dbConnRepo)
 	maskingRuleH := handler.NewMaskingRuleHandler(maskingRuleRepo, auditRepo, masking.GlobalCache())
 	redisSensitivePrefixH := handler.NewRedisSensitiveKeyPrefixHandler(redisSensitivePrefixRepo, dbConnRepo, auditRepo)
 	sqlReviewRuleH := handler.NewSQLReviewRuleHandler(sqlReviewRuleRepo, auditRepo)
@@ -448,7 +465,7 @@ func main() {
 
 	// Background scheduler: poll every 30s for due scheduled tickets
 	go runScheduler(ticketRepo, dbConnRepo, ticketH)
-	go runAuthCleanup(sessionRepo, larkLoginRepo, ssoLoginRepo)
+	go runAuthCleanup(sessionRepo, larkLoginRepo, ssoLoginRepo, mfaChallengeRepo)
 	go runScheduledSQLReportScheduler(scheduledReportH)
 	go runSlowQueryJobScheduler(slowQueryJobs)
 	go inventoryJob.Start(context.Background())
@@ -995,7 +1012,8 @@ const (
 	// How long a revoked or expired session row is kept. Refresh tokens live 7
 	// days, so after this a replayed token is long expired anyway.
 	sessionRetention = 30 * 24 * time.Hour
-	// Lark/SSO login attempts are only useful for the minutes a sign-in takes.
+	// Lark/SSO login attempts and MFA challenges are only useful for the
+	// minutes a sign-in takes.
 	loginStateRetention   = 24 * time.Hour
 	authCleanupInterval   = 24 * time.Hour
 	authCleanupBatchSize  = 1000
@@ -1003,10 +1021,10 @@ const (
 )
 
 // runAuthCleanup removes auth rows nothing else deletes: sessions that stopped
-// being usable more than sessionRetention ago, and Lark/SSO login attempts
-// that expired more than loginStateRetention ago. It runs shortly after start
+// being usable more than sessionRetention ago, and Lark/SSO login attempts and
+// MFA challenges that expired more than loginStateRetention ago. It runs shortly after start
 // and then once a day.
-func runAuthCleanup(sessions *repository.SessionRepo, larkLogins *repository.LarkLoginRepo, ssoLogins *repository.SSOLoginRepo) {
+func runAuthCleanup(sessions *repository.SessionRepo, larkLogins *repository.LarkLoginRepo, ssoLogins *repository.SSOLoginRepo, mfaChallenges *repository.MFAChallengeRepo) {
 	time.Sleep(time.Minute)
 	for {
 		now := time.Now()
@@ -1018,6 +1036,7 @@ func runAuthCleanup(sessions *repository.SessionRepo, larkLogins *repository.Lar
 			{"sessions", sessions.PurgeStale, now.Add(-sessionRetention)},
 			{"lark_login_states", larkLogins.PurgeExpired, now.Add(-loginStateRetention)},
 			{"sso_login_states", ssoLogins.PurgeExpired, now.Add(-loginStateRetention)},
+			{"mfa_challenges", mfaChallenges.PurgeExpired, now.Add(-loginStateRetention)},
 		} {
 			deleted, err := purgeInBatches(context.Background(), target.purge, target.cutoff, authCleanupBatchSize, authCleanupBatchPause)
 			if err != nil {
@@ -1146,17 +1165,11 @@ func requireSQLEditorSensitiveApply(next http.Handler) http.Handler {
 func requireSensitiveReview(next http.Handler) http.Handler {
 	return middleware.RequirePermission("sql_editor.sensitive_review")(next)
 }
-func requireSQLEditorExportReview(next http.Handler) http.Handler {
-	return middleware.RequirePermission("sql_editor.export_review")(next)
-}
 func requireTicketsApply(next http.Handler) http.Handler {
 	return middleware.RequirePermission("tickets.apply")(next)
 }
 func requireTicketsRead(next http.Handler) http.Handler {
 	return middleware.RequirePermission("tickets.read")(next)
-}
-func requireTicketsReview(next http.Handler) http.Handler {
-	return middleware.RequirePermission("tickets.review")(next)
 }
 func requireTicketsExecute(next http.Handler) http.Handler {
 	return middleware.RequirePermission("tickets.execute")(next)

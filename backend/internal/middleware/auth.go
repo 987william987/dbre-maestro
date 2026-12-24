@@ -19,6 +19,11 @@ const (
 	CtxUsername    contextKey = "username"
 	CtxSessionID   contextKey = "session_id"
 	CtxPermissions contextKey = "permissions"
+	// ctxActiveUser is the user row RequireActiveUser read, so InjectPermissions does not read it again.
+	ctxActiveUser contextKey = "active_user"
+	// ctxAllPermissions is what InjectPermissions found out about the requesting user on the way to the
+	// permission list.
+	ctxAllPermissions contextKey = "all_permissions"
 )
 
 func RequireAuth(secret []byte, bearer BearerAuthenticator) func(http.Handler) http.Handler {
@@ -86,7 +91,7 @@ func RequireActiveUser(users *repository.UserRepo) func(http.Handler) http.Handl
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxActiveUser, user)))
 		})
 	}
 }
@@ -123,6 +128,23 @@ func UsernameFromCtx(ctx context.Context) string {
 func SessionIDFromCtx(ctx context.Context) uint64 {
 	v, _ := ctx.Value(CtxSessionID).(uint64)
 	return v
+}
+
+type allPermissionsAnswer struct {
+	userID uint64
+	value  bool
+}
+
+// KnownHasAllPermissions reports whether the request middleware already determined that userID has all
+// permissions. ok is false for any other user and for requests that did not pass InjectPermissions after
+// RequireActiveUser; callers then ask the database. The answer was read while handling this request, so it
+// is as fresh as a new read would be; checks that guard a change still read the database themselves.
+func KnownHasAllPermissions(ctx context.Context, userID uint64) (value, ok bool) {
+	answer, found := ctx.Value(ctxAllPermissions).(allPermissionsAnswer)
+	if !found || userID == 0 || answer.userID != userID {
+		return false, false
+	}
+	return answer.value, true
 }
 
 func PermissionsFromCtx(ctx context.Context) []string {

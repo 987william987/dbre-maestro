@@ -29,6 +29,7 @@ import (
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/redis/go-redis/v9"
 )
@@ -116,6 +117,28 @@ type sqlQueryExecutionOptions struct {
 	UserID           uint64
 	Registry         *activeSQLQueryRegistry
 	CancelDBOpener   sqlCancelDBOpener
+	// RowSink, when set, receives the rows of the last statement as they are read instead of having them
+	// collected: the returned result then carries the columns and no rows. A result of any size uses the
+	// same memory. Column origins are not resolved, so the rows cannot be masked afterwards.
+	RowSink *queryRowSink
+}
+
+// queryRowSink takes a result set row by row. Header is called once, before the first row and also when
+// there are no rows. An error from either stops the statement and is returned to the caller.
+type queryRowSink struct {
+	Header func(columns []string) error
+	Row    func(values []any) error
+}
+
+// lastStatementIndex is the index of the last non-empty statement, the one whose result is returned.
+func lastStatementIndex(statements []string) int {
+	last := -1
+	for i, statement := range statements {
+		if strings.TrimSpace(statement) != "" {
+			last = i
+		}
+	}
+	return last
 }
 
 type activeSQLQuery struct {
@@ -726,7 +749,7 @@ func (h *QueryHandler) CreateSensitiveAccessTicket(w http.ResponseWriter, r *htt
 			NotifType:    "ticket_needs_admin_attention",
 			Title:        "工單需要管理員處理",
 			Body:         body,
-			LarkCard: buildLarkTicketCard(
+			LarkCard: withLarkAccessReviewBlocks(buildLarkTicketCard(
 				r.Context(),
 				h.settings,
 				h.dbConns,
@@ -736,7 +759,7 @@ func (h *QueryHandler) CreateSensitiveAccessTicket(w http.ResponseWriter, r *htt
 				"工單需要管理員處理",
 				"ticket_needs_admin_attention",
 				exportTicketStateLabel(ticket.Status),
-			),
+			), ticket, analysis.Scopes),
 		})
 		publishTicketRealtimeEvent(r.Context(), h.broker, ticket, resolution, &userID)
 		jsonCreated(w, map[string]any{
@@ -779,7 +802,7 @@ func (h *QueryHandler) CreateSensitiveAccessTicket(w http.ResponseWriter, r *htt
 		NotifType:    "ticket_pending_review",
 		Title:        exportPendingReviewTitle(),
 		Body:         body,
-		LarkCard: buildLarkTicketCard(
+		LarkCard: withLarkAccessReviewBlocks(buildLarkTicketCard(
 			r.Context(),
 			h.settings,
 			h.dbConns,
@@ -789,7 +812,7 @@ func (h *QueryHandler) CreateSensitiveAccessTicket(w http.ResponseWriter, r *htt
 			exportPendingReviewTitle(),
 			"ticket_pending_review",
 			exportTicketStateLabel(model.TicketStatusPendingReview),
-		),
+		), ticket, analysis.Scopes),
 	})
 	publishTicketRealtimeEvent(r.Context(), h.broker, ticket, resolution, &userID)
 
@@ -1029,14 +1052,19 @@ func executeSQLQuery(
 	threadID := currentMySQLConnectionID(ctx, pinnedConn)
 
 	statements := splitSQLStatementsForLimit(sqlStr)
+	last := lastStatementIndex(statements)
 	var result *masking.QueryResult
-	for _, statement := range statements {
+	for i, statement := range statements {
 		trimmed := strings.TrimSpace(statement)
 		if trimmed == "" {
 			continue
 		}
 
-		statementResult, err := executeSingleSQLStatement(ctx, pinnedConn, conn, trimmed, queryCtx, threadID, options)
+		statementOptions := options
+		if i != last {
+			statementOptions.RowSink = nil
+		}
+		statementResult, err := executeSingleSQLStatement(ctx, pinnedConn, conn, trimmed, queryCtx, threadID, statementOptions)
 		if err != nil {
 			return nil, err
 		}
@@ -1087,13 +1115,18 @@ func executePostgresQuery(
 		pgxConn := driverConn.(*stdlib.Conn).Conn()
 		backendPID := uint64(pgxConn.PgConn().PID())
 		statements := splitSQLStatementsForLimit(sqlStr)
-		for _, statement := range statements {
+		last := lastStatementIndex(statements)
+		for i, statement := range statements {
 			trimmed := strings.TrimSpace(statement)
 			if trimmed == "" {
 				continue
 			}
 
-			queryResult, err := executeSinglePostgresStatement(ctx, pgxConn, connModel, trimmed, queryCtx, backendPID, options)
+			statementOptions := options
+			if i != last {
+				statementOptions.RowSink = nil
+			}
+			queryResult, err := executeSinglePostgresStatement(ctx, pgxConn, connModel, trimmed, queryCtx, backendPID, statementOptions)
 			if err != nil {
 				return err
 			}
@@ -1183,6 +1216,13 @@ func executeSingleSQLStatement(
 		Dependencies: dependencies,
 		Rows:         make([][]any, 0),
 	}
+	sink := options.RowSink
+	if sink != nil {
+		if err := sink.Header(result.Columns); err != nil {
+			rows.Close()
+			return nil, err
+		}
+	}
 	for rows.Next() {
 		vals := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -1195,6 +1235,13 @@ func executeSingleSQLStatement(
 		for i, v := range vals {
 			vals[i] = queryResultCellValueForDatabaseType(v, databaseTypes[i])
 		}
+		if sink != nil {
+			if err := sink.Row(vals); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			continue
+		}
 		result.Rows = append(result.Rows, vals)
 	}
 	if err := rows.Err(); err != nil {
@@ -1203,6 +1250,9 @@ func executeSingleSQLStatement(
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	if sink != nil {
+		return result, nil
 	}
 
 	if !isMySQLMetadataStatement(statement) && shouldResolveMySQLOrigins(cols) {
@@ -1482,14 +1532,45 @@ func executeSinglePostgresStatement(
 		}()
 	}
 
-	rows, err := pgxConn.Query(statementCtx, statement)
+	rows, err := pgxConn.Query(statementCtx, statement, postgresResultFormats)
 	if err != nil {
 		return nil, err
 	}
 
+	if options.RowSink != nil {
+		return streamPostgresQueryResult(rows, options.RowSink)
+	}
 	return collectPostgresQueryResult(statementCtx, rows, connModel, queryCtx, func(ctx context.Context, fields []pgconn.FieldDescription) ([]masking.ColumnOrigin, error) {
 		return resolvePostgresOrigins(ctx, pgxConn, fields)
 	})
+}
+
+// streamPostgresQueryResult hands each row to the sink as it is read, with the same cell values
+// collectPostgresQueryResult produces.
+func streamPostgresQueryResult(rows pgx.Rows, sink *queryRowSink) (*masking.QueryResult, error) {
+	defer rows.Close()
+	fieldDescriptions := rows.FieldDescriptions()
+	columns := make([]string, len(fieldDescriptions))
+	for i, field := range fieldDescriptions {
+		columns[i] = field.Name
+	}
+	result := &masking.QueryResult{Columns: buildDisplayColumns(columns, nil), RawColumns: columns, Rows: make([][]any, 0)}
+	if err := sink.Header(result.Columns); err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		values, err := postgresRowCells(rows, fieldDescriptions)
+		if err != nil {
+			return nil, err
+		}
+		if err := sink.Row(values); err != nil {
+			return nil, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func collectPostgresQueryResult(
@@ -1507,13 +1588,10 @@ func collectPostgresQueryResult(
 
 	resultRows := make([][]any, 0)
 	for rows.Next() {
-		values, err := rows.Values()
+		values, err := postgresRowCells(rows, fieldDescriptions)
 		if err != nil {
 			rows.Close()
 			return nil, err
-		}
-		for i, value := range values {
-			values[i] = queryResultCellValueForPostgresField(value, fieldDescriptions[i])
 		}
 		resultRows = append(resultRows, values)
 	}
@@ -1551,6 +1629,9 @@ func queryResultCellValueForDatabaseType(value any, databaseType string) any {
 		return string(v)
 	case time.Time:
 		return v.Format(time.RFC3339Nano)
+	case [16]byte:
+		// A uuid decoded from the binary format.
+		return fmt.Sprintf("%x-%x-%x-%x-%x", v[0:4], v[4:6], v[6:8], v[8:10], v[10:16])
 	case driver.Valuer:
 		driverValue, err := v.Value()
 		if err != nil {
@@ -1560,6 +1641,76 @@ func queryResultCellValueForDatabaseType(value any, databaseType string) any {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// postgresTextResultOIDs asks PostgreSQL to send these types as text. pgx decodes them into Go maps, slices and
+// structs, and printing those gave values nobody can use: a JSON object as "map[k:1]", an array as "[1 2 3]"
+// with its dimensions lost, a uuid as a list of 16 numbers, a range as "{1 10 i e true}". The server's own text
+// is what psql shows and what can be loaded back.
+var postgresTextResultOIDs = func() pgx.QueryResultFormatsByOID {
+	formats := pgx.QueryResultFormatsByOID{}
+	for _, oid := range []uint32{
+		pgtype.JSONOID, pgtype.JSONBOID, pgtype.UUIDOID,
+		pgtype.XMLArrayOID, pgtype.JSONArrayOID, pgtype.XID8ArrayOID, pgtype.LineArrayOID, pgtype.CIDRArrayOID,
+		pgtype.CircleArrayOID, pgtype.BoolArrayOID, pgtype.QCharArrayOID, pgtype.NameArrayOID, pgtype.Int2ArrayOID,
+		pgtype.Int4ArrayOID, pgtype.TextArrayOID, pgtype.TIDArrayOID, pgtype.ByteaArrayOID, pgtype.XIDArrayOID,
+		pgtype.CIDArrayOID, pgtype.BPCharArrayOID, pgtype.VarcharArrayOID, pgtype.Int8ArrayOID, pgtype.PointArrayOID,
+		pgtype.LsegArrayOID, pgtype.PathArrayOID, pgtype.BoxArrayOID, pgtype.Float4ArrayOID, pgtype.Float8ArrayOID,
+		pgtype.PolygonArrayOID, pgtype.OIDArrayOID, pgtype.ACLItemArrayOID, pgtype.MacaddrArrayOID, pgtype.InetArrayOID,
+		pgtype.TimestampArrayOID, pgtype.DateArrayOID, pgtype.TimeArrayOID, pgtype.TimestamptzArrayOID,
+		pgtype.IntervalArrayOID, pgtype.NumericArrayOID, pgtype.TimetzArrayOID, pgtype.BitArrayOID, pgtype.VarbitArrayOID,
+		pgtype.RecordArrayOID, pgtype.UUIDArrayOID, pgtype.TSVectorArrayOID, pgtype.JSONBArrayOID, pgtype.JSONPathArrayOID,
+		pgtype.DaterangeOID, pgtype.DaterangeArrayOID, pgtype.Int4rangeOID, pgtype.Int4rangeArrayOID,
+		pgtype.NumrangeOID, pgtype.NumrangeArrayOID, pgtype.TsrangeOID, pgtype.TsrangeArrayOID,
+		pgtype.TstzrangeOID, pgtype.TstzrangeArrayOID, pgtype.Int8rangeOID, pgtype.Int8rangeArrayOID,
+		pgtype.Int4multirangeOID, pgtype.NummultirangeOID, pgtype.TsmultirangeOID, pgtype.TstzmultirangeOID,
+		pgtype.DatemultirangeOID, pgtype.Int8multirangeOID,
+	} {
+		formats[oid] = pgx.TextFormatCode
+	}
+	return formats
+}()
+
+// postgresResultFormats is what every PostgreSQL query asks for: the text types above, and for all other
+// types the format pgx picks on its own. Passing a by-OID list makes pgx request text for every type the
+// list leaves out, which would change how timestamps and other binary-decoded types come back, so the
+// defaults are written out here.
+var postgresResultFormats = func() pgx.QueryResultFormatsByOID {
+	formats := pgx.QueryResultFormatsByOID{}
+	defaults := pgtype.NewMap()
+	for oid := uint32(1); oid < 10000; oid++ {
+		if defaults.FormatCodeForOID(oid) == pgx.BinaryFormatCode {
+			formats[oid] = pgx.BinaryFormatCode
+		}
+	}
+	for oid, format := range postgresTextResultOIDs {
+		formats[oid] = format
+	}
+	return formats
+}()
+
+// postgresRowCells returns the current row as the values shown to the user. Types listed in
+// postgresTextResultOIDs keep the text PostgreSQL sent; every other type is rendered as before.
+func postgresRowCells(rows pgx.Rows, fields []pgconn.FieldDescription) ([]any, error) {
+	values, err := rows.Values()
+	if err != nil {
+		return nil, err
+	}
+	raw := rows.RawValues()
+	for i, value := range values {
+		if i < len(raw) && i < len(fields) && fields[i].Format == pgx.TextFormatCode {
+			if _, asText := postgresTextResultOIDs[fields[i].DataTypeOID]; asText {
+				if raw[i] == nil {
+					values[i] = nil
+				} else {
+					values[i] = string(raw[i])
+				}
+				continue
+			}
+		}
+		values[i] = queryResultCellValueForPostgresField(value, fields[i])
+	}
+	return values, nil
 }
 
 func queryResultCellValueForPostgresField(value any, field pgconn.FieldDescription) any {

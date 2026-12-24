@@ -91,27 +91,6 @@ func (r *QueryAccessRepo) ListTicketItems(ctx context.Context, ticketID uint64) 
 	return items, nil
 }
 
-func (r *QueryAccessRepo) CreateGrantsForTicket(ctx context.Context, ticketID, subjectID, actorID uint64, expiresAt *time.Time) error {
-	tx, err := r.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin create query access grants tx: %w", err)
-	}
-	defer func() {
-		if tx != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	if err := r.createGrantsForTicketTx(ctx, tx, ticketID, subjectID, actorID, expiresAt); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit create query access grants tx: %w", err)
-	}
-	tx = nil
-	return nil
-}
-
 func (r *QueryAccessRepo) ApproveTicket(ctx context.Context, ticketID uint64, fromStatus model.TicketStatus, reviewerID uint64, comment *string, subjectID uint64, expiresAt *time.Time) (bool, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -190,28 +169,6 @@ func (r *QueryAccessRepo) createGrantsForTicketTx(ctx context.Context, tx *sqlx.
 		}
 	}
 	return nil
-}
-
-func (r *QueryAccessRepo) RevokeGrantsByTicket(ctx context.Context, ticketID, actorID uint64) (bool, error) {
-	tx, err := r.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("begin revoke query access grants tx: %w", err)
-	}
-	defer func() {
-		if tx != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	ok, err := r.revokeGrantsByTicketTx(ctx, tx, ticketID, actorID)
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit revoke query access grants tx: %w", err)
-	}
-	tx = nil
-	return ok, nil
 }
 
 func (r *QueryAccessRepo) RevokeTicket(ctx context.Context, ticketID uint64, actorID uint64) (bool, error) {
@@ -527,26 +484,6 @@ func (r *QueryAccessRepo) RevokeRule(ctx context.Context, ruleID, actorID uint64
 	return rows > 0, nil
 }
 
-func (r *QueryAccessRepo) ListActiveGrants(ctx context.Context, subjectID, connectionID uint64) ([]model.QueryAccessGrant, error) {
-	grants := make([]model.QueryAccessGrant, 0)
-	if err := r.db.SelectContext(ctx, &grants,
-		`SELECT id, subject_type, subject_id, connection_id, database_name, table_name, granted_via, source_ticket_id, expires_at, revoked_at, revoked_by, created_by, created_at, updated_at
-		 FROM query_access_grants
-		 WHERE subject_type = 'user'
-		   AND subject_id = ?
-		   AND connection_id = ?
-		   AND revoked_at IS NULL
-		   AND (expires_at IS NULL OR expires_at > ?)
-		 ORDER BY id ASC`,
-		subjectID,
-		connectionID,
-		timeutil.NowUTC(),
-	); err != nil {
-		return nil, fmt.Errorf("list active query access grants: %w", err)
-	}
-	return grants, nil
-}
-
 func normalizeQueryAccessItem(item model.QueryAccessTicketItem) model.QueryAccessTicketItem {
 	item.Effect = normalizeQueryAccessEffect(item.Effect)
 	item.DatabasePattern = normalizePattern(firstNonEmpty(item.DatabasePattern, item.DatabaseName))
@@ -597,15 +534,4 @@ func nullableString(value *string) string {
 		return ""
 	}
 	return *value
-}
-
-func trimmedNullableString(value *string) *string {
-	if value == nil {
-		return nil
-	}
-	trimmed := strings.TrimSpace(*value)
-	if trimmed == "" {
-		return nil
-	}
-	return &trimmed
 }

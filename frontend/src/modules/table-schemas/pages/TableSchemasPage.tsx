@@ -109,7 +109,7 @@ export function TableSchemasPage() {
         <PreviewPanel preview={preview} tab={tab} busy={busy} canSync={canSync} onDownload={() => void download()} onSync={() => setConfirming(true)} />
       </div>
     </section>
-    <SchemaJobsPanel canSync={canSync} refreshKey={jobsRefreshKey} onError={handleJobsError} onNotice={handleJobsNotice} />
+    <SchemaJobsPanel canSync={canSync} refreshKey={jobsRefreshKey} connections={connections} onError={handleJobsError} onNotice={handleJobsNotice} />
     <ConfirmDialog open={confirming} title={t('tableSchemasPage.confirm.title')} description={<>{t('tableSchemasPage.confirm.create', { count: preview?.tables.length ?? 0 })} <span className="font-mono text-ink">{draft.targetDatabase}</span>{t('tableSchemasPage.confirm.warning')}</>} confirmLabel={t('tableSchemasPage.actions.queueSync')} loading={busy} onCancel={() => setConfirming(false)} onConfirm={() => void createJob()} />
   </div>
 }

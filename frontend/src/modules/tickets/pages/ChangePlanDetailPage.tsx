@@ -10,6 +10,7 @@ import type { ChangePlan } from '@/modules/tickets/api'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { ExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
+import { connectionLabel } from '@/shared/lib/connectionLabel'
 
 
 function statusClass(status: string) {
@@ -52,7 +53,7 @@ function ChangePlanItemCard({ item, failedStage }: { item: PlanItem; failedStage
 
   return <div className="rounded-lg border border-border bg-panel-soft p-3">
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-      <p className="min-w-0 text-[11px] text-muted">{item.db_connection_name} · {item.database_name}</p>
+      <p className="min-w-0 text-[11px] text-muted">{connectionLabel(item.db_connection_name, item.db_connection_deleted_at)} · {item.database_name}</p>
     </div>
     <div className={`mt-3 rounded-md border border-border bg-panel ${sqlExpanded ? 'p-3' : 'flex min-h-12 items-center px-3'}`}>
       <ExpandableSql value={item.sql_content} label={`${item.title} SQL`} expanded={sqlExpanded} onExpandedChange={setSQLExpanded} hideWhenCollapsed />

@@ -170,6 +170,10 @@ func writeTableSchemaMetadataError(w http.ResponseWriter, err error, message str
 		tableSchemaError(w, http.StatusBadRequest, stable.Code, stable.Message)
 		return
 	}
+	if status, refusal, ok := targetRefusal(err); ok {
+		tableSchemaError(w, status, tableschema.ErrorMetadataQueryFailed, refusal)
+		return
+	}
 	tableSchemaError(w, http.StatusBadGateway, tableschema.ErrorMetadataQueryFailed, message)
 }
 
@@ -244,6 +248,10 @@ func writeTableSchemaExportError(w http.ResponseWriter, err error, code tablesch
 	}
 	if errors.Is(err, context.Canceled) {
 		tableSchemaError(w, http.StatusRequestTimeout, code, "table schema export was cancelled")
+		return
+	}
+	if status, refusal, ok := targetRefusal(err); ok {
+		tableSchemaError(w, status, code, refusal)
 		return
 	}
 	tableSchemaError(w, http.StatusBadGateway, code, "read or transform table schema failed")
@@ -588,10 +596,6 @@ func (h *TableSchemaHandler) auditSyncJob(r *http.Request, job *model.TableSchem
 		ResourceType: "table_schema_sync_job", ResourceID: &job.ID, IPAddress: clientIP(r),
 		Details: map[string]any{"status": status, "source_connection_id": job.SourceConnectionID, "source_database": job.SourceDatabase, "target_connection_id": job.TargetConnectionID, "target_database": job.TargetDatabase, "table_count": job.TableCount},
 	})
-}
-
-func tableSchemaNotReady(w http.ResponseWriter) {
-	tableSchemaError(w, http.StatusNotImplemented, tableschema.ErrorFeatureNotReady, "table schema endpoint is not available yet")
 }
 
 func tableSchemaError(w http.ResponseWriter, status int, code tableschema.ErrorCode, message string) {

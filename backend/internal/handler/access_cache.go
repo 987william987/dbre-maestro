@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/repository"
 )
@@ -50,6 +51,10 @@ func cachedHasAllPermissions(ctx context.Context, users *repository.UserRepo, us
 		if ok {
 			return value, nil
 		}
+	}
+	// The request middleware already answered this for the requesting user.
+	if value, ok := middleware.KnownHasAllPermissions(ctx, userID); ok {
+		return value, nil
 	}
 	value, err := users.HasAllPermissions(ctx, userID)
 	if err == nil && cache != nil {

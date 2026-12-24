@@ -374,6 +374,15 @@ def target_tables(pattern):
     return [line for line in out.stdout.split() if line]
 
 
+def target_table_definition_reads():
+    """目標 MySQL 啟動以來執行過幾次 SHOW CREATE TABLE（平台每複製一次表結構到影子庫就會讀）。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", "SHOW GLOBAL STATUS LIKE 'Com_show_create_table'"],
+                         capture_output=True, text=True, timeout=30)
+    return int(out.stdout.split()[-1])
+
+
 def persisted_review(ticket_id):
     return ticket_detail(ticket_id).get("review_results") or []
 
@@ -511,6 +520,9 @@ def group_d():
     finally:
         set_rule("high_row_count", *RULE_BASELINE["high_row_count"])
     table_comment_plan()
+    partition_plan()
+    partition_rebuild_plan()
+    mixed_partition_plan()
     plan_driven_execution()
     auto_execution_by_plan()
 
@@ -661,6 +673,81 @@ def table_comment_plan():
           [] if len(items) == 1 and items[0].get("mode") == "native" and items[0].get("status") == "confirmed" and reasons == ["metadata_only"]
           else [f"items={[(i.get('mode'), i.get('status'), (i.get('reasons') or {}).get('reason')) for i in items]}"])
     call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+
+
+def partition_plan():
+    """D6p：分區維護語句只能原生執行（gh-ost／pt-osc 不支援），計畫要自動確認為 Native，不可要求人選方式。
+    testnet 的 TK-20261222-125821000-46BB01：兩句 DROP PARTITION 因沒有探測結果被判為需人工，自動執行沒有啟動。"""
+    s, b = create_ticket("D6p partition plan", "ddl",
+                         "ALTER TABLE t_part DROP PARTITION p1;\nALTER TABLE t_part ADD PARTITION (PARTITION p4 VALUES LESS THAN (40))")
+    if s >= 300:
+        check("D6p 分區維護語句自動確認為 Native", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+    got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+    check("D6p 分區維護語句自動確認為 Native",
+          [] if got == [("native", "confirmed", "partition")] * 2 else [f"items={got}"])
+    # gh-ost／pt-osc 把 ALTER 套在空的新表上再搬資料：DROP／TRUNCATE PARTITION 會回報成功但資料一筆都沒刪
+    # （本機以 gh-ost 1.1.6、pt-osc 3.7.1 實測），所以人也不能把這類語句改成外部工具。
+    if items:
+        ps, pb = call("PUT", f"/tickets/{no}/execution-plan/items/{items[0].get('execution_id')}",
+                      {"mode": "gh-ost", "version": items[0].get("version")})
+        after = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+        check("D6q 刪除分區的語句不可改選外部工具，並說明原因",
+              [] if ps == 422 and (pb or {}).get("code") == "partition_native_only" and after and after[0].get("mode") == "native"
+              else [f"PUT HTTP {ps} {pb}; mode={after[0].get('mode') if after else None}"])
+    if ticket_status(no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+
+
+def partition_rebuild_plan():
+    """D6r：重新切分分區（REORGANIZE 等）會搬動整張表、原生執行期間擋住寫入，不論表大小都自動選外部工具
+    （與其他會擋寫入的 ALTER 相同）；小表想用原生時，執行人可以自己改。這裡的 t_part 只有 3 列。"""
+    s, b = create_ticket("D6r partition rebuild plan", "ddl",
+                         "ALTER TABLE t_part REORGANIZE PARTITION p3 INTO (PARTITION p3a VALUES LESS THAN (25), PARTITION p3 VALUES LESS THAN (30))")
+    if s >= 300:
+        check("D6r 重新切分分區自動選外部工具，可人工改為 Native", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+    got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+    problems = [] if len(got) == 1 and got[0][0] in ("gh-ost", "pt-osc") and got[0][1:] == ("confirmed", "partition_rebuild") else [f"items={got}"]
+    if items and not problems:
+        ps, pb = call("PUT", f"/tickets/{no}/execution-plan/items/{items[0].get('execution_id')}",
+                      {"mode": "native", "version": items[0].get("version")})
+        after = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+        if ps >= 300 or not after or after[0].get("mode") != "native":
+            problems.append(f"switch to native: HTTP {ps} {pb}; mode={after[0].get('mode') if after else None}")
+    check("D6r 重新切分分區自動選外部工具，可人工改為 Native", problems)
+    if ticket_status(no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+
+
+def mixed_partition_plan():
+    """D6u：其他變更與 REMOVE PARTITIONING／PARTITION BY 寫在同一句時，審查的演算法探測要拿得到結果
+    （探測的 ALGORITHM 子句放在語句最前面；放在分區子句後面 MySQL 會回報語法錯誤），計畫依探測結果自動選方式，
+    不可因為沒有探測結果而要求人選。MySQL 對這類語句只支援 COPY，所以審查提示擋寫入、計畫選外部工具。"""
+    sql = "ALTER TABLE t_part ADD COLUMN c INT NOT NULL DEFAULT 0 COMMENT 'c' REMOVE PARTITIONING"
+    _, review = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": "ddl", "db_connection_id": connection_id, "database_name": DB})
+    codes = [i.get("code") for r in (review or {}).get("results") or [] for i in (r.get("issues") or [])]
+    s, b = create_ticket("D6u mixed partition plan", "ddl", sql)
+    if s >= 300:
+        check("D6u 混合分區語句依影子表探測結果自動選執行方式", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+    got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+    ok = "ddl_table_rebuild.copy" in codes and len(got) == 1 and got[0][0] in ("gh-ost", "pt-osc") and got[0][1:] == ("confirmed", "blocks_writes")
+    check("D6u 混合分區語句依影子表探測結果自動選執行方式", [] if ok else [f"review codes={codes} items={got}"])
+    if ticket_status(no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
 
 
 def plan_driven_execution():
@@ -1169,6 +1256,60 @@ def pg_safety(pg_id):
     check("PS4 CREATE INDEX CONCURRENTLY 失敗後指出殘留的 INVALID 索引與處理方式", problems)
 
 
+def mixed_engine_plan(pg_id):
+    """變更計畫跨 MySQL 與 PostgreSQL：MySQL 的 DDL 階段執行完後，計畫要能繼續走到 PostgreSQL 階段。
+
+    含 PostgreSQL 項目的計畫每一輪都會重新預審；已執行的 MySQL DDL 不能再對真實表套一次
+    （Duplicate column），否則計畫會被自己卡成 needs_admin_attention。
+    """
+    plan = {"title": f"{TITLE} PC1 mixed engines", "description": "", "stages": [
+        {"position": 1, "name": "mysql", "items": [{"position": 1, "ticket_type": "ddl", "db_connection_id": connection_id, "database_name": DB, "title": f"{TITLE} PC1 mysql", "description": "",
+                                                    "sql_content": "ALTER TABLE t_order ADD COLUMN pc1_flag TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'mixed engine plan'"}]},
+        {"position": 2, "name": "postgres", "items": [{"position": 1, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app", "title": f"{TITLE} PC1 pg", "description": "",
+                                                       "sql_content": "ALTER TABLE users ADD COLUMN pc1_flag boolean NOT NULL DEFAULT false"}]},
+    ]}
+    label = "PC1 跨 MySQL／PostgreSQL 的變更計畫：等待期間不碰目標庫，MySQL 階段後能走到完成"
+    reads_before_preview = target_table_definition_reads()
+    s, preview = call("POST", "/change-plans/preview", plan)
+    if s != 200:
+        check(label, [f"preview HTTP {s} {json.dumps(preview, ensure_ascii=False)[:300]}"])
+        return
+    plan_id = must(*call("POST", "/change-plans/", {**plan, "preview_hash": preview["preview_hash"]}), "PC1 create plan")["id"]
+    must(*call("POST", f"/change-plans/{plan_id}/submit", {"preview_hash": preview["preview_hash"]}), "PC1 submit plan")
+
+    def read():
+        return must(*call("GET", f"/change-plans/{plan_id}"), "PC1 get plan")
+    problems = []
+    mysql_ticket = str(read()["stages"][0]["items"][0]["ticket_id"])
+    # 計畫等待審批期間，協調程式每 2 秒重新檢查一次；這個檢查不能再到目標 MySQL 讀表結構重驗。
+    before = target_table_definition_reads()
+    if before == reads_before_preview:
+        problems.append("the counter did not see the preview read the target; the check below proves nothing")
+    time.sleep(7)
+    reads = target_table_definition_reads() - before
+    if reads:
+        problems.append(f"the waiting plan read table definitions from the target {reads} times in 7s")
+    approve_and_execute(mysql_ticket)
+    done = wait_for(lambda: ticket_status(mysql_ticket) in ("completed", "failed") and ticket_status(mysql_ticket))
+    if done != "completed":
+        problems.append(f"MySQL stage ticket={done}")
+    wait_for(lambda: read()["stages"][1]["items"][0].get("ticket_id"), 30)
+    time.sleep(7)  # 讓協調程式再跑幾輪（每 2 秒一輪），重審就是在這裡把計畫卡住的
+    plan_now = read()
+    if plan_now["status"] != "active" or plan_now["stages"][1]["status"] != "active":
+        problems.append(f"after the MySQL stage: plan={plan_now['status']} stage2={plan_now['stages'][1]['status']} {plan_now.get('blocked_reason_code') or plan_now.get('failure_code') or ''} {str(plan_now.get('failure_summary') or plan_now.get('blocked_reason') or '')[:200]}")
+    pg_ticket = plan_now["stages"][1]["items"][0].get("ticket_id")
+    if pg_ticket:
+        approve_and_execute(str(pg_ticket))
+        wait_for(lambda: read()["status"] in ("completed", "failed", "needs_admin_attention"), 60)
+    final = read()["status"]
+    if final != "completed":
+        problems.append(f"plan ended as {final}")
+    if pg_query("SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'pc1_flag'") != "1":
+        problems.append("PostgreSQL column was not added")
+    check(label, problems, json.dumps(read(), ensure_ascii=False)[:600])
+
+
 def group_p():
     """PostgreSQL 工單：常用的 DDL／DML 都要能審查並實際執行；不接受的語句要說明原因與下一步。"""
     name = os.environ.get("E2E_PG_CONNECTION_NAME", "sql-review-e2e pg")
@@ -1209,6 +1350,7 @@ def group_p():
         check(label, problems)
 
     pg_safety(pg_id)
+    mixed_engine_plan(pg_id)
 
     for index, (rule, ticket_type, sql) in enumerate(PG_RULE_HITS, 1):
         s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})

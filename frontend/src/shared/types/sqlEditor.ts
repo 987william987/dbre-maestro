@@ -68,6 +68,8 @@ export type MetadataSearchIndexResponse = {
   items: MetadataItem[]
   limit: number
   truncated: boolean
+  /** PostgreSQL databases left out because the read-only account could not open them. */
+  skipped_databases?: string[]
 }
 
 export type MetadataColumn = {

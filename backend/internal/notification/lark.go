@@ -223,10 +223,6 @@ func normalizeReceiveIDType(value string) string {
 	}
 }
 
-func (c *Client) SendFileToRecipient(ctx context.Context, recipient string, filename string, data []byte) SendResult {
-	return c.SendFileToRecipientType(ctx, "open_id", recipient, filename, data)
-}
-
 func (c *Client) SendFileToRecipientType(ctx context.Context, recipientType string, recipient string, filename string, data []byte) SendResult {
 	recipientType = normalizeReceiveIDType(recipientType)
 	recipient = strings.TrimSpace(recipient)

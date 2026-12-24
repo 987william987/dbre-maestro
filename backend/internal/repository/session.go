@@ -86,10 +86,6 @@ func (r *SessionRepo) GetByID(ctx context.Context, id uint64) (*model.Session, e
 	return &s, err
 }
 
-func (r *SessionRepo) ListForUser(ctx context.Context, userID uint64) ([]model.Session, error) {
-	return r.ListForUserLimit(ctx, userID, 0)
-}
-
 func (r *SessionRepo) ListForUserLimit(ctx context.Context, userID uint64, limit int) ([]model.Session, error) {
 	var sessions []model.Session
 	query := `SELECT * FROM sessions WHERE user_id = ? ORDER BY CASE WHEN revoked_at IS NULL AND expires_at > ? THEN 0 ELSE 1 END, created_at DESC`

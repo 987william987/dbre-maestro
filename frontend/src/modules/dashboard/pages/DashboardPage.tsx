@@ -12,6 +12,7 @@ import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
+import { connectionLabel, connectionLabelTitle } from '@/shared/lib/connectionLabel'
 import { getDashboard, type DashboardCount, type DashboardQueryAccessScope, type DashboardResponse, type DashboardTicketSummary, type DashboardUserCount } from '@/modules/dashboard/api'
 import { OperationsTrendChart } from '@/modules/dashboard/components/OperationsTrendChart'
 
@@ -139,10 +140,10 @@ function DistributionBar({ item, total }: { item: DashboardCount; total: number 
   const { t } = useTranslation()
   const pct = total > 0 ? Math.max(4, Math.round((item.count / total) * 100)) : 0
   return (
-    <div className="grid gap-1">
-      <div className="flex items-center justify-between gap-3 text-[12px]">
-        <span className="truncate font-medium text-ink">{formatTicketType(item.key, t)}</span>
-        <span className="text-muted">{formatNumber(item.count)}</span>
+    <div className="grid min-w-0 gap-1">
+      <div className="flex min-w-0 items-center justify-between gap-3 text-[12px]">
+        <span className="min-w-0 truncate font-medium text-ink" title={connectionLabelTitle(formatTicketType(item.key, t), item.deleted_at)}>{connectionLabel(formatTicketType(item.key, t), item.deleted_at)}</span>
+        <span className="shrink-0 text-muted">{formatNumber(item.count)}</span>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-panel-soft">
         <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
@@ -158,8 +159,8 @@ function CountList({ items, empty }: { items: DashboardCount[]; empty?: string }
     return <EmptyBlock size="compact">{empty ?? t('common.noData')}</EmptyBlock>
   }
   return (
-    <div className="grid gap-3">
-      {items.map((item) => <DistributionBar key={item.key} item={item} total={total} />)}
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+      {items.map((item) => <DistributionBar key={`${item.key}|${item.deleted_at ?? ''}`} item={item} total={total} />)}
     </div>
   )
 }

@@ -85,6 +85,8 @@ type ticketCardSyncLock struct {
 type ticketResponse struct {
 	model.Ticket
 	DBConnectionName *string `json:"db_connection_name,omitempty"`
+	// DBConnectionDeletedAt is set when the ticket's connection was deleted; its name may be in use again.
+	DBConnectionDeletedAt *time.Time `json:"db_connection_deleted_at,omitempty"`
 	// DBConnectionType lets the UI format SQL with the target's dialect.
 	DBConnectionType *string `json:"db_connection_type,omitempty"`
 	SubmitterName    string  `json:"submitter_name"`
@@ -337,10 +339,6 @@ func WithTicketHandlerShadowReadonlyPool(manager *pool.CredentialPoolManager, en
 	}
 }
 
-func WithTicketHandlerOnlineDDL(service TicketOnlineDDLService) TicketHandlerOption {
-	return func(h *TicketHandler) { h.onlineDDL = service }
-}
-
 // WithTicketHandlerSlowQuery routes slow_query_status Lark card buttons, which
 // share the ticket card callback endpoint and long connection.
 func WithTicketHandlerSlowQuery(slowQuery *SlowQueryHandler) TicketHandlerOption {
@@ -527,7 +525,7 @@ func (h *TicketHandler) buildTicketNotificationBody(ctx context.Context, ticket 
 	if ticket.DBConnectionID != nil && h.dbConns != nil {
 		conn, err := h.dbConns.GetAnyByID(ctx, *ticket.DBConnectionID)
 		if err == nil && conn != nil {
-			parts = append(parts, fmt.Sprintf("數據庫實例：%s", conn.Name))
+			parts = append(parts, fmt.Sprintf("數據庫實例：%s", connectionDisplayName(conn.Name, conn.DeletedAt)))
 		}
 	}
 	if ticket.DatabaseName != nil && strings.TrimSpace(*ticket.DatabaseName) != "" {
@@ -586,6 +584,7 @@ func (h *TicketHandler) dispatchTicketNotification(
 	)
 	// A pending execution card shows the execution plan and only offers what the plan allows.
 	h.applyLarkExecutionState(ctx, ticket, larkCard, larkTicketCardStageForNotification(policy.NotifType), larkTicketCardHandledForNotification(policy.NotifType), false)
+	h.applyLarkAccessReviewInfo(ctx, ticket, larkCard, false)
 	h.notifications.SendTicket(ctx, ticket, NotificationRoute{
 		RecipientIDs: recipientIDs,
 		ActorID:      actorID,
@@ -2331,6 +2330,7 @@ func (h *TicketHandler) buildTicketResponse(ctx context.Context, ticket *model.T
 		}
 		if conn != nil {
 			response.DBConnectionName = &conn.Name
+			response.DBConnectionDeletedAt = conn.DeletedAt
 			response.DBConnectionType = &conn.DBType
 		}
 	}
@@ -2422,6 +2422,7 @@ func (h *TicketHandler) buildTicketResponses(ctx context.Context, tickets []mode
 			if label, ok := connLabels[*ticket.DBConnectionID]; ok {
 				name, dbType := label.Name, label.DBType
 				response.DBConnectionName = &name
+				response.DBConnectionDeletedAt = label.DeletedAt
 				response.DBConnectionType = &dbType
 			}
 		}
@@ -4898,6 +4899,7 @@ func (h *TicketHandler) mustListQueryAccessItems(ctx context.Context, ticketID u
 		return []model.QueryAccessTicketItem{}
 	}
 	connectionNames := make(map[uint64]*string)
+	connectionDeletedAt := make(map[uint64]*time.Time)
 	for i := range items {
 		connectionID := items[i].ConnectionID
 		if _, ok := connectionNames[connectionID]; !ok {
@@ -4906,9 +4908,11 @@ func (h *TicketHandler) mustListQueryAccessItems(ctx context.Context, ticketID u
 			if err == nil && conn != nil {
 				name := conn.Name
 				connectionNames[connectionID] = &name
+				connectionDeletedAt[connectionID] = conn.DeletedAt
 			}
 		}
 		items[i].DBConnectionName = connectionNames[connectionID]
+		items[i].DBConnectionDeletedAt = connectionDeletedAt[connectionID]
 	}
 	return items
 }
@@ -5093,14 +5097,6 @@ func (h *TicketHandler) openTicketSQLDBWithConnection(
 	return db, func() { _ = db.Close() }, resolvedConn, nil
 }
 
-func buildPassThroughReviewItems(statements []sqlparse.ParsedStatement) []ticketReviewItem {
-	items := make([]ticketReviewItem, 0)
-	for _, stmt := range statements {
-		items = append(items, buildValidationReviewItem(stmt.Seq, stmt.RawSQL, validationMethodStaticRule, nil, string(stmt.Kind), inferReviewObjectType(stmt), 0, nil))
-	}
-	return items
-}
-
 func buildSyntaxErrorReviewItems(parseErr error, sqlContent string) []ticketReviewItem {
 	message := parseErr.Error()
 	if syntaxErr, ok := parseErr.(*sqlparse.SyntaxError); ok {
@@ -5200,17 +5196,6 @@ func (h *TicketHandler) logForbiddenTicketAccess(r *http.Request, ticket *model.
 	}); err != nil {
 		slog.Warn("write forbidden ticket access audit failed", "err", err)
 	}
-}
-
-func hasGroup(groups []model.AuthGroup, targets ...model.AuthGroup) bool {
-	for _, g := range groups {
-		for _, t := range targets {
-			if g == t {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func dedupeUint64(values []uint64) []uint64 {

@@ -1855,13 +1855,6 @@ func (h *AuthHandler) logAudit(r *http.Request, entry repository.AuditEntry) {
 	_ = h.audit.Log(r.Context(), entry)
 }
 
-func (h *AuthHandler) logAuditContext(ctx context.Context, entry repository.AuditEntry) {
-	if h.audit == nil {
-		return
-	}
-	_ = h.audit.Log(ctx, entry)
-}
-
 func (h *AuthHandler) logLoginFailed(r *http.Request, actorID *uint64, username string, reason string) {
 	h.logAudit(r, repository.AuditEntry{
 		ActorID:      actorID,

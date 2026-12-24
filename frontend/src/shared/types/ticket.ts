@@ -31,6 +31,7 @@ export type QueryAccessTicketItem = {
   ticket_id: number
   connection_id: number
   db_connection_name?: string | null
+  db_connection_deleted_at?: string | null
   scope_mode: QueryAccessScopeMode
   database_name: string
   table_name?: string | null
@@ -49,6 +50,7 @@ export type Ticket = {
   ticket_type: TicketType
   db_connection_id?: number | null
   db_connection_name?: string | null
+  db_connection_deleted_at?: string | null
   db_connection_type?: string | null
   database_name?: string | null
   schema_name?: string | null
@@ -346,16 +348,4 @@ export type TicketDetail = {
   workflow_resolution?: TicketWorkflowResolution | null
   workflow_resolution_trace?: TicketWorkflowTrace | null
   capabilities: TicketCapabilities
-}
-
-export type WorkflowDashboardSummary = {
-  normal_exports: number
-  sensitive_exports: number
-  auto_approved_exports: number
-  needs_admin_attention: number
-  by_type: Array<{ key: string; count: number }>
-  by_submitter: Array<{ user_id?: number | null; username?: string | null; count: number }>
-  by_reviewer: Array<{ user_id?: number | null; username?: string | null; count: number }>
-  by_executor: Array<{ user_id?: number | null; username?: string | null; count: number }>
-  by_workflow_error: Array<{ error_code: string; count: number }>
 }
