@@ -97,7 +97,7 @@ func (h *QueryHandler) ExecuteAdmin(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		writeQueryExecutionError(w, err, "admin command", adminTimeout)
+		writeQueryExecutionError(w, conn, model.DBCredentialRoleReadwrite, err, "admin command", adminTimeout)
 		return
 	}
 	response["duration_ms"] = duration

@@ -409,6 +409,7 @@ describe('DBMetadata pages', () => {
     fireEvent.click(criticalRow)
     expect(screen.getByText('The last partition has only 26 days left.')).toBeInTheDocument()
     expect(screen.getByText(/PARTITION `p202612` VALUES LESS THAN \(TO_DAYS\('2027-01-01'\)\)/)).toBeInTheDocument()
-    expect(screen.getByText(/gh-ost\/pt-osc do not support partition operations/)).toBeInTheDocument()
+    // REORGANIZE goes to gh-ost / pt-osc by default; the hint must not say the tools cannot do it.
+    expect(screen.getByText(/the platform hands it to gh-ost\/pt-osc by default/)).toBeInTheDocument()
   })
 })

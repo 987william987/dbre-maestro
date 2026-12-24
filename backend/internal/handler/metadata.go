@@ -68,6 +68,8 @@ type metadataSearchIndexResponse struct {
 	Items     []metadataItem `json:"items"`
 	Limit     int            `json:"limit"`
 	Truncated bool           `json:"truncated"`
+	// SkippedDatabases: databases left out because the read-only account could not open or read them.
+	SkippedDatabases []string `json:"skipped_databases,omitempty"`
 }
 
 type columnInfo struct {
@@ -182,8 +184,7 @@ func (h *MetadataHandler) Tables(w http.ResponseWriter, r *http.Request) {
 
 	response, err := h.loadMetadata(ctx, resolvedConn, password, selectedDatabase, selectedSchema)
 	if err != nil {
-		logMetadataQueryError("tables", resolvedConn, selectedDatabase, selectedSchema, "", err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "tables", resolvedConn, selectedDatabase, selectedSchema, "", err)
 		return
 	}
 
@@ -226,8 +227,7 @@ func (h *MetadataHandler) SearchIndex(w http.ResponseWriter, r *http.Request) {
 
 	response, err := h.loadSearchIndex(ctx, resolvedConn, password, metadataSearchIndexLimit)
 	if err != nil {
-		logMetadataQueryError("search_index", resolvedConn, "", "", "", err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "search_index", resolvedConn, "", "", "", err)
 		return
 	}
 
@@ -278,8 +278,7 @@ func (h *MetadataHandler) Columns(w http.ResponseWriter, r *http.Request) {
 
 	columns, resolvedDatabase, err := h.loadColumns(ctx, resolvedConn, password, selectedDatabase, schema, table)
 	if err != nil {
-		logMetadataQueryError("columns", resolvedConn, selectedDatabase, schema, table, err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "columns", resolvedConn, selectedDatabase, schema, table, err)
 		return
 	}
 
@@ -339,8 +338,7 @@ func (h *MetadataHandler) Definition(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusNotFound, "table definition not found")
 			return
 		}
-		logMetadataQueryError("definition", resolvedConn, selectedDatabase, schema, table, err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "definition", resolvedConn, selectedDatabase, schema, table, err)
 		return
 	}
 
@@ -530,102 +528,112 @@ func (h *MetadataHandler) loadPostgresSearchIndex(
 
 	items := make([]metadataItem, 0)
 	truncated := false
+	skipped := make([]string, 0)
+	var firstErr error
 	for _, database := range databases {
 		if len(items) >= limit {
 			truncated = true
 			break
 		}
-		items = append(items, metadataItem{Kind: "database", Name: database})
-
-		queryDB, cleanup, err := h.openQueryDB(conn, password, database)
+		// One database the account cannot open (no CONNECT privilege, pg_hba) must not take the search of every
+		// other database down with it: leave it out and say so.
+		found, full, err := h.loadPostgresDatabaseSearchItems(ctx, conn, password, database, limit-len(items)-1)
 		if err != nil {
-			return nil, err
-		}
-
-		schemaRows, err := queryDB.QueryContext(ctx,
-			`SELECT schema_name
-			 FROM information_schema.schemata
-			 WHERE schema_name NOT IN ('information_schema', 'pg_catalog')
-			 ORDER BY CASE WHEN schema_name = 'public' THEN 0 ELSE 1 END, schema_name`)
-		if err != nil {
-			cleanup()
-			return nil, err
-		}
-		seenSchemas := make(map[string]bool)
-		for schemaRows.Next() {
-			var schema string
-			if err := schemaRows.Scan(&schema); err != nil {
-				schemaRows.Close()
-				cleanup()
+			if ctx.Err() != nil {
 				return nil, err
 			}
-			if len(items) >= limit {
-				truncated = true
-				break
+			if firstErr == nil {
+				firstErr = err
+			}
+			skipped = append(skipped, database)
+			continue
+		}
+		items = append(items, metadataItem{Kind: "database", Name: database})
+		items = append(items, found...)
+		if full {
+			truncated = true
+			break
+		}
+	}
+	if firstErr != nil && len(skipped) == len(databases) {
+		return nil, firstErr
+	}
+
+	return &metadataSearchIndexResponse{DBType: "postgres", Items: items, Limit: limit, Truncated: truncated, SkippedDatabases: skipped}, nil
+}
+
+// loadPostgresDatabaseSearchItems lists the schemas and tables of one database, at most room items; full
+// reports that it stopped because the room ran out.
+func (h *MetadataHandler) loadPostgresDatabaseSearchItems(ctx context.Context, conn *model.DBConnection, password, database string, room int) (items []metadataItem, full bool, err error) {
+	queryDB, cleanup, err := h.openQueryDB(conn, password, database)
+	if err != nil {
+		return nil, false, err
+	}
+	defer cleanup()
+
+	schemaRows, err := queryDB.QueryContext(ctx,
+		`SELECT schema_name
+		 FROM information_schema.schemata
+		 WHERE schema_name NOT IN ('information_schema', 'pg_catalog')
+		 ORDER BY CASE WHEN schema_name = 'public' THEN 0 ELSE 1 END, schema_name`)
+	if err != nil {
+		return nil, false, err
+	}
+	seenSchemas := make(map[string]bool)
+	for schemaRows.Next() {
+		var schema string
+		if err := schemaRows.Scan(&schema); err != nil {
+			schemaRows.Close()
+			return nil, false, err
+		}
+		if len(items) >= room {
+			schemaRows.Close()
+			return items, true, nil
+		}
+		items = append(items, metadataItem{Kind: "schema", Name: schema, Database: database, Schema: schema})
+		seenSchemas[schema] = true
+	}
+	if err := schemaRows.Err(); err != nil {
+		schemaRows.Close()
+		return nil, false, err
+	}
+	schemaRows.Close()
+
+	rows, err := queryDB.QueryContext(ctx,
+		`SELECT
+			n.nspname AS table_schema,
+			c.relname AS table_name
+		 FROM pg_class c
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname NOT IN ('information_schema', 'pg_catalog')
+		   AND c.relkind IN ('r', 'p')
+		 ORDER BY n.nspname, c.relname`)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var schema string
+		var table string
+		if err := rows.Scan(&schema, &table); err != nil {
+			return nil, false, err
+		}
+		if !seenSchemas[schema] {
+			if len(items) >= room {
+				return items, true, nil
 			}
 			items = append(items, metadataItem{Kind: "schema", Name: schema, Database: database, Schema: schema})
 			seenSchemas[schema] = true
 		}
-		if err := schemaRows.Err(); err != nil {
-			schemaRows.Close()
-			cleanup()
-			return nil, err
+		if len(items) >= room {
+			return items, true, nil
 		}
-		schemaRows.Close()
-		if truncated {
-			cleanup()
-			break
-		}
-
-		rows, err := queryDB.QueryContext(ctx,
-			`SELECT
-				n.nspname AS table_schema,
-				c.relname AS table_name
-			 FROM pg_class c
-			 JOIN pg_namespace n ON n.oid = c.relnamespace
-			 WHERE n.nspname NOT IN ('information_schema', 'pg_catalog')
-			   AND c.relkind IN ('r', 'p')
-			 ORDER BY n.nspname, c.relname`)
-		if err != nil {
-			cleanup()
-			return nil, err
-		}
-
-		for rows.Next() {
-			var schema string
-			var table string
-			if err := rows.Scan(&schema, &table); err != nil {
-				rows.Close()
-				cleanup()
-				return nil, err
-			}
-			if !seenSchemas[schema] {
-				if len(items) >= limit {
-					truncated = true
-					break
-				}
-				items = append(items, metadataItem{Kind: "schema", Name: schema, Database: database, Schema: schema})
-				seenSchemas[schema] = true
-			}
-			if len(items) >= limit {
-				truncated = true
-				break
-			}
-			items = append(items, metadataItem{Kind: "table", Name: table, Database: database, Schema: schema})
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			cleanup()
-			return nil, err
-		}
-		rows.Close()
-		cleanup()
-		if truncated {
-			break
-		}
+		items = append(items, metadataItem{Kind: "table", Name: table, Database: database, Schema: schema})
 	}
-
-	return &metadataSearchIndexResponse{DBType: "postgres", Items: items, Limit: limit, Truncated: truncated}, nil
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return items, false, nil
 }
 
 func (h *MetadataHandler) loadMySQLMetadata(
@@ -929,7 +937,7 @@ func (h *MetadataHandler) loadDefinition(
 		}
 		return definition, selectedDatabase, nil
 	case "redis":
-		return "", "", fmt.Errorf("redis does not support table definitions")
+		return "", "", errMetadataNotSupported
 	default:
 		queryDB, cleanup, err := h.openQueryDB(conn, password, "")
 		if err != nil {

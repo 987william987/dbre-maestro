@@ -155,7 +155,15 @@ func (h *ChangePlanHandler) suggestPreviewInput(ctx context.Context, userID uint
 }
 
 func (h *ChangePlanHandler) buildPreview(ctx context.Context, userID uint64, input repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
-	return h.buildPreviewWithSources(ctx, userID, input, nil)
+	return h.buildPreviewWithSources(ctx, userID, input, nil, false)
+}
+
+// buildRunningPlanPreview re-checks a submitted plan on every coordinator pass: scope, static review and
+// the preview hash. It never opens the target database. The MySQL statements were reviewed there when the
+// plan was submitted and each child ticket is checked again before it runs; replaying them every pass
+// loaded the target for nothing and failed once a statement had been applied (duplicate column).
+func (h *ChangePlanHandler) buildRunningPlanPreview(ctx context.Context, userID uint64, input repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
+	return h.buildPreviewWithSources(ctx, userID, input, nil, true)
 }
 
 type changePlanPreviewLocator struct {
@@ -163,7 +171,7 @@ type changePlanPreviewLocator struct {
 	source                 changePlanPreviewSource
 }
 
-func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID uint64, input repository.ChangePlanCreateInput, sources changePlanPreviewSources) (*changePlanPreviewResult, *changePlanPreviewError) {
+func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID uint64, input repository.ChangePlanCreateInput, sources changePlanPreviewSources, staticOnly bool) (*changePlanPreviewResult, *changePlanPreviewError) {
 	if code, message := validateChangePlanInput(input); code != "" {
 		return nil, previewError(422, code, message)
 	}
@@ -289,14 +297,14 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 					}
 				}
 				statements = append(statements, changePlanPreviewStatement{Seq: statement.Seq, Kind: statement.Kind, RawSQL: strings.TrimSpace(statement.RawSQL), NormalizedSQL: normalizedSQL, Status: status, Message: message, Issues: issues})
-				if dialect == sqlparse.DialectMySQL {
+				if dialect == sqlparse.DialectMySQL && !staticOnly {
 					source := changePlanPreviewSource{blockPosition: stage.Position, statementSeq: statement.Seq, startLine: 1}
 					if positions := sources[stage.Position]; statementIndex < len(positions) {
 						source = positions[statementIndex]
 					}
 					mysqlInputs = append(mysqlInputs, changePlanReviewStatement{ConnectionID: item.DBConnectionID, DatabaseName: item.DatabaseName, Statement: statement})
 					mysqlLocators = append(mysqlLocators, changePlanPreviewLocator{stage: stageIndex, item: itemIndex, statement: statementIndex, source: source})
-				} else {
+				} else if dialect != sqlparse.DialectMySQL {
 					hasNonMySQLStatements = true
 				}
 			}

@@ -90,6 +90,7 @@ type EditorTab = {
   searchIndexStatus: 'idle' | 'loading' | 'ready' | 'error' | 'stale'
   searchIndexItems: MetadataItem[]
   searchIndexTruncated: boolean
+  searchIndexSkippedDatabases?: string[]
   searchIndexError: string
   assetPickerOpen: boolean
   assetPickerSearch: string
@@ -1491,6 +1492,12 @@ export function SQLEditorPage() {
     const accessibleIDSet = new Set(accessibleConnectionIDs)
     return connections.filter((connection) => accessibleIDSet.has(connection.id))
   }, [accessibleConnectionIDs, connections])
+  // History and saved queries keep the connection's name as it was. When that connection is gone (deleted,
+  // or no longer accessible) a new connection may carry the same name, so the entry says it cannot be used.
+  const artifactConnectionLabel = (connectionId: number, name: string) =>
+    accessibleConnections.length === 0 || accessibleConnections.some((connection) => connection.id === connectionId)
+      ? name
+      : t('common.unavailableConnection', { name })
   const activeConnection = useMemo(
     () => accessibleConnections.find((connection) => connection.id === activeTab?.connectionId) ?? null,
     [activeTab?.connectionId, accessibleConnections],
@@ -1639,6 +1646,7 @@ export function SQLEditorPage() {
       searchIndexStatus: 'loading',
       searchIndexError: '',
       searchIndexTruncated: false,
+      searchIndexSkippedDatabases: [],
     })
 
     void listMetadataSearchIndex(connection.id)
@@ -1647,6 +1655,7 @@ export function SQLEditorPage() {
           searchIndexStatus: 'ready',
           searchIndexItems: response.items,
           searchIndexTruncated: response.truncated,
+          searchIndexSkippedDatabases: response.skipped_databases ?? [],
           searchIndexError: '',
         })
       })
@@ -3206,6 +3215,9 @@ export function SQLEditorPage() {
                   <RefreshCw className={`h-3.5 w-3.5 ${activeSearchIndexStatus === 'loading' || activeExplorerRootLoading ? 'animate-spin' : ''}`} />
                 </button>
               </div>
+              {activeExplorerSearch.trim() && activeTab?.searchIndexStatus === 'ready' && activeTab.searchIndexSkippedDatabases?.length ? (
+                <p className="mt-2 px-1 text-[12px] text-warning-strong">{t('sqlEditorPage.searchSkippedDatabases', { names: activeTab.searchIndexSkippedDatabases.join(', ') })}</p>
+              ) : null}
               <div ref={explorerTreeContainerRef} className="mt-2 min-h-0 flex-1 overflow-auto" style={{ maxHeight: explorerTreeMaxHeight }}>
                 {connectionsLoading ? (
                   <p className="px-1 py-1 text-[12px] text-muted">{t('sqlEditorPage.loadingConnections')}</p>
@@ -3530,7 +3542,7 @@ export function SQLEditorPage() {
                                 <DataTableCell className="max-w-[520px]">
                                   <p className="truncate font-semibold text-ink" title={entry.sql_content}>{entry.sql_content}</p>
                                 </DataTableCell>
-                                <DataTableCell className="whitespace-nowrap text-muted">{entry.db_connection_name}</DataTableCell>
+                                <DataTableCell className="whitespace-nowrap text-muted">{artifactConnectionLabel(entry.db_connection_id, entry.db_connection_name)}</DataTableCell>
                                 <DataTableCell className="whitespace-nowrap text-muted">{formatQuerySchema(entry)}</DataTableCell>
                                 <DataTableCell className="whitespace-nowrap text-muted">{entry.row_count ?? '-'}</DataTableCell>
                                 <DataTableCell className="whitespace-nowrap text-muted">{entry.duration_ms} ms</DataTableCell>
@@ -3577,7 +3589,7 @@ export function SQLEditorPage() {
                               <DataTableCell className="max-w-[520px]">
                                 <p className="truncate text-muted" title={entry.sql_content}>{entry.sql_content}</p>
                               </DataTableCell>
-                              <DataTableCell className="whitespace-nowrap text-muted">{entry.db_connection_name}</DataTableCell>
+                              <DataTableCell className="whitespace-nowrap text-muted">{artifactConnectionLabel(entry.db_connection_id, entry.db_connection_name)}</DataTableCell>
                               <DataTableCell className="whitespace-nowrap text-muted">{formatQuerySchema(entry)}</DataTableCell>
                               <DataTableCell className="whitespace-nowrap text-muted">{formatDateTime(entry.updated_at, true)}</DataTableCell>
                               {canQuery ? (

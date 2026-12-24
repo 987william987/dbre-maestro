@@ -36,6 +36,38 @@ A finished ticket: who submitted, approved and executed it, and the review statu
 
 ![Ticket detail](../assets/screenshots/en/04-ticket-detail.png)
 
+## DDL execution plan
+
+Once a MySQL DDL ticket is approved, the platform plans how each statement will run. The executor can change the plan statement by statement, and the ticket can only be executed when every statement is settled.
+
+### Execution mode per statement
+
+The statement table is wider than the page; this screenshot shows it scrolled to the right. On the left are the table size seen at review time and the review message, on the far right the execution mode of each statement. An INSTANT column addition runs natively; for statements that build an index or rebuild a large table the platform suggests gh-ost. The third statement here was switched to pt-osc by the DBA.
+
+![DDL execution plan](../assets/screenshots/en/10-execution-plan.png)
+
+### Choosing the mode and the tool parameters
+
+Every statement can be switched between native, gh-ost and pt-osc. When a tool is disabled in the settings, or the target does not meet its requirements, the option says why.
+
+![Choosing an execution mode](../assets/screenshots/en/11-execution-mode-select.png)
+
+With gh-ost or pt-osc selected, the parameters for that statement (load thresholds, chunk size, maximum lag and so on) can be adjusted and take effect after **Save to plan**. When the statement's turn comes, the platform runs a dry-run first and only hands the statement to the tool if it passes.
+
+![gh-ost parameters](../assets/screenshots/en/12-online-ddl-parameters.png)
+
+### Pre-flight check
+
+After pressing Execute and before anything is sent, the platform checks whether another session holds a metadata lock on the target tables and whether any transaction has been open for too long. For ADD / DROP COLUMN it can also warm up the table statistics and estimate how long the statement will block the table.
+
+![Pre-flight check](../assets/screenshots/en/13-ddl-precheck.png)
+
+## Change plans
+
+A change split into ordered stages, possibly across different databases. Each stage is a ticket with its own approval, and a stage can only be executed once the previous one has completed. Here stage 1 is done, stage 2 waits for execution and stage 3 waits for approval.
+
+![Change plan](../assets/screenshots/en/24-change-plan.png)
+
 ## SQL Editor
 
 Read-only queries. Choose a connection and database on the left; queries are limited by query access and masking rules, with a row cap and a timeout.
@@ -43,6 +75,56 @@ Read-only queries. Choose a connection and database on the left; queries are lim
 ![SQL Editor](../assets/screenshots/en/05-sql-editor.png)
 
 Details: [SQL Editor](../reference/sql-editor.md).
+
+### Admin mode
+
+Users with the admin permission can switch the SQL Editor to an administrator console on the selected connection and run commands with the read-write account. Enabling it and every command are written to the audit log.
+
+![SQL Editor admin mode](../assets/screenshots/en/14-sql-editor-admin-mode.png)
+
+## Data access and masking
+
+### Requesting query access
+
+To query a database or table, file a ticket of type **Query Access**: pick a duration and list the instances, databases and tables you need. Once approved, the access takes effect by itself and expires by itself.
+
+![Requesting query access](../assets/screenshots/en/25-query-access-request.png)
+
+### Masking rules
+
+Masking rules match column names on every MySQL and PostgreSQL connection, with modes such as full, partial (keep some leading or trailing characters), email and hash. The whitelist exempts specific columns that share a name with a sensitive one but are not sensitive. Redis has no columns, so sensitive data there is marked by key prefix.
+
+![Masking rules](../assets/screenshots/en/15-masking-rules.png)
+
+### Masked query results
+
+Columns that match a rule come back masked, and their headers are shown in red with a shield icon.
+
+![Masked query result](../assets/screenshots/en/16-sql-editor-masked-result.png)
+
+### Requesting temporary access to sensitive columns
+
+When the original values are really needed, press **Sensitive Access** above the result, choose a duration and give a reason.
+
+![Requesting sensitive access](../assets/screenshots/en/17-sensitive-access-request.png)
+
+The request becomes a ticket for the approver named by the workflow rules, who sees the SQL, the reason, the duration and which sensitive columns are involved. After approval the requester sees the original values of those columns until the access expires.
+
+![Sensitive access ticket](../assets/screenshots/en/18-sensitive-access-ticket.png)
+
+### Exporting query results
+
+Exporting from the SQL Editor is also a request with a reason. Once approved, the requester downloads the CSV from the ticket; the download link expires.
+
+![Export ticket](../assets/screenshots/en/26-export-ticket.png)
+
+## Scheduled reports
+
+Runs a read-only SQL statement on a schedule and sends the result as CSV to the chosen recipients. The form on the left holds the report definition; on the right are the list of reports and the run history of the selected one.
+
+![Scheduled reports](../assets/screenshots/en/30-scheduled-sql-reports.png)
+
+Details: [Scheduled SQL Reports](../reference/scheduled-sql-reports.md).
 
 ## DB Metadata
 
@@ -52,11 +134,45 @@ A scheduled scan of every connection's tables: row count, data and index size, I
 
 Details: [DB Metadata](../reference/db-metadata.md).
 
+### Partition check
+
+The same scan also records partitioned tables. Tables whose partitions are about to run out (less than 30 days left by default), have already run out, or have rows in their MAXVALUE partition are listed first; expanding a row shows its partitions and the suggested fix SQL.
+
+![Partition check](../assets/screenshots/en/19-partition-check.png)
+
 ## Slow-query governance
 
 Slow queries grouped by pattern, with the handling state of each pattern (new, untriaged, optimizing, known, resolved, regressed), its owner and its trend.
 
 ![Slow-query governance](../assets/screenshots/en/07-slow-queries.png)
+
+## DBA tools
+
+### Session management
+
+A live list of the sessions on an instance: user, client, state, how long the statement has been running and its SQL, with actions to cancel a query or terminate a session. The platform's own session and system sessions are protected and cannot be terminated.
+
+![Session management](../assets/screenshots/en/20-session-management.png)
+
+### Table schemas
+
+Exports the CREATE TABLE statements of the selected tables, with a preview before downloading. Table definitions can also be synced to another database; sync jobs are listed below.
+
+![Table schemas](../assets/screenshots/en/21-table-schemas.png)
+
+### Data archive
+
+Purges or moves old rows that match a condition, in batches, using pt-archiver. A task runs on demand or on a cron schedule, and every run keeps its result and the number of rows it handled.
+
+![Data archive](../assets/screenshots/en/22-data-archive.png)
+
+### Binlog export
+
+Extracts the data changes within a time or position range from the MySQL binlog and produces forward SQL and rollback SQL. A finished job can be previewed or downloaded right away.
+
+![Binlog export](../assets/screenshots/en/23-binlog-export.png)
+
+Details: [MySQL Binlog Export](../reference/mysql-binlog-export.md).
 
 ## DB connections
 
@@ -71,3 +187,27 @@ Details: [DB Connections](../reference/db-connections.md).
 Each rule can be switched on or off and given a severity (an error blocks submission, a warning only informs) and a threshold. MySQL and PostgreSQL have their own tabs and settings.
 
 ![SQL review rules](../assets/screenshots/en/09-sql-review-rules.png)
+
+## Permissions and workflow
+
+### Workflow rules
+
+Which auth group approves and which group executes each ticket type, for all connections or with a separate rule for a single connection. Under each rule the page lists the approvers and executors that currently qualify.
+
+![Workflow rules](../assets/screenshots/en/27-workflow-rules.png)
+
+Details: [Workflow Rules](../reference/workflow-rules.md).
+
+### Users and auth groups
+
+Permissions are granted through groups: who is in the group, which feature permissions it has and which DB connections it may touch. The DBA group is open here.
+
+![Users and auth groups](../assets/screenshots/en/28-users-auth-groups.png)
+
+Details: [Users and RBAC](../reference/users-and-rbac.md).
+
+### Audit logs
+
+Who did what to which resource, and when. The list can be filtered by action, resource type, actor and time, and exported. The screenshot is filtered to ticket records.
+
+![Audit logs](../assets/screenshots/en/29-audit-logs.png)

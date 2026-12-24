@@ -36,7 +36,7 @@ func NewChangePlanCoordinator(plans *repository.ChangePlanRepo, tickets *reposit
 		recover: plans.RecoverMaterializing, listActive: plans.ListActive, claim: plans.ClaimItem,
 		needsAttention: plans.MarkNeedsAdminAttention, terminalize: plans.Terminalize, completeStage: plans.CompleteStage,
 		getTicket: tickets.GetBySourceChangePlanItemID, getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys,
-		createTicket: creator.createDDLOrDMLTicket, buildPreview: preview.buildPreview, logAudit: audit.Log,
+		createTicket: creator.createDDLOrDMLTicket, buildPreview: preview.buildRunningPlanPreview, logAudit: audit.Log,
 		autoExecute: creator.startEligibleChangePlanAutoExecution,
 		notify:      creator.publishChangePlanUpdate,
 		syncTerminal: func(ctx context.Context, result *repository.ChangePlanTerminalizeResult) {

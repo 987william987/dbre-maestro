@@ -50,7 +50,7 @@ func (r *RedisSensitiveKeyPrefixRepo) Create(ctx context.Context, prefix *model.
 		return nil, fmt.Errorf("check redis sensitive key prefix exists: %w", err)
 	}
 	if exists {
-		return nil, fmt.Errorf("redis sensitive key prefix already exists")
+		return nil, fmt.Errorf("redis sensitive key prefix: %w", ErrAlreadyExists)
 	}
 
 	res, err := r.db.ExecContext(ctx,
@@ -85,7 +85,7 @@ func (r *RedisSensitiveKeyPrefixRepo) Patch(ctx context.Context, prefix *model.R
 		return nil, fmt.Errorf("check redis sensitive key prefix exists: %w", err)
 	}
 	if exists {
-		return nil, fmt.Errorf("redis sensitive key prefix already exists")
+		return nil, fmt.Errorf("redis sensitive key prefix: %w", ErrAlreadyExists)
 	}
 
 	_, err = r.db.ExecContext(ctx,

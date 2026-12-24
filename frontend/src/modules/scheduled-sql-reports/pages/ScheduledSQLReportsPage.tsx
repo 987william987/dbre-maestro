@@ -426,7 +426,7 @@ export function ScheduledSQLReportsPage() {
                 <button key={report.id} type="button" onClick={() => void selectReport(report)} className={`rounded-lg border px-3 py-2 text-left transition ${selectedReportID === report.id ? 'border-brand bg-panel-soft' : 'border-border bg-panel hover:border-border-strong'}`}>
                   <div className="flex items-start justify-between gap-2">
                     <span className="min-w-0 truncate text-[13px] font-semibold text-ink">{report.name}</span>
-                    <StatusBadge status={report.is_active ? 'completed' : 'stopped'} />
+                    <span className={`inline-flex shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-[0.04em] ${report.is_active ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}>{report.is_active ? t('scheduledReportsPage.statusActive') : t('scheduledReportsPage.statusInactive')}</span>
                   </div>
                   <p className="mt-1 truncate text-[12px] text-muted">{report.cron_expression} / {report.timezone}</p>
                   <p className="mt-1 text-[12px] text-muted">{t('scheduledReportsPage.next')}: {report.next_run_at ? formatDateTime(report.next_run_at) : '-'}</p>

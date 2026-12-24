@@ -50,6 +50,10 @@ func (h *RedisSensitiveKeyPrefixHandler) Create(w http.ResponseWriter, r *http.R
 	}
 	created, err := h.prefixes.Create(r.Context(), prefix)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "This key prefix is already registered for this connection and Redis DB. Edit the existing prefix instead.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "create redis sensitive key prefix failed")
 		return
 	}
@@ -82,6 +86,10 @@ func (h *RedisSensitiveKeyPrefixHandler) Patch(w http.ResponseWriter, r *http.Re
 
 	updated, err := h.prefixes.Patch(r.Context(), existing)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "Another entry already uses this key prefix on this connection and Redis DB. Choose a different prefix.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "patch redis sensitive key prefix failed")
 		return
 	}

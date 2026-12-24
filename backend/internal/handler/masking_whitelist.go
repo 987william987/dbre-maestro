@@ -66,8 +66,7 @@ func (h *MaskingWhitelistHandler) ListMetadata(w http.ResponseWriter, r *http.Re
 	selectedSchema := strings.TrimSpace(r.URL.Query().Get("schema"))
 	response, err := h.metadata.loadMetadata(ctx, resolvedConn, password, selectedDatabase, selectedSchema)
 	if err != nil {
-		logMetadataQueryError("masking_whitelist_metadata", conn, selectedDatabase, "", "", err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "masking_whitelist_metadata", conn, selectedDatabase, "", "", err)
 		return
 	}
 	_ = connID
@@ -94,8 +93,7 @@ func (h *MaskingWhitelistHandler) ListColumns(w http.ResponseWriter, r *http.Req
 	selectedDatabase := strings.TrimSpace(r.URL.Query().Get("database"))
 	columns, resolvedDatabase, err := h.metadata.loadColumns(ctx, resolvedConn, password, selectedDatabase, schema, table)
 	if err != nil {
-		logMetadataQueryError("masking_whitelist_columns", conn, selectedDatabase, schema, table, err)
-		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
+		writeMetadataQueryError(w, "masking_whitelist_columns", conn, selectedDatabase, schema, table, err)
 		return
 	}
 
@@ -129,6 +127,10 @@ func (h *MaskingWhitelistHandler) Create(w http.ResponseWriter, r *http.Request)
 
 	created, err := h.whitelist.Create(r.Context(), entry)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "A whitelist entry for the same connection, database, schema, table and column already exists. Edit the existing entry instead.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "create failed")
 		return
 	}
@@ -175,6 +177,10 @@ func (h *MaskingWhitelistHandler) Patch(w http.ResponseWriter, r *http.Request) 
 	if req.DBConnectionID == nil && req.DatabaseName == nil && req.SchemaName == nil && req.TableName == nil && req.ColumnName == nil && req.Enabled != nil {
 		updated, err := h.whitelist.SetEnabled(r.Context(), id, *req.Enabled)
 		if err != nil {
+			if repository.IsDuplicate(err) {
+				jsonErr(w, http.StatusConflict, "Another whitelist entry already covers the same connection, database, schema, table and column. Change the target, or edit that entry.")
+				return
+			}
 			jsonErr(w, http.StatusInternalServerError, "patch failed")
 			return
 		}
@@ -224,6 +230,10 @@ func (h *MaskingWhitelistHandler) Patch(w http.ResponseWriter, r *http.Request) 
 
 	updated, err := h.whitelist.Patch(r.Context(), existing)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "Another whitelist entry already covers the same connection, database, schema, table and column. Change the target, or edit that entry.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "patch failed")
 		return
 	}

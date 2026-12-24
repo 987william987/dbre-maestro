@@ -149,6 +149,7 @@ type TicketListItem struct {
 	TicketType             model.TicketType   `db:"ticket_type" json:"ticket_type"`
 	DBConnectionID         *uint64            `db:"db_connection_id" json:"db_connection_id,omitempty"`
 	DBConnectionName       *string            `db:"db_connection_name" json:"db_connection_name,omitempty"`
+	DBConnectionDeletedAt  *time.Time         `db:"db_connection_deleted_at" json:"db_connection_deleted_at,omitempty"`
 	DatabaseName           *string            `db:"database_name" json:"database_name,omitempty"`
 	SchemaName             *string            `db:"schema_name" json:"schema_name,omitempty"`
 	Status                 model.TicketStatus `db:"status" json:"status"`
@@ -213,6 +214,9 @@ type TicketTodoSummary struct {
 type WorkflowDashboardCount struct {
 	Key   string `db:"key_name" json:"key"`
 	Count int64  `db:"count" json:"count"`
+	// DeletedAt is set on the per-connection counts when the connection was deleted: its name may be in use
+	// again, and each generation is counted on its own row.
+	DeletedAt *time.Time `db:"deleted_at" json:"deleted_at,omitempty"`
 }
 
 type WorkflowDashboardUserCount struct {
@@ -628,7 +632,7 @@ func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, o
 	}
 
 	query := `SELECT t.id,t.ticket_no,t.title,t.description,t.ticket_type,
-		t.db_connection_id,dbc.name AS db_connection_name,t.database_name,t.schema_name,t.status,
+		t.db_connection_id,dbc.name AS db_connection_name,dbc.deleted_at AS db_connection_deleted_at,t.database_name,t.schema_name,t.status,
 		t.submitter_id,u.username AS submitter_name,t.reviewer_id,reviewer.username AS reviewer_name,
 		t.executor_id,executor.username AS executor_name,t.revoked_by,revoker.username AS revoked_by_name,
 		t.source_change_plan_item_id,cp.id AS source_change_plan_id,cp.plan_no AS source_change_plan_no,
@@ -1152,20 +1156,20 @@ func (r *TicketRepo) PlatformTopUsageStats(ctx context.Context) (*PlatformTopUsa
 		return nil, fmt.Errorf("count top submitters: %w", err)
 	}
 	if err := r.db.SelectContext(ctx, &stats.DBConnectionsByTickets,
-		`SELECT COALESCE(dc.name, CONCAT('#', t.db_connection_id)) AS key_name, COUNT(*) AS count
+		`SELECT COALESCE(dc.name, CONCAT('#', t.db_connection_id)) AS key_name, COUNT(*) AS count, dc.deleted_at AS deleted_at
 		 FROM tickets t LEFT JOIN db_connections dc ON dc.id = t.db_connection_id
 		 WHERE t.created_at >= ? AND t.db_connection_id IS NOT NULL
-		 GROUP BY t.db_connection_id, dc.name
+		 GROUP BY t.db_connection_id, dc.name, dc.deleted_at
 		 ORDER BY count DESC LIMIT 8`,
 		since,
 	); err != nil {
 		return nil, fmt.Errorf("count top ticket db connections: %w", err)
 	}
 	if err := r.db.SelectContext(ctx, &stats.FailedDBConnections,
-		`SELECT COALESCE(dc.name, CONCAT('#', t.db_connection_id)) AS key_name, COUNT(*) AS count
+		`SELECT COALESCE(dc.name, CONCAT('#', t.db_connection_id)) AS key_name, COUNT(*) AS count, dc.deleted_at AS deleted_at
 		 FROM tickets t LEFT JOIN db_connections dc ON dc.id = t.db_connection_id
 		 WHERE t.updated_at >= ? AND t.db_connection_id IS NOT NULL AND t.status IN (?, ?, ?)
-		 GROUP BY t.db_connection_id, dc.name
+		 GROUP BY t.db_connection_id, dc.name, dc.deleted_at
 		 ORDER BY count DESC LIMIT 8`,
 		since, model.TicketStatusFailed, model.TicketStatusStopped, model.TicketStatusInterrupted,
 	); err != nil {
