@@ -155,7 +155,17 @@ func (h *ChangePlanHandler) suggestPreviewInput(ctx context.Context, userID uint
 }
 
 func (h *ChangePlanHandler) buildPreview(ctx context.Context, userID uint64, input repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
-	return h.buildPreviewWithSources(ctx, userID, input, nil)
+	return h.buildPreviewWithSources(ctx, userID, input, nil, nil)
+}
+
+// changePlanItemKey names an item by its stage and item position.
+type changePlanItemKey struct{ stage, item uint }
+
+// buildRunningPlanPreview re-checks a submitted plan. The MySQL statements of the applied items are left out
+// of the prospective review: they are already in the real schema, and applying them to a copy of it again
+// fails (duplicate column, duplicate key). Static review and the preview hash still cover every item.
+func (h *ChangePlanHandler) buildRunningPlanPreview(ctx context.Context, userID uint64, input repository.ChangePlanCreateInput, applied map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError) {
+	return h.buildPreviewWithSources(ctx, userID, input, nil, applied)
 }
 
 type changePlanPreviewLocator struct {
@@ -163,7 +173,7 @@ type changePlanPreviewLocator struct {
 	source                 changePlanPreviewSource
 }
 
-func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID uint64, input repository.ChangePlanCreateInput, sources changePlanPreviewSources) (*changePlanPreviewResult, *changePlanPreviewError) {
+func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID uint64, input repository.ChangePlanCreateInput, sources changePlanPreviewSources, applied map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError) {
 	if code, message := validateChangePlanInput(input); code != "" {
 		return nil, previewError(422, code, message)
 	}
@@ -289,14 +299,14 @@ func (h *ChangePlanHandler) buildPreviewWithSources(ctx context.Context, userID 
 					}
 				}
 				statements = append(statements, changePlanPreviewStatement{Seq: statement.Seq, Kind: statement.Kind, RawSQL: strings.TrimSpace(statement.RawSQL), NormalizedSQL: normalizedSQL, Status: status, Message: message, Issues: issues})
-				if dialect == sqlparse.DialectMySQL {
+				if dialect == sqlparse.DialectMySQL && !applied[changePlanItemKey{stage.Position, item.Position}] {
 					source := changePlanPreviewSource{blockPosition: stage.Position, statementSeq: statement.Seq, startLine: 1}
 					if positions := sources[stage.Position]; statementIndex < len(positions) {
 						source = positions[statementIndex]
 					}
 					mysqlInputs = append(mysqlInputs, changePlanReviewStatement{ConnectionID: item.DBConnectionID, DatabaseName: item.DatabaseName, Statement: statement})
 					mysqlLocators = append(mysqlLocators, changePlanPreviewLocator{stage: stageIndex, item: itemIndex, statement: statementIndex, source: source})
-				} else {
+				} else if dialect != sqlparse.DialectMySQL {
 					hasNonMySQLStatements = true
 				}
 			}

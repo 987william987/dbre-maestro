@@ -28,7 +28,7 @@ func baseCoordinator() *ChangePlanCoordinator {
 			return &model.User{ID: 7, Username: "owner", IsActive: true}, nil
 		},
 		getPermissions: func(context.Context, uint64) ([]string, error) { return []string{"tickets.apply"}, nil },
-		buildPreview: func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
+		buildPreview: func(context.Context, uint64, repository.ChangePlanCreateInput, map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError) {
 			return &changePlanPreviewResult{PreviewHash: "plan-hash"}, nil
 		},
 		getTicket: func(context.Context, uint64) (*model.Ticket, error) { return nil, nil },
@@ -242,7 +242,7 @@ func TestChangePlanCoordinatorBlocksBeforeClaimWhenPermissionIsRevoked(t *testin
 
 func TestChangePlanCoordinatorBlocksBeforeClaimWhenScopeIsRevoked(t *testing.T) {
 	c := baseCoordinator()
-	c.buildPreview = func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
+	c.buildPreview = func(context.Context, uint64, repository.ChangePlanCreateInput, map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError) {
 		return nil, previewError(403, "connection_scope_revoked", "scope revoked")
 	}
 	claimed := false
@@ -260,7 +260,7 @@ func TestChangePlanCoordinatorDoesNotRebuildPreviewForSnapshottedPlan(t *testing
 		t.Run(string(status), func(t *testing.T) {
 			c := baseCoordinator()
 			previewCalls := 0
-			c.buildPreview = func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
+			c.buildPreview = func(context.Context, uint64, repository.ChangePlanCreateInput, map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError) {
 				previewCalls++
 				return &changePlanPreviewResult{PreviewHash: "plan-hash"}, nil
 			}
@@ -283,7 +283,7 @@ func TestChangePlanCoordinatorDoesNotRebuildPreviewForSnapshottedPlan(t *testing
 func TestChangePlanCoordinatorRetainsPreviewForLegacyDeferredPlan(t *testing.T) {
 	c := baseCoordinator()
 	previewCalls := 0
-	c.buildPreview = func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
+	c.buildPreview = func(context.Context, uint64, repository.ChangePlanCreateInput, map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError) {
 		previewCalls++
 		return &changePlanPreviewResult{PreviewHash: "plan-hash"}, nil
 	}
@@ -368,5 +368,52 @@ func TestChangePlanCoordinatorNotifiesPlanTransitions(t *testing.T) {
 	c.reconcile(ctx, coordinatorPlan(model.ChangePlanItemStatusTicketCreated))
 	if len(*notified) != 0 {
 		t.Fatalf("idle tick notified: %v", *notified)
+	}
+}
+
+// The re-check of a running plan must know which items are already in the real schema: every item of a
+// completed stage and the current stage's completed tickets. A ticket that has not started is still checked.
+func TestChangePlanCoordinatorTellsPreviewWhichItemsAreApplied(t *testing.T) {
+	plan := coordinatorPlan(model.ChangePlanItemStatusTicketCreated, model.ChangePlanItemStatusTicketCreated)
+	current := plan.Stages[0]
+	current.ID, current.Position = 3, 2
+	position := uint(2)
+	plan.CurrentStagePosition = &position
+	plan.Stages = []model.ChangePlanStage{
+		{ID: 2, ChangePlanID: 1, Position: 1, Status: model.ChangePlanStageStatusCompleted, Items: []model.ChangePlanItem{{ID: 5, Position: 1, Status: model.ChangePlanItemStatusTicketCreated}}},
+		current,
+		{ID: 4, ChangePlanID: 1, Position: 3, Status: model.ChangePlanStageStatusWaiting, Items: []model.ChangePlanItem{{ID: 20, Position: 1, Status: model.ChangePlanItemStatusWaitingDependency}}},
+	}
+	for name, test := range map[string]struct {
+		second model.TicketStatus
+		want   map[changePlanItemKey]bool
+	}{
+		"completed and waiting tickets": {model.TicketStatusPendingExecution, map[changePlanItemKey]bool{{1, 1}: true, {2, 1}: true}},
+		// Part of a running ticket is applied and part is not: no item can be replayed or skipped safely.
+		"a ticket is executing": {model.TicketStatusExecuting, map[changePlanItemKey]bool{{1, 1}: true, {2, 1}: true, {2, 2}: true, {3, 1}: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := baseCoordinator()
+			c.getTicket = func(_ context.Context, itemID uint64) (*model.Ticket, error) {
+				if itemID == 10 {
+					return &model.Ticket{Status: model.TicketStatusCompleted}, nil
+				}
+				return &model.Ticket{Status: test.second}, nil
+			}
+			var applied map[changePlanItemKey]bool
+			c.buildPreview = func(_ context.Context, _ uint64, _ repository.ChangePlanCreateInput, got map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError) {
+				applied = got
+				return &changePlanPreviewResult{PreviewHash: "plan-hash"}, nil
+			}
+			c.reconcile(context.Background(), plan)
+			if len(applied) != len(test.want) {
+				t.Fatalf("applied=%v, want %v", applied, test.want)
+			}
+			for key := range test.want {
+				if !applied[key] {
+					t.Fatalf("applied=%v, want %v", applied, test.want)
+				}
+			}
+		})
 	}
 }

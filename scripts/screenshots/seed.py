@@ -259,12 +259,7 @@ def seed_export(ctx, status):
 
 
 def seed_change_plan(ctx, approve, execute):
-    """A change in three stages across two databases: the first stage is done, the second is approved.
-
-    The PostgreSQL stage comes first on purpose: a plan that mixes engines is reviewed again on every
-    coordinator pass, and that review replays the MySQL DDL against the real table, so a MySQL DDL stage
-    that has already run ("duplicate column") would park the plan in needs_admin_attention.
-    """
+    """A change in three stages across two databases: the first stage is done, the second is approved."""
     plan = {"title": "Marketing opt-in rollout",
             "description": "Analytics gets its column first, then the shop gets the opt-in flag and gold customers are opted in. Each stage waits for the one before.",
             "stages": [

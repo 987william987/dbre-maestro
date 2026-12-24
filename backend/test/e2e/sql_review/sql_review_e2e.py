@@ -1247,6 +1247,51 @@ def pg_safety(pg_id):
     check("PS4 CREATE INDEX CONCURRENTLY 失敗後指出殘留的 INVALID 索引與處理方式", problems)
 
 
+def mixed_engine_plan(pg_id):
+    """變更計畫跨 MySQL 與 PostgreSQL：MySQL 的 DDL 階段執行完後，計畫要能繼續走到 PostgreSQL 階段。
+
+    含 PostgreSQL 項目的計畫每一輪都會重新預審；已執行的 MySQL DDL 不能再對真實表套一次
+    （Duplicate column），否則計畫會被自己卡成 needs_admin_attention。
+    """
+    plan = {"title": f"{TITLE} PC1 mixed engines", "description": "", "stages": [
+        {"position": 1, "name": "mysql", "items": [{"position": 1, "ticket_type": "ddl", "db_connection_id": connection_id, "database_name": DB, "title": f"{TITLE} PC1 mysql", "description": "",
+                                                    "sql_content": "ALTER TABLE t_order ADD COLUMN pc1_flag TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'mixed engine plan'"}]},
+        {"position": 2, "name": "postgres", "items": [{"position": 1, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app", "title": f"{TITLE} PC1 pg", "description": "",
+                                                       "sql_content": "ALTER TABLE users ADD COLUMN pc1_flag boolean NOT NULL DEFAULT false"}]},
+    ]}
+    label = "PC1 變更計畫：MySQL DDL 階段執行後，PostgreSQL 階段仍可繼續到完成"
+    s, preview = call("POST", "/change-plans/preview", plan)
+    if s != 200:
+        check(label, [f"preview HTTP {s} {json.dumps(preview, ensure_ascii=False)[:300]}"])
+        return
+    plan_id = must(*call("POST", "/change-plans/", {**plan, "preview_hash": preview["preview_hash"]}), "PC1 create plan")["id"]
+    must(*call("POST", f"/change-plans/{plan_id}/submit", {"preview_hash": preview["preview_hash"]}), "PC1 submit plan")
+
+    def read():
+        return must(*call("GET", f"/change-plans/{plan_id}"), "PC1 get plan")
+    problems = []
+    mysql_ticket = str(read()["stages"][0]["items"][0]["ticket_id"])
+    approve_and_execute(mysql_ticket)
+    done = wait_for(lambda: ticket_status(mysql_ticket) in ("completed", "failed") and ticket_status(mysql_ticket))
+    if done != "completed":
+        problems.append(f"MySQL stage ticket={done}")
+    wait_for(lambda: read()["stages"][1]["items"][0].get("ticket_id"), 30)
+    time.sleep(7)  # 讓協調程式再跑幾輪（每 2 秒一輪），重審就是在這裡把計畫卡住的
+    plan_now = read()
+    if plan_now["status"] != "active" or plan_now["stages"][1]["status"] != "active":
+        problems.append(f"after the MySQL stage: plan={plan_now['status']} stage2={plan_now['stages'][1]['status']} {plan_now.get('blocked_reason_code') or plan_now.get('failure_code') or ''} {str(plan_now.get('failure_summary') or plan_now.get('blocked_reason') or '')[:200]}")
+    pg_ticket = plan_now["stages"][1]["items"][0].get("ticket_id")
+    if pg_ticket:
+        approve_and_execute(str(pg_ticket))
+        wait_for(lambda: read()["status"] in ("completed", "failed", "needs_admin_attention"), 60)
+    final = read()["status"]
+    if final != "completed":
+        problems.append(f"plan ended as {final}")
+    if pg_query("SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'pc1_flag'") != "1":
+        problems.append("PostgreSQL column was not added")
+    check(label, problems, json.dumps(read(), ensure_ascii=False)[:600])
+
+
 def group_p():
     """PostgreSQL 工單：常用的 DDL／DML 都要能審查並實際執行；不接受的語句要說明原因與下一步。"""
     name = os.environ.get("E2E_PG_CONNECTION_NAME", "sql-review-e2e pg")
@@ -1287,6 +1332,7 @@ def group_p():
         check(label, problems)
 
     pg_safety(pg_id)
+    mixed_engine_plan(pg_id)
 
     for index, (rule, ticket_type, sql) in enumerate(PG_RULE_HITS, 1):
         s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})

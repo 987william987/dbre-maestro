@@ -900,3 +900,42 @@ func TestChangePlanPreviewParseErrorShowsEditorLocation(t *testing.T) {
 		}
 	}
 }
+
+// A running plan is re-checked on every coordinator pass. A statement that has already run is in the real
+// schema, so applying it to a copy of that schema again fails (duplicate column) and used to park the plan
+// in needs_admin_attention. The applied item is left out of the shadow run but still counts in the hash.
+func TestChangePlanRunningPreviewDoesNotReapplyAppliedItems(t *testing.T) {
+	h, factory := hybridPreviewTestHandler(&fakeChangePlanStore{})
+	factory.errOn = "ALTER TABLE a ADD COLUMN done INT"
+	item := func(sql string) []repository.ChangePlanItemInput {
+		return []repository.ChangePlanItemInput{{Position: 1, TicketType: model.TicketTypeDDL, DBConnectionID: 2, DatabaseName: "app", Title: "change", SQLContent: sql}}
+	}
+	input := repository.ChangePlanCreateInput{Title: "release", SubmitterID: 7, Stages: []repository.ChangePlanStageInput{
+		{Position: 1, Name: "first", Items: item("ALTER TABLE a ADD COLUMN done INT")},
+		{Position: 2, Name: "second", Items: item("ALTER TABLE a ADD COLUMN next INT")},
+	}}
+	if _, previewErr := h.buildPreview(context.Background(), 7, input); previewErr == nil || previewErr.code != "prospective_review_failed" {
+		t.Fatalf("replaying the applied statement should fail the shadow run, got %#v", previewErr)
+	}
+	full, _ := hybridPreviewTestHandler(&fakeChangePlanStore{})
+	want, previewErr := full.buildPreview(context.Background(), 7, input)
+	if previewErr != nil {
+		t.Fatal(previewErr)
+	}
+
+	factory.workspaces, factory.created = map[string]*fakeMySQLProspectiveWorkspace{}, nil
+	preview, previewErr := h.buildRunningPlanPreview(context.Background(), 7, input, map[changePlanItemKey]bool{{1, 1}: true})
+	if previewErr != nil {
+		t.Fatalf("running plan re-check failed: %s %s", previewErr.code, previewErr.message)
+	}
+	events := []string{}
+	for _, workspace := range factory.workspaces {
+		events = append(events, workspace.events...)
+	}
+	if len(events) != 1 || events[0] != "ddl:ALTER TABLE a ADD COLUMN next INT" {
+		t.Fatalf("shadow run=%v, want only the statement that has not run yet", events)
+	}
+	if preview.PreviewHash != want.PreviewHash {
+		t.Fatalf("leaving an applied item out changed the preview hash: %s != %s", preview.PreviewHash, want.PreviewHash)
+	}
+}

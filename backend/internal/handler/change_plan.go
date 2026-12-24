@@ -133,7 +133,7 @@ func (h *ChangePlanHandler) Preview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	preview, previewErr := h.buildPreviewWithSources(r.Context(), input.SubmitterID, input, sources)
+	preview, previewErr := h.buildPreviewWithSources(r.Context(), input.SubmitterID, input, sources, nil)
 	if previewErr != nil {
 		changePlanError(w, previewErr.status, previewErr.code, previewErr.message, previewErr.blockPosition)
 		return

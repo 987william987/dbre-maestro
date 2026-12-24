@@ -132,7 +132,7 @@ func TestChangePlanIntegration(t *testing.T) {
 		needsAttention: plans.MarkNeedsAdminAttention, terminalize: plans.Terminalize,
 		completeStage: plans.CompleteStage, getTicket: tickets.GetBySourceChangePlanItemID,
 		getUser: users.GetByID, getPermissions: users.GetEffectivePermissionKeys, createTicket: creator.createDDLOrDMLTicket,
-		buildPreview: func(context.Context, uint64, repository.ChangePlanCreateInput) (*changePlanPreviewResult, *changePlanPreviewError) {
+		buildPreview: func(context.Context, uint64, repository.ChangePlanCreateInput, map[changePlanItemKey]bool) (*changePlanPreviewResult, *changePlanPreviewError) {
 			return &changePlanPreviewResult{PreviewHash: "c7-hash"}, nil
 		},
 		logAudit: audit.Log,
