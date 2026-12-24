@@ -60,7 +60,8 @@ describe('SessionManagementPage', () => {
 
     await waitFor(() => expect(readSessions).toHaveBeenCalledWith({ connection_id: 7, mode: 'aws', region: 'ap-northeast-1', cluster_id: 'orders', node_id: 'orders-1' }, expect.any(AbortSignal)))
     expect(await screen.findByText('SELECT * FROM orders')).toBeInTheDocument()
-    expect(screen.getByText('tool-owned session')).toBeInTheDocument()
+    // The reason arrives in English from the server and is shown in the viewer's language.
+    expect(screen.getByText('Platform-owned session')).toBeInTheDocument()
   })
 
   it('只有首次載入與手動刷新會重新掃描 AWS clusters', async () => {

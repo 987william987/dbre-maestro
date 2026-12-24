@@ -465,11 +465,14 @@ function formatActionType(actionType: string, t: TFunction) {
   if (option) {
     return t(`auditLogsPage.actions.${actionType}`, { defaultValue: option.label })
   }
-  return actionType
-    .split('_')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
+  // Actions outside the filter list are still translated when a label exists for them.
+  return t(`auditLogsPage.actions.${actionType}`, {
+    defaultValue: actionType
+      .split('_')
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' '),
+  })
 }
 
 function formatResourceType(resourceType: string | null | undefined, t: TFunction) {
