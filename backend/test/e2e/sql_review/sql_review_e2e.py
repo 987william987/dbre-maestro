@@ -13,11 +13,12 @@
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
   E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
-  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P（P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P,U（U：平台用不了的連線，各入口要分出「連不上」與「帳號被拒」；P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
 """
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -372,6 +373,15 @@ def target_tables(pattern):
     out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", sql],
                          capture_output=True, text=True, timeout=30)
     return [line for line in out.stdout.split() if line]
+
+
+def target_table_definition_reads():
+    """目標 MySQL 啟動以來執行過幾次 SHOW CREATE TABLE（平台每複製一次表結構到影子庫就會讀）。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", "SHOW GLOBAL STATUS LIKE 'Com_show_create_table'"],
+                         capture_output=True, text=True, timeout=30)
+    return int(out.stdout.split()[-1])
 
 
 def persisted_review(ticket_id):
@@ -1247,6 +1257,60 @@ def pg_safety(pg_id):
     check("PS4 CREATE INDEX CONCURRENTLY 失敗後指出殘留的 INVALID 索引與處理方式", problems)
 
 
+def mixed_engine_plan(pg_id):
+    """變更計畫跨 MySQL 與 PostgreSQL：MySQL 的 DDL 階段執行完後，計畫要能繼續走到 PostgreSQL 階段。
+
+    含 PostgreSQL 項目的計畫每一輪都會重新預審；已執行的 MySQL DDL 不能再對真實表套一次
+    （Duplicate column），否則計畫會被自己卡成 needs_admin_attention。
+    """
+    plan = {"title": f"{TITLE} PC1 mixed engines", "description": "", "stages": [
+        {"position": 1, "name": "mysql", "items": [{"position": 1, "ticket_type": "ddl", "db_connection_id": connection_id, "database_name": DB, "title": f"{TITLE} PC1 mysql", "description": "",
+                                                    "sql_content": "ALTER TABLE t_order ADD COLUMN pc1_flag TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'mixed engine plan'"}]},
+        {"position": 2, "name": "postgres", "items": [{"position": 1, "ticket_type": "ddl", "db_connection_id": pg_id, "database_name": "e2e_app", "title": f"{TITLE} PC1 pg", "description": "",
+                                                       "sql_content": "ALTER TABLE users ADD COLUMN pc1_flag boolean NOT NULL DEFAULT false"}]},
+    ]}
+    label = "PC1 跨 MySQL／PostgreSQL 的變更計畫：等待期間不碰目標庫，MySQL 階段後能走到完成"
+    reads_before_preview = target_table_definition_reads()
+    s, preview = call("POST", "/change-plans/preview", plan)
+    if s != 200:
+        check(label, [f"preview HTTP {s} {json.dumps(preview, ensure_ascii=False)[:300]}"])
+        return
+    plan_id = must(*call("POST", "/change-plans/", {**plan, "preview_hash": preview["preview_hash"]}), "PC1 create plan")["id"]
+    must(*call("POST", f"/change-plans/{plan_id}/submit", {"preview_hash": preview["preview_hash"]}), "PC1 submit plan")
+
+    def read():
+        return must(*call("GET", f"/change-plans/{plan_id}"), "PC1 get plan")
+    problems = []
+    mysql_ticket = str(read()["stages"][0]["items"][0]["ticket_id"])
+    # 計畫等待審批期間，協調程式每 2 秒重新檢查一次；這個檢查不能再到目標 MySQL 讀表結構重驗。
+    before = target_table_definition_reads()
+    if before == reads_before_preview:
+        problems.append("the counter did not see the preview read the target; the check below proves nothing")
+    time.sleep(7)
+    reads = target_table_definition_reads() - before
+    if reads:
+        problems.append(f"the waiting plan read table definitions from the target {reads} times in 7s")
+    approve_and_execute(mysql_ticket)
+    done = wait_for(lambda: ticket_status(mysql_ticket) in ("completed", "failed") and ticket_status(mysql_ticket))
+    if done != "completed":
+        problems.append(f"MySQL stage ticket={done}")
+    wait_for(lambda: read()["stages"][1]["items"][0].get("ticket_id"), 30)
+    time.sleep(7)  # 讓協調程式再跑幾輪（每 2 秒一輪），重審就是在這裡把計畫卡住的
+    plan_now = read()
+    if plan_now["status"] != "active" or plan_now["stages"][1]["status"] != "active":
+        problems.append(f"after the MySQL stage: plan={plan_now['status']} stage2={plan_now['stages'][1]['status']} {plan_now.get('blocked_reason_code') or plan_now.get('failure_code') or ''} {str(plan_now.get('failure_summary') or plan_now.get('blocked_reason') or '')[:200]}")
+    pg_ticket = plan_now["stages"][1]["items"][0].get("ticket_id")
+    if pg_ticket:
+        approve_and_execute(str(pg_ticket))
+        wait_for(lambda: read()["status"] in ("completed", "failed", "needs_admin_attention"), 60)
+    final = read()["status"]
+    if final != "completed":
+        problems.append(f"plan ended as {final}")
+    if pg_query("SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'pc1_flag'") != "1":
+        problems.append("PostgreSQL column was not added")
+    check(label, problems, json.dumps(read(), ensure_ascii=False)[:600])
+
+
 def group_p():
     """PostgreSQL 工單：常用的 DDL／DML 都要能審查並實際執行；不接受的語句要說明原因與下一步。"""
     name = os.environ.get("E2E_PG_CONNECTION_NAME", "sql-review-e2e pg")
@@ -1287,6 +1351,7 @@ def group_p():
         check(label, problems)
 
     pg_safety(pg_id)
+    mixed_engine_plan(pg_id)
 
     for index, (rule, ticket_type, sql) in enumerate(PG_RULE_HITS, 1):
         s, b = call("POST", "/tickets/review", {"sql_content": sql, "ticket_type": ticket_type, "db_connection_id": pg_id, "database_name": "e2e_app"})
@@ -1334,12 +1399,81 @@ def group_p():
 GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f, "P": group_p}
 
 
+def group_u():
+    """平台用不了的連線：連不上（424 target_unreachable）與帳號被拒（422 target_account_rejected）要分得出來。
+
+    兩者都不是平台故障，所以不能回 5xx（502／503／504 還會讓前端跳出「服務暫時無法使用」）；也不是使用者的
+    SQL 有問題，所以不能只回一句 query failed。訊息要寫出連線名稱與下一步，不能帶出撥接的位址。
+    """
+    host = os.environ.get("E2E_TARGET_HOST", "host.docker.internal")
+    port = int(os.environ.get("E2E_TARGET_PORT", "13330"))
+    closed = int(os.environ.get("E2E_CLOSED_PORT", "13999"))
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    stamp = int(time.time())
+
+    def mysql_connection(port, password):
+        return {"db_type": "mysql", "host": host, "port": port, "username": "root", "password": password, "readwrite_username": "root", "readwrite_password": password,
+                "ops_username": "root", "ops_password": password, "rollback_username": "root", "rollback_password": password}
+    cases = [
+        ("U1 MySQL 連不上", mysql_connection(closed, password), 424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "full"),
+        ("U2 MySQL 密碼錯", mysql_connection(port, "not-the-password"), 422, "target_account_rejected", "rejected the platform's", "the database rejected this account", "full"),
+        ("U3 PostgreSQL 連不上", {"db_type": "postgres", "host": host, "port": closed, "username": "postgres", "password": "x", "ssl_mode": "disable", "database_name": "e2e_app"},
+         424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "sql"),
+        ("U4 PostgreSQL 密碼錯", {"db_type": "postgres", "host": host, "port": int(os.environ.get("E2E_PG_PORT", "15440")), "username": "postgres", "password": "not-the-password", "ssl_mode": "disable", "database_name": "e2e_app"},
+         422, "target_account_rejected", "rejected the platform's", "the database rejected this account", "sql"),
+        ("U5 Redis 連不上", {"db_type": "redis", "host": host, "port": closed, "password": "x"}, 424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "redis"),
+    ]
+    for label, payload, want_status, want_code, want_text, want_test_text, scope in cases:
+        s, b = call("POST", "/db-connections", {"name": f"{TITLE} {label} {stamp}", **payload})
+        if s >= 300:
+            check(f"{label}：各入口的回應", [f"create connection HTTP {s} {json.dumps(b, ensure_ascii=False)[:200]}"])
+            continue
+        cid = b["id"]
+        problems = []
+        try:
+            probes = [("SQL editor query", "POST", "/query/", {"db_connection_id": cid, "sql": "PING" if scope == "redis" else "SELECT 1"})]
+            if scope != "redis":
+                probes += [("asset tree", "GET", f"/db-connections/{cid}/metadata", None), ("search index", "GET", f"/db-connections/{cid}/metadata/search-index", None)]
+            if scope == "full":
+                probes += [
+                    ("admin mode", "POST", "/query/admin/execute", {"db_connection_id": cid, "sql": "SELECT 1"}),
+                    ("sessions", "POST", "/dba-tools/session-management/sessions", {"connection_id": cid, "mode": "manual", "host": host, "port": payload["port"]}),
+                    ("table schemas", "GET", f"/dba-tools/table-schemas/connections/{cid}/databases", None),
+                    ("data archive", "GET", f"/dba-tools/data-archive/connections/{cid}/databases", None),
+                    ("binlog export", "GET", f"/binlog-exports/connections/{cid}/binlogs", None),
+                ]
+            for name, method, path, body in probes:
+                s, b = call(method, path, body)
+                text = json.dumps(b, ensure_ascii=False)
+                if s != want_status or b.get("code") != want_code or want_text not in text:
+                    problems.append(f"{name}: HTTP {s} code={b.get('code')} {text[:160]}")
+                if "dial tcp" in text or re.search(r"\b\d+\.\d+\.\d+\.\d+:\d+", text):
+                    problems.append(f"{name}: message carries the dialled address: {text[:160]}")
+            if scope == "full":
+                # 送審時的審查結果與送單被拒的訊息，也要說是連線的問題，不是 SQL 的問題。
+                s, b = call("POST", "/tickets/review", {"sql_content": "UPDATE t_order SET a = 1 WHERE id = 1", "ticket_type": "dml", "db_connection_id": cid, "database_name": DB})
+                messages = " | ".join(r.get("message") or "" for r in b.get("results", []))
+                if s != 200 or want_text not in messages or "dial tcp" in messages:
+                    problems.append(f"review: HTTP {s} {messages[:200]}")
+            # 連線測試本來就是回報結果（200），但每個帳號要寫出失敗原因。
+            s, b = call("POST", f"/db-connections/{cid}/test", {})
+            reasons = " | ".join(str(r.get("error") or "") for r in b.get("results", []))
+            if s != 200 or b.get("ok") is not False or want_test_text not in reasons or "dial tcp" in reasons:
+                problems.append(f"connection test: HTTP {s} ok={b.get('ok')} {reasons[:200]}")
+        finally:
+            call("DELETE", f"/db-connections/{cid}")
+        check(f"{label}：各入口回 {want_status} {want_code}，訊息說明原因與下一步", problems)
+
+
+GROUPS["U"] = group_u
+
+
 def main():
     login()
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

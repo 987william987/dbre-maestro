@@ -15,12 +15,14 @@ import (
 
 type AuditHandler struct {
 	audit             *repository.AuditRepo
+	dbConns           *repository.DBConnectionRepo
 	exportRateLimiter requestRateLimiter
 }
 
-func NewAuditHandler(audit *repository.AuditRepo) *AuditHandler {
+func NewAuditHandler(audit *repository.AuditRepo, dbConns *repository.DBConnectionRepo) *AuditHandler {
 	return &AuditHandler{
 		audit:             audit,
+		dbConns:           dbConns,
 		exportRateLimiter: newRequestRateLimiter(3, time.Minute),
 	}
 }
@@ -50,6 +52,7 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 	if logs == nil {
 		logs = []model.AuditLog{}
 	}
+	markDeletedConnections(r.Context(), h.dbConns, logs)
 
 	jsonOK(w, map[string]any{
 		"logs":   logs,

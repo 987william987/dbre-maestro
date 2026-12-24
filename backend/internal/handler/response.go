@@ -26,6 +26,13 @@ func jsonErr(w http.ResponseWriter, status int, msg string) {
 	json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
+// jsonErrCode is jsonErr with a stable code the caller can branch on.
+func jsonErrCode(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"code": code, "error": msg})
+}
+
 func readOnlySQLErrorMessage(err error) string {
 	var syntaxErr *sqlparse.SyntaxError
 	if errors.As(err, &syntaxErr) {

@@ -78,8 +78,11 @@ func TestDBConnectionRepoDeleteCleansConfigurationReferences(t *testing.T) {
 			WithArgs(uint64(10)).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 	}
-	mock.ExpectExec(regexp.QuoteMeta(`UPDATE workflow_rules SET db_connection_id = NULL, updated_at = ? WHERE db_connection_id = ?`)).
-		WithArgs(sqlmock.AnyArg(), uint64(10)).
+	// A workflow rule written for this connection is deleted with it. It used to be kept with its connection
+	// cleared, and a rule without a connection applies to every connection: deleting a test connection could
+	// make its lenient rule (say, no approval and automatic execution) the rule for production tickets.
+	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM workflow_rules WHERE db_connection_id = ?`)).
+		WithArgs(uint64(10)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(`UPDATE db_connections SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`)).
 		WithArgs(sqlmock.AnyArg(), uint64(99), sqlmock.AnyArg(), uint64(10)).

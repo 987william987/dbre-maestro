@@ -36,7 +36,7 @@ func (r *MaskingWhitelistRepo) Create(ctx context.Context, entry *model.MaskingW
 		return nil, fmt.Errorf("check masking whitelist exists: %w", err)
 	}
 	if exists {
-		return nil, fmt.Errorf("masking whitelist already exists")
+		return nil, fmt.Errorf("masking whitelist: %w", ErrAlreadyExists)
 	}
 
 	res, err := r.db.ExecContext(ctx,
@@ -76,7 +76,7 @@ func (r *MaskingWhitelistRepo) Patch(ctx context.Context, entry *model.MaskingWh
 		return nil, fmt.Errorf("check masking whitelist exists: %w", err)
 	}
 	if exists {
-		return nil, fmt.Errorf("masking whitelist already exists")
+		return nil, fmt.Errorf("masking whitelist: %w", ErrAlreadyExists)
 	}
 
 	_, err = r.db.ExecContext(ctx,

@@ -55,6 +55,10 @@ func (h *MaskingRuleHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	created, err := h.rules.Create(r.Context(), rule)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "A masking rule with this column name and match type already exists. Edit the existing rule instead.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "create masking rule failed")
 		return
 	}
@@ -98,6 +102,10 @@ func (h *MaskingRuleHandler) Patch(w http.ResponseWriter, r *http.Request) {
 
 	updated, err := h.rules.Patch(r.Context(), existing)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "Another masking rule already uses this column name and match type. Change one of them, or edit that rule.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "patch masking rule failed")
 		return
 	}

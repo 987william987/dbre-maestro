@@ -31,6 +31,7 @@ export type QueryAccessTicketItem = {
   ticket_id: number
   connection_id: number
   db_connection_name?: string | null
+  db_connection_deleted_at?: string | null
   scope_mode: QueryAccessScopeMode
   database_name: string
   table_name?: string | null
@@ -49,6 +50,7 @@ export type Ticket = {
   ticket_type: TicketType
   db_connection_id?: number | null
   db_connection_name?: string | null
+  db_connection_deleted_at?: string | null
   db_connection_type?: string | null
   database_name?: string | null
   schema_name?: string | null

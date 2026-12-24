@@ -900,3 +900,48 @@ func TestChangePlanPreviewParseErrorShowsEditorLocation(t *testing.T) {
 		}
 	}
 }
+
+// A running plan is re-checked on every coordinator pass (every 2 seconds, for as long as it waits). That
+// re-check must not open the target database: replaying the MySQL statements there loaded the target for
+// nothing and failed once a statement had been applied (duplicate column), parking the plan in
+// needs_admin_attention. Static review and the preview hash must still cover every item.
+func TestChangePlanRunningPreviewNeverOpensTheTarget(t *testing.T) {
+	h, factory := hybridPreviewTestHandler(&fakeChangePlanStore{})
+	targetReviews := 0
+	h.reviewSQL = func(context.Context, uint64, model.TicketType, string, *string) []ticketReviewItem {
+		targetReviews++
+		return []ticketReviewItem{{Seq: 1, Status: "pass"}}
+	}
+	item := func(ticketType model.TicketType, sql string) []repository.ChangePlanItemInput {
+		return []repository.ChangePlanItemInput{{Position: 1, TicketType: ticketType, DBConnectionID: 2, DatabaseName: "app", Title: "change", SQLContent: sql}}
+	}
+	input := repository.ChangePlanCreateInput{Title: "release", SubmitterID: 7, Stages: []repository.ChangePlanStageInput{
+		{Position: 1, Name: "applied", Items: item(model.TicketTypeDDL, "ALTER TABLE a ADD COLUMN done INT")},
+		{Position: 2, Name: "data", Items: item(model.TicketTypeDML, "UPDATE b SET v = 1 WHERE id = 1")},
+	}}
+	want, previewErr := h.buildPreview(context.Background(), 7, input)
+	if previewErr != nil {
+		t.Fatal(previewErr)
+	}
+	if len(factory.created) == 0 || targetReviews == 0 {
+		t.Fatalf("the submit-time preview should review on the target: workspaces=%v reviews=%d", factory.created, targetReviews)
+	}
+
+	factory.created, factory.errOn, targetReviews = nil, "ALTER TABLE a ADD COLUMN done INT", 0
+	preview, previewErr := h.buildRunningPlanPreview(context.Background(), 7, input)
+	if previewErr != nil {
+		t.Fatalf("running plan re-check failed: %s %s", previewErr.code, previewErr.message)
+	}
+	if len(factory.created) != 0 || targetReviews != 0 {
+		t.Fatalf("running plan re-check opened the target: workspaces=%v reviews=%d", factory.created, targetReviews)
+	}
+	if preview.PreviewHash != want.PreviewHash {
+		t.Fatalf("re-check hash %s differs from the submitted preview %s", preview.PreviewHash, want.PreviewHash)
+	}
+
+	input.Stages[1].Items[0].SQLContent = "UPDATE b SET v = 2 WHERE id = 1"
+	changed, previewErr := h.buildRunningPlanPreview(context.Background(), 7, input)
+	if previewErr != nil || changed.PreviewHash == want.PreviewHash {
+		t.Fatalf("edited SQL must change the re-check hash: err=%v", previewErr)
+	}
+}

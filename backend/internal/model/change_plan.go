@@ -95,6 +95,7 @@ type ChangePlanItem struct {
 	TicketType              TicketType                    `db:"ticket_type" json:"ticket_type"`
 	DBConnectionID          uint64                        `db:"db_connection_id" json:"db_connection_id"`
 	DBConnectionName        string                        `db:"db_connection_name" json:"db_connection_name"`
+	DBConnectionDeletedAt   *time.Time                    `db:"db_connection_deleted_at" json:"db_connection_deleted_at,omitempty"`
 	DatabaseName            string                        `db:"database_name" json:"database_name"`
 	Title                   string                        `db:"title" json:"title"`
 	Description             *string                       `db:"description" json:"description,omitempty"`

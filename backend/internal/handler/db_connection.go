@@ -279,6 +279,10 @@ func (h *DBConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	created, err := h.repo.Create(r.Context(), c, req.Password, credentials)
 	if err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "A connection with this name already exists. Choose another name.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "create failed")
 		return
 	}
@@ -507,6 +511,10 @@ func (h *DBConnectionHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.repo.Update(r.Context(), id, name, dbType, host, port, readonlyHost, readonlyPort, readwriteHost, readwritePort, databaseName, username, sslMode); err != nil {
+		if repository.IsDuplicate(err) {
+			jsonErr(w, http.StatusConflict, "Another connection already uses this name. Choose another name.")
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "update failed")
 		return
 	}
@@ -854,6 +862,16 @@ func sanitizeConnectionTestError(err error) string {
 	if strings.Contains(err.Error(), "not configured") {
 		return "credential is not configured"
 	}
+	// Say what the DBA has to fix; the dialled address and the driver's wrapping stay out of the stored result.
+	if message, ok := connectFailureBrief(err); ok {
+		return message
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "cannot reach the database: it did not answer in time"
+	}
+	if _, message, ok := targetRefusal(err); ok {
+		return message
+	}
 	return "connection test failed"
 }
 
@@ -1133,6 +1151,7 @@ func (h *DBConnectionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		"query_access_rules",
 		"query_access_grants",
 		"scheduled_sql_reports",
+		"workflow_rules",
 		"metadata_scan_settings",
 	}
 	details["retained_history_types"] = []string{

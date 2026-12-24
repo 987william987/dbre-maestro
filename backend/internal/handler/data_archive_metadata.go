@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,7 +49,7 @@ func (h *DataArchiveHandler) Databases(w http.ResponseWriter, r *http.Request) {
 	defer h.closeDB(connection.db)
 	items, err := tableschema.ListDatabases(r.Context(), connection.db)
 	if err != nil {
-		dataArchiveError(w, http.StatusBadGateway, "metadata_query_failed", "read MySQL databases failed")
+		writeDataArchiveFailure(w, err, "read MySQL databases failed")
 		return
 	}
 	jsonOK(w, map[string]any{"items": items})
@@ -68,7 +69,13 @@ func (h *DataArchiveHandler) Tables(w http.ResponseWriter, r *http.Request) {
 	defer h.closeDB(connection.db)
 	tables, err := tableschema.ListTables(r.Context(), connection.db, database)
 	if err != nil {
-		dataArchiveError(w, http.StatusBadGateway, "metadata_query_failed", "read MySQL tables failed")
+		var stable *tableschema.StableError
+		if errors.As(err, &stable) {
+			// The database name itself is not valid (too long, control characters): the request's fault.
+			dataArchiveError(w, http.StatusBadRequest, string(stable.Code), stable.Message)
+			return
+		}
+		writeDataArchiveFailure(w, err, "read MySQL tables failed")
 		return
 	}
 	items := make([]string, 0, len(tables))
@@ -93,7 +100,7 @@ func (h *DataArchiveHandler) Indexes(w http.ResponseWriter, r *http.Request) {
 	defer h.closeDB(connection.db)
 	info, err := dataarchive.InspectTable(r.Context(), connection.db, database, table)
 	if err != nil {
-		dataArchiveError(w, http.StatusBadGateway, "metadata_query_failed", "read table indexes failed")
+		writeDataArchiveFailure(w, err, "read table indexes failed")
 		return
 	}
 	if info == nil {

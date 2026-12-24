@@ -51,6 +51,26 @@ CREATE TABLE order_items (
   KEY idx_order_items_order (order_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='order line items';
 
+CREATE TABLE stores (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'primary key',
+  name VARCHAR(64) NOT NULL COMMENT 'store name',
+  city VARCHAR(64) NOT NULL COMMENT 'city',
+  phone VARCHAR(32) NOT NULL COMMENT 'public front desk phone',
+  db_created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT 'row created at',
+  db_updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT 'row updated at',
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='pickup stores';
+
+CREATE TABLE notification_log (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'primary key',
+  customer_id BIGINT UNSIGNED NOT NULL COMMENT 'customers.id',
+  channel VARCHAR(16) NOT NULL COMMENT 'email / sms / push',
+  template VARCHAR(64) NOT NULL COMMENT 'message template',
+  sent_at DATETIME(3) NOT NULL COMMENT 'when the message was sent',
+  PRIMARY KEY (id),
+  KEY idx_notification_log_sent_at (sent_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='messages sent to customers';
+
 SET SESSION cte_max_recursion_depth = 100000;
 INSERT INTO customers (email, display_name, phone, tier)
 WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 2000)
@@ -68,4 +88,21 @@ INSERT INTO order_items (order_id, product_id, quantity, unit_price_cents)
 WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 40000)
 SELECT 1 + n % 20000, 1 + n % 300, 1 + n % 4, 500 + (n * 37) % 20000 FROM s;
 
-ANALYZE TABLE customers, products, orders, order_items;
+INSERT INTO stores (name, city, phone) VALUES
+  ('Harbour Street', 'Northport', '+1-555-0100'), ('Old Mill', 'Riverton', '+1-555-0101'),
+  ('Station Square', 'Lakeside', '+1-555-0102'), ('Market Hall', 'Eastfield', '+1-555-0103');
+
+INSERT INTO notification_log (customer_id, channel, template, sent_at)
+WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 30000)
+SELECT 1 + n % 2000, ELT(1 + n % 3, 'email', 'sms', 'push'), ELT(1 + n % 4, 'order_confirmed', 'order_shipped', 'password_reset', 'weekly_offers'), TIMESTAMPADD(MINUTE, -n * 6, NOW(3)) FROM s;
+
+ANALYZE TABLE customers, products, orders, order_items, stores, notification_log;
+
+-- An empty database the Table Schemas sync writes a staging copy of the schema into.
+CREATE DATABASE shop_staging CHARACTER SET utf8mb4;
+
+-- Application accounts whose sessions show up on the Session Management page.
+CREATE USER 'shop_api'@'%' IDENTIFIED BY 'demo_app';
+CREATE USER 'report_job'@'%' IDENTIFIED BY 'demo_app';
+CREATE USER 'batch_worker'@'%' IDENTIFIED BY 'demo_app';
+GRANT SELECT ON shop.* TO 'shop_api'@'%', 'report_job'@'%', 'batch_worker'@'%';

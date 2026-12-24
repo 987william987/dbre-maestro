@@ -138,6 +138,9 @@ type DBConnectionLabel struct {
 	ID     uint64 `db:"id"`
 	Name   string `db:"name"`
 	DBType string `db:"db_type"`
+	// DeletedAt is set for a deleted connection. A deleted connection's name can be in use again, so
+	// wherever its name is shown the deletion date goes with it.
+	DeletedAt *time.Time `db:"deleted_at"`
 }
 
 // ListLabelsByIDs returns name and type for the given connections in one
@@ -147,7 +150,7 @@ func (r *DBConnectionRepo) ListLabelsByIDs(ctx context.Context, ids []uint64) ([
 	if len(ids) == 0 {
 		return []DBConnectionLabel{}, nil
 	}
-	query, args, err := sqlx.In(`SELECT id, name, db_type FROM db_connections WHERE id IN (?)`, ids)
+	query, args, err := sqlx.In(`SELECT id, name, db_type, deleted_at FROM db_connections WHERE id IN (?)`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +211,6 @@ func cleanupDBConnectionReferences(ctx context.Context, tx *sqlx.Tx, connectionI
 		return err
 	}
 
-	now := timeutil.NowUTC()
 	statements := []struct {
 		query string
 		args  []any
@@ -226,7 +228,10 @@ func cleanupDBConnectionReferences(ctx context.Context, tx *sqlx.Tx, connectionI
 		{query: `DELETE FROM query_access_grants WHERE connection_id = ?`, args: []any{connectionID}, label: "legacy query access grants"},
 		{query: `DELETE FROM scheduled_sql_report_runs WHERE report_id IN (SELECT id FROM scheduled_sql_reports WHERE db_connection_id = ?)`, args: []any{connectionID}, label: "scheduled sql report runs"},
 		{query: `DELETE FROM scheduled_sql_reports WHERE db_connection_id = ?`, args: []any{connectionID}, label: "scheduled sql reports"},
-		{query: `UPDATE workflow_rules SET db_connection_id = NULL, updated_at = ? WHERE db_connection_id = ?`, args: []any{now, connectionID}, label: "workflow rules"},
+		// A rule written for this connection goes with it. Clearing its connection instead would turn it into
+		// a rule for every connection (a rule without a connection matches all of them), and with a higher
+		// priority than the global rule it would silently take over approval and execution everywhere.
+		{query: `DELETE FROM workflow_rules WHERE db_connection_id = ?`, args: []any{connectionID}, label: "workflow rules"},
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {

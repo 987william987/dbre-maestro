@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -251,6 +252,10 @@ func writeOnlineDDLError(w http.ResponseWriter, err error) {
 			status, code, message = known.status, known.err.Error(), known.message
 			break
 		}
+	}
+	if status == http.StatusInternalServerError && !errors.Is(err, context.Canceled) {
+		// The answer stays generic; without this line a server error here left no trace of its cause.
+		slog.Error("online ddl request failed", "err", err)
 	}
 	planError(w, status, code, message)
 }

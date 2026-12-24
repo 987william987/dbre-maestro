@@ -279,3 +279,25 @@ func TestExecutionRoutesRequireAnInteractiveSession(t *testing.T) {
 		t.Fatalf("found %d execution routes, want 6 (execute, statement execute, lock-wait retry, dry-run retry, tool resume, tool tuning); update this test when adding one", guarded)
 	}
 }
+
+// A page that refreshes every second cancels the refresh still in flight; the handler's database call fails
+// with "operation was canceled" and it answers 502 to a browser that has stopped listening. Production
+// logged one of those as a server failure. Only a 5xx on a request the client itself cancelled is rewritten.
+func TestLoggedRequestStatusDoesNotCountClientCancelsAsServerErrors(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		err    error
+		want   int
+	}{
+		{http.StatusBadGateway, context.Canceled, statusClientClosedRequest},
+		{http.StatusInternalServerError, context.Canceled, statusClientClosedRequest},
+		{http.StatusInternalServerError, nil, http.StatusInternalServerError},
+		{http.StatusBadGateway, context.DeadlineExceeded, http.StatusBadGateway},
+		{http.StatusOK, context.Canceled, http.StatusOK},
+		{http.StatusNotFound, context.Canceled, http.StatusNotFound},
+	} {
+		if got := loggedRequestStatus(tc.status, tc.err); got != tc.want {
+			t.Errorf("loggedRequestStatus(%d, %v) = %d, want %d", tc.status, tc.err, got, tc.want)
+		}
+	}
+}

@@ -5,6 +5,8 @@ import type { Ticket } from '@/shared/types/ticket'
 export type DashboardCount = {
   key: string
   count: number
+  // Set on per-connection counts when the connection was deleted; each generation of a name has its own row.
+  deleted_at?: string | null
 }
 
 export type DashboardTicketSummary = {
