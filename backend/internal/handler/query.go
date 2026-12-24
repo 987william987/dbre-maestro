@@ -57,7 +57,9 @@ func defaultSQLEditorTimeoutSettings() sqlEditorTimeoutSettings {
 	}
 }
 
-func writeQueryExecutionError(w http.ResponseWriter, err error, operation string, timeout time.Duration) {
+// A database that cannot be reached, or that turns the platform's account away, is answered by
+// writeConnectFailure: the caller's SQL is not what failed.
+func writeQueryExecutionError(w http.ResponseWriter, conn *model.DBConnection, role string, err error, operation string, timeout time.Duration) {
 	if errors.Is(err, context.DeadlineExceeded) {
 		// 408, not 504: this is our own app-level deadline firing on the
 		// caller's request, not a signal that an upstream/infra hop failed —
@@ -68,6 +70,9 @@ func writeQueryExecutionError(w http.ResponseWriter, err error, operation string
 	}
 	if errors.Is(err, context.Canceled) {
 		jsonErr(w, http.StatusRequestTimeout, fmt.Sprintf("%s was cancelled", operation))
+		return
+	}
+	if writeConnectFailure(w, conn, role, err) {
 		return
 	}
 	jsonErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("%s failed: %s", operation, err.Error()))
@@ -470,7 +475,11 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 	driver, dsn := pool.BuildDSN(resolvedConn, password)
 	pools, err := pool.Global().GetOrCreate(conn.ID, driver, dsn)
 	if err != nil {
-		jsonErr(w, http.StatusServiceUnavailable, "cannot connect to database: "+err.Error())
+		if writeConnectFailure(w, conn, model.DBCredentialRoleReadonly, err) {
+			return
+		}
+		slog.Warn("open sql editor connection pool failed", "connection_id", conn.ID, "err", err)
+		jsonErrCode(w, statusTargetUnreachable, codeTargetUnreachable, `Cannot open a connection to the database of connection "`+conn.Name+`". Try again shortly; if it keeps failing, ask a DBA to check the connection settings.`)
 		return
 	}
 
@@ -490,7 +499,7 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		logSQLEditorQueryError(ctx, userID, conn, queryCtx, req.SQL, time.Since(start), timeoutSettings, err)
-		writeQueryExecutionError(w, err, "query", timeoutSettings.AppTimeout)
+		writeQueryExecutionError(w, conn, model.DBCredentialRoleReadonly, err, "query", timeoutSettings.AppTimeout)
 		return
 	}
 	durationMs := time.Since(start).Milliseconds()
@@ -2030,7 +2039,7 @@ func (h *QueryHandler) executeRedis(w http.ResponseWriter, r *http.Request, conn
 	}, append([]interface{}{cmd}, ifaces...)...)
 	durationMs := time.Since(start).Milliseconds()
 	if err != nil && err != redis.Nil {
-		writeQueryExecutionError(w, err, "redis command", timeoutSettings.AppTimeout)
+		writeQueryExecutionError(w, resolvedConn, model.DBCredentialRoleReadonly, err, "redis command", timeoutSettings.AppTimeout)
 		return
 	}
 

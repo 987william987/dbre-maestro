@@ -13,11 +13,12 @@
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
   E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
-  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P（P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P,U（U：平台用不了的連線，各入口要分出「連不上」與「帳號被拒」；P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
 """
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -1398,12 +1399,81 @@ def group_p():
 GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f, "P": group_p}
 
 
+def group_u():
+    """平台用不了的連線：連不上（424 target_unreachable）與帳號被拒（422 target_account_rejected）要分得出來。
+
+    兩者都不是平台故障，所以不能回 5xx（502／503／504 還會讓前端跳出「服務暫時無法使用」）；也不是使用者的
+    SQL 有問題，所以不能只回一句 query failed。訊息要寫出連線名稱與下一步，不能帶出撥接的位址。
+    """
+    host = os.environ.get("E2E_TARGET_HOST", "host.docker.internal")
+    port = int(os.environ.get("E2E_TARGET_PORT", "13330"))
+    closed = int(os.environ.get("E2E_CLOSED_PORT", "13999"))
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    stamp = int(time.time())
+
+    def mysql_connection(port, password):
+        return {"db_type": "mysql", "host": host, "port": port, "username": "root", "password": password, "readwrite_username": "root", "readwrite_password": password,
+                "ops_username": "root", "ops_password": password, "rollback_username": "root", "rollback_password": password}
+    cases = [
+        ("U1 MySQL 連不上", mysql_connection(closed, password), 424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "full"),
+        ("U2 MySQL 密碼錯", mysql_connection(port, "not-the-password"), 422, "target_account_rejected", "rejected the platform's", "the database rejected this account", "full"),
+        ("U3 PostgreSQL 連不上", {"db_type": "postgres", "host": host, "port": closed, "username": "postgres", "password": "x", "ssl_mode": "disable", "database_name": "e2e_app"},
+         424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "sql"),
+        ("U4 PostgreSQL 密碼錯", {"db_type": "postgres", "host": host, "port": int(os.environ.get("E2E_PG_PORT", "15440")), "username": "postgres", "password": "not-the-password", "ssl_mode": "disable", "database_name": "e2e_app"},
+         422, "target_account_rejected", "rejected the platform's", "the database rejected this account", "sql"),
+        ("U5 Redis 連不上", {"db_type": "redis", "host": host, "port": closed, "password": "x"}, 424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "redis"),
+    ]
+    for label, payload, want_status, want_code, want_text, want_test_text, scope in cases:
+        s, b = call("POST", "/db-connections", {"name": f"{TITLE} {label} {stamp}", **payload})
+        if s >= 300:
+            check(f"{label}：各入口的回應", [f"create connection HTTP {s} {json.dumps(b, ensure_ascii=False)[:200]}"])
+            continue
+        cid = b["id"]
+        problems = []
+        try:
+            probes = [("SQL editor query", "POST", "/query/", {"db_connection_id": cid, "sql": "PING" if scope == "redis" else "SELECT 1"})]
+            if scope != "redis":
+                probes += [("asset tree", "GET", f"/db-connections/{cid}/metadata", None), ("search index", "GET", f"/db-connections/{cid}/metadata/search-index", None)]
+            if scope == "full":
+                probes += [
+                    ("admin mode", "POST", "/query/admin/execute", {"db_connection_id": cid, "sql": "SELECT 1"}),
+                    ("sessions", "POST", "/dba-tools/session-management/sessions", {"connection_id": cid, "mode": "manual", "host": host, "port": payload["port"]}),
+                    ("table schemas", "GET", f"/dba-tools/table-schemas/connections/{cid}/databases", None),
+                    ("data archive", "GET", f"/dba-tools/data-archive/connections/{cid}/databases", None),
+                    ("binlog export", "GET", f"/binlog-exports/connections/{cid}/binlogs", None),
+                ]
+            for name, method, path, body in probes:
+                s, b = call(method, path, body)
+                text = json.dumps(b, ensure_ascii=False)
+                if s != want_status or b.get("code") != want_code or want_text not in text:
+                    problems.append(f"{name}: HTTP {s} code={b.get('code')} {text[:160]}")
+                if "dial tcp" in text or re.search(r"\b\d+\.\d+\.\d+\.\d+:\d+", text):
+                    problems.append(f"{name}: message carries the dialled address: {text[:160]}")
+            if scope == "full":
+                # 送審時的審查結果與送單被拒的訊息，也要說是連線的問題，不是 SQL 的問題。
+                s, b = call("POST", "/tickets/review", {"sql_content": "UPDATE t_order SET a = 1 WHERE id = 1", "ticket_type": "dml", "db_connection_id": cid, "database_name": DB})
+                messages = " | ".join(r.get("message") or "" for r in b.get("results", []))
+                if s != 200 or want_text not in messages or "dial tcp" in messages:
+                    problems.append(f"review: HTTP {s} {messages[:200]}")
+            # 連線測試本來就是回報結果（200），但每個帳號要寫出失敗原因。
+            s, b = call("POST", f"/db-connections/{cid}/test", {})
+            reasons = " | ".join(str(r.get("error") or "") for r in b.get("results", []))
+            if s != 200 or b.get("ok") is not False or want_test_text not in reasons or "dial tcp" in reasons:
+                problems.append(f"connection test: HTTP {s} ok={b.get('ok')} {reasons[:200]}")
+        finally:
+            call("DELETE", f"/db-connections/{cid}")
+        check(f"{label}：各入口回 {want_status} {want_code}，訊息說明原因與下一步", problems)
+
+
+GROUPS["U"] = group_u
+
+
 def main():
     login()
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

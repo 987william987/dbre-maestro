@@ -808,7 +808,12 @@ func (h *TicketHandler) runMySQLDMLExplainValidation(
 
 	queryDB, cleanup, err := h.openTicketSQLDB(ctx, dbConnID, model.DBCredentialRoleReadwrite, databaseName)
 	if err != nil {
-		return buildBatchValidationErrorItems(statements, validationMethodMySQLExplain, nil, "dml", "table", "open explain connection failed: "+err.Error())
+		// The review could not run at all; say why in terms the submitter can act on, not the dial error.
+		message, ok := connectFailureText(nil, model.DBCredentialRoleReadwrite, err)
+		if !ok {
+			message = "open explain connection failed: " + err.Error()
+		}
+		return buildBatchValidationErrorItems(statements, validationMethodMySQLExplain, nil, "dml", "table", message)
 	}
 	defer cleanup()
 

@@ -74,8 +74,7 @@ func (h *SessionManagementHandler) PreviewPrefix(w http.ResponseWriter, r *http.
 	result, err := sessionmanagement.ListSessions(r.Context(), resolved, password)
 	if err != nil {
 		// The response stays generic; the cause (network, auth, privilege) is only visible here.
-		slog.Warn("read database sessions failed", "connection_id", conn.ID, "host", resolved.Host, "port", resolved.Port, "err", err)
-		jsonErr(w, http.StatusBadGateway, "read database sessions failed")
+		writeSessionTargetError(w, conn, err, "read database sessions failed")
 		return
 	}
 	matches := sessionmanagement.MatchPrefixSessions(result.Items, database, normalizedPrefix, req.MinimumAgeSeconds, engine)
@@ -126,7 +125,7 @@ func (h *SessionManagementHandler) CancelPrefix(w http.ResponseWriter, r *http.R
 	result, err := sessionmanagement.ListSessions(r.Context(), resolved, password)
 	if err != nil {
 		h.auditPrefixSummary(r, conn.ID, conn.DBType, req.sessionTargetRequest, &preview, "failed", "session revalidation failed", 0, 0, 0, startedAt)
-		jsonErr(w, http.StatusBadGateway, "revalidate database sessions failed")
+		writeSessionTargetError(w, conn, err, "revalidate database sessions failed")
 		return
 	}
 	cancelled, skipped, failed := 0, 0, 0

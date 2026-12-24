@@ -862,6 +862,16 @@ func sanitizeConnectionTestError(err error) string {
 	if strings.Contains(err.Error(), "not configured") {
 		return "credential is not configured"
 	}
+	// Say what the DBA has to fix; the dialled address and the driver's wrapping stay out of the stored result.
+	if message, ok := connectFailureBrief(err); ok {
+		return message
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "cannot reach the database: it did not answer in time"
+	}
+	if _, message, ok := targetRefusal(err); ok {
+		return message
+	}
 	return "connection test failed"
 }
 

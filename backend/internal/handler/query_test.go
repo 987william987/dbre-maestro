@@ -27,7 +27,7 @@ import (
 func TestWriteQueryExecutionErrorTimeout(t *testing.T) {
 	recorder := httptest.NewRecorder()
 
-	writeQueryExecutionError(recorder, context.DeadlineExceeded, "query", defaultQueryTimeout)
+	writeQueryExecutionError(recorder, nil, "", context.DeadlineExceeded, "query", defaultQueryTimeout)
 
 	if recorder.Code != http.StatusRequestTimeout {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusRequestTimeout)
@@ -45,7 +45,7 @@ func TestWriteQueryExecutionErrorTimeout(t *testing.T) {
 func TestWriteQueryExecutionErrorCanceled(t *testing.T) {
 	recorder := httptest.NewRecorder()
 
-	writeQueryExecutionError(recorder, context.Canceled, "query", defaultQueryTimeout)
+	writeQueryExecutionError(recorder, nil, "", context.Canceled, "query", defaultQueryTimeout)
 
 	if recorder.Code != http.StatusRequestTimeout {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusRequestTimeout)

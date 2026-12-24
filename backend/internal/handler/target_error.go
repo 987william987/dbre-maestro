@@ -72,6 +72,9 @@ func writeMetadataQueryError(w http.ResponseWriter, operation string, conn *mode
 	case targetErrorCanceled:
 		jsonErr(w, http.StatusRequestTimeout, "The database did not answer in time or the request was cancelled. Try again.")
 	default:
+		if writeConnectFailure(w, conn, model.DBCredentialRoleReadonly, err) {
+			return
+		}
 		logMetadataQueryError(operation, conn, database, schema, table, err)
 		jsonErr(w, http.StatusInternalServerError, metadataTemporaryErrorMessage)
 	}
@@ -151,7 +154,7 @@ func binlogRefusal(err error) (status int, message string, ok bool) {
 		switch mysqlErr.Number {
 		case 1381: // you are not using binary logging
 			return http.StatusUnprocessableEntity, "Binary logging is not enabled on this MySQL, so there is nothing to export. Enable log_bin (Aurora: binlog_format in the cluster parameter group) and retry.", true
-		case 1227, 1045: // access denied
+		case 1227: // access denied; you need the REPLICATION CLIENT privilege
 			return http.StatusForbidden, "The binlog / rollback account for this connection cannot read binary logs: " + mysqlErr.Message + ". Ask a DBA to grant REPLICATION CLIENT and REPLICATION SLAVE.", true
 		}
 	}

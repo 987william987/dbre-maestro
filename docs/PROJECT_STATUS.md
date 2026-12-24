@@ -13,7 +13,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 後端：`go vet ./...`、`go test ./...` 通過。全速平行時 `my2sql` 的兩個 5 秒逾時測試偶爾失敗，`-p 2` 或單獨執行皆通過。
 - 前端：`npm run lint` 0 errors、0 warnings；`npm test` 53 個檔案、556 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
-- 真實提交測試：`make test-sql-review-e2e` 115/115 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
+- 真實提交測試：`make test-sql-review-e2e` 120/120 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
 - 整合測試：`make test-change-plan-integration`（含 Lark 卡片動作權限）、`make test-db-metadata-bloat-integration` 通過。
 - Migration 最新為 `118`。
 - `AppErrorBoundary` 測試會刻意把 `NotFoundError` 的 stack trace 寫到 stderr；suite 通過時不是測試失敗。
@@ -45,6 +45,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 - **12-24** 文件截圖由 10 個畫面擴充到 31 個（執行計畫與工具參數、執行前檢查、SQL Editor 管理員模式、遮罩與敏感欄位申請、分區表檢查、DBA 工具各頁、變更計畫、工作流程規則、權限群組、稽核日誌、排程報表），見[畫面導覽](explanation/product-tour.md)。製作截圖時發現並修正的介面問題：連線階段管理的操作按鈕折行、保護原因與 SQL 展開按鈕未翻譯、分區表修復提示仍寫外部工具不支援分區操作、排程報表啟用中顯示「已完成」、資料表結構同步工作顯示連線編號。
 - **12-24** 刪除 DB 連線時一併刪除只適用於它的工作流程規則。原本是把規則的連線清空，而沒有連線的規則適用所有連線，刪除一個連線可能讓它的專屬規則（例如測試連線的免審批、自動執行）接管其他連線的工單。
 - **12-24** 已刪除的 DB 連線不再佔用名稱（migration `118`：唯一性只算未刪除的連線，需 MySQL 8.0.13 以上）；已刪除的連線在工單、變更計畫、儀表板統計、稽核紀錄、Lark 卡片與通知上顯示為「名稱（已刪除 日期）」，同名的新舊連線與多次刪除重建都分得出來；SQL 編輯器的查詢歷史與已儲存查詢，連線已不可用時標示。
+- **12-24** 平台用不了的連線統一回應：各入口原本對同一種情況回 `422`／`500`／`502` 不等，也分不出「連不上」與「帳號被拒」。現在連不上回 `424 target_unreachable`、帳號或 TLS 被拒回 `422 target_account_rejected`，訊息帶連線名稱與下一步；連線測試逐個帳號寫出原因。e2e 補 U 組（MySQL／PostgreSQL／Redis 共 5 個案例）。規則見 [API 參考](reference/backend-api-and-permissions.md)。
 - **12-24** 第二輪誤回 `5xx`：DBA 工具對目標庫的操作（資料表結構匯出／同步預覽、DDL 統計預熱、資料歸檔預覽、Binlog 匯出、連線階段的取消／終止）在目標庫回報「不存在」「沒有權限」「語句被拒」「沒開 binlog」「連線已結束」時回對應的 `4xx` 並帶出原因；PostgreSQL 的 Metadata 搜尋略過讀不到的資料庫（`skipped_databases`），不再整個失敗。
 - **12-24** 呼叫端可自行處理的錯誤不再回 `5xx`：查表結構時資料庫或表不存在回 `404`（生產 3 天 12 筆 `500`）、名稱重複回 `409`、匯出下載時資料庫拒絕 SQL 回 `422` 並帶出原因、資料歸檔表清單的名稱檢查回 `400`；瀏覽器自行中斷的請求在 request log 記為 `499`。規則見 [API 參考](reference/backend-api-and-permissions.md)。
 - **12-23** 查詢權限與敏感欄位查詢權限工單的 Lark 卡片顯示申請說明，敏感欄位工單另外列出命中的敏感欄位與存取期限，審批人不必開平台即可判斷。

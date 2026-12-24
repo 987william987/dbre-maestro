@@ -211,11 +211,7 @@ func (h *TicketHandler) DDLStatsWarmup(w http.ResponseWriter, r *http.Request) {
 	}
 	db, cleanup, resolvedConn, err := h.openTicketSQLDBWithConnection(r.Context(), *ticket.DBConnectionID, model.DBCredentialRoleReadwrite, ticket.DatabaseName)
 	if err != nil {
-		if status, message, ok := targetRefusal(err); ok {
-			jsonErr(w, status, message)
-			return
-		}
-		jsonErr(w, http.StatusBadGateway, "open database connection failed")
+		writeWarmupTargetError(w, err, "open database connection failed")
 		return
 	}
 	defer cleanup()
@@ -225,17 +221,13 @@ func (h *TicketHandler) DDLStatsWarmup(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, err := db.Conn(r.Context())
 	if err != nil {
-		if status, message, ok := targetRefusal(err); ok {
-			jsonErr(w, status, message)
-			return
-		}
-		jsonErr(w, http.StatusBadGateway, "open database connection failed")
+		writeWarmupTargetError(w, err, "open database connection failed")
 		return
 	}
 	defer conn.Close()
 	// Same guard as the DDL itself: an ANALYZE that cannot get its lock fails fast instead of queueing.
 	if _, err := conn.ExecContext(r.Context(), fmt.Sprintf("SET SESSION lock_wait_timeout = %d", h.ddlNativeLockWaitTimeoutSeconds(r.Context()))); err != nil {
-		jsonErr(w, http.StatusBadGateway, "set lock_wait_timeout failed")
+		writeWarmupTargetError(w, err, "set lock_wait_timeout failed")
 		return
 	}
 	result := warmUpDDLStats(r.Context(), conn, tables, time.Now)
@@ -284,4 +276,17 @@ func (h *TicketHandler) warmUpBeforeNativeDDL(ctx context.Context, conn ddlStats
 		ResourceID:   &ticket.ID,
 		Details:      h.ticketAuditDetails(ctx, ticket, map[string]any{"trigger": "execution", "execution_id": execRow.ID, "seq": execRow.Seq, "warmup_ms": warmupMs, "tables": result.Tables}),
 	})
+}
+
+// writeWarmupTargetError answers a warm-up that could not reach or use the ticket's database.
+func writeWarmupTargetError(w http.ResponseWriter, err error, fallback string) {
+	if status, message, ok := targetRefusal(err); ok {
+		jsonErr(w, status, message)
+		return
+	}
+	if writeConnectFailure(w, nil, model.DBCredentialRoleReadwrite, err) {
+		return
+	}
+	slog.Warn("ddl statistics warm-up failed", "step", fallback, "err", err)
+	jsonErr(w, http.StatusInternalServerError, fallback)
 }

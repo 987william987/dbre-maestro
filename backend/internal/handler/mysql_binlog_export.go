@@ -157,7 +157,7 @@ func (h *MySQLBinlogExportHandler) Create(w http.ResponseWriter, r *http.Request
 	}
 	db, err := openBinlogMySQL(resolved, password)
 	if err != nil {
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "connect to MySQL failed")
+		writeBinlogTargetError(w, conn, err, "connect to MySQL failed")
 		return
 	}
 	defer db.Close()
@@ -165,20 +165,12 @@ func (h *MySQLBinlogExportHandler) Create(w http.ResponseWriter, r *http.Request
 	defer cancel()
 	files, err := readBinlogFiles(ctx, db)
 	if err != nil {
-		if status, message, ok := binlogRefusal(err); ok {
-			jsonBinlogMessageErr(w, status, message)
-			return
-		}
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "read MySQL binlog inventory failed")
+		writeBinlogTargetError(w, nil, err, "read MySQL binlog inventory failed")
 		return
 	}
 	active, err := readMySQLBinlogPosition(ctx, db)
 	if err != nil {
-		if status, message, ok := binlogRefusal(err); ok {
-			jsonBinlogMessageErr(w, status, message)
-			return
-		}
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "read active MySQL binlog position failed")
+		writeBinlogTargetError(w, nil, err, "read active MySQL binlog position failed")
 		return
 	}
 	if code, message := validateAndSnapshotBinlogRange(job, files, active); code != "" {
@@ -336,11 +328,7 @@ func (h *MySQLBinlogExportHandler) ListBinlogs(w http.ResponseWriter, r *http.Re
 	}
 	items, err := readBinlogFiles(ctx, db)
 	if err != nil {
-		if status, message, ok := binlogRefusal(err); ok {
-			jsonBinlogMessageErr(w, status, message)
-			return
-		}
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "list MySQL binlogs failed")
+		writeBinlogTargetError(w, nil, err, "list MySQL binlogs failed")
 		return
 	}
 	active, err := readMySQLBinlogPosition(ctx, db)
@@ -474,7 +462,7 @@ func (h *MySQLBinlogExportHandler) ListDatabases(w http.ResponseWriter, r *http.
 	rows, err := db.QueryContext(ctx, `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
 		WHERE SCHEMA_NAME NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') ORDER BY SCHEMA_NAME`)
 	if err != nil {
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "list MySQL databases failed")
+		writeBinlogTargetError(w, nil, err, "list MySQL databases failed")
 		return
 	}
 	defer rows.Close()
@@ -482,13 +470,13 @@ func (h *MySQLBinlogExportHandler) ListDatabases(w http.ResponseWriter, r *http.
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			jsonBinlogMessageErr(w, http.StatusBadGateway, "read MySQL databases failed")
+			writeBinlogTargetError(w, nil, err, "read MySQL databases failed")
 			return
 		}
 		items = append(items, name)
 	}
 	if err := rows.Err(); err != nil {
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "read MySQL databases failed")
+		writeBinlogTargetError(w, nil, err, "read MySQL databases failed")
 		return
 	}
 	jsonOK(w, map[string]any{"items": items})
@@ -510,7 +498,7 @@ func (h *MySQLBinlogExportHandler) ListTables(w http.ResponseWriter, r *http.Req
 	rows, err := db.QueryContext(ctx, `SELECT TABLE_NAME FROM information_schema.TABLES
 		WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME`, databaseName)
 	if err != nil {
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "list MySQL tables failed")
+		writeBinlogTargetError(w, nil, err, "list MySQL tables failed")
 		return
 	}
 	defer rows.Close()
@@ -518,13 +506,13 @@ func (h *MySQLBinlogExportHandler) ListTables(w http.ResponseWriter, r *http.Req
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			jsonBinlogMessageErr(w, http.StatusBadGateway, "read MySQL tables failed")
+			writeBinlogTargetError(w, nil, err, "read MySQL tables failed")
 			return
 		}
 		items = append(items, name)
 	}
 	if err := rows.Err(); err != nil {
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "read MySQL tables failed")
+		writeBinlogTargetError(w, nil, err, "read MySQL tables failed")
 		return
 	}
 	jsonOK(w, map[string]any{"items": items})
@@ -555,7 +543,7 @@ func (h *MySQLBinlogExportHandler) openScopedMySQL(w http.ResponseWriter, r *htt
 	}
 	db, err := openBinlogMySQL(resolved, password)
 	if err != nil {
-		jsonBinlogMessageErr(w, http.StatusBadGateway, "connect to MySQL failed")
+		writeBinlogTargetError(w, conn, err, "connect to MySQL failed")
 		return nil, false
 	}
 	return db, true
@@ -620,6 +608,21 @@ func validateAndSnapshotBinlogRange(job *model.MySQLBinlogExportJob, files []bin
 		return "binlog_position_invalid", "binlog position is outside the selected file"
 	}
 	return "", ""
+}
+
+// writeBinlogTargetError answers a failure talking to the source MySQL: what it refused, or that it cannot be
+// reached. Only a failure the platform cannot explain is a server error.
+func writeBinlogTargetError(w http.ResponseWriter, conn *model.DBConnection, err error, fallback string) {
+	if status, code, message, ok := connectFailure(conn, model.DBCredentialRoleRollback, err); ok {
+		jsonBinlogErr(w, status, code, message)
+		return
+	}
+	if status, message, ok := binlogRefusal(err); ok {
+		jsonBinlogMessageErr(w, status, message)
+		return
+	}
+	slog.Warn("binlog export target query failed", "err", err)
+	jsonBinlogMessageErr(w, http.StatusInternalServerError, fallback)
 }
 
 func jsonBinlogErr(w http.ResponseWriter, status int, code, message string) {
