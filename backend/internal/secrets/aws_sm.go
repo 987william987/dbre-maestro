@@ -107,6 +107,7 @@ type applicationSecretPayload struct {
 	LarkAppID         string `json:"LARK_APP_ID"`
 	LarkAppSecret     string `json:"LARK_APP_SECRET"`
 	SlowQueryDSN      string `json:"SLOW_QUERY_DSN"`
+	CloudflareSecret  string `json:"SSO_CLOUDFLARE_CLIENT_SECRET"`
 }
 
 func applicationSecretsFromPayload(secret string) (applicationSecretPayload, error) {
@@ -155,6 +156,9 @@ func applyApplicationSecrets(cfg *config.Config, values applicationSecretPayload
 	}
 	if value := strings.TrimSpace(values.LarkAppSecret); value != "" {
 		cfg.LarkOAuth.AppSecret = value
+	}
+	if value := strings.TrimSpace(values.CloudflareSecret); value != "" {
+		cfg.CloudflareSSO.ClientSecret = value
 	}
 	if value := strings.TrimSpace(values.SlowQueryDSN); value != "" {
 		if err := cfg.SetSlowQueryDSN(value); err != nil {

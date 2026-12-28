@@ -39,6 +39,8 @@ type Config struct {
 	LarkOAuth                    LarkOAuthConfig
 	OIDCSSO                      OIDCSSOConfig
 	OIDCBearer                   OIDCBearerConfig
+	CloudflareSSO                CloudflareSSOConfig
+	CloudflareBearer             OIDCBearerConfig
 	PoolProfiles                 map[pool.Profile]pool.ProfileConfig
 	ShadowReadonlyPoolEnabled    bool
 	DBConnectionHostPolicy       netguard.Config
@@ -79,6 +81,15 @@ func (c OIDCSSOConfig) Configured() bool {
 	return c.Enabled && c.IssuerURL != "" && c.ClientID != "" && c.ClientSecret != "" && c.RedirectURL != ""
 }
 
+// CloudflareSSOConfig is the Cloudflare Access login offered next to OIDCSSO. It
+// uses the same flow, but signs in to existing users by email only and never
+// satisfies the platform MFA policy (TrustMFA stays false).
+type CloudflareSSOConfig OIDCSSOConfig
+
+func (c CloudflareSSOConfig) Configured() bool {
+	return OIDCSSOConfig(c).Configured()
+}
+
 // OIDCBearerConfig accepts IdP-issued tokens as `Authorization: Bearer`, for
 // CLI use without a browser session. IssuerURL must equal the issuer in the
 // provider's discovery document verbatim (Authentik's ends with a slash);
@@ -90,6 +101,18 @@ type OIDCBearerConfig struct {
 
 func (c OIDCBearerConfig) Configured() bool {
 	return c.IssuerURL != "" && len(c.Audiences) > 0
+}
+
+func validateBearer(prefix string, c OIDCBearerConfig) error {
+	if (c.IssuerURL == "") != (len(c.Audiences) == 0) {
+		return fmt.Errorf("%s_ISSUER_URL and %s_AUDIENCES must be set together", prefix, prefix)
+	}
+	if c.IssuerURL != "" {
+		if u, err := url.Parse(c.IssuerURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("%s_ISSUER_URL must be an https URL", prefix)
+		}
+	}
+	return nil
 }
 
 func (c OIDCSSOConfig) ScopesOrDefault() []string {
@@ -187,13 +210,26 @@ func Load() (*Config, error) {
 		IssuerURL: strings.TrimSpace(os.Getenv("SSO_OIDC_BEARER_ISSUER_URL")),
 		Audiences: splitCSV(getEnv("SSO_OIDC_BEARER_AUDIENCES", "")),
 	}
-	if (c.OIDCBearer.IssuerURL == "") != (len(c.OIDCBearer.Audiences) == 0) {
-		return nil, errors.New("SSO_OIDC_BEARER_ISSUER_URL and SSO_OIDC_BEARER_AUDIENCES must be set together")
+	if err := validateBearer("SSO_OIDC_BEARER", c.OIDCBearer); err != nil {
+		return nil, err
 	}
-	if c.OIDCBearer.IssuerURL != "" {
-		if u, err := url.Parse(c.OIDCBearer.IssuerURL); err != nil || u.Scheme != "https" || u.Host == "" {
-			return nil, errors.New("SSO_OIDC_BEARER_ISSUER_URL must be an https URL")
-		}
+	c.CloudflareSSO = CloudflareSSOConfig{
+		Enabled:      truthyEnv(os.Getenv("SSO_CLOUDFLARE_ENABLED")),
+		DisplayName:  "Cloudflare",
+		IssuerURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_ISSUER_URL")), "/"),
+		ClientID:     strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_CLIENT_ID")),
+		ClientSecret: strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_CLIENT_SECRET")),
+		RedirectURL:  strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_REDIRECT_URL")),
+		Scopes:       []string{"openid", "email", "profile"},
+	}
+	c.CloudflareBearer = OIDCBearerConfig{
+		IssuerURL: strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_BEARER_ISSUER_URL")),
+		Audiences: splitCSV(getEnv("SSO_CLOUDFLARE_BEARER_AUDIENCES", "")),
+	}
+	if err := validateBearer("SSO_CLOUDFLARE_BEARER", c.CloudflareBearer); err != nil {
+		// An additional login must not keep the server from starting.
+		slog.Warn("cloudflare bearer auth stays off", "err", err)
+		c.CloudflareBearer = OIDCBearerConfig{}
 	}
 	if err := c.SetSlowQueryDSN(os.Getenv("SLOW_QUERY_DSN")); err != nil {
 		return nil, err

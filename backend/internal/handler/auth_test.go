@@ -1484,3 +1484,111 @@ func TestAuthHandlerLogoutClearsSecureRefreshCookieWhenConfigured(t *testing.T) 
 		t.Fatalf("cookie SameSite = %v, want Strict", cookies[0].SameSite)
 	}
 }
+
+func cloudflareTestHandler(t *testing.T, identity oidcsso.Identity) (*AuthHandler, sqlmock.Sqlmock) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	trusted := configuredOIDCSSOConfig()
+	trusted.TrustMFA = true
+	return NewAuthHandler(
+		repository.NewUserRepo(sqlxDB),
+		repository.NewSessionRepo(sqlxDB),
+		nil,
+		[]byte("secret"),
+		trusted,
+		config.CloudflareSSOConfig(configuredOIDCSSOConfig()),
+		repository.NewSSOLoginRepo(sqlxDB),
+		mockOIDCSSOClient{authorizeURL: "https://team.example.com/authorize", identity: identity},
+	), mock
+}
+
+func TestAuthHandlerStartCloudflareLoginMarksState(t *testing.T) {
+	handler, mock := cloudflareTestHandler(t, oidcsso.Identity{})
+	var state string
+	expectSetupCompleted(mock, 1)
+	mock.ExpectExec(`INSERT INTO sso_login_states`).
+		WithArgs(captureString{&state}, "/tickets", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+
+	rec := httptest.NewRecorder()
+	handler.StartSSOLogin(rec, httptest.NewRequest(http.MethodGet, "/auth/sso/start?provider=cloudflare&returnTo=/tickets", nil))
+	if rec.Code != http.StatusFound || !strings.HasPrefix(state, cloudflareStatePrefix) {
+		t.Fatalf("status = %d, state prefix ok = %v", rec.Code, strings.HasPrefix(state, cloudflareStatePrefix))
+	}
+
+	expectSetupCompleted(mock, 1)
+	rec = httptest.NewRecorder()
+	handler.StartSSOLogin(rec, httptest.NewRequest(http.MethodGet, "/auth/sso/start?provider=other", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown provider status = %d, want 400", rec.Code)
+	}
+}
+
+type captureString struct{ into *string }
+
+func (c captureString) Match(v driver.Value) bool {
+	s, ok := v.(string)
+	*c.into = s
+	return ok
+}
+
+// A user has one bound external identity and the Authentik login depends on it:
+// the Cloudflare callback may only read users. sqlmock fails on any other query.
+func TestAuthHandlerCompleteCloudflareLoginNeverWritesUsers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		user     *sqlmock.Rows
+		location string
+	}{
+		"existing user":  {sqlmock.NewRows([]string{"id", "username", "email", "is_active", "is_protected"}).AddRow(7, "whit", "whit@example.com", true, false), "/login?sso_ticket="},
+		"no account":     {nil, "/login?sso_error=account_not_found"},
+		"disabled user":  {sqlmock.NewRows([]string{"id", "username", "email", "is_active", "is_protected"}).AddRow(7, "whit", "whit@example.com", false, false), "/login?sso_error=user_disabled"},
+		"protected user": {sqlmock.NewRows([]string{"id", "username", "email", "is_active", "is_protected"}).AddRow(1, "admin", "whit@example.com", true, true), "/login?sso_error=login_failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			handler, mock := cloudflareTestHandler(t, oidcsso.Identity{Subject: "cf-sub", Email: "whit@example.com"})
+			expectSetupCompleted(mock, 1)
+			mock.ExpectBegin()
+			mock.ExpectQuery(`SELECT \*\s+FROM sso_login_states`).WillReturnRows(sqlmock.NewRows([]string{"id", "state"}).AddRow(3, "cf-abc"))
+			mock.ExpectExec(`UPDATE sso_login_states\s+SET used_at`).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectCommit()
+			query := mock.ExpectQuery(`SELECT \* FROM users WHERE email`).WithArgs("whit@example.com")
+			if tc.user == nil {
+				query.WillReturnError(sql.ErrNoRows)
+			} else {
+				query.WillReturnRows(tc.user)
+			}
+			if name == "existing user" {
+				mock.ExpectExec(`UPDATE sso_login_states\s+SET user_id`).WillReturnResult(sqlmock.NewResult(0, 1))
+			} else if name != "disabled user" {
+				mock.ExpectExec(`UPDATE sso_login_states\s+SET error`).WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+
+			rec := httptest.NewRecorder()
+			handler.CompleteSSOLogin(rec, httptest.NewRequest(http.MethodGet, "/auth/sso/callback?state=cf-abc&code=code", nil))
+			if got := rec.Header().Get("Location"); !strings.HasPrefix(got, tc.location) {
+				t.Fatalf("Location = %q, want prefix %q", got, tc.location)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("sql expectations: %v", err)
+			}
+		})
+	}
+}
+
+func TestCloudflareLoginNeverTrustsProviderMFA(t *testing.T) {
+	handler, _ := cloudflareTestHandler(t, oidcsso.Identity{})
+	handler.cloudflareSSO.TrustMFA = true
+	oidc, err := handler.ssoConfig(context.Background(), ssoProviderOf(&model.SSOLoginState{State: "abc"}))
+	if err != nil || !oidc.TrustMFA {
+		t.Fatalf("oidc TrustMFA = %v, err = %v; want the configured value", oidc.TrustMFA, err)
+	}
+	cloudflare, err := handler.ssoConfig(context.Background(), ssoProviderOf(&model.SSOLoginState{State: "cf-abc"}))
+	if err != nil || cloudflare.TrustMFA {
+		t.Fatalf("cloudflare TrustMFA = %v, err = %v; want false", cloudflare.TrustMFA, err)
+	}
+}

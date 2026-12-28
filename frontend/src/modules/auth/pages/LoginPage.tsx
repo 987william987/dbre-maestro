@@ -11,6 +11,8 @@ import { getSetupStatus } from '@/shared/setup/api'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 
+type SSOProvider = { display_name: string; start_url: string }
+
 export function LoginPage() {
   const { t } = useTranslation()
   const { isAuthenticated, login, consumeLarkLogin, consumeSSOLogin, status, user, verifyMFA } = useAuth()
@@ -29,8 +31,8 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [larkLoading, setLarkLoading] = useState(false)
-  const [ssoLoading, setSSOLoading] = useState(false)
-  const [ssoProvider, setSSOProvider] = useState<{ display_name: string; start_url: string } | null>(null)
+  const [ssoLoadingURL, setSSOLoadingURL] = useState('')
+  const [ssoProviders, setSSOProviders] = useState<SSOProvider[]>([])
   const [error, setError] = useState('')
   const [setupCompleted, setSetupCompleted] = useState<boolean | null>(null)
 
@@ -61,17 +63,16 @@ export function LoginPage() {
         if (!active) {
           return
         }
-        const provider = Array.isArray(result.providers)
-          ? result.providers.find((item) => typeof item.start_url === 'string' && item.start_url !== '')
-          : null
-        setSSOProvider(provider ? {
-          display_name: provider.display_name || 'SSO',
-          start_url: provider.start_url || '/api/auth/sso/start',
-        } : null)
+        const providers = Array.isArray(result.providers) ? result.providers : []
+        setSSOProviders(providers.flatMap((item) => (
+          typeof item.start_url === 'string' && item.start_url !== ''
+            ? [{ display_name: item.display_name || 'SSO', start_url: item.start_url }]
+            : []
+        )))
       })
       .catch(() => {
         if (active) {
-          setSSOProvider(null)
+          setSSOProviders([])
         }
       })
     return () => {
@@ -204,6 +205,7 @@ export function LoginPage() {
 
   const setupRequired = setupCompleted === false
   const loginDisabled = setupRequired || loading || (mfaChallenge ? mfaCode.length !== 6 : username.trim() === '' || password.trim() === '')
+  const ssoLoading = ssoLoadingURL !== ''
   const larkDisabled = setupRequired || loading || larkLoading || ssoLoading
   const ssoDisabled = setupRequired || loading || larkLoading || ssoLoading
 
@@ -263,16 +265,16 @@ export function LoginPage() {
     }
   }
 
-  const handleSSOLogin = () => {
-    if (setupRequired || !ssoProvider) {
+  const handleSSOLogin = (startURL: string) => {
+    if (setupRequired) {
       return
     }
     setError('')
-    setSSOLoading(true)
+    setSSOLoadingURL(startURL)
     const nextPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
     const returnTo = nextPath && nextPath.startsWith('/') ? nextPath : '/'
-    const separator = ssoProvider.start_url.includes('?') ? '&' : '?'
-    window.location.assign(`${ssoProvider.start_url}${separator}returnTo=${encodeURIComponent(returnTo)}`)
+    const separator = startURL.includes('?') ? '&' : '?'
+    window.location.assign(`${startURL}${separator}returnTo=${encodeURIComponent(returnTo)}`)
   }
 
   return (
@@ -396,20 +398,21 @@ export function LoginPage() {
 
         {!mfaChallenge ? (
           <>
-            {ssoProvider ? (
+            {ssoProviders.map((provider) => (
               <button
+                key={provider.start_url}
                 type="button"
                 disabled={ssoDisabled}
-                onClick={handleSSOLogin}
+                onClick={() => handleSSOLogin(provider.start_url)}
                 className={cn(
                   'mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-control border border-border px-4 text-sm font-bold transition-colors',
                   'bg-panel text-ink hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50',
                 )}
               >
-                {ssoLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                {ssoLoading ? t('login.redirecting') : t('login.signInWith', { provider: ssoProvider.display_name })}
+                {ssoLoadingURL === provider.start_url ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {ssoLoadingURL === provider.start_url ? t('login.redirecting') : t('login.signInWith', { provider: provider.display_name })}
               </button>
-            ) : null}
+            ))}
             <button
               type="button"
               disabled={larkDisabled}
@@ -472,6 +475,9 @@ function ssoLoginErrorMessage(code: string, t: Translate) {
   }
   if (code === 'setup_required') {
     return t('login.errors.setupRequired')
+  }
+  if (code === 'account_not_found') {
+    return t('login.errors.ssoAccountNotFound')
   }
   return t('login.errors.ssoFailed')
 }

@@ -252,3 +252,62 @@ func TestOIDCBearerAuthFlagsBackendFailures(t *testing.T) {
 		t.Fatalf("err = %v, want ErrBearerBackend", err)
 	}
 }
+
+func TestOIDCBearerAuthMatchEmail(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tokenEmail, storedEmail string
+		protected, required     bool
+		want                    bool
+	}{
+		"same address":          {"whit@example.com", "Whit@example.com", false, false, true},
+		"collation lookalike":   {"whít@example.com", "whit@example.com", false, false, false},
+		"protected user":        {"admin@example.com", "admin@example.com", true, false, false},
+		"MFA required for user": {"whit@example.com", "whit@example.com", false, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			users, mock := newUserRepo(t)
+			mock.ExpectQuery(`SELECT \* FROM users WHERE email`).WithArgs(tc.tokenEmail).WillReturnRows(
+				sqlmock.NewRows([]string{"id", "username", "email", "is_active", "is_protected"}).AddRow(7, "whit", tc.storedEmail, true, tc.protected))
+			requires, trusts := stubMFA(tc.required, false)
+			a := OIDCBearerAuth{Verifier: fakeVerifier{id: oidcbearer.Identity{Subject: "cf-1", Email: tc.tokenEmail}}, Users: users, MatchEmail: true, RequiresMFA: requires, TrustsMFA: trusts}
+			user, err := a.Authenticate(context.Background(), "raw")
+			if got := err == nil && user != nil; got != tc.want {
+				t.Fatalf("accepted=%v want %v (err=%v)", got, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestOIDCBearerAuthMatchEmailRejectsTokenWithoutEmail(t *testing.T) {
+	users, mock := newUserRepo(t)
+	requires, trusts := stubMFA(false, false)
+	a := OIDCBearerAuth{Verifier: fakeVerifier{id: oidcbearer.Identity{Subject: "cf-1"}}, Users: users, MatchEmail: true, RequiresMFA: requires, TrustsMFA: trusts}
+	if user, err := a.Authenticate(context.Background(), "raw"); err == nil || user != nil {
+		t.Fatalf("user=%+v err=%v", user, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBearerAuthenticatorsMoveOnOnlyForForeignIssuer(t *testing.T) {
+	second := 0
+	pick := func(first error) error {
+		second = 0
+		list := BearerAuthenticators{
+			bearerFunc(func(context.Context, string) (*model.User, error) { return nil, first }),
+			bearerFunc(func(context.Context, string) (*model.User, error) { second++; return &model.User{ID: 7}, nil }),
+		}
+		_, err := list.Authenticate(context.Background(), "raw")
+		return err
+	}
+	if err := pick(oidcbearer.ErrForeignIssuer); err != nil || second != 1 {
+		t.Fatalf("foreign issuer: err=%v second=%d", err, second)
+	}
+	if err := pick(errors.New("expired")); err == nil || second != 0 {
+		t.Fatalf("own issuer: err=%v second=%d, want a final refusal", err, second)
+	}
+	if _, err := (BearerAuthenticators)(nil).Authenticate(context.Background(), "raw"); !errors.Is(err, oidcbearer.ErrForeignIssuer) {
+		t.Fatalf("empty list: err=%v", err)
+	}
+}

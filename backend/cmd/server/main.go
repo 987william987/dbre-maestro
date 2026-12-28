@@ -383,17 +383,30 @@ func main() {
 	}
 
 	healthH := handler.NewHealthHandler(metaDB)
-	authH := handler.NewAuthHandler(userRepo, sessionRepo, auditRepo, cfg.JWTSecret, cfg.RefreshCookieSecure, cfg.MFAEnforcement, mfaChallengeRepo, larkLoginRepo, ssoLoginRepo, cfg.LarkOAuth, cfg.OIDCSSO, settingsRepo, notifRepo, eventBroker, larkDispatcher)
-	var bearerAuth middleware.BearerAuthenticator
+	authH := handler.NewAuthHandler(userRepo, sessionRepo, auditRepo, cfg.JWTSecret, cfg.RefreshCookieSecure, cfg.MFAEnforcement, mfaChallengeRepo, larkLoginRepo, ssoLoginRepo, cfg.LarkOAuth, cfg.OIDCSSO, cfg.CloudflareSSO, settingsRepo, notifRepo, eventBroker, larkDispatcher)
+	var bearerAuth middleware.BearerAuthenticators
 	if cfg.OIDCBearer.Configured() {
-		bearerAuth = middleware.OIDCBearerAuth{
+		bearerAuth = append(bearerAuth, middleware.OIDCBearerAuth{
 			Verifier:    oidcbearer.New(cfg.OIDCBearer.IssuerURL, cfg.OIDCBearer.Audiences),
 			Users:       userRepo,
 			Provider:    handler.OIDCProviderKey,
 			RequiresMFA: authH.RequiresMFA,
 			TrustsMFA:   authH.OIDCTrustsMFA,
-		}
+		})
 		slog.Info("oidc bearer auth enabled", "issuer", cfg.OIDCBearer.IssuerURL, "audiences", cfg.OIDCBearer.Audiences)
+	}
+	if cfg.CloudflareBearer.Configured() {
+		bearerAuth = append(bearerAuth, middleware.OIDCBearerAuth{
+			Verifier:    oidcbearer.New(cfg.CloudflareBearer.IssuerURL, cfg.CloudflareBearer.Audiences),
+			Users:       userRepo,
+			MatchEmail:  true,
+			RequiresMFA: authH.RequiresMFA,
+			TrustsMFA:   func(context.Context) (bool, error) { return false, nil },
+		})
+		slog.Info("cloudflare bearer auth enabled", "issuer", cfg.CloudflareBearer.IssuerURL, "audiences", cfg.CloudflareBearer.Audiences)
+	}
+	if cfg.CloudflareSSO.Enabled && !cfg.CloudflareSSO.Configured() {
+		slog.Warn("cloudflare login is enabled but incomplete, so it stays off")
 	}
 	requireAuth := middleware.RequireAuth(cfg.JWTSecret, bearerAuth)
 
