@@ -138,7 +138,17 @@ func execute(ctx context.Context, req Request) (string, string, func(), error) {
 				if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
 					return "", "", nil, fmt.Errorf("my2sql %s timed out", workTypeLabel(req.WorkType))
 				}
-				return "", "", nil, fmt.Errorf("my2sql %s failed: %s", workTypeLabel(req.WorkType), truncate(strings.TrimSpace(stderr.String()), 500))
+				// my2sql reports some failures on stdout only; a failure must never come back with no reason.
+				detail := strings.TrimSpace(stderr.String())
+				if detail == "" {
+					if lines := strings.Split(strings.TrimSpace(stdout.String()), "\n"); lines[len(lines)-1] != "" {
+						detail = strings.TrimSpace(lines[len(lines)-1])
+					}
+				}
+				if detail == "" {
+					detail = "my2sql exited without a message (" + runErr.Error() + ")"
+				}
+				return "", "", nil, fmt.Errorf("my2sql %s failed: %s", workTypeLabel(req.WorkType), truncate(detail, 500))
 			}
 			if directoryBytes(outputDir) > req.MaxTempBytes {
 				cleanup()

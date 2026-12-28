@@ -44,13 +44,14 @@
 | `/users` | `UsersPage` | W | `UsersPage.test.tsx` | 達標 |
 | `/users/groups` | `UsersPage` | W | `UsersPage.test.tsx` | 達標 |
 | `/users/resources` | `UsersPage` | R | `UsersPage.test.tsx` | 達標 |
-| `/users/query-access` | `UsersPage` | W | `UsersPage.test.tsx` | 達標 |
+| `/users/query-access` | `UsersPage` | W | `UsersPage.test.tsx`、`QueryAccessPanel.test.tsx` | 達標；涵蓋以面板新增（多個對象 × 多筆範圍 × 多張表一次建立、已存在的規則回報）、具名資料表未選不可儲存、超過 200 條的提示、編輯單一規則、建立失敗保留面板內容、Redis DB 選項 |
 | `/sql-editor` | `SQLEditorPage` | X | `SQLEditorPage.test.tsx` | 達標；涵蓋 AppShell route 切換、navigation render-loop 與 Filter Columns 回歸 |
 | `/scheduled-sql-reports` | `ScheduledSQLReportsPage` | W | `ScheduledSQLReportsPage.test.tsx` | 達標 |
 | `/dba-tools/binlog-export` | `BinlogExportPage` | X | `BinlogExportPage.test.tsx` | 達標；涵蓋 time／position payload、未篩選確認、read-only、timestamp probe、取消／重試、preview／download／expired、錯誤狀態與 terminal polling |
 | `/dba-tools/sessions-management` | `SessionManagementPage` | X | `SessionManagementPage.test.tsx` | 達標；涵蓋 AWS/manual target、request abort、auto-refresh cleanup、filters、protected/read-only、identity payload、prefix preview/cancel、loop create/stop、Redis 邊界與 mutation failure |
 | `/dba-tools/table-schemas` | `TableSchemasPage` | X | `TableSchemasPage.test.tsx` | 達標；涵蓋 Export/Sync、permission、empty、partial failure、cancel、retry drift、stale response、target conflict 與 dependency cycle |
 | `/dba-tools/data-archive` | `DataArchivePage` | X | `DataArchivePage.test.tsx` | 達標；涵蓋列表／empty／停用與工具缺失警示、list 失敗、zh-TW 建立流程 payload、輸入表名確認、儲存失敗保留表單、定義變更與晚到 preview 回應作廢、token 過期、搬移只列 unique index、read-only、立即執行／刪除／排程開關、source_busy 拒絕、run polling 與 stop 後停止 polling |
+| `/dba-tools/partition-policies` | `PartitionPoliciesPage` | X | `PartitionPoliciesPage.test.tsx` | 達標；涵蓋列表的規則文字與上次結果、狀態篩選、建立前的即時預覽與送出的 payload、無法維護的表不能儲存、立刻檢查需確認、修改提前量、執行紀錄與 SQL、過期分區清單與確認刪除送出的名稱、未儲存時不能刪除、自動刪除開關的 payload、換出時每個分區對應的歸檔資料表與歸檔資料庫的 payload、read-only |
 | `/dba-tools/slow-queries` | `SlowQueriesPage` | W | `SlowQueriesPage.test.tsx` | 達標；涵蓋 summary／清單、24h／7d 時間窗、狀態卡片篩選（`status=`）、搜尋 `q`、`?pattern=` 深連結開啟詳情與 URL 同步、zh-TW 治理表單 PATCH payload（known 預設靜音 +30 天）、儲存失敗保留表單、無 `slow_query.write` 唯讀、`/status` 未啟用時只顯示中性提示且不呼叫其他 API，以及其他 API 錯誤 |
 | `/db-connections` | `DBConnectionsPage` | W | `DBConnectionsPage.test.tsx` | 達標 |
 | `/db-connections/:id/overview` | `DBConnectionDetailPage` | R | `DBConnectionDetailPage.test.tsx` | 達標 |

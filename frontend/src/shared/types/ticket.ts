@@ -212,7 +212,7 @@ export type TicketExecutionRollback = {
   ticket_id: number
   execution_id: number
   seq: number
-  status: 'unsupported' | 'generating' | 'generated' | 'failed' | 'submitted' | string
+  status: 'unsupported' | 'generating' | 'generated' | 'failed' | 'submitted' | 'no_changes' | string
   unsupported_reason?: string | null
   failure_message?: string | null
   generator?: string | null

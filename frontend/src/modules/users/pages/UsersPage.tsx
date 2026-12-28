@@ -2,12 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { Database, Info, KeyRound, Loader2, Plus, RefreshCw, Shield, Trash2, UserPlus, Users as UsersIcon, X } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Database, Info, KeyRound, Loader2, RefreshCw, Shield, Trash2, UserPlus, Users as UsersIcon, X } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { createAuthGroup, deleteAuthGroup, getAuthGroup, listAuthGroups, patchAuthGroup } from '@/modules/auth-groups/api'
 import { getDBConnectionBindingsBatch } from '@/modules/db-connections/api'
-import { listMetadata } from '@/modules/sql-editor/api'
-import { createQueryAccessRule, createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions, updateQueryAccessRule } from '@/modules/users/api'
+import { createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions } from '@/modules/users/api'
 import type { QueryAccessRule } from '@/modules/users/api'
 import type { AccountSession } from '@/modules/account/api'
 import { ApiError } from '@/shared/api/client'
@@ -19,15 +18,23 @@ import type { AuthGroup, CurrentUser } from '@/shared/types/auth'
 import type { AuthGroupDetail } from '@/shared/types/authGroup'
 import type { DBConnection, DBConnectionBindings } from '@/shared/types/dbConnection'
 import type { UserDetail, UserSummary } from '@/shared/types/user'
-import type { QueryAccessEffect } from '@/shared/types/ticket'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import type { DropdownOptionGroup } from '@/shared/ui/DropdownSelect'
+import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { Pagination } from '@/shared/ui/Pagination'
 import { PageTabs } from '@/shared/ui/PageTabs'
-import { SearchInput } from '@/shared/ui/SearchInput'
+import { useDismissablePanel } from '@/shared/ui/useDismissablePanel'
+import { ListFilterBar, type ListFilterSelect } from '@/modules/users/components/ListFilterBar'
+import { PermissionMatrix, type PermissionMatrixRow } from '@/modules/users/components/PermissionMatrix'
+import { QueryAccessPanel } from '@/modules/users/components/QueryAccessPanel'
+import { PickList, type PickListGroup } from '@/modules/users/components/PickList'
+import {
+  filterAuthGroups, filterQueryAccessRules, filterResources, filterUsers, normalizeDBType, readFilter,
+  type AuthGroupsFilter, type QueryAccessFilter, type ResourcesFilter, type UsersFilter,
+} from '@/modules/users/lib/filters'
 import { useToast } from '@/shared/ui/ToastContext'
 import {
   DataTable,
@@ -90,6 +97,8 @@ const PERMISSION_METADATA: PermissionOption[] = [
   { key: 'table_schemas.sync', module: 'Table Schemas', action: 'Sync', label: 'Table Schemas Sync', description: 'Create missing tables on a target database.' },
   { key: 'data_archive.read', module: 'Data Archive', action: 'Read', label: 'Data Archive Read', description: 'View archive tasks and run history.' },
   { key: 'data_archive.execute', module: 'Data Archive', action: 'Execute', label: 'Data Archive Execute', description: 'Create, run, stop, and delete archive tasks.' },
+  { key: 'partition_policies.read', module: 'Partition Policies', action: 'Read', label: 'Partition Policies Read', description: 'View partition maintenance policies and their run history.' },
+  { key: 'partition_policies.manage', module: 'Partition Policies', action: 'Write', label: 'Partition Policies Manage', description: 'Create, change, run, and delete partition maintenance policies.' },
   { key: 'slow_query.read', module: 'Slow Queries', action: 'Read', label: 'Slow Queries Read', description: 'View slow query patterns and trends.' },
   { key: 'slow_query.write', module: 'Slow Queries', action: 'Write', label: 'Slow Queries Write', description: 'Change slow query governance status, owner and ticket.' },
   { key: 'global.sensitive', module: 'Global', action: 'Sensitive', label: 'Global Sensitive', description: 'Bypass masking rules permanently to view sensitive data.' },
@@ -102,7 +111,7 @@ const PERMISSION_MODULE_KEYS: Record<string, string> = {
   Users: 'users', 'Audit Logs': 'auditLogs', Settings: 'settings', 'DB Connections': 'dbConnections',
   'DB Metadata': 'dbMetadata', 'Masking Rules': 'maskingRules', 'SQL Review': 'sqlReview', Tickets: 'tickets',
   'SQL Editor': 'sqlEditor', 'Scheduled SQL Reports': 'scheduledReports', 'Binlog Export': 'binlogExport',
-  'Session Management': 'sessionManagement', 'Table Schemas': 'tableSchemas', 'Data Archive': 'dataArchive', 'Slow Queries': 'slowQueries', Global: 'global', Other: 'other',
+  'Session Management': 'sessionManagement', 'Table Schemas': 'tableSchemas', 'Data Archive': 'dataArchive', 'Partition Policies': 'partitionPolicies', 'Slow Queries': 'slowQueries', Global: 'global', Other: 'other',
 }
 const PERMISSION_ACTION_KEYS: Record<string, string> = {
   Read: 'read', Write: 'write', Overview: 'overview', Databases: 'databases', Accounts: 'accounts', Apply: 'apply',
@@ -112,6 +121,11 @@ const PERMISSION_ACTION_KEYS: Record<string, string> = {
 }
 
 type ViewMode = 'users' | 'auth-groups' | 'resources' | 'query-access'
+
+const EMPTY_USERS_FILTER: UsersFilter = { q: '', status: '', group: '', connection: '', online: '' }
+const EMPTY_AUTH_GROUPS_FILTER: AuthGroupsFilter = { q: '', permission: '', connection: '' }
+const EMPTY_RESOURCES_FILTER: ResourcesFilter = { q: '', type: '', direct: '' }
+const EMPTY_QUERY_ACCESS_FILTER: QueryAccessFilter = { q: '', subjectType: '', effect: '', status: '', source: '', connection: '' }
 type UsersSortKey = 'username' | 'status' | 'online' | 'lastLogin' | 'created' | 'updated'
 type AuthGroupsSortKey = 'authGroup' | 'created' | 'updated'
 type ResourcesSortKey = 'resource' | 'type'
@@ -123,6 +137,9 @@ type DrawerState =
   | { mode: 'create-auth-group' }
   | { mode: 'edit-auth-group'; authGroupKey: AuthGroup }
   | null
+
+// The manage panel splits its content over tabs so no part needs a long scroll.
+type DrawerTab = 'profile' | 'access' | 'sessions' | 'controls'
 
 type UserDraft = {
   username: string
@@ -147,7 +164,7 @@ type AuthGroupDraft = {
 
 type ConfirmState =
   | {
-      kind: 'create-user' | 'update-user' | 'delete-user' | 'create-auth-group' | 'update-auth-group' | 'delete-auth-group'
+      kind: 'create-user' | 'update-user' | 'delete-user' | 'reset-mfa' | 'set-user-active' | 'create-auth-group' | 'update-auth-group' | 'delete-auth-group'
       title: string
       lines: string[]
       confirmLabel: string
@@ -188,26 +205,6 @@ const LARK_RECIPIENT_TYPE_OPTIONS = [
   { value: 'open_id', label: 'Open ID' },
   { value: 'union_id', label: 'Union ID' },
 ]
-
-type QueryAccessRuleDraft = {
-  subjectType: 'user' | 'auth_group'
-  subjectID: string
-  effect: QueryAccessEffect
-  connectionID: string
-  databasePattern: string
-  tablePattern: string
-  durationMinutes: string
-}
-
-const EMPTY_QUERY_ACCESS_RULE_DRAFT: QueryAccessRuleDraft = {
-  subjectType: 'user',
-  subjectID: '',
-  effect: 'allow',
-  connectionID: '',
-  databasePattern: '*',
-  tablePattern: '*',
-  durationMinutes: String(24 * 60),
-}
 
 function formatConnectionGroupLabel(dbType: string) {
   switch (dbType) {
@@ -300,6 +297,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   const canWrite = currentUser?.permissions.includes('users.write') ?? false
   const { pushToast } = useToast()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [viewMode, setViewMode] = useState<ViewMode>(initialView)
   const [usersOffset, setUsersOffset] = useState(0)
   const [authGroupsOffset, setAuthGroupsOffset] = useState(0)
@@ -324,12 +322,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   // which also refreshes what is remembered for the next visit.
   const reloadAll = workspace.reload
   const [queryAccessOffset, setQueryAccessOffset] = useState(0)
-  const [queryAccessRuleDraft, setQueryAccessRuleDraft] = useState<QueryAccessRuleDraft>(EMPTY_QUERY_ACCESS_RULE_DRAFT)
-  const [editingQueryAccessRuleID, setEditingQueryAccessRuleID] = useState<number | null>(null)
-  const [queryAccessDatabases, setQueryAccessDatabases] = useState<string[]>([])
-  const [queryAccessTables, setQueryAccessTables] = useState<string[]>([])
-  const [queryAccessMetadataLoading, setQueryAccessMetadataLoading] = useState(false)
-  const [savingQueryAccessRule, setSavingQueryAccessRule] = useState(false)
+  // The query access panel: creating (rule null) or editing one rule.
+  const [queryAccessPanel, setQueryAccessPanel] = useState<{ rule: QueryAccessRule | null } | null>(null)
   // Errors from actions; a failed load is reported through loadErrorMessage.
   const [error, setError] = useState('')
   const [drawerState, setDrawerState] = useState<DrawerState>(null)
@@ -341,91 +335,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   const [selectedUserSessionsOffset, setSelectedUserSessionsOffset] = useState(0)
   const [sessionsLoading, setSessionsLoading] = useState(false)
   const [sessionsActing, setSessionsActing] = useState<number | 'all' | null>(null)
-  const [mfaResetting, setMFAResetting] = useState(false)
   const [selectedAuthGroup, setSelectedAuthGroup] = useState<AuthGroupDetail | null>(null)
   const [userDraft, setUserDraft] = useState<UserDraft>(EMPTY_USER_DRAFT)
   const [authGroupDraft, setAuthGroupDraft] = useState<AuthGroupDraft>(EMPTY_AUTH_GROUP_DRAFT)
-  const [pendingUserAuthGroup, setPendingUserAuthGroup] = useState<AuthGroup>('')
-  const [pendingAuthGroupUserID, setPendingAuthGroupUserID] = useState('')
-  const [userPermissionSearch, setUserPermissionSearch] = useState('')
-  const [userDBScopeSearch, setUserDBScopeSearch] = useState('')
-  const [authGroupPermissionSearch, setAuthGroupPermissionSearch] = useState('')
-  const [authGroupDBScopeSearch, setAuthGroupDBScopeSearch] = useState('')
   const [confirmState, setConfirmState] = useState<ConfirmState>(null)
 
   useEffect(() => {
     setViewMode(initialView)
   }, [initialView])
-
-  useEffect(() => {
-    const connectionID = Number(queryAccessRuleDraft.connectionID)
-    if (!connectionID) {
-      setQueryAccessDatabases([])
-      setQueryAccessTables([])
-      return
-    }
-    let active = true
-    setQueryAccessMetadataLoading(true)
-    listMetadata(connectionID)
-      .then((response) => {
-        if (!active) {
-          return
-        }
-        const databases = response.items
-          .filter((item) => item.kind === 'database' || item.kind === 'schema' || item.kind === 'redis_db')
-          .map((item) => item.database || item.schema || item.name)
-          .filter((name, index, values) => name.trim() !== '' && values.indexOf(name) === index)
-        setQueryAccessDatabases(databases)
-      })
-      .catch(() => {
-        if (active) {
-          setQueryAccessDatabases([])
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setQueryAccessMetadataLoading(false)
-        }
-      })
-    return () => {
-      active = false
-    }
-  }, [queryAccessRuleDraft.connectionID])
-
-  useEffect(() => {
-    const connectionID = Number(queryAccessRuleDraft.connectionID)
-    const database = queryAccessRuleDraft.databasePattern.trim()
-    if (!connectionID || database === '' || database === '*') {
-      setQueryAccessTables([])
-      return
-    }
-    let active = true
-    setQueryAccessMetadataLoading(true)
-    listMetadata(connectionID, { database })
-      .then((response) => {
-        if (!active) {
-          return
-        }
-        const tables = response.items
-          .filter((item) => item.kind === 'table')
-          .map((item) => item.name)
-          .filter((name, index, values) => name.trim() !== '' && values.indexOf(name) === index)
-        setQueryAccessTables(tables)
-      })
-      .catch(() => {
-        if (active) {
-          setQueryAccessTables([])
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setQueryAccessMetadataLoading(false)
-        }
-      })
-    return () => {
-      active = false
-    }
-  }, [queryAccessRuleDraft.connectionID, queryAccessRuleDraft.databasePattern])
 
   const authGroupLabelMap = useMemo(() => {
     return new Map(authGroups.map((group) => [group.name, group.label] as const))
@@ -437,26 +354,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   const selectedUserSecurityLocked = selectedUserIsProtected && !currentUserCanManageProtectedAccess
   const selectedAuthGroupSecurityLocked = selectedAuthGroupIsProtected && !currentUserCanManageProtectedAccess
   const userDrawerReadOnly = !canWrite || selectedUserSecurityLocked
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('profile')
+  const drawerSubject = drawerState?.mode === 'edit-user' ? `user:${drawerState.userId}` : drawerState?.mode === 'edit-auth-group' ? `group:${drawerState.authGroupKey}` : drawerState?.mode ?? ''
+  useEffect(() => {
+    setDrawerTab('profile')
+  }, [drawerSubject])
   const authGroupDrawerReadOnly = !canWrite || selectedAuthGroupSecurityLocked
   const protectedAuthGroupNames = useMemo(() => new Set(authGroups.filter((group) => group.protected === true).map((group) => group.name)), [authGroups])
-  const authGroupOptions = authGroups.map((group) => group.name)
 
-  const availableUserPermissions = useMemo(
-    () => filterPermissionCatalog(userPermissionSearch, userDraft.directPermissions, t),
-    [t, userPermissionSearch, userDraft.directPermissions],
-  )
-  const availableAuthGroupPermissions = useMemo(
-    () => filterPermissionCatalog(authGroupPermissionSearch, authGroupDraft.permissions, t),
-    [authGroupPermissionSearch, authGroupDraft.permissions, t],
-  )
-  const availableUserConnections = useMemo(
-    () => filterConnections(connections, userDBScopeSearch, userDraft.directDBConnectionIDs),
-    [connections, userDBScopeSearch, userDraft.directDBConnectionIDs],
-  )
-  const availableAuthGroupConnections = useMemo(
-    () => filterConnections(connections, authGroupDBScopeSearch, authGroupDraft.dbConnectionIDs),
-    [connections, authGroupDBScopeSearch, authGroupDraft.dbConnectionIDs],
-  )
 
   function closeDrawer() {
     setDrawerState(null)
@@ -468,16 +373,9 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     setSelectedUserSessionsOffset(0)
     setSessionsLoading(false)
     setSessionsActing(null)
-    setMFAResetting(false)
-    setSelectedAuthGroup(null)
+        setSelectedAuthGroup(null)
     setUserDraft(EMPTY_USER_DRAFT)
     setAuthGroupDraft(EMPTY_AUTH_GROUP_DRAFT)
-    setPendingUserAuthGroup('')
-    setPendingAuthGroupUserID('')
-    setUserPermissionSearch('')
-    setUserDBScopeSearch('')
-    setAuthGroupPermissionSearch('')
-    setAuthGroupDBScopeSearch('')
     setConfirmState(null)
   }
 
@@ -490,7 +388,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     setSelectedAuthGroup(null)
     setConfirmState(null)
     setUserDraft(EMPTY_USER_DRAFT)
-    setPendingUserAuthGroup(authGroupOptions[0] ?? '')
   }
 
   async function openEditUserDrawer(userId: number) {
@@ -518,7 +415,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         directPermissions: detail.direct_permissions ?? [],
         directDBConnectionIDs: detail.direct_db_connection_ids ?? [],
       })
-      setPendingUserAuthGroup(authGroupOptions.find((group) => !detail.memberships.some((membership) => membership.auth_group === group)) ?? authGroupOptions[0] ?? '')
     } catch (loadError) {
       setDrawerError(loadError instanceof ApiError ? loadError.message : t('usersPage.errors.loadUser'))
     } finally {
@@ -574,23 +470,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     }
   }
 
-  async function handleResetUserMFA() {
-    if (drawerState?.mode !== 'edit-user') {
-      return
-    }
-    setMFAResetting(true)
-    setDrawerError('')
-    try {
-      await resetUserMFA(drawerState.userId)
-      await refreshSelectedUserSessions(drawerState.userId)
-      pushToast(t('usersPage.controls.resetMFASuccess'), 'success')
-    } catch (resetError) {
-      setDrawerError(resetError instanceof ApiError ? resetError.message : t('usersPage.controls.resetMFAError'))
-    } finally {
-      setMFAResetting(false)
-    }
-  }
-
   function openCreateAuthGroupDrawer() {
     setDrawerState({ mode: 'create-auth-group' })
     setDrawerError('')
@@ -598,7 +477,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     setSelectedAuthGroup(null)
     setConfirmState(null)
     setAuthGroupDraft(EMPTY_AUTH_GROUP_DRAFT)
-    setPendingAuthGroupUserID('')
   }
 
   async function openEditAuthGroupDrawer(authGroupKey: AuthGroup) {
@@ -618,7 +496,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         permissions: detail.permissions ?? [],
         dbConnectionIDs: detail.db_connection_ids ?? [],
       })
-      setPendingAuthGroupUserID('')
     } catch (loadError) {
       setDrawerError(loadError instanceof ApiError ? loadError.message : 'Failed to load auth group details.')
     } finally {
@@ -670,8 +547,35 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     })
   }
 
-  // Deleting asks once: the button opens this confirmation directly. It used
-  // to mark the draft for deletion first, which took three clicks in all.
+  // The three account actions work the same way: the button opens a confirmation that says what will happen,
+  // and confirming applies it at once. None of them waits for "Save changes", which only covers edited fields.
+  function requestResetUserMFA() {
+    if (!selectedUser || !canWrite) {
+      return
+    }
+    setConfirmState({
+      kind: 'reset-mfa',
+      title: t('usersPage.confirm.resetMFATitle'),
+      lines: [t('usersPage.confirm.resetMFALine', { value: selectedUser.username })],
+      confirmLabel: t('usersPage.controls.resetMFA'),
+      tone: 'danger',
+    })
+  }
+
+  function requestSetUserActive() {
+    if (!selectedUser || !canWrite) {
+      return
+    }
+    const disabling = selectedUser.is_active
+    setConfirmState({
+      kind: 'set-user-active',
+      title: disabling ? t('usersPage.confirm.disableTitle') : t('usersPage.confirm.enableTitle'),
+      lines: [t(disabling ? 'usersPage.confirm.disableLine' : 'usersPage.confirm.enableLine', { value: selectedUser.username })],
+      confirmLabel: disabling ? t('usersPage.controls.markDisabled') : t('usersPage.controls.markEnabled'),
+      tone: disabling ? 'danger' : 'default',
+    })
+  }
+
   function requestDeleteUser() {
     if (!selectedUser || !canWrite) {
       return
@@ -768,6 +672,33 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         pushToast(t('usersPage.messages.created'), 'success')
         setConfirmState(null)
         await openEditUserDrawer(created.id)
+        return
+      }
+
+      if (confirmState.kind === 'reset-mfa') {
+        if (drawerState.mode !== 'edit-user') {
+          return
+        }
+        await resetUserMFA(drawerState.userId)
+        await refreshSelectedUserSessions(drawerState.userId)
+        pushToast(t('usersPage.controls.resetMFASuccess'), 'success')
+        setConfirmState(null)
+        return
+      }
+
+      if (confirmState.kind === 'set-user-active') {
+        if (drawerState.mode !== 'edit-user' || !selectedUser) {
+          return
+        }
+        const active = !selectedUser.is_active
+        await patchUser(drawerState.userId, { is_active: active })
+        await reloadAll()
+        // Only the status changes here; edits waiting in the other tabs stay as they are.
+        setSelectedUser((current) => (current ? { ...current, is_active: active } : current))
+        setUserDraft((current) => ({ ...current, isActive: active }))
+        await refreshSelectedUserSessions(drawerState.userId)
+        pushToast(t(active ? 'usersPage.messages.enabled' : 'usersPage.messages.disabled'), 'success')
+        setConfirmState(null)
         return
       }
 
@@ -868,6 +799,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       const message =
         saveError instanceof ApiError
           ? saveError.message
+          : confirmState.kind === 'reset-mfa'
+            ? t('usersPage.controls.resetMFAError')
           : confirmState.kind === 'create-user'
             ? t('usersPage.errors.createUser')
             : confirmState.kind === 'update-user'
@@ -887,75 +820,10 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     }
   }
 
-  async function handleCreateQueryAccessRule(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!canWrite) {
-      return
-    }
-    if (
-      queryAccessRuleDraft.subjectID === '' ||
-      queryAccessRuleDraft.connectionID === '' ||
-      queryAccessRuleDraft.databasePattern.trim() === '' ||
-      queryAccessRuleDraft.tablePattern.trim() === ''
-    ) {
-      setError(t('usersPage.queryAccess.required'))
-      return
-    }
-    setSavingQueryAccessRule(true)
-    setError('')
-    try {
-      const payload = {
-        subject_type: queryAccessRuleDraft.subjectType,
-        subject_id: Number(queryAccessRuleDraft.subjectID),
-        effect: queryAccessRuleDraft.effect,
-        connection_id: Number(queryAccessRuleDraft.connectionID),
-        database_pattern: queryAccessRuleDraft.databasePattern.trim(),
-        table_pattern: queryAccessRuleDraft.tablePattern.trim(),
-        duration_minutes: Number(queryAccessRuleDraft.durationMinutes),
-      }
-      if (editingQueryAccessRuleID == null) {
-        await createQueryAccessRule(payload)
-      } else {
-        await updateQueryAccessRule(editingQueryAccessRuleID, payload)
-      }
-      await reloadAll()
-      setQueryAccessRuleDraft(EMPTY_QUERY_ACCESS_RULE_DRAFT)
-      setEditingQueryAccessRuleID(null)
-      pushToast(editingQueryAccessRuleID == null ? t('usersPage.queryAccess.created') : t('usersPage.queryAccess.updated'), 'success')
-    } catch (createError) {
-      setError(createError instanceof ApiError ? createError.message : t('usersPage.queryAccess.saveError'))
-    } finally {
-      setSavingQueryAccessRule(false)
-    }
-  }
-
-  function handleEditQueryAccessRule(rule: QueryAccessRule) {
-    if (!canWrite) {
-      return
-    }
-    setEditingQueryAccessRuleID(rule.id)
-    setQueryAccessRuleDraft({
-      subjectType: rule.subject_type,
-      subjectID: String(rule.subject_id),
-      effect: rule.effect,
-      connectionID: String(rule.connection_id),
-      databasePattern: rule.database_pattern,
-      tablePattern: rule.table_pattern,
-      durationMinutes: minutesUntil(rule.expires_at),
-    })
-    setError('')
-  }
-
-  function handleCancelEditQueryAccessRule() {
-    setEditingQueryAccessRuleID(null)
-    setQueryAccessRuleDraft(EMPTY_QUERY_ACCESS_RULE_DRAFT)
-  }
-
   async function handleRevokeQueryAccessRule(ruleID: number) {
     if (!canWrite) {
       return
     }
-    setSavingQueryAccessRule(true)
     setError('')
     try {
       await revokeQueryAccessRule(ruleID)
@@ -963,11 +831,89 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       pushToast(t('usersPage.queryAccess.revokedMessage'), 'success')
     } catch (revokeError) {
       setError(revokeError instanceof ApiError ? revokeError.message : t('usersPage.queryAccess.revokeError'))
-    } finally {
-      setSavingQueryAccessRule(false)
     }
   }
 
+  const permissionRows = useMemo(() => buildPermissionRows(t), [t])
+  const connectionPickGroups = useMemo<PickListGroup[]>(() => {
+    const byEngine = new Map<string, PickListGroup['items']>()
+    for (const connection of connections) {
+      const engine = formatConnectionGroupLabel(connection.db_type)
+      byEngine.set(engine, [...(byEngine.get(engine) ?? []), { id: String(connection.id), label: connection.name }])
+    }
+    return [...byEngine.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([label, items]) => ({ label, items: items.sort((left, right) => left.label.localeCompare(right.label)) }))
+  }, [connections])
+  const authGroupPickGroups = useMemo<PickListGroup[]>(
+    () => [{ label: '', items: authGroups.map((group) => ({ id: group.name, label: group.label })).sort((left, right) => left.label.localeCompare(right.label)) }],
+    [authGroups],
+  )
+  const userPickGroups = useMemo<PickListGroup[]>(
+    () => [{ label: '', items: users.map((user) => ({ id: String(user.id), label: user.username })).sort((left, right) => left.label.localeCompare(right.label)) }],
+    [users],
+  )
+  // Protected groups and accounts can only be changed by someone who holds every permission.
+  const lockedAuthGroups = useMemo(
+    () => (currentUserCanManageProtectedAccess ? {} : Object.fromEntries([...protectedAuthGroupNames].map((name) => [name, t('usersPage.pick.protected')]))),
+    [currentUserCanManageProtectedAccess, protectedAuthGroupNames, t],
+  )
+  const lockedUsers = useMemo(
+    () => (currentUserCanManageProtectedAccess ? {} : Object.fromEntries(users.filter((user) => user.protected).map((user) => [String(user.id), t('usersPage.pick.protected')]))),
+    [currentUserCanManageProtectedAccess, t, users],
+  )
+  // What the selected auth groups already grant: shown ticked and locked in the tables below.
+  const userInherited = useMemo(() => {
+    const permissions: Record<string, string[]> = {}
+    const connectionIDs: Record<string, string[]> = {}
+    let allFrom: string | undefined
+    for (const name of userDraft.authGroups) {
+      const group = authGroups.find((item) => item.name === name)
+      if (!group) continue
+      if (group.all_permissions) allFrom = group.label
+      for (const key of group.permissions ?? []) permissions[key] = [...(permissions[key] ?? []), group.label]
+      for (const id of group.db_connection_ids ?? []) connectionIDs[id] = [...(connectionIDs[id] ?? []), group.label]
+    }
+    return { permissions, connectionIDs, allFrom }
+  }, [authGroups, userDraft.authGroups])
+  const userChangeLines = useMemo(
+    () => (drawerState?.mode === 'edit-user' && selectedUser ? summarizeUserChanges(selectedUser, userDraft, authGroupLabelMap, connections, t) : []),
+    [authGroupLabelMap, connections, drawerState, selectedUser, t, userDraft],
+  )
+  const authGroupChangeLines = useMemo(
+    () => (drawerState?.mode === 'edit-auth-group' && selectedAuthGroup ? summarizeAuthGroupChanges(selectedAuthGroup, authGroupDraft, users, connections, t) : []),
+    [authGroupDraft, connections, drawerState, selectedAuthGroup, t, users],
+  )
+  const drawerIsEdit = drawerState?.mode === 'edit-user' || drawerState?.mode === 'edit-auth-group'
+  const drawerIsUser = drawerState?.mode === 'create-user' || drawerState?.mode === 'edit-user'
+  const drawerChangeCount = drawerState?.mode === 'edit-user' ? userChangeLines.length : drawerState?.mode === 'edit-auth-group' ? authGroupChangeLines.length : 0
+  const drawerPanel = useDismissablePanel({
+    open: drawerState !== null,
+    onClose: closeDrawer,
+    busy: saving,
+    // Editing: the page knows exactly whether the form differs from what is saved. Creating: any input counts.
+    dirty: drawerIsEdit && !drawerLoading ? drawerChangeCount > 0 : undefined,
+  })
+  const drawerTabs: Array<{ key: DrawerTab; label: string }> = drawerIsUser
+    ? [
+        { key: 'profile', label: t('usersPage.panel.profile') },
+        { key: 'access', label: t('usersPage.panel.access') },
+        ...(drawerState?.mode === 'edit-user' ? [{ key: 'sessions' as const, label: t('usersPage.sessions.title') }] : []),
+        ...(drawerState?.mode === 'edit-user' && canWrite && !selectedUserSecurityLocked ? [{ key: 'controls' as const, label: t('usersPage.accountControls') }] : []),
+      ]
+    : [
+        { key: 'profile', label: t('usersPage.panel.groupProfile') },
+        { key: 'access', label: t('usersPage.panel.access') },
+        ...(drawerState?.mode === 'edit-auth-group' && canWrite && !selectedAuthGroupIsProtected && drawerState.authGroupKey !== 'dba' ? [{ key: 'controls' as const, label: t('usersPage.panel.groupControls') }] : []),
+      ]
+  const drawerSaveDisabled = saving || (drawerIsEdit && drawerChangeCount === 0) || (drawerIsUser
+    ? selectedUserSecurityLocked || !userDraft.username.trim() || !userDraft.email.trim() || (drawerState?.mode === 'create-user' && !userDraft.password.trim())
+    : authGroupDrawerReadOnly || !authGroupDraft.name.trim())
+  const drawerSaveLabel = drawerState?.mode === 'create-user'
+    ? t('usersPage.actions.confirmCreate')
+    : drawerState?.mode === 'edit-user'
+      ? t('usersPage.actions.saveChanges')
+      : drawerState?.mode === 'create-auth-group'
+        ? t('usersPage.access.createAuthGroup')
+        : t('usersPage.access.saveAuthGroup')
   const drawerTitle =
     drawerState?.mode === 'create-user'
       ? t('usersPage.actions.createUser')
@@ -976,12 +922,27 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         : drawerState?.mode === 'create-auth-group'
           ? t('usersPage.access.createAuthGroup')
           : selectedAuthGroup?.label ?? t('usersPage.access.authGroup')
-  const sortedUsers = useMemo(() => [...users].sort((left, right) => compareUsers(left, right, usersSortState)), [users, usersSortState])
-  const sortedAuthGroups = useMemo(() => [...authGroups].sort((left, right) => compareAuthGroups(left, right, authGroupsSortState)), [authGroups, authGroupsSortState])
-  const sortedResources = useMemo(() => [...connections].sort((left, right) => compareResources(left, right, resourcesSortState)), [connections, resourcesSortState])
+  // The filters of the open tab live in the URL query, so a filtered list survives a reload and can be shared.
+  const usersFilter = useMemo(() => readFilter(searchParams, EMPTY_USERS_FILTER), [searchParams])
+  const authGroupsFilter = useMemo(() => readFilter(searchParams, EMPTY_AUTH_GROUPS_FILTER), [searchParams])
+  const resourcesFilter = useMemo(() => readFilter(searchParams, EMPTY_RESOURCES_FILTER), [searchParams])
+  const queryAccessFilter = useMemo(() => readFilter(searchParams, EMPTY_QUERY_ACCESS_FILTER), [searchParams])
+  const sortedUsers = useMemo(
+    () => filterUsers(users, usersFilter, authGroups).sort((left, right) => compareUsers(left, right, usersSortState)),
+    [authGroups, users, usersFilter, usersSortState],
+  )
+  const sortedAuthGroups = useMemo(
+    () => filterAuthGroups(authGroups, authGroupsFilter).sort((left, right) => compareAuthGroups(left, right, authGroupsSortState)),
+    [authGroups, authGroupsFilter, authGroupsSortState],
+  )
+  const sortedResources = useMemo(
+    () => filterResources(connections, resourcesFilter, connectionBindings).sort((left, right) => compareResources(left, right, resourcesSortState)),
+    [connectionBindings, connections, resourcesFilter, resourcesSortState],
+  )
   const sortedQueryAccessRules = useMemo(
-    () => [...queryAccessRules].sort((left, right) => compareQueryAccessRules(left, right, queryAccessSortState, users, authGroups)),
-    [authGroups, queryAccessRules, queryAccessSortState, users],
+    () => filterQueryAccessRules(queryAccessRules, queryAccessFilter, (rule) => formatQueryAccessSubjectText(rule, users, authGroups))
+      .sort((left, right) => compareQueryAccessRules(left, right, queryAccessSortState, users, authGroups)),
+    [authGroups, queryAccessFilter, queryAccessRules, queryAccessSortState, users],
   )
   const pagedUsers = useMemo(() => sortedUsers.slice(usersOffset, usersOffset + PAGE_SIZE), [sortedUsers, usersOffset])
   const pagedAuthGroups = useMemo(
@@ -1000,20 +961,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     ...option,
     label: t(`usersPage.queryAccess.durations.${['day', 'week', 'month', 'year', 'years'][index]}`),
   }))
-  const databaseScopeOptions = [
-    { value: '*', label: `${t('usersPage.queryAccess.allDatabases')} (*)` },
-    ...(queryAccessRuleDraft.databasePattern && queryAccessRuleDraft.databasePattern !== '*' && !queryAccessDatabases.includes(queryAccessRuleDraft.databasePattern)
-      ? [{ value: queryAccessRuleDraft.databasePattern, label: queryAccessRuleDraft.databasePattern }]
-      : []),
-    ...queryAccessDatabases.map((database) => ({ value: database, label: database })),
-  ]
-  const tableScopeOptions = [
-    { value: '*', label: `${t('usersPage.queryAccess.allTables')} (*)` },
-    ...(queryAccessRuleDraft.tablePattern && queryAccessRuleDraft.tablePattern !== '*' && !queryAccessTables.includes(queryAccessRuleDraft.tablePattern)
-      ? [{ value: queryAccessRuleDraft.tablePattern, label: queryAccessRuleDraft.tablePattern }]
-      : []),
-    ...queryAccessTables.map((table) => ({ value: table, label: table })),
-  ]
   const groupedQueryAccessConnectionOptions = useMemo(() => groupConnectionOptions(connections), [connections])
   const pagedSelectedUserSessions = useMemo(
     () => selectedUserSessions.slice(selectedUserSessionsOffset, selectedUserSessionsOffset + SESSION_PAGE_SIZE),
@@ -1027,6 +974,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         ? pagedResources.length
         : pagedQueryAccessRules.length
   const currentTotal = viewMode === 'users'
+    ? sortedUsers.length
+    : viewMode === 'auth-groups'
+      ? sortedAuthGroups.length
+      : viewMode === 'resources'
+        ? sortedResources.length
+        : sortedQueryAccessRules.length
+  const currentUnfilteredTotal = viewMode === 'users'
     ? users.length
     : viewMode === 'auth-groups'
       ? authGroups.length
@@ -1047,6 +1001,78 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       : viewMode === 'resources'
         ? setResourcesOffset
         : setQueryAccessOffset
+
+  function resetListOffsets() {
+    setUsersOffset(0)
+    setAuthGroupsOffset(0)
+    setResourcesOffset(0)
+    setQueryAccessOffset(0)
+  }
+
+  function setListFilter(key: string, value: string) {
+    const next = new URLSearchParams(searchParams)
+    if (value.trim() === '') {
+      next.delete(key)
+    } else {
+      next.set(key, value)
+    }
+    setSearchParams(next, { replace: true })
+    resetListOffsets()
+  }
+
+  function clearListFilters() {
+    setSearchParams(new URLSearchParams(), { replace: true })
+    resetListOffsets()
+  }
+
+  const connectionFilterOptions = useMemo(
+    () => [...connections].sort((left, right) => left.name.localeCompare(right.name)).map((connection) => ({ value: String(connection.id), label: connection.name })),
+    [connections],
+  )
+  const listFilterBar: { searchLabel: string; searchPlaceholder: string; values: Record<string, string>; selects: ListFilterSelect[] } = viewMode === 'users'
+    ? {
+        searchLabel: t('usersPage.filters.searchUsers'),
+        searchPlaceholder: t('usersPage.filters.searchUsersPlaceholder'),
+        values: usersFilter,
+        selects: [
+          { key: 'status', label: t('usersPage.columns.status'), options: [{ value: 'active', label: t('usersPage.status.active') }, { value: 'disabled', label: t('usersPage.status.disabled') }] },
+          { key: 'group', label: t('usersPage.columns.authGroups'), searchable: true, options: authGroups.map((group) => ({ value: group.name, label: group.label })) },
+          { key: 'connection', label: t('usersPage.filters.connection'), searchable: true, options: connectionFilterOptions },
+          { key: 'online', label: t('usersPage.columns.online'), options: [{ value: 'online', label: t('usersPage.status.online') }, { value: 'offline', label: t('usersPage.status.offline') }] },
+        ],
+      }
+    : viewMode === 'auth-groups'
+      ? {
+          searchLabel: t('usersPage.filters.searchAuthGroups'),
+          searchPlaceholder: t('usersPage.filters.searchAuthGroupsPlaceholder'),
+          values: authGroupsFilter,
+          selects: [
+            { key: 'permission', label: t('usersPage.access.permissions'), searchable: true, options: PERMISSION_METADATA.map((permission) => ({ value: permission.key, label: localizePermissionMeta(permission, t).label })) },
+            { key: 'connection', label: t('usersPage.filters.connection'), searchable: true, options: connectionFilterOptions },
+          ],
+        }
+      : viewMode === 'resources'
+        ? {
+            searchLabel: t('usersPage.filters.searchResources'),
+            searchPlaceholder: t('usersPage.filters.searchResourcesPlaceholder'),
+            values: resourcesFilter,
+            selects: [
+              { key: 'type', label: t('usersPage.access.type'), options: [...new Set(connections.map((connection) => normalizeDBType(connection.db_type)))].sort().map((dbType) => ({ value: dbType, label: formatDBType(dbType) })) },
+              { key: 'direct', label: t('usersPage.access.directUsers'), options: [{ value: 'held', label: t('usersPage.filters.directHeld') }, { value: 'none', label: t('usersPage.filters.directNone') }] },
+            ],
+          }
+        : {
+            searchLabel: t('usersPage.filters.searchQueryAccess'),
+            searchPlaceholder: t('usersPage.filters.searchQueryAccessPlaceholder'),
+            values: queryAccessFilter,
+            selects: [
+              { key: 'subjectType', label: t('usersPage.queryAccess.subjectType'), options: [{ value: 'user', label: t('usersPage.queryAccess.user') }, { value: 'auth_group', label: t('usersPage.queryAccess.authGroup') }] },
+              { key: 'effect', label: t('usersPage.queryAccess.effect'), options: [{ value: 'allow', label: t('usersPage.queryAccess.allow') }, { value: 'deny', label: t('usersPage.queryAccess.deny') }] },
+              { key: 'status', label: t('usersPage.columns.status'), options: [{ value: 'active', label: t('usersPage.queryAccess.active') }, { value: 'expired', label: t('usersPage.queryAccess.expired') }, { value: 'revoked', label: t('usersPage.queryAccess.revoked') }] },
+              { key: 'source', label: t('usersPage.queryAccess.source'), options: [{ value: 'ticket', label: t('usersPage.queryAccess.ticketGrant') }, { value: 'manual', label: t('usersPage.queryAccess.manualRule') }] },
+              { key: 'connection', label: t('usersPage.filters.connection'), searchable: true, options: connectionFilterOptions },
+            ],
+          }
 
   function toggleUsersSort(key: UsersSortKey) {
     setUsersSortState((current) => toggleSortState(current, key))
@@ -1147,6 +1173,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
               <UserPlus className="h-4 w-4" />
               {t('usersPage.actions.createUser')}
             </button>
+            {viewMode === 'query-access' ? (
+              <button
+                type="button"
+                onClick={() => setQueryAccessPanel({ rule: null })}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90"
+              >
+                <KeyRound className="h-4 w-4" />
+                {t('usersPage.queryAccess.panel.create')}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={openCreateAuthGroupDrawer}
@@ -1161,8 +1197,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
       {error || loadErrorMessage ? <InlineAlert>{error || loadErrorMessage}</InlineAlert> : null}
 
+      {loading ? null : (
+        <ListFilterBar {...listFilterBar} shown={currentTotal} total={currentUnfilteredTotal} onChange={setListFilter} onClear={clearListFilters} />
+      )}
+
       {loading ? (
         <LoadingBlock message={t('usersPage.loading')} className="min-h-[320px] rounded-xl border-border bg-panel" />
+      ) : currentTotal === 0 && currentUnfilteredTotal > 0 && viewMode !== 'query-access' ? (
+        <EmptyBlock className="m-0">{t('usersPage.filters.noMatch')}</EmptyBlock>
       ) : viewMode === 'users' ? (
             <DataTableSurface>
               <DataTableScroll aria-busy={workspace.stale} className={workspace.stale ? STALE_ROWS_CLASS : undefined}>
@@ -1327,137 +1369,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             </DataTableSurface>
           ) : (
             <section className="grid gap-3">
-              {canWrite ? (
-              <form
-                className="rounded-xl border border-border bg-panel p-4 shadow-soft"
-                onSubmit={(event) => {
-                  void handleCreateQueryAccessRule(event)
-                }}
-              >
-                <div className="mb-4 flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-accent" />
-                  <div>
-                    <p className="text-[13px] font-semibold text-ink">{editingQueryAccessRuleID == null ? t('usersPage.queryAccess.manual') : t('usersPage.queryAccess.edit', { id: editingQueryAccessRuleID })}</p>
-                    <p className="text-[12px] text-muted">{t('usersPage.queryAccess.help')}</p>
-                  </div>
-                </div>
-                <div className="grid gap-3 xl:grid-cols-[120px_minmax(150px,220px)_100px_120px_minmax(220px,300px)_minmax(220px,1fr)_minmax(220px,1fr)_auto]">
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.subjectType')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.subjectType')}`}
-                      value={queryAccessRuleDraft.subjectType}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, subjectType: value as 'user' | 'auth_group', subjectID: '' }))}
-                      disabled={savingQueryAccessRule}
-                      options={[
-                        { value: 'user', label: t('usersPage.queryAccess.user') },
-                        { value: 'auth_group', label: t('usersPage.queryAccess.authGroup') },
-                      ]}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint xl:max-w-[220px]">
-                    {t('usersPage.queryAccess.subject')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.subject')}`}
-                      value={queryAccessRuleDraft.subjectID}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, subjectID: value }))}
-                      disabled={savingQueryAccessRule}
-                      options={[
-                        { value: '', label: t('usersPage.queryAccess.notSelected') },
-                        ...(queryAccessRuleDraft.subjectType === 'user'
-                          ? users.map((user) => ({ value: String(user.id), label: user.username }))
-                          : authGroups.map((group) => ({ value: String(group.id ?? ''), label: group.label })).filter((item) => item.value !== '')),
-                      ]}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.effect')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.effect')}`}
-                      value={queryAccessRuleDraft.effect}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, effect: value as QueryAccessEffect }))}
-                      disabled={savingQueryAccessRule}
-                      options={[
-                        { value: 'allow', label: t('usersPage.queryAccess.allow') },
-                        { value: 'deny', label: t('usersPage.queryAccess.deny') },
-                      ]}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.duration')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.duration')}`}
-                      value={queryAccessRuleDraft.durationMinutes}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, durationMinutes: value }))}
-                      disabled={savingQueryAccessRule}
-                      options={queryAccessDurationOptions}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.connection')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.connection')}`}
-                      value={queryAccessRuleDraft.connectionID}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, connectionID: value, databasePattern: '*', tablePattern: '*' }))}
-                      disabled={savingQueryAccessRule}
-                      options={[
-                        { value: '', label: t('usersPage.queryAccess.notSelected') },
-                        ...groupedQueryAccessConnectionOptions,
-                      ]}
-                      menuClassName="max-h-[360px] overflow-y-auto"
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.database')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.database')}`}
-                      value={queryAccessRuleDraft.databasePattern}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({
-                        ...current,
-                        databasePattern: value,
-                        tablePattern: '*',
-                      }))}
-                      disabled={savingQueryAccessRule || queryAccessRuleDraft.connectionID === ''}
-                      options={databaseScopeOptions}
-                      menuClassName="max-h-[320px] overflow-y-auto"
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.table')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.table')}`}
-                      value={queryAccessRuleDraft.tablePattern}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, tablePattern: value }))}
-                      disabled={savingQueryAccessRule || queryAccessRuleDraft.connectionID === '' || queryAccessRuleDraft.databasePattern.trim() === ''}
-                      options={tableScopeOptions}
-                      menuClassName="max-h-[320px] overflow-y-auto"
-                    />
-                  </label>
-                  <div className="flex items-end gap-2 xl:justify-self-start">
-                    {editingQueryAccessRuleID != null ? (
-                      <button
-                        type="button"
-                        onClick={handleCancelEditQueryAccessRule}
-                        disabled={savingQueryAccessRule}
-                        className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel px-3 text-[12px] font-bold text-ink shadow-soft transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {t('common.actions.cancel')}
-                      </button>
-                    ) : null}
-                    <button
-                      type="submit"
-                      disabled={savingQueryAccessRule}
-                      className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <Plus className="h-4 w-4" />
-                      {editingQueryAccessRuleID == null ? t('usersPage.queryAccess.add') : t('usersPage.queryAccess.save')}
-                    </button>
-                  </div>
-                </div>
-                {queryAccessMetadataLoading ? <p className="mt-3 text-[11px] text-muted">{t('usersPage.queryAccess.loading')}</p> : null}
-              </form>
-              ) : null}
-
               <DataTableSurface>
                 <DataTableScroll aria-busy={workspace.stale} className={workspace.stale ? STALE_ROWS_CLASS : undefined}>
                   <DataTable>
@@ -1500,8 +1411,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                               <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => handleEditQueryAccessRule(rule)}
-                                  disabled={!active || savingQueryAccessRule}
+                                  onClick={() => setQueryAccessPanel({ rule })}
+                                  disabled={!active}
                                   className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   {t('usersPage.queryAccess.editAction')}
@@ -1509,7 +1420,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                               <button
                                 type="button"
                                 onClick={() => void handleRevokeQueryAccessRule(rule.id)}
-                                disabled={!active || savingQueryAccessRule}
+                                disabled={!active}
                                 className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {t('usersPage.queryAccess.revoke')}
@@ -1537,23 +1448,23 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
 
       {drawerState ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
+        <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...drawerPanel.backdropProps}>
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="users-drawer-title"
-            className="flex h-full w-full max-w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]"
+            className="flex h-full w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]"
+            {...drawerPanel.panelProps}
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{drawerState.mode === 'create-auth-group' || drawerState.mode === 'edit-auth-group' ? t('usersPage.access.detail') : t('usersPage.accountDetail')}</p>
-                <h3 id="users-drawer-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
+                <h3 id="users-drawer-title" className="text-[22px] font-bold tracking-[-0.03em] text-ink">
                   {drawerTitle}
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={closeDrawer}
+                onClick={drawerPanel.requestClose}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
                 aria-label={t('usersPage.actions.close')}
               >
@@ -1561,12 +1472,32 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
               </button>
             </div>
 
+            {drawerLoading ? null : (
+              <div role="tablist" aria-label={drawerTitle} className="flex gap-1 border-b border-border/80 px-5">
+                {drawerTabs.map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={drawerTab === tab.key}
+                    onClick={() => setDrawerTab(tab.key)}
+                    className={`-mb-px border-b-2 px-3 py-2.5 text-[13px] font-semibold transition ${
+                      drawerTab === tab.key ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               {drawerLoading ? (
                 <LoadingBlock message={t('usersPage.loadingDetails')} className="min-h-[240px] rounded-xl border-border bg-panel" />
               ) : drawerState.mode === 'create-user' || drawerState.mode === 'edit-user' ? (
-                <form className="grid gap-4" onSubmit={handleSaveUser}>
-                  <CardSection title={t('usersPage.profile.title')} icon={<UsersIcon className="h-4 w-4 text-accent" />}>
+                <form id="users-drawer-user-form" className="grid gap-4" onSubmit={handleSaveUser}>
+                  <DrawerPane active={drawerTab === 'profile'}>
+<CardSection title={t('usersPage.profile.title')} icon={<UsersIcon className="h-4 w-4 text-accent" />}>
                     <div className="grid gap-3">
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
                         {t('usersPage.profile.username')}
@@ -1667,140 +1598,62 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
                     </div>
                   </CardSection>
+</DrawerPane>
 
-                  <CardSection title={t('usersPage.tabs.authGroups')} icon={<Shield className="h-4 w-4 text-accent" />}>
-                    <div className="grid gap-3">
-                      <div className="flex flex-wrap gap-2">
-                        {userDraft.authGroups.length > 0
-                          ? userDraft.authGroups.map((group) => (
-                              <ActionTag
-                                key={group}
-                                label={authGroupLabelMap.get(group) ?? group}
-                                disabled={saving || userDrawerReadOnly || (!currentUserCanManageProtectedAccess && protectedAuthGroupNames.has(group))}
-                                onRemove={() => setUserDraft((current) => ({
-                                  ...current,
-                                  authGroups: current.authGroups.filter((item) => item !== group),
-                                }))}
-                              />
-                            ))
-                          : <span className="text-[12px] text-muted">{t('usersPage.access.noUsers')}</span>}
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
-                        <DropdownSelect
-                          ariaLabel={t('usersPage.membershipSelection')}
-                          value={pendingUserAuthGroup}
-                          onChange={setPendingUserAuthGroup}
-                          disabled={saving || userDrawerReadOnly}
-                          options={[
-                            { value: '', label: t('usersPage.selectAuthGroup') },
-                            ...authGroupOptions
-                              .filter((group) => !userDraft.authGroups.includes(group))
-                              .filter((group) => currentUserCanManageProtectedAccess || !protectedAuthGroupNames.has(group))
-                              .map((group) => ({
-                                value: group,
-                                label: authGroupLabelMap.get(group) ?? group,
-                              })),
-                          ]}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!pendingUserAuthGroup || userDraft.authGroups.includes(pendingUserAuthGroup)) {
-                              return
-                            }
-                            setUserDraft((current) => ({
-                              ...current,
-                              authGroups: [...current.authGroups, pendingUserAuthGroup],
-                            }))
-                            setPendingUserAuthGroup('')
-                          }}
-                          disabled={saving || userDrawerReadOnly || !pendingUserAuthGroup}
-                          className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel-soft px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
-                        >
-                          {t('usersPage.addToGroup')}
-                        </button>
-                      </div>
-                    </div>
+                  <DrawerPane active={drawerTab === 'access'}>
+<CardSection title={t('usersPage.tabs.authGroups')} icon={<Shield className="h-4 w-4 text-accent" />}>
+                    <PickList
+                      label={t('usersPage.tabs.authGroups')}
+                      groups={authGroupPickGroups}
+                      selected={userDraft.authGroups}
+                      locked={lockedAuthGroups}
+                      disabled={saving || userDrawerReadOnly}
+                      searchPlaceholder={t('usersPage.pick.searchAuthGroups')}
+                      onToggle={(group, checked) => setUserDraft((current) => ({
+                        ...current,
+                        authGroups: checked ? [...current.authGroups, group as AuthGroup] : current.authGroups.filter((item) => item !== group),
+                      }))}
+                    />
                   </CardSection>
+</DrawerPane>
 
                   {drawerState.mode === 'edit-user' ? (
-                    <CardSection title={t('usersPage.access.directPermissions')} icon={<Shield className="h-4 w-4 text-accent" />}>
-                      <PermissionGroupBoard
-                        title={t('usersPage.access.currentPermissions')}
-                        description={t('usersPage.access.directPermissions')}
-                        groupedPermissions={groupPermissions(userDraft.directPermissions, t)}
-                        emptyMessage={t('usersPage.access.noPermissions')}
-                        removable
-                        disabled={saving || userDrawerReadOnly}
-                        onRemove={(permissionKey) => setUserDraft((current) => ({
-                          ...current,
-                          directPermissions: current.directPermissions.filter((item) => item !== permissionKey),
-                        }))}
-                      />
-                      <PermissionSearchPanel
-                        title={t('usersPage.access.addPermission')}
-                        description={t('usersPage.access.directPermissions')}
-                        search={userPermissionSearch}
-                        onSearchChange={setUserPermissionSearch}
-                        permissions={availableUserPermissions}
-                        disabled={saving || userDrawerReadOnly}
-                        emptyMessage={t('usersPage.access.noMatches')}
-                        onAdd={(permissionKey) => setUserDraft((current) => ({
-                          ...current,
-                          directPermissions: [...current.directPermissions, permissionKey],
-                        }))}
-                      />
-                    </CardSection>
-                  ) : null}
-
-                  {drawerState.mode === 'edit-user' ? (
-                    <CardSection title={t('usersPage.access.directDBScope')} icon={<Database className="h-4 w-4 text-accent" />}>
-                      <DBScopeBoard
-                        title={t('usersPage.access.currentDBScope')}
-                        description={t('usersPage.access.directDBScope')}
-                        connectionIDs={userDraft.directDBConnectionIDs}
-                        resolveConnection={(connectionId) => connections.find((item) => item.id === connectionId)}
-                        emptyMessage={t('usersPage.access.noDBScope')}
-                        removable
-                        disabled={saving || userDrawerReadOnly}
-                        onRemove={(connectionId) => setUserDraft((current) => ({
-                          ...current,
-                          directDBConnectionIDs: current.directDBConnectionIDs.filter((item) => item !== connectionId),
-                        }))}
-                      />
-                      <DBScopePanel
-                        title={t('usersPage.access.addDBScope')}
-                        description={t('usersPage.access.directDBScope')}
-                        search={userDBScopeSearch}
-                        onSearchChange={setUserDBScopeSearch}
-                        connections={availableUserConnections}
-                        emptyMessage={t('usersPage.access.noMatches')}
-                        disabled={saving || userDrawerReadOnly}
-                        onAdd={(connectionId) => setUserDraft((current) => ({
-                          ...current,
-                          directDBConnectionIDs: [...current.directDBConnectionIDs, connectionId],
-                        }))}
-                      />
-                    </CardSection>
+                    <DrawerPane active={drawerTab === 'access'}>
+                      <CardSection title={t('usersPage.access.permissions')} icon={<Shield className="h-4 w-4 text-accent" />}>
+                        <PermissionMatrix
+                          rows={permissionRows}
+                          selected={userDraft.directPermissions}
+                          inherited={userInherited.permissions}
+                          allFrom={userInherited.allFrom}
+                          disabled={saving || userDrawerReadOnly}
+                          onToggle={(permissionKey, checked) => setUserDraft((current) => ({
+                            ...current,
+                            directPermissions: checked ? [...current.directPermissions, permissionKey] : current.directPermissions.filter((item) => item !== permissionKey),
+                          }))}
+                        />
+                      </CardSection>
+                      <CardSection title={t('usersPage.access.dbScope')} icon={<Database className="h-4 w-4 text-accent" />}>
+                        <PickList
+                          label={t('usersPage.access.dbScope')}
+                          groups={connectionPickGroups}
+                          selected={userDraft.directDBConnectionIDs.map(String)}
+                          inherited={userInherited.connectionIDs}
+                          allFrom={userInherited.allFrom}
+                          disabled={saving || userDrawerReadOnly}
+                          mono
+                          searchPlaceholder={t('usersPage.pick.searchConnections')}
+                          onToggle={(id, checked) => setUserDraft((current) => ({
+                            ...current,
+                            directDBConnectionIDs: checked ? [...current.directDBConnectionIDs, Number(id)] : current.directDBConnectionIDs.filter((item) => item !== Number(id)),
+                          }))}
+                        />
+                      </CardSection>
+                    </DrawerPane>
                   ) : null}
 
                   {drawerState.mode === 'edit-user' && selectedUser ? (
-                    <CardSection title={t('usersPage.access.effectiveAccess')} icon={<Database className="h-4 w-4 text-accent" />}>
-                      <InfoList
-                        title={t('usersPage.access.effectivePermissions')}
-                        items={(selectedUser.permissions ?? []).map((permissionKey) => localizePermissionMeta(getPermissionMeta(permissionKey), t).label)}
-                        emptyMessage={t('usersPage.access.noPermissions')}
-                      />
-                      <InfoList
-                        title={t('usersPage.access.effectiveDBScope')}
-                        items={(selectedUser.db_connection_ids ?? []).map((connectionId) => getConnectionLabel(connectionId, connections))}
-                        emptyMessage={t('usersPage.access.noDBScope')}
-                      />
-                    </CardSection>
-                  ) : null}
-
-                  {drawerState.mode === 'edit-user' && selectedUser ? (
-                    <CardSection title={t('usersPage.sessions.title')} icon={<Shield className="h-4 w-4 text-accent" />}>
+                    <DrawerPane active={drawerTab === 'sessions'}>
+<CardSection title={t('usersPage.sessions.title')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <p className="text-[12px] font-semibold text-ink">{t('usersPage.sessions.management')}</p>
@@ -1890,10 +1743,12 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         </div>
                       )}
                     </CardSection>
+</DrawerPane>
                   ) : null}
 
                   {drawerState.mode === 'edit-user' && canWrite && !selectedUserSecurityLocked ? (
-                    <CardSection title={t('usersPage.accountControls')} icon={<Shield className="h-4 w-4 text-accent" />}>
+                    <DrawerPane active={drawerTab === 'controls'}>
+<CardSection title={t('usersPage.accountControls')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-3">
                           <div>
@@ -1902,30 +1757,32 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           </div>
                           <button
                             type="button"
-                            onClick={() => void handleResetUserMFA()}
-                            disabled={saving || !canWrite || mfaResetting}
+                            onClick={requestResetUserMFA}
+                            disabled={saving || !canWrite}
                             className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
                           >
-                            {mfaResetting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                             {t('usersPage.controls.resetMFA')}
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 dark:border-amber-800 dark:bg-amber-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-amber-800 dark:text-amber-300">{t('usersPage.controls.signInStatus')}</p>
+                            <p className="flex items-center gap-2 text-[12px] font-semibold text-amber-800 dark:text-amber-300">
+                              {t('usersPage.controls.signInStatus')}
+                              <Tag label={selectedUser?.is_active ? t('usersPage.status.active') : t('usersPage.status.disabled')} tone={selectedUser?.is_active ? 'success' : 'danger'} />
+                            </p>
                             <p className="mt-1 text-[11px] text-amber-700/90 dark:text-amber-300/90">{t('usersPage.controls.signInHelp')}</p>
                           </div>
                           <button
                             type="button"
-                            onClick={() => setUserDraft((current) => ({ ...current, isActive: !current.isActive }))}
+                            onClick={requestSetUserActive}
                             disabled={saving || !canWrite}
                             className={`inline-flex h-10 items-center justify-center rounded-lg px-4 text-[13px] font-semibold transition disabled:opacity-50 ${
-                              userDraft.isActive
+                              selectedUser?.is_active
                                 ? 'border border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-200 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-200 dark:hover:bg-amber-900/80'
                                 : 'border border-amber-200 bg-panel text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/40'
                             }`}
                           >
-                            {userDraft.isActive ? t('usersPage.controls.markDisabled') : t('usersPage.controls.markEnabled')}
+                            {selectedUser?.is_active ? t('usersPage.controls.markDisabled') : t('usersPage.controls.markEnabled')}
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
@@ -1944,32 +1801,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         </div>
                       </div>
                     </CardSection>
+</DrawerPane>
                   ) : null}
 
-                  {canWrite ? (
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={
-                        saving ||
-                        selectedUserSecurityLocked ||
-                        !userDraft.username.trim() ||
-                        !userDraft.email.trim() ||
-                        (drawerState.mode === 'create-user' && !userDraft.password.trim())
-                      }
-                      className="inline-flex h-10 min-w-[180px] items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
-                    >
-                      {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                      {drawerState.mode === 'create-user' ? t('usersPage.actions.confirmCreate') : t('usersPage.actions.saveChanges')}
-                    </button>
-                  </div>
-                  ) : null}
-
-                  {drawerError ? <InlineAlert>{drawerError}</InlineAlert> : null}
                 </form>
               ) : drawerState.mode === 'create-auth-group' || drawerState.mode === 'edit-auth-group' ? (
-                <form className="grid gap-4" onSubmit={handleSaveAuthGroup}>
-                  <CardSection title={t('usersPage.access.authGroupProfile')} icon={<Shield className="h-4 w-4 text-accent" />}>
+                <form id="users-drawer-group-form" className="grid gap-4" onSubmit={handleSaveAuthGroup}>
+                  <DrawerPane active={drawerTab === 'profile'}>
+<CardSection title={t('usersPage.access.authGroupProfile')} icon={<Shield className="h-4 w-4 text-accent" />}>
                     <div className="grid gap-3">
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
                         {t('usersPage.access.name')}
@@ -1999,124 +1838,59 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       ) : null}
                     </div>
                   </CardSection>
+</DrawerPane>
 
-                  <CardSection title={t('usersPage.access.boundUsers')} icon={<UsersIcon className="h-4 w-4 text-accent" />}>
-                    <div className="flex flex-wrap gap-2">
-                      {authGroupDraft.userIDs.length > 0
-                        ? authGroupDraft.userIDs.map((userID) => {
-                            const user = users.find((item) => item.id === userID) ?? selectedAuthGroup?.users.find((item) => item.id === userID)
-                            return (
-                              <ActionTag
-                                key={userID}
-                                label={user?.username ?? `User #${userID}`}
-                                disabled={saving || authGroupDrawerReadOnly || (user?.protected === true && !currentUserCanManageProtectedAccess)}
-                                onRemove={() => setAuthGroupDraft((current) => ({
-                                  ...current,
-                                  userIDs: current.userIDs.filter((id) => id !== userID),
-                                }))}
-                              />
-                            )
-                          })
-                        : <span className="text-[12px] text-muted">{t('usersPage.access.noUsers')}</span>}
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
-                      <DropdownSelect
-                        ariaLabel={t('usersPage.access.userSelection')}
-                        value={pendingAuthGroupUserID}
-                        onChange={setPendingAuthGroupUserID}
+                  <DrawerPane active={drawerTab === 'profile'}>
+<CardSection title={t('usersPage.access.boundUsers')} icon={<UsersIcon className="h-4 w-4 text-accent" />}>
+                    <PickList
+                      label={t('usersPage.access.boundUsers')}
+                      groups={userPickGroups}
+                      selected={authGroupDraft.userIDs.map(String)}
+                      locked={lockedUsers}
+                      disabled={saving || authGroupDrawerReadOnly}
+                      searchPlaceholder={t('usersPage.pick.searchUsers')}
+                      onToggle={(id, checked) => setAuthGroupDraft((current) => ({
+                        ...current,
+                        userIDs: checked ? [...current.userIDs, Number(id)] : current.userIDs.filter((item) => item !== Number(id)),
+                      }))}
+                    />
+                  </CardSection>
+</DrawerPane>
+
+                  <DrawerPane active={drawerTab === 'access'}>
+                    <CardSection title={t('usersPage.access.permissions')} icon={<Shield className="h-4 w-4 text-accent" />}>
+                      <PermissionMatrix
+                        rows={permissionRows}
+                        selected={authGroupDraft.permissions}
+                        allFrom={selectedAuthGroup?.all_permissions ? t('usersPage.matrix.thisGroup') : undefined}
                         disabled={saving || authGroupDrawerReadOnly}
-                        options={[
-                          { value: '', label: t('usersPage.access.selectUser') },
-                          ...users
-                            .filter((user) => !authGroupDraft.userIDs.includes(user.id))
-                            .filter((user) => currentUserCanManageProtectedAccess || user.protected !== true)
-                            .map((user) => ({
-                              value: String(user.id),
-                              label: user.username,
-                            })),
-                        ]}
+                        onToggle={(permissionKey, checked) => setAuthGroupDraft((current) => ({
+                          ...current,
+                          permissions: checked ? [...current.permissions, permissionKey] : current.permissions.filter((item) => item !== permissionKey),
+                        }))}
                       />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const userID = Number(pendingAuthGroupUserID)
-                          if (!userID || authGroupDraft.userIDs.includes(userID)) {
-                            return
-                          }
-                          setAuthGroupDraft((current) => ({
-                            ...current,
-                            userIDs: [...current.userIDs, userID],
-                          }))
-                          setPendingAuthGroupUserID('')
-                        }}
-                        disabled={saving || authGroupDrawerReadOnly || !pendingAuthGroupUserID}
-                        className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel-soft px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
-                      >
-                        {t('usersPage.access.addUser')}
-                      </button>
-                    </div>
-                  </CardSection>
-
-                  <CardSection title={t('usersPage.access.permissions')} icon={<Shield className="h-4 w-4 text-accent" />}>
-                    <PermissionGroupBoard
-                      title={t('usersPage.access.currentPermissions')}
-                      description={t('usersPage.access.permissions')}
-                      groupedPermissions={groupPermissions(authGroupDraft.permissions, t)}
-                      emptyMessage={t('usersPage.access.noPermissions')}
-                      removable
-                      disabled={saving || authGroupDrawerReadOnly}
-                      onRemove={(permissionKey) => setAuthGroupDraft((current) => ({
-                        ...current,
-                        permissions: current.permissions.filter((item) => item !== permissionKey),
-                      }))}
-                    />
-                    <PermissionSearchPanel
-                      title={t('usersPage.access.addPermission')}
-                      description={t('usersPage.access.addPermission')}
-                      search={authGroupPermissionSearch}
-                      onSearchChange={setAuthGroupPermissionSearch}
-                      permissions={availableAuthGroupPermissions}
-                      disabled={saving || authGroupDrawerReadOnly}
-                      emptyMessage={t('usersPage.access.noMatches')}
-                      onAdd={(permissionKey) => setAuthGroupDraft((current) => ({
-                        ...current,
-                        permissions: [...current.permissions, permissionKey],
-                      }))}
-                    />
-                  </CardSection>
-
-                  <CardSection title={t('usersPage.access.dbScope')} icon={<Database className="h-4 w-4 text-accent" />}>
-                    <DBScopeBoard
-                      title={t('usersPage.access.currentDBScope')}
-                      description={t('usersPage.access.dbScope')}
-                      connectionIDs={authGroupDraft.dbConnectionIDs}
-                      resolveConnection={(connectionId) => connections.find((item) => item.id === connectionId)}
-                      emptyMessage={t('usersPage.access.noDBScope')}
-                      removable
-                      disabled={saving || authGroupDrawerReadOnly}
-                      onRemove={(connectionId) => setAuthGroupDraft((current) => ({
-                        ...current,
-                        dbConnectionIDs: current.dbConnectionIDs.filter((item) => item !== connectionId),
-                      }))}
-                    />
-                    <DBScopePanel
-                      title={t('usersPage.access.addDBScope')}
-                      description={t('usersPage.access.addDBScope')}
-                      search={authGroupDBScopeSearch}
-                      onSearchChange={setAuthGroupDBScopeSearch}
-                      connections={availableAuthGroupConnections}
-                      emptyMessage={t('usersPage.access.noMatches')}
-                      disabled={saving || authGroupDrawerReadOnly}
-                      onAdd={(connectionId) => setAuthGroupDraft((current) => ({
-                        ...current,
-                        dbConnectionIDs: [...current.dbConnectionIDs, connectionId],
-                      }))}
-                    />
-                  </CardSection>
+                    </CardSection>
+                    <CardSection title={t('usersPage.access.dbScope')} icon={<Database className="h-4 w-4 text-accent" />}>
+                      <PickList
+                        label={t('usersPage.access.dbScope')}
+                        groups={connectionPickGroups}
+                        selected={authGroupDraft.dbConnectionIDs.map(String)}
+                        allFrom={selectedAuthGroup?.all_permissions ? t('usersPage.matrix.thisGroup') : undefined}
+                        disabled={saving || authGroupDrawerReadOnly}
+                        mono
+                        searchPlaceholder={t('usersPage.pick.searchConnections')}
+                        onToggle={(id, checked) => setAuthGroupDraft((current) => ({
+                          ...current,
+                          dbConnectionIDs: checked ? [...current.dbConnectionIDs, Number(id)] : current.dbConnectionIDs.filter((item) => item !== Number(id)),
+                        }))}
+                      />
+                    </CardSection>
+                  </DrawerPane>
 
                   {/* The DBA group cannot be deleted (ticket execution and workflow rules depend on it). */}
                   {drawerState.mode === 'edit-auth-group' && canWrite && !selectedAuthGroupIsProtected && drawerState.authGroupKey !== 'dba' ? (
-                    <CardSection title={t('usersPage.accountControls')} icon={<Shield className="h-4 w-4 text-accent" />}>
+                    <DrawerPane active={drawerTab === 'controls'}>
+<CardSection title={t('usersPage.accountControls')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                           <div>
@@ -2134,29 +1908,63 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         </div>
                       </div>
                     </CardSection>
+</DrawerPane>
                   ) : null}
 
-                  {canWrite ? (
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={saving || authGroupDrawerReadOnly || !authGroupDraft.name.trim()}
-                      className="inline-flex h-10 min-w-[180px] items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
-                    >
-                      {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                      {drawerState.mode === 'create-auth-group' ? t('usersPage.access.createAuthGroup') : t('usersPage.access.saveAuthGroup')}
-                    </button>
-                  </div>
-                  ) : null}
-
-                  {drawerError ? <InlineAlert>{drawerError}</InlineAlert> : null}
                 </form>
               ) : null}
             </div>
+
+            {drawerLoading ? null : (
+              <div className="border-t border-border/80 bg-panel px-5 py-3">
+                {drawerError ? <InlineAlert className="mb-3">{drawerError}</InlineAlert> : null}
+                {canWrite ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <p className={`text-[12px] ${drawerChangeCount > 0 ? 'font-semibold text-warning-strong' : 'text-muted'}`} aria-live="polite">
+                      {drawerIsEdit
+                        ? drawerChangeCount > 0
+                          ? t('usersPage.panel.unsaved', { count: drawerChangeCount })
+                          : t('usersPage.panel.noChanges')
+                        : t('usersPage.panel.createHint')}
+                    </p>
+                    <button
+                      type="submit"
+                      form={drawerIsUser ? 'users-drawer-user-form' : 'users-drawer-group-form'}
+                      disabled={drawerSaveDisabled}
+                      className="inline-flex h-10 min-w-[180px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
+                    >
+                      {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      {drawerSaveLabel}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            )}
           </div>
         </div>
       ) : null}
       </div>
+
+      {drawerPanel.discardDialog}
+
+      {queryAccessPanel && canWrite ? (
+        <QueryAccessPanel
+          key={queryAccessPanel.rule?.id ?? 'new'}
+          rule={queryAccessPanel.rule}
+          users={users.map((user) => ({ id: String(user.id), label: user.username }))}
+          authGroups={authGroups.filter((group) => group.id != null).map((group) => ({ id: String(group.id), label: group.label }))}
+          connectionOptions={groupedQueryAccessConnectionOptions}
+          durationOptions={queryAccessDurationOptions}
+          initialDuration={queryAccessPanel.rule ? minutesUntil(queryAccessPanel.rule.expires_at) : QUERY_ACCESS_DURATION_OPTIONS[0].value}
+          onClose={() => setQueryAccessPanel(null)}
+          onSaved={(message) => {
+            setQueryAccessPanel(null)
+            pushToast(message, 'success')
+            void reloadAll()
+          }}
+        />
+      ) : null}
+
       <ConfirmDialog
         open={confirmState !== null}
         title={confirmState?.title ?? t('usersPage.confirm.changes')}
@@ -2541,53 +2349,24 @@ function localizePermissionMeta(permission: PermissionOption, t: TFunction): Per
   }
 }
 
-function groupPermissions(permissionKeys: string[], t: TFunction) {
-  const groups = new Map<string, PermissionOption[]>()
-  permissionKeys.forEach((permissionKey) => {
-    const meta = localizePermissionMeta(getPermissionMeta(permissionKey), t)
-    const current = groups.get(meta.module) ?? []
-    current.push(meta)
-    groups.set(meta.module, current)
-  })
-  return Array.from(groups.entries()).map(([module, permissions]) => ({
-    module,
-    permissions: permissions.sort((left, right) => left.key.localeCompare(right.key)),
-  }))
+// The catalogue as table rows: one per feature, in catalogue order, with its actions.
+function buildPermissionRows(t: TFunction): PermissionMatrixRow[] {
+  const rows: PermissionMatrixRow[] = []
+  for (const permission of PERMISSION_METADATA) {
+    const meta = localizePermissionMeta(permission, t)
+    const row = rows.find((item) => item.module === meta.module)
+    if (row) {
+      row.items.push({ key: meta.key, action: meta.action })
+    } else {
+      rows.push({ module: meta.module, items: [{ key: meta.key, action: meta.action }] })
+    }
+  }
+  return rows
 }
 
-function filterPermissionCatalog(search: string, excluded: string[], t: TFunction) {
-  const keyword = search.trim().toLowerCase()
-  return PERMISSION_METADATA.filter((permission) => {
-    if (excluded.includes(permission.key)) {
-      return false
-    }
-    if (!keyword) {
-      return true
-    }
-    const localized = localizePermissionMeta(permission, t)
-    const haystack = [permission.key, permission.label, permission.module, permission.action, permission.description, localized.label, localized.module, localized.action, localized.description].join(' ').toLowerCase()
-    return haystack.includes(keyword)
-  })
-}
-
-function filterConnections(connections: DBConnection[], search: string, excludedIDs: number[]) {
-  const keyword = search.trim().toLowerCase()
-  return connections.filter((connection) => {
-    if (excludedIDs.includes(connection.id)) {
-      return false
-    }
-    if (!keyword) {
-      return true
-    }
-    const haystack = [
-      connection.name,
-      connection.db_type,
-      connection.host,
-      connection.database_name ?? '',
-      connection.username,
-    ].join(' ').toLowerCase()
-    return haystack.includes(keyword)
-  })
+// One tab of the manage panel. Inactive panes stay mounted (hidden) so what was typed in them is kept.
+function DrawerPane({ active, children }: { active: boolean; children: ReactNode }) {
+  return <div role="tabpanel" hidden={!active} className={active ? 'grid gap-4' : 'hidden'}>{children}</div>
 }
 
 function CardSection({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
@@ -2607,19 +2386,8 @@ function CardSection({ title, icon, children }: { title: string; icon: ReactNode
 function InfoBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{label}</p>
+      <p className="text-[11px] font-semibold text-faint">{label}</p>
       <p className="mt-1 text-[13px] text-ink">{value || '—'}</p>
-    </div>
-  )
-}
-
-function InfoList({ title, items, emptyMessage }: { title: string; items: string[]; emptyMessage: string }) {
-  return (
-    <div className="grid gap-2 rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[12px] font-semibold text-ink">{title}</p>
-      <div className="flex flex-wrap gap-2">
-        {items.length > 0 ? items.map((item) => <Tag key={item} label={item} />) : <span className="text-[12px] text-muted">{emptyMessage}</span>}
-      </div>
     </div>
   )
 }
@@ -2628,7 +2396,7 @@ function Tag({ label, tone = 'default', title }: { label: string; tone?: 'defaul
   return (
     <span
       title={title}
-      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+      className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
         tone === 'danger'
           ? 'border-danger/20 bg-red-50 text-danger dark:bg-red-950/40'
           : tone === 'success'
@@ -2641,259 +2409,12 @@ function Tag({ label, tone = 'default', title }: { label: string; tone?: 'defaul
   )
 }
 
-function ActionTag({
-  label,
-  meta,
-  disabled,
-  onRemove,
-}: {
-  label: string
-  meta?: string
-  disabled?: boolean
-  onRemove: () => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <div className="inline-flex items-center gap-2 rounded-lg border border-border bg-panel px-3 py-2">
-      <div>
-        <p className="text-[12px] font-semibold text-ink">{label}</p>
-        {meta ? <p className="text-[10px] text-muted">{meta}</p> : null}
-      </div>
-      <button
-        type="button"
-        onClick={onRemove}
-        disabled={disabled}
-        className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink disabled:opacity-40"
-        aria-label={t('usersPage.remove', { label })}
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
-    </div>
-  )
-}
-
-function PermissionGroupBoard({
-  title,
-  description,
-  groupedPermissions,
-  emptyMessage,
-  removable = false,
-  disabled = false,
-  onRemove,
-}: {
-  title: string
-  description: string
-  groupedPermissions: Array<{ module: string; permissions: PermissionOption[] }>
-  emptyMessage: string
-  removable?: boolean
-  disabled?: boolean
-  onRemove?: (permissionKey: string) => void
-}) {
-  return (
-    <div className="grid gap-3 rounded-xl border border-border bg-panel-soft/80 px-3 py-3">
-      <div>
-        <p className="text-[12px] font-semibold text-ink">{title}</p>
-        <p className="mt-1 text-[11px] text-muted">{description}</p>
-      </div>
-      {groupedPermissions.length > 0 ? (
-        groupedPermissions.map((group) => (
-          <div key={group.module} className="grid gap-2 rounded-lg border border-border/80 bg-panel px-3 py-3">
-            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">{group.module}</p>
-            <div className="flex flex-wrap gap-2">
-              {group.permissions.map((permission) => (
-                removable && onRemove ? (
-                  <ActionTag
-                    key={permission.key}
-                    label={permission.label}
-                    disabled={disabled}
-                    onRemove={() => onRemove(permission.key)}
-                  />
-                ) : (
-                  <Tag key={permission.key} label={permission.label} />
-                )
-              ))}
-            </div>
-          </div>
-        ))
-      ) : (
-        <span className="text-[12px] text-muted">{emptyMessage}</span>
-      )}
-    </div>
-  )
-}
-
-function PermissionSearchPanel({
-  title,
-  description,
-  search,
-  onSearchChange,
-  permissions,
-  disabled,
-  emptyMessage,
-  onAdd,
-}: {
-  title: string
-  description: string
-  search: string
-  onSearchChange: (value: string) => void
-  permissions: PermissionOption[]
-  disabled: boolean
-  emptyMessage: string
-  onAdd: (permissionKey: string) => void
-}) {
-  const { t } = useTranslation()
-  const localizedPermissions = permissions.map((permission) => localizePermissionMeta(permission, t))
-  const grouped = localizedPermissions.reduce<Record<string, PermissionOption[]>>((accumulator, permission) => {
-    accumulator[permission.module] = [...(accumulator[permission.module] ?? []), permission]
-    return accumulator
-  }, {})
-
-  return (
-    <div className="grid gap-3 rounded-xl border border-border bg-panel-soft/80 px-3 py-3">
-      <div>
-        <p className="text-[12px] font-semibold text-ink">{title}</p>
-        <p className="mt-1 text-[11px] text-muted">{description}</p>
-      </div>
-      <SearchInput
-        value={search}
-        onChange={(event) => onSearchChange(event.target.value)}
-        placeholder={t('usersPage.access.permissionSearch')}
-        disabled={disabled}
-      />
-      <div className="grid gap-3">
-        {Object.entries(grouped).length > 0 ? (
-          Object.entries(grouped).map(([module, modulePermissions]) => (
-            <div key={module} className="grid gap-2 rounded-lg border border-border/80 bg-panel px-3 py-3">
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">{module}</p>
-              {modulePermissions.map((permission) => (
-                <div key={permission.key} className="flex items-start justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2.5">
-                  <div>
-                    <p className="text-[12px] font-semibold text-ink">{permission.label}</p>
-                    <p className="mt-1 text-[11px] text-muted">{permission.description}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onAdd(permission.key)}
-                    disabled={disabled}
-                    className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
-                  >
-                    {t('usersPage.access.add')}
-                  </button>
-                </div>
-              ))}
-            </div>
-          ))
-        ) : (
-          <span className="text-[12px] text-muted">{emptyMessage}</span>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function DBScopeBoard({
-  title,
-  description,
-  connectionIDs,
-  resolveConnection,
-  emptyMessage,
-  removable = false,
-  disabled = false,
-  onRemove,
-}: {
-  title: string
-  description: string
-  connectionIDs: number[]
-  resolveConnection: (connectionId: number) => DBConnection | undefined
-  emptyMessage: string
-  removable?: boolean
-  disabled?: boolean
-  onRemove?: (connectionId: number) => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <div className="grid gap-3 rounded-xl border border-border bg-panel-soft/80 px-3 py-3">
-      <div>
-        <p className="text-[12px] font-semibold text-ink">{title}</p>
-        <p className="mt-1 text-[11px] text-muted">{description}</p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {connectionIDs.length > 0 ? connectionIDs.map((connectionId) => {
-          const connection = resolveConnection(connectionId)
-          const label = connection?.name ?? t('usersPage.connectionNumber', { id: connectionId })
-          const meta = connection?.db_type
-          return removable && onRemove ? (
-            <ActionTag key={connectionId} label={label} meta={meta} disabled={disabled} onRemove={() => onRemove(connectionId)} />
-          ) : (
-            <Tag key={connectionId} label={label} />
-          )
-        }) : <span className="text-[12px] text-muted">{emptyMessage}</span>}
-      </div>
-    </div>
-  )
-}
-
-function DBScopePanel({
-  title,
-  description,
-  search,
-  onSearchChange,
-  connections,
-  emptyMessage,
-  disabled,
-  onAdd,
-}: {
-  title: string
-  description: string
-  search: string
-  onSearchChange: (value: string) => void
-  connections: DBConnection[]
-  emptyMessage: string
-  disabled: boolean
-  onAdd: (connectionId: number) => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <div className="grid gap-3 rounded-xl border border-border bg-panel-soft/80 px-3 py-3">
-      <div>
-        <p className="text-[12px] font-semibold text-ink">{title}</p>
-        <p className="mt-1 text-[11px] text-muted">{description}</p>
-      </div>
-      <SearchInput
-        value={search}
-        onChange={(event) => onSearchChange(event.target.value)}
-        placeholder={t('usersPage.access.connectionSearch')}
-        disabled={disabled}
-      />
-      <div className="grid gap-2">
-        {connections.length > 0 ? connections.map((connection) => (
-          <div key={connection.id} className="flex items-start justify-between gap-3 rounded-lg border border-border bg-panel px-3 py-2.5">
-            <div>
-              <p className="text-[12px] font-semibold text-ink">{connection.name}</p>
-              <p className="mt-1 text-[11px] text-muted">{connection.db_type}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onAdd(connection.id)}
-              disabled={disabled}
-              className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
-            >
-              {t('usersPage.access.add')}
-            </button>
-          </div>
-        )) : <span className="text-[12px] text-muted">{emptyMessage}</span>}
-      </div>
-    </div>
-  )
-}
-
 function ConfirmSummary({ lines }: { lines: string[] }) {
   const { t } = useTranslation()
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-border bg-panel-soft/80 p-4">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('usersPage.access.changeSummary')}</p>
-        <div className="mt-3 grid gap-2">
+        <div className="grid gap-2">
           {lines.length > 0 ? (
             lines.map((line) => (
               <div key={line} className="rounded-lg border border-border/80 bg-panel px-3 py-2 text-[13px] text-ink">

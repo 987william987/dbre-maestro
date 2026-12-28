@@ -94,6 +94,7 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 		}
 	}
 	sizes := h.readPlanTableSizes(ctx, conn, targets)
+	emptyMaxValueSplits := h.readEmptyMaxValueSplits(ctx, conn, executions, targets)
 
 	now := time.Now()
 	plans := make([]model.TicketExecutionPlan, 0, len(executions))
@@ -102,6 +103,7 @@ func (h *TicketHandler) ensureTicketExecutionPlan(ctx context.Context, ticket *m
 		plan := buildExecutionPlanItem(execution, onlineddl.PlanInput{
 			SQL: execution.SQLStmt, Issues: issues, Rows: rows, Threshold: threshold,
 			GhostAvailable: ghostAvailable, PTOSCAvailable: ptoscAvailable, ProbeRuleDisabled: probeRuleDisabled,
+			MaxValueSplitEmpty: emptyMaxValueSplits[execution.ID],
 		}, now)
 		if target, ok := targets[execution.ID]; ok {
 			plan.Reasons = withPlanTableSize(plan.Reasons, target.Table, sizes[planTableKey(target.Database, target.Table)])
@@ -648,6 +650,64 @@ func (h *TicketHandler) readPlanTableSizes(ctx context.Context, conn *model.DBCo
 	}
 	defer cleanup()
 	return queryPlanTableSizes(ctx, db, targets)
+}
+
+// readEmptyMaxValueSplits finds the statements that only split a table's MAXVALUE partition while that
+// partition is empty: those add partitions without moving a row, so they run natively. Anything it cannot
+// confirm on the target (unreachable, partition not MAXVALUE, rows present) is left out and goes to a tool.
+func (h *TicketHandler) readEmptyMaxValueSplits(ctx context.Context, conn *model.DBConnection, executions []model.TicketExecution, targets map[uint64]onlineddl.Statement) map[uint64]bool {
+	candidates := map[uint64]string{}
+	for _, execution := range executions {
+		if partition, ok := onlineddl.MaxValueSplitPartition(execution.SQLStmt); ok {
+			if target, known := targets[execution.ID]; known && target.Database != "" && target.Table != "" {
+				candidates[execution.ID] = partition
+			}
+		}
+	}
+	found := map[uint64]bool{}
+	if len(candidates) == 0 || h.dbConns == nil {
+		return found
+	}
+	resolved, password, err := h.dbConns.ResolveCredential(conn, model.DBCredentialRoleReadwrite)
+	if err != nil {
+		return found
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	db, cleanup, err := openResolvedSQLDB(ctx, resolved, password)
+	if err != nil {
+		return found
+	}
+	defer cleanup()
+	for executionID, partition := range candidates {
+		target := targets[executionID]
+		found[executionID] = partitionIsEmptyMaxValue(ctx, db, target.Database, target.Table, partition)
+	}
+	return found
+}
+
+// partitionIsEmptyMaxValue checks the partition itself: TABLE_ROWS is an estimate and can read 0 for a
+// partition that holds rows.
+func partitionIsEmptyMaxValue(ctx context.Context, db tableQuerier, database, table, partition string) bool {
+	rows, err := db.QueryContext(ctx, `SELECT PARTITION_DESCRIPTION FROM information_schema.PARTITIONS
+		WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND PARTITION_NAME = ?`, database, table, partition)
+	if err != nil {
+		return false
+	}
+	description := ""
+	if rows.Next() {
+		_ = rows.Scan(&description)
+	}
+	rows.Close()
+	if !strings.EqualFold(strings.TrimSpace(description), "MAXVALUE") {
+		return false
+	}
+	holds, err := db.QueryContext(ctx, fmt.Sprintf("SELECT 1 FROM %s.%s PARTITION (%s) LIMIT 1", quoteMySQLIdentifier(database), quoteMySQLIdentifier(table), quoteMySQLIdentifier(partition)))
+	if err != nil {
+		return false
+	}
+	defer holds.Close()
+	return !holds.Next() && holds.Err() == nil
 }
 
 func queryPlanTableSizes(ctx context.Context, db tableQuerier, targets map[uint64]onlineddl.Statement) map[string]planTableSize {

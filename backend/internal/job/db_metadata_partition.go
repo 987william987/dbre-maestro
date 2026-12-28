@@ -106,6 +106,25 @@ func collectMySQLPartitions(ctx context.Context, db *sql.DB, conn *model.DBConne
 		return nil, err
 	}
 	defer pinned.Close()
+	return readMySQLPartitions(ctx, pinned, conn, snapshotAt, clusterName, nodeName, "", "")
+}
+
+// ReadMySQLTablePartitions reads one table's partitions as they are right now, on the caller's connection.
+// It returns nil when the table does not exist or is not partitioned.
+func ReadMySQLTablePartitions(ctx context.Context, pinned *sql.Conn, conn *model.DBConnection, database, table string) (*model.DBPartitionSnapshot, error) {
+	items, err := readMySQLPartitions(ctx, pinned, conn, time.Now().UTC(), nil, nil, database, table)
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	return &items[0], nil
+}
+
+// readMySQLPartitions reads every partitioned table, or only database.table when both are given.
+func readMySQLPartitions(ctx context.Context, pinned *sql.Conn, conn *model.DBConnection, snapshotAt time.Time, clusterName, nodeName *string, database, table string) ([]model.DBPartitionSnapshot, error) {
+	only, args := "", []any{}
+	if database != "" && table != "" {
+		only, args = " AND P.TABLE_SCHEMA = ? AND P.TABLE_NAME = ?", []any{database, table}
+	}
 	// Older servers have no such variable; the cached statistics are then the best available.
 	_, _ = pinned.ExecContext(ctx, `SET SESSION information_schema_stats_expiry = 0`)
 
@@ -115,10 +134,10 @@ func collectMySQLPartitions(ctx context.Context, db *sql.DB, conn *model.DBConne
 		FROM information_schema.PARTITIONS P
 		INNER JOIN information_schema.TABLES T ON T.TABLE_SCHEMA = P.TABLE_SCHEMA AND T.TABLE_NAME = P.TABLE_NAME
 		WHERE P.PARTITION_NAME IS NOT NULL
-		  AND P.TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys')
+		  AND P.TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys')`+only+`
 		GROUP BY P.TABLE_SCHEMA, P.TABLE_NAME, P.PARTITION_NAME, P.PARTITION_ORDINAL_POSITION, P.PARTITION_METHOD,
 		         P.SUBPARTITION_METHOD, P.PARTITION_EXPRESSION, P.PARTITION_DESCRIPTION, T.AUTO_INCREMENT
-		ORDER BY P.TABLE_SCHEMA, P.TABLE_NAME, P.PARTITION_ORDINAL_POSITION`)
+		ORDER BY P.TABLE_SCHEMA, P.TABLE_NAME, P.PARTITION_ORDINAL_POSITION`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query mysql partitions: %w", err)
 	}
@@ -142,8 +161,8 @@ func collectMySQLPartitions(ctx context.Context, db *sql.DB, conn *model.DBConne
 
 	columnRows, err := pinned.QueryContext(ctx, `SELECT C.TABLE_SCHEMA, C.TABLE_NAME, C.COLUMN_NAME, C.DATA_TYPE, C.EXTRA
 		FROM information_schema.COLUMNS C
-		INNER JOIN (SELECT DISTINCT TABLE_SCHEMA, TABLE_NAME FROM information_schema.PARTITIONS WHERE PARTITION_NAME IS NOT NULL) P
-		        ON P.TABLE_SCHEMA = C.TABLE_SCHEMA AND P.TABLE_NAME = C.TABLE_NAME`)
+		INNER JOIN (SELECT DISTINCT TABLE_SCHEMA, TABLE_NAME FROM information_schema.PARTITIONS P WHERE PARTITION_NAME IS NOT NULL`+only+`) P
+		        ON P.TABLE_SCHEMA = C.TABLE_SCHEMA AND P.TABLE_NAME = C.TABLE_NAME`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query mysql partition key columns: %w", err)
 	}
