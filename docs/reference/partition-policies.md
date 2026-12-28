@@ -1,0 +1,79 @@
+# 分區策略（Partition Policies）
+
+替已經是分區表的 MySQL 資料表設定策略：最後一個分區快用完時，平台自動建立接下來的分區。
+入口在「DBA 工具 › 分區管理」。保留與刪除舊分區尚未提供。
+
+## 平台做什麼
+
+- 每條策略每天檢查一次，從設定的小時（Asia/Taipei）起。檢查時**讀取目標庫上資料表實際的分區**，不使用 DB Metadata 的快照。
+- **存檔不會觸發檢查**：新增、修改或重新啟用策略時，如果當天的檢查時間已經過了，當天就不再檢查，第一次檢查是隔天的那個時間；還沒到則是當天。要馬上檢查請用「立刻檢查」。
+- 需要建立分區時，平台以連線的**讀寫帳號直接執行 `ALTER TABLE`，不經過工單**。授權來自設定策略的人（需要 `partition_policies.manage`）。
+- 每次檢查都留下一筆執行紀錄（結果、原因、執行的 SQL）；有動作、被擋下或失敗時另寫入稽核日誌（`partition_policy_run`）。策略的新增、修改、刪除也寫入稽核日誌。
+- 多個 app instance 同時運行時，以資料庫中的「今天已檢查」標記搶占，同一條策略一天只會被排程檢查一次。
+
+## 支援的資料表
+
+| 條件 | 說明 |
+|---|---|
+| 分區方式 | `RANGE`、`RANGE COLUMNS`（單一欄位） |
+| 分區鍵是時間 | `TO_DAYS`、`UNIX_TIMESTAMP`、`TO_SECONDS`、`YEAR`、date／datetime／timestamp 欄位，或存時間戳／Snowflake ID 的整數欄位（判斷方式與[分區巡檢](db-metadata.md)相同） |
+| 分區鍵是自增主鍵 | `RANGE(id)` 且該欄位是 `AUTO_INCREMENT` |
+| 至少兩個有上界的分區 | 用最後兩個上界推算下一個分區的寬度 |
+
+不支援：`LIST`／`HASH`／`KEY`、有子分區的表、分區鍵不是上述兩類的表、PostgreSQL。這些表無法建立策略，API 回 `422` 並說明原因。
+
+## 設定
+
+| 欄位 | 時間型 | 自增主鍵型 |
+|---|---|---|
+| `lead_value`（1–3650） | 最後上界距今少於這個天數時建立 | 目前的 `AUTO_INCREMENT` 距最後上界不足這麼多個分區的寬度時建立 |
+| `create_count`（1–24） | 每次建立幾個分區。最後上界已經過期時會補到超過今天 | 同左，補到超過目前的 ID |
+| `run_hour`（0–23） | 每天從幾點起檢查（Asia/Taipei），預設 3 |
+| `enabled` | 停用後不再檢查；分區巡檢頁的告警不受影響 |
+
+平台自動決定、不需要設定：
+
+- **寬度**：沿用最後兩個上界的間隔（整月、整年或固定長度）。
+- **名稱**：依最後幾個分區的名稱推算，接續同一套規則，例如 `p202612` → `p202701`、`part_2027_01`（以上界命名）→ `part_2027_02`、`p009` → `p010`。推不出規律時使用平台預設（以分區開始時間命名，如 `p202701`），預覽會標示 `name_inferred: false`。
+- **語句**：沒有 `MAXVALUE` 分區用 `ADD PARTITION`；有的話用 `REORGANIZE PARTITION <maxvalue> INTO (...)` 把它切開，`MAXVALUE` 分區保留在最後。
+
+## 平台不會自己處理的情況
+
+| `reason_code` | 情況 | 處理方式 |
+|---|---|---|
+| `maxvalue_has_rows` | `MAXVALUE` 分區已經有資料。切開會搬動資料 | 以 DDL 工單處理（大表用 gh-ost／pt-osc）；清空後策略自動恢復 |
+| `table_missing` | 資料表不存在或已不是分區表 | 刪除策略或修正資料表 |
+| `not_range`／`unsupported_key`／`subpartitioned`／`interval_unknown` | 見「支援的資料表」 | 以 DDL 工單維護 |
+| `connection_deleted` | 連線已刪除 | 刪除策略 |
+| `lock_wait_timeout` | 資料表忙碌，`ALTER` 等不到 metadata lock 而放棄。沒有任何變更 | 隔天的檢查會再試，或按「立刻檢查」 |
+| `connect_failed`／`read_failed`／`execute_failed` | 連不上、讀取或執行失敗；`message` 帶原因 | 依訊息處理 |
+
+`MAXVALUE` 分區是否為空，是直接查該分區（`SELECT 1 FROM t PARTITION (p) LIMIT 1`），不使用 `information_schema` 的估計列數。
+`ALTER` 執行前設定 `lock_wait_timeout`，使用「DDL 原生等鎖秒數」設定，與原生 DDL 工單相同。
+
+## API
+
+Base：`/api/dba-tools/partition-policies`。需要對該連線有 DB Scope。
+
+| Method / Path | 權限 | 說明 |
+|---|---|---|
+| `GET /` | `partition_policies.read` | 策略清單，每筆帶最近一次執行紀錄 `last_run` |
+| `GET /{id}/runs` | `partition_policies.read` | 最近 50 筆執行紀錄 |
+| `POST /preview` | `partition_policies.manage` | 以即時分區計算這組設定現在會做什麼：`decision`（`action`＝`none`／`create`／`blocked`、`sql`、`partitions`）、`can_save` |
+| `POST /` | `partition_policies.manage` | 建立。同一張表已有策略回 `409 policy_exists`；無法維護的表回 `422` 與原因代碼 |
+| `PUT /{id}` | `partition_policies.manage` | 修改 `lead_value`、`create_count`、`run_hour`、`enabled` |
+| `DELETE /{id}` | `partition_policies.manage` | 刪除策略與其執行紀錄；已建立的分區不受影響 |
+| `POST /{id}/run` | `partition_policies.manage` | 立刻檢查一次，需要時直接執行。回傳這次的執行紀錄 |
+
+執行紀錄的 `outcome`：`no_action`（分區足夠）、`executed`（已執行，`message` 是建立的分區名稱、`sql_text` 是語句）、`blocked`、`failed`。
+
+連不上目標庫與帳號被拒的回應沿用[統一的連線失敗回應](backend-api-and-permissions.md)（`424 target_unreachable`、`422 target_account_rejected`）。
+
+## 相關：工單的執行計畫
+
+人工以 DDL 工單做同一件事時，`REORGANIZE PARTITION` 一般會交給 gh-ost／pt-osc。例外是「只把 `MAXVALUE` 分區切成數個、最後一個仍是 `MAXVALUE`」而且該分區是空的：建立執行計畫時平台會到目標庫確認，確認後選原生執行（原因 `partition_split_empty_maxvalue`），因為這種情況不搬動資料。
+
+## 資料表
+
+- `partition_policies`：每張表一筆（`uk_partition_policies_table`）。`key_kind` 是建立當下判斷的分區鍵類型（`time`／`auto_increment`），決定 `lead_value` 的單位。
+- `partition_policy_runs`：執行紀錄，隨策略刪除。

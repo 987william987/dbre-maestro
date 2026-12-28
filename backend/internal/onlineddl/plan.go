@@ -43,6 +43,8 @@ const (
 	PlanReasonUnclassified     = "unclassified"
 	PlanReasonPartition        = "partition"
 	PlanReasonPartitionRebuild = "partition_rebuild"
+	// PlanReasonPartitionSplitEmptyMaxValue: REORGANIZE that only splits the empty MAXVALUE partition.
+	PlanReasonPartitionSplitEmptyMaxValue = "partition_split_empty_maxvalue"
 )
 
 // Details that narrow a reason down (why a statement counts as not probed, or why no mode was suggested).
@@ -94,6 +96,9 @@ type PlanInput struct {
 	PTOSCAvailable bool
 	// ProbeRuleDisabled is true when the ddl_table_rebuild review rule is off, so no ALTER gets probed.
 	ProbeRuleDisabled bool
+	// MaxValueSplitEmpty is true when the statement only splits the table's MAXVALUE partition (see
+	// MaxValueSplitPartition) and that partition was found to hold no rows when the plan was built.
+	MaxValueSplitEmpty bool
 }
 
 // PlanSuggestion is the suggested way to run one statement.
@@ -129,6 +134,13 @@ func SuggestPlan(in PlanInput) PlanSuggestion {
 		// PARTITIONING on a million rows took 25s). The tools give the same result online, so it goes to a
 		// tool whatever the table size, like any other ALTER that blocks writes. A person can still switch a
 		// small table to native.
+		//
+		// The exception is adding partitions to a table that ends in MAXVALUE: that is written as REORGANIZE
+		// of the MAXVALUE partition, and while that partition is empty there are no rows to move. Natively it
+		// is a metadata change; a tool would copy the whole table to add a few empty partitions.
+		if in.MaxValueSplitEmpty {
+			return confirmedNative(PlanCategoryPartition, PlanReasonPartitionSplitEmptyMaxValue)
+		}
 		return toolOnly(in, stmt, PlanCategoryPartition, PlanReasonPartitionRebuild)
 	}
 	probe := readPlanProbe(in.Issues)
@@ -425,6 +437,33 @@ func parsePlanAlter(alter *tidbast.AlterTableStmt) planStatement {
 	}
 	stmt.partitionOnly = partitionSpecs > 0 && otherSpecs == 0
 	return stmt
+}
+
+// MaxValueSplitPartition reports whether the statement is exactly one REORGANIZE PARTITION of a single
+// partition into several, the last of which is again LESS THAN MAXVALUE, and returns that partition's name.
+// That is how partitions are added to a table that ends in a MAXVALUE partition. Whether the named partition
+// really is the MAXVALUE one, and empty, is for the caller to check on the table.
+func MaxValueSplitPartition(sqlText string) (string, bool) {
+	parsed, err := sqlparse.ParseSQL(sqlparse.DialectMySQL, sqlText)
+	if err != nil || len(parsed.Statements) != 1 {
+		return "", false
+	}
+	node, ok := parsed.Statements[0].AST.(*tidbast.AlterTableStmt)
+	if !ok || len(node.Specs) != 1 {
+		return "", false
+	}
+	spec := node.Specs[0]
+	if spec.Tp != tidbast.AlterTableReorganizePartition || len(spec.PartitionNames) != 1 || len(spec.PartDefinitions) < 2 {
+		return "", false
+	}
+	last, ok := spec.PartDefinitions[len(spec.PartDefinitions)-1].Clause.(*tidbast.PartitionDefinitionClauseLessThan)
+	if !ok || len(last.Exprs) != 1 {
+		return "", false
+	}
+	if _, isMaxValue := last.Exprs[0].(*tidbast.MaxValueExpr); !isMaxValue {
+		return "", false
+	}
+	return spec.PartitionNames[0].O, true
 }
 
 // onlyMetadataTableOptions reports whether every table option only changes the data dictionary.

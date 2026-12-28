@@ -61,6 +61,14 @@ type partitionAssessment struct {
 	Interval          string     `json:"interval,omitempty"`
 	FixSQL            string     `json:"fix_sql,omitempty"`
 	FixNotes          []string   `json:"fix_notes"`
+	// fixPartitions are the partitions FixSQL creates, for callers that show or run them one by one.
+	fixPartitions []partitionDefinition
+}
+
+// partitionDefinition is one new partition: its name and its VALUES LESS THAN bound as written in SQL.
+type partitionDefinition struct {
+	Name  string `json:"name"`
+	Bound string `json:"bound"`
 }
 
 type partitionSnapshotView struct {
@@ -213,6 +221,11 @@ type partitionAssessOptions struct {
 	// Snowflake IDs embed (unix_ms - epoch) << shift; shift 0 disables Snowflake detection.
 	SnowflakeEpochMs int64
 	SnowflakeShift   int
+	// LeadPartitions: an AUTO_INCREMENT table is due when fewer than this many partitions' worth of ids
+	// remain. Zero means one, the inspection's own rule.
+	LeadPartitions int
+	// Namer names new partitions the way the table already names its own; nil uses the inspection's defaults.
+	Namer *partitionNamer
 }
 
 // integerTimeEncoding maps an integer partition bound to Unix milliseconds and back.
@@ -352,7 +365,7 @@ func assessPartitionSnapshot(snapshot model.DBPartitionSnapshot, now time.Time, 
 	}
 
 	if codec, ok := timePartitionCodec(snapshot, options); ok {
-		assessTimePartition(&assessment, snapshot, codec, last, previous, now, alertDays, suggestCount)
+		assessTimePartition(&assessment, snapshot, codec, last, previous, now, alertDays, suggestCount, options.Namer)
 		return assessment
 	}
 	lastValue, err := strconv.ParseInt(strings.TrimSpace(last.Description), 10, 64)
@@ -375,7 +388,7 @@ func assessPartitionSnapshot(snapshot model.DBPartitionSnapshot, now time.Time, 
 		case remaining <= 0 && !assessment.HasMaxValue:
 			assessment.Level = partitionLevelCritical
 			assessment.Reasons = append(assessment.Reasons, partitionReasonAutoIncrementPassed)
-		case remaining < step:
+		case remaining < step*int64(max(options.LeadPartitions, 1)):
 			assessment.Level = partitionLevelCritical
 			assessment.Reasons = append(assessment.Reasons, partitionReasonAutoIncrementNearBound)
 		}
@@ -398,7 +411,11 @@ func assessPartitionSnapshot(snapshot model.DBPartitionSnapshot, now time.Time, 
 	names := []string{}
 	for value := lastValue + step; len(bounds) < maxGeneratedPartitions && (len(bounds) < suggestCount || value-step <= minimum); value += step {
 		bounds = append(bounds, strconv.FormatInt(value, 10))
-		names = append(names, "p"+strconv.FormatInt(value, 10))
+		if options.Namer != nil && options.Namer.value != nil {
+			names = append(names, options.Namer.value(value-step, value, len(names)))
+		} else {
+			names = append(names, "p"+strconv.FormatInt(value, 10))
+		}
 	}
 	finishPartitionFix(&assessment, snapshot, names, bounds)
 	if previous == nil {
@@ -407,7 +424,7 @@ func assessPartitionSnapshot(snapshot model.DBPartitionSnapshot, now time.Time, 
 	return assessment
 }
 
-func assessTimePartition(assessment *partitionAssessment, snapshot model.DBPartitionSnapshot, codec partitionBoundCodec, last model.DBPartitionInfo, previous *model.DBPartitionInfo, now time.Time, alertDays, suggestCount int) {
+func assessTimePartition(assessment *partitionAssessment, snapshot model.DBPartitionSnapshot, codec partitionBoundCodec, last model.DBPartitionInfo, previous *model.DBPartitionInfo, now time.Time, alertDays, suggestCount int, namer *partitionNamer) {
 	lastAt, ok := codec.parse(last.Description)
 	if !ok {
 		return
@@ -474,8 +491,12 @@ func assessTimePartition(assessment *partitionAssessment, snapshot model.DBParti
 			break
 		}
 		bounds = append(bounds, codec.render(end))
-		// Named after the period the partition holds (its lower bound).
-		names = append(names, "p"+start.Format(nameLayout))
+		if namer != nil && namer.time != nil {
+			names = append(names, namer.time(start, end))
+		} else {
+			// Named after the period the partition holds (its lower bound).
+			names = append(names, "p"+start.Format(nameLayout))
+		}
 		start = end
 		if len(bounds) >= suggestCount && start.After(now) {
 			break
@@ -507,6 +528,7 @@ func finishPartitionFix(assessment *partitionAssessment, snapshot model.DBPartit
 			name = fmt.Sprintf("%s_%d", names[i], suffix)
 		}
 		existing[strings.ToLower(name)] = struct{}{}
+		assessment.fixPartitions = append(assessment.fixPartitions, partitionDefinition{Name: name, Bound: bound})
 		definitions = append(definitions, fmt.Sprintf("  PARTITION %s VALUES LESS THAN (%s)", quoteMySQLIdentifier(name), bound))
 	}
 	table := quoteMySQLIdentifier(snapshot.DatabaseName) + "." + quoteMySQLIdentifier(snapshot.TableName)

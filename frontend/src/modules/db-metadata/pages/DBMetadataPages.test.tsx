@@ -13,7 +13,12 @@ vi.mock('@/modules/db-metadata/api', () => ({
   listDBPartitionSnapshots: vi.fn(),
 }))
 
+const authMock = vi.hoisted(() => ({ permissions: [] as string[] }))
+vi.mock('@/shared/auth/AuthContext', () => ({ useAuth: () => ({ user: { permissions: authMock.permissions } }) }))
+vi.mock('@/modules/partition-policies/api', () => ({ listPartitionPolicies: vi.fn() }))
+
 import { listDBObjectSnapshots, listDBPartitionSnapshots, listInventorySnapshots } from '@/modules/db-metadata/api'
+import { listPartitionPolicies } from '@/modules/partition-policies/api'
 
 const mockedListInventorySnapshots = vi.mocked(listInventorySnapshots)
 const mockedListDBObjectSnapshots = vi.mocked(listDBObjectSnapshots)
@@ -24,6 +29,8 @@ describe('DBMetadata pages', () => {
     await i18n.changeLanguage(DEFAULT_LOCALE)
     mockedListInventorySnapshots.mockReset()
     mockedListDBObjectSnapshots.mockReset()
+    authMock.permissions = []
+    vi.mocked(listPartitionPolicies).mockReset()
   })
 
   it('inventory page shows the empty state', async () => {
@@ -411,5 +418,26 @@ describe('DBMetadata pages', () => {
     expect(screen.getByText(/PARTITION `p202612` VALUES LESS THAN \(TO_DAYS\('2027-01-01'\)\)/)).toBeInTheDocument()
     // REORGANIZE goes to gh-ost / pt-osc by default; the hint must not say the tools cannot do it.
     expect(screen.getByText(/the platform hands it to gh-ost\/pt-osc by default/)).toBeInTheDocument()
+  })
+
+  // The inspection page is where a DBA sees a table running out; it has to say whether the platform already
+  // looks after that table, and offer to set that up where it can.
+  it('partitions page marks tables that have a policy and offers to set one up for the rest', async () => {
+    authMock.permissions = ['partition_policies.read', 'partition_policies.manage']
+    const snapshot = (id: number, table: string, kind: DBPartitionSnapshot['assessment']['kind']): DBPartitionSnapshot => ({
+      id, snapshot_at: '2026-11-04T00:00:00Z', db_connection_id: 3, connection_name: 'prod-mysql', database_name: 'app', table_name: table,
+      partition_method: 'RANGE', partition_expression: '`created_at`', partition_count: 2, key_column_auto_increment: false, partitions: [],
+      assessment: { level: 'ok', kind, reasons: [], has_maxvalue: false, maxvalue_rows: 0, fix_notes: [] },
+    })
+    mockedListDBPartitionSnapshots.mockResolvedValue({ items: [snapshot(1, 'managed', 'time'), snapshot(2, 'unmanaged', 'time'), snapshot(3, 'by_region', 'not_range')], total: 3, connection_options: [], alert_days: 30, suggest_count: 3 } as never)
+    vi.mocked(listPartitionPolicies).mockResolvedValue([{ id: 9, db_connection_id: 3, database_name: 'app', table_name: 'managed', enabled: true }] as never)
+
+    render(<MemoryRouter><DBMetadataPartitionsPage /></MemoryRouter>)
+
+    expect(await screen.findByRole('link', { name: 'Auto-maintained' })).toHaveAttribute('href', '/dba-tools/partition-policies?table=3%7Capp%7Cmanaged')
+    const links = screen.getAllByRole('link', { name: 'Set up auto-maintenance' })
+    // Not offered for the LIST table: the platform cannot maintain it.
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', '/dba-tools/partition-policies?table=3%7Capp%7Cunmanaged')
   })
 })

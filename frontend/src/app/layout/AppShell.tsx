@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AlertTriangle, Archive, ArrowLeft, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
+import { Activity, AlertTriangle, Archive, ArrowLeft, CalendarRange, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -99,6 +99,13 @@ const NAV_ITEMS: NavItem[] = [
     to: '/dba-tools/data-archive',
   },
   {
+    key: 'partition-policies',
+    labelKey: 'navigation.partitionPolicies',
+    icon: CalendarRange,
+    allowed: (permissions) => permissions.includes('partition_policies.read'),
+    to: '/dba-tools/partition-policies',
+  },
+  {
     key: 'slow-queries',
     labelKey: 'navigation.slowQueries',
     icon: Snail,
@@ -186,7 +193,7 @@ const NAV_GROUPS = [
   },
   {
     key: 'dbaTools',
-    items: ['/dba-tools/binlog-export', '/dba-tools/sessions-management', '/dba-tools/table-schemas', '/dba-tools/data-archive', '/dba-tools/slow-queries'],
+    items: ['/dba-tools/binlog-export', '/dba-tools/sessions-management', '/dba-tools/table-schemas', '/dba-tools/data-archive', '/dba-tools/partition-policies', '/dba-tools/slow-queries'],
   },
   {
     key: 'governance',
@@ -203,6 +210,7 @@ const READ_ONLY_HEADER_NOTICE_ROUTES = [
   { match: (pathname: string) => pathname === '/dba-tools/sessions-management', read: ['db_sessions.read'], write: ['db_sessions.kill', 'db_sessions.loop_kill'] },
   { match: (pathname: string) => pathname === '/dba-tools/table-schemas', read: ['table_schemas.read'], write: ['table_schemas.sync'] },
   { match: (pathname: string) => pathname === '/dba-tools/data-archive', read: ['data_archive.read'], write: ['data_archive.execute'] },
+  { match: (pathname: string) => pathname === '/dba-tools/partition-policies', read: ['partition_policies.read'], write: ['partition_policies.manage'] },
   { match: (pathname: string) => pathname === '/dba-tools/slow-queries', read: ['slow_query.read'], write: ['slow_query.write'] },
   { match: (pathname: string) => pathname.startsWith('/users'), read: ['users.read'], write: ['users.write'] },
   { match: (pathname: string) => pathname === '/db-connections' || pathname.startsWith('/db-connections/'), read: ['db_connections.read', 'db_connections.overview', 'db_connections.databases', 'db_connections.accounts'], write: ['db_connections.write'] },
@@ -318,6 +326,11 @@ const PAGE_HELP = [
     match: (pathname: string) => pathname === '/dba-tools/data-archive',
     titleKey: 'pageHelp.dataArchive.title',
     itemsKey: 'pageHelp.dataArchive.items',
+  },
+  {
+    match: (pathname: string) => pathname === '/dba-tools/partition-policies',
+    titleKey: 'pageHelp.partitionPolicies.title',
+    itemsKey: 'pageHelp.partitionPolicies.items',
   },
   {
     match: (pathname: string) => pathname === '/dba-tools/sessions-management',

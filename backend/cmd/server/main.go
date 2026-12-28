@@ -291,6 +291,7 @@ func main() {
 	sessionLoopJobRepo := repository.NewSessionLoopJobRepo(metaDB, cfg.EncryptionKey)
 	tableSchemaSyncRepo := repository.NewTableSchemaSyncRepo(metaDB)
 	dataArchiveRepo := repository.NewDataArchiveRepo(metaDB)
+	partitionPolicyRepo := repository.NewPartitionPolicyRepo(metaDB)
 	auditRepo := repository.NewAuditRepo(metaDB)
 	var slowQueryDB *sqlx.DB
 	if cfg.SlowQueryDSN != "" {
@@ -445,6 +446,7 @@ func main() {
 		handler.WithSettingsHandlerBundledToolVersions(cfg.BundledGhostVersion, cfg.BundledPerconaToolkitVersion),
 	)
 	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, auditRepo, eventBroker, dataarchive.BinaryPath)
+	partitionPolicyH := handler.NewPartitionPolicyHandler(partitionPolicyRepo, dbConnRepo, userRepo, settingsRepo, auditRepo)
 	// One shared answer for the page, the pre-run check and the runner.
 	ptArchiverReadiness := dataarchive.KnownReadiness(cfg.BundledPerconaToolkitVersion)
 	dataArchiveH.UseToolReadiness(ptArchiverReadiness)
@@ -485,6 +487,7 @@ func main() {
 	}()
 	go handler.RunDataArchiveScheduler(dataArchiveCtx, dataArchiveH)
 	go changePlanCoordinator.Start(context.Background())
+	go partitionPolicyH.Start(context.Background())
 
 	r := chi.NewRouter()
 	r.Use(middleware.SecurityHeaders(cfg.AppEnv == "production"))
@@ -616,6 +619,19 @@ func main() {
 			r.With(middleware.RequirePermission("table_schemas.read")).Get("/sync/jobs/{id}", tableSchemaH.GetSyncJob)
 			r.With(middleware.RequirePermission("table_schemas.sync")).Post("/sync/jobs/{id}/cancel", tableSchemaH.CancelSyncJob)
 			r.With(middleware.RequirePermission("table_schemas.sync")).Post("/sync/jobs/{id}/retry", tableSchemaH.RetrySyncJob)
+		})
+
+		r.Route("/dba-tools/partition-policies", func(r chi.Router) {
+			r.Use(requireAuth)
+			r.Use(middleware.RequireActiveUser(userRepo))
+			r.Use(middleware.InjectPermissions(userRepo))
+			r.With(middleware.RequirePermission("partition_policies.read")).Get("/", partitionPolicyH.List)
+			r.With(middleware.RequirePermission("partition_policies.read")).Get("/{id}/runs", partitionPolicyH.Runs)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/preview", partitionPolicyH.Preview)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/", partitionPolicyH.Create)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Put("/{id}", partitionPolicyH.Update)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Delete("/{id}", partitionPolicyH.Delete)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/{id}/run", partitionPolicyH.Run)
 		})
 
 		r.Route("/dba-tools/data-archive", func(r chi.Router) {

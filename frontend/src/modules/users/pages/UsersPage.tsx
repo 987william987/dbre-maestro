@@ -98,6 +98,8 @@ const PERMISSION_METADATA: PermissionOption[] = [
   { key: 'table_schemas.sync', module: 'Table Schemas', action: 'Sync', label: 'Table Schemas Sync', description: 'Create missing tables on a target database.' },
   { key: 'data_archive.read', module: 'Data Archive', action: 'Read', label: 'Data Archive Read', description: 'View archive tasks and run history.' },
   { key: 'data_archive.execute', module: 'Data Archive', action: 'Execute', label: 'Data Archive Execute', description: 'Create, run, stop, and delete archive tasks.' },
+  { key: 'partition_policies.read', module: 'Partition Policies', action: 'Read', label: 'Partition Policies Read', description: 'View partition maintenance policies and their run history.' },
+  { key: 'partition_policies.manage', module: 'Partition Policies', action: 'Write', label: 'Partition Policies Manage', description: 'Create, change, run, and delete partition maintenance policies.' },
   { key: 'slow_query.read', module: 'Slow Queries', action: 'Read', label: 'Slow Queries Read', description: 'View slow query patterns and trends.' },
   { key: 'slow_query.write', module: 'Slow Queries', action: 'Write', label: 'Slow Queries Write', description: 'Change slow query governance status, owner and ticket.' },
   { key: 'global.sensitive', module: 'Global', action: 'Sensitive', label: 'Global Sensitive', description: 'Bypass masking rules permanently to view sensitive data.' },
@@ -110,7 +112,7 @@ const PERMISSION_MODULE_KEYS: Record<string, string> = {
   Users: 'users', 'Audit Logs': 'auditLogs', Settings: 'settings', 'DB Connections': 'dbConnections',
   'DB Metadata': 'dbMetadata', 'Masking Rules': 'maskingRules', 'SQL Review': 'sqlReview', Tickets: 'tickets',
   'SQL Editor': 'sqlEditor', 'Scheduled SQL Reports': 'scheduledReports', 'Binlog Export': 'binlogExport',
-  'Session Management': 'sessionManagement', 'Table Schemas': 'tableSchemas', 'Data Archive': 'dataArchive', 'Slow Queries': 'slowQueries', Global: 'global', Other: 'other',
+  'Session Management': 'sessionManagement', 'Table Schemas': 'tableSchemas', 'Data Archive': 'dataArchive', 'Partition Policies': 'partitionPolicies', 'Slow Queries': 'slowQueries', Global: 'global', Other: 'other',
 }
 const PERMISSION_ACTION_KEYS: Record<string, string> = {
   Read: 'read', Write: 'write', Overview: 'overview', Databases: 'databases', Accounts: 'accounts', Apply: 'apply',

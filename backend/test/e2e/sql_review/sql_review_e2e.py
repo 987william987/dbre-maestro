@@ -13,9 +13,10 @@
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
   E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
-  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P,U（U：平台用不了的連線，各入口要分出「連不上」與「帳號被拒」；P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P,U,M（M：分區策略，平台自己建立接下來的分區；U：平台用不了的連線，各入口要分出「連不上」與「帳號被拒」；P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
 """
 
+import datetime
 import json
 import os
 import re
@@ -1468,12 +1469,145 @@ def group_u():
 GROUPS["U"] = group_u
 
 
+def target_sql(sql):
+    """直接在 e2e 目標庫執行 SQL（不經過平台），回傳輸出文字。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", sql], capture_output=True, text=True, timeout=60)
+    return out.stdout.strip()
+
+
+def target_partitions(table):
+    return target_sql(f"SELECT GROUP_CONCAT(PARTITION_NAME ORDER BY PARTITION_ORDINAL_POSITION SEPARATOR ' ') FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME = '{table}'")
+
+
+def group_m():
+    """分區策略：平台讀取資料表目前的分區，需要時自己執行 ALTER TABLE 建立接下來的分區（不經過工單）。
+
+    建表用的日期都相對於今天，所以每一張表在跑測試時都剛好「快用完」。
+    """
+    today = datetime.date.today()
+
+    def month_start(offset):
+        index = today.year * 12 + today.month - 1 + offset
+        return datetime.date(index // 12, index % 12 + 1, 1)
+
+    def day(offset):
+        return today + datetime.timedelta(days=offset)
+    monthly = ", ".join(f"PARTITION p{month_start(o - 1):%Y%m} VALUES LESS THAN ('{month_start(o)}')" for o in (-1, 0, 1))
+    daily = ", ".join(f"PARTITION p{day(o - 1):%Y%m%d} VALUES LESS THAN (TO_DAYS('{day(o)}'))" for o in (-1, 0, 1))
+    target_sql(f"""USE {DB};
+        DROP TABLE IF EXISTS pp_monthly, pp_max, pp_maxrows, pp_id, pp_list;
+        CREATE TABLE pp_monthly (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'id', d DATE NOT NULL COMMENT 'd', PRIMARY KEY (id, d)) COMMENT 'm' PARTITION BY RANGE COLUMNS (d) ({monthly});
+        INSERT INTO pp_monthly (d) VALUES ('{month_start(-1)}'), ('{month_start(0)}');
+        CREATE TABLE pp_max (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'id', d DATE NOT NULL COMMENT 'd', PRIMARY KEY (id, d)) COMMENT 'x' PARTITION BY RANGE (TO_DAYS(d)) ({daily}, PARTITION pmax VALUES LESS THAN MAXVALUE);
+        INSERT INTO pp_max (d) VALUES ('{day(-1)}'), ('{day(0)}');
+        CREATE TABLE pp_maxrows LIKE pp_max;
+        INSERT INTO pp_maxrows (d) VALUES ('{day(0)}'), ('{day(200)}');
+        CREATE TABLE pp_id (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'id', v INT NOT NULL DEFAULT 0 COMMENT 'v', PRIMARY KEY (id)) COMMENT 'i' AUTO_INCREMENT = 2600
+            PARTITION BY RANGE (id) (PARTITION p1000 VALUES LESS THAN (1000), PARTITION p2000 VALUES LESS THAN (2000), PARTITION p3000 VALUES LESS THAN (3000));
+        CREATE TABLE pp_list (id INT NOT NULL COMMENT 'id', r INT NOT NULL COMMENT 'r', PRIMARY KEY (id, r)) COMMENT 'l' PARTITION BY LIST (r) (PARTITION a VALUES IN (1), PARTITION b VALUES IN (2));""")
+    base = "/dba-tools/partition-policies"
+    for item in must(*call("GET", f"{base}/"), "list partition policies").get("items", []):
+        if item["db_connection_id"] == connection_id and item["table_name"].startswith("pp_"):
+            call("DELETE", f"{base}/{item['id']}")
+    target = {"db_connection_id": connection_id, "database_name": DB}
+
+    def policy(table, lead, count):
+        return {**target, "table_name": table, "lead_value": lead, "create_count": count, "run_hour": 3, "enabled": True}
+
+    def run_case(label, table, lead, count, want_names, want_statement, rows):
+        problems = []
+        s, preview = call("POST", f"{base}/preview", policy(table, lead, count))
+        decision = (preview or {}).get("decision") or {}
+        names = [p["name"] for p in decision.get("partitions") or []]
+        if s != 200 or decision.get("action") != "create" or names != want_names or decision.get("statement") != want_statement or not decision.get("name_inferred"):
+            problems.append(f"preview HTTP {s} action={decision.get('action')} statement={decision.get('statement')} names={names} inferred={decision.get('name_inferred')}")
+        s, created = call("POST", f"{base}/", policy(table, lead, count))
+        if s != 201:
+            check(label, problems + [f"create HTTP {s} {json.dumps(created, ensure_ascii=False)[:200]}"])
+            return None
+        before = target_partitions(table)
+        s, run = call("POST", f"{base}/{created['id']}/run")
+        after = target_partitions(table)
+        if s != 200 or run.get("outcome") != "executed" or run.get("sql_text") != decision.get("sql"):
+            problems.append(f"run HTTP {s} outcome={run.get('outcome')} reason={run.get('reason_code')} message={run.get('message')}")
+        expected = before.split()
+        expected = expected[:-1] + want_names + expected[-1:] if want_statement == "reorganize" else expected + want_names
+        if after.split() != expected:
+            problems.append(f"target partitions {after!r}, want {' '.join(expected)!r}")
+        if target_sql(f"SELECT COUNT(*) FROM {DB}.{table}") != str(rows):
+            problems.append("row count changed")
+        check(label, problems)
+        return created["id"]
+
+    monthly_names = [f"p{month_start(o):%Y%m}" for o in (1, 2, 3)]
+    monthly_id = run_case("M1 月分區表：預覽與實際執行一致，以 ADD PARTITION 延續既有的寬度與命名", "pp_monthly", 45, 3, monthly_names, "add", 2)
+    if monthly_id:
+        # 剛建完三個月的分區，最後上界遠在提前量之外：再檢查一次什麼都不該做。
+        s, run = call("POST", f"{base}/{monthly_id}/run")
+        runs = call("GET", f"{base}/{monthly_id}/runs")[1].get("items") or []
+        check("M2 分區足夠時不執行任何語句，兩次檢查都留下紀錄",
+              [] if s == 200 and run.get("outcome") == "no_action" and not run.get("sql_text") and [r["outcome"] for r in runs] == ["no_action", "executed"] else [f"HTTP {s} run={run} runs={[r['outcome'] for r in runs]}"])
+    run_case("M3 有空的 MAXVALUE 分區：切開它新增分區，MAXVALUE 仍在最後", "pp_max", 30, 2, [f"p{day(o):%Y%m%d}" for o in (1, 2)], "reorganize", 2)
+    run_case("M4 自增主鍵分區表：ID 快用完時新增分區", "pp_id", 1, 2, ["p4000", "p5000"], "add", 0)
+
+    # MAXVALUE 已經有資料：切開會搬動資料，平台不可以自己執行。
+    s, created = call("POST", f"{base}/", policy("pp_maxrows", 30, 2))
+    before = target_partitions("pp_maxrows")
+    rs, run = call("POST", f"{base}/{created.get('id')}/run") if s == 201 else (0, {})
+    check("M5 MAXVALUE 分區已有資料：停下並說明原因，不執行任何語句",
+          [] if s == 201 and rs == 200 and run.get("outcome") == "blocked" and run.get("reason_code") == "maxvalue_has_rows" and not run.get("sql_text") and target_partitions("pp_maxrows") == before
+          else [f"create HTTP {s}; run HTTP {rs} {run}; partitions {target_partitions('pp_maxrows')!r}"])
+
+    # 存檔不會觸發檢查：檢查時間（00:00 起）已經過了的新策略，第一次檢查是隔天，不是一分鐘後。
+    target_sql(f"USE {DB}; DROP TABLE IF EXISTS pp_wait; CREATE TABLE pp_wait LIKE pp_id; ALTER TABLE pp_wait AUTO_INCREMENT = 2600")
+    waiting = policy("pp_wait", 1, 2)
+    waiting["run_hour"] = 0
+    s, created = call("POST", f"{base}/", waiting)
+    before = target_partitions("pp_wait")
+    time.sleep(75)  # 排程每分鐘檢查一次到期的策略
+    listed = next((item for item in call("GET", f"{base}/")[1].get("items", []) if item["id"] == created.get("id")), {})
+    local_today = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d")
+    check("M8 存檔不觸發檢查：檢查時間已過的新策略等到隔天，要馬上執行用「立刻檢查」",
+          [] if s == 201 and listed.get("last_checked_on") == local_today and not listed.get("last_run") and target_partitions("pp_wait") == before
+          else [f"create HTTP {s}; last_checked_on={listed.get('last_checked_on')} want {local_today}; last_run={listed.get('last_run')}; partitions {target_partitions('pp_wait')!r}"])
+
+    s1, b1 = call("POST", f"{base}/", policy("pp_list", 30, 2))
+    s2, b2 = call("POST", f"{base}/", policy("pp_monthly", 30, 2))
+    s3, b3 = call("POST", f"{base}/", policy("t_order", 30, 2))
+    check("M6 平台無法維護的表不能建立策略，並說明原因；同一張表不能有兩條策略",
+          [] if (s1, b1.get("code")) == (422, "not_range") and "RANGE" in b1.get("error", "") and (s2, b2.get("code")) == (409, "policy_exists") and (s3, b3.get("code")) == (422, "table_missing")
+          else [f"LIST: {s1} {b1}; duplicate: {s2} {b2}; not partitioned: {s3} {b3}"])
+
+    # 人工提工單做同一件事時，執行計畫也要選原生：只切開空的 MAXVALUE 分區不搬動資料，交給 gh-ost 會白抄整張表。
+    sql = f"ALTER TABLE pp_max REORGANIZE PARTITION pmax INTO (PARTITION p{day(3):%Y%m%d} VALUES LESS THAN (TO_DAYS('{day(4)}')), PARTITION pmax VALUES LESS THAN MAXVALUE)"
+    s, b = create_ticket("M7 empty maxvalue split", "ddl", sql)
+    if s >= 300:
+        check("M7 工單：只切開空的 MAXVALUE 分區時，執行計畫選原生", [f"create HTTP {s} {b}"])
+    else:
+        no = b["ticket_no"]
+        if ticket_status(no) == "pending_review":
+            call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+        items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+        got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+        check("M7 工單：只切開空的 MAXVALUE 分區時，執行計畫選原生", [] if got == [("native", "confirmed", "partition_split_empty_maxvalue")] else [f"items={got}"])
+        if ticket_status(no) in ("pending_review", "pending_execution"):
+            call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+    for item in call("GET", f"{base}/")[1].get("items", []):
+        if item["db_connection_id"] == connection_id and item["table_name"].startswith("pp_"):
+            call("DELETE", f"{base}/{item['id']}")
+
+
+GROUPS["M"] = group_m
+
+
 def main():
     login()
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U,M").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:
