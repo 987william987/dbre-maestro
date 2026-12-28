@@ -170,6 +170,27 @@ Protected admin 不允許透過 Lark email 自動綁定。這是 bootstrap admin
 | `SSO_OIDC_BEARER_ISSUER_URL` | 無 | 簽發 token 的 Authentik provider issuer，https，須與 discovery document 的 `issuer` 完全相同（含結尾 `/`） |
 | `SSO_OIDC_BEARER_AUDIENCES` | 無 | 允許的 client id 清單，逗號分隔 |
 
+## Cloudflare 登入（與既有 SSO 並存）
+
+Cloudflare Access 是額外的登入來源，預設關閉。它不取代 OIDC SSO（Authentik）與 Lark：既有登入、綁定與 Settings 都不變。
+
+- 流程與 OIDC SSO 共用 `/api/auth/sso/start?provider=cloudflare`、`/api/auth/sso/callback` 與 login result consume。`sso_login_states.state` 以 `cf-` 開頭表示由 Cloudflare 發起，不需要 migration。
+- 對應使用者：只用 token 的 email 比對 `users.email`（忽略大小寫，其餘字元必須相同）。不建立帳號、不綁定 external identity、不更新 Lark 欄位。每個 user 只能綁一個 external identity，而 Authentik 的 CLI token 依賴它，所以不能把 Cloudflare 填進 Settings 的 OIDC SSO。
+- 找不到帳號時登入頁顯示提示，使用者須先用其他方式登入一次。Protected 使用者與停用的使用者一律拒絕。
+- MFA：Cloudflare 永遠不視為已完成 MFA，`SSO_OIDC_TRUST_MFA` 對它無效。落在 MFA policy 內的使用者在瀏覽器登入後仍須輸入平台 TOTP；CLI token 沒有 TOTP 步驟，因此這些使用者的 Cloudflare token 一律回 401，繼續使用 Authentik token。
+- CLI token 使用 id_token，驗證規則與上一節相同，只差在以 email 對應使用者。
+- 設定不完整或無效時只關閉 Cloudflare 登入，服務照常啟動。關閉方式：移除下列變數後重啟。
+
+| 變數 | 預設 | 說明 |
+|---|---|---|
+| `SSO_CLOUDFLARE_ENABLED` | `false` | 登入頁顯示 Cloudflare 按鈕 |
+| `SSO_CLOUDFLARE_ISSUER_URL` | 無 | Access SaaS OIDC application 的 issuer |
+| `SSO_CLOUDFLARE_CLIENT_ID` | 無 | 該 application 的 client id |
+| `SSO_CLOUDFLARE_CLIENT_SECRET` | 無 | client secret；部署環境放在 Secrets Manager payload |
+| `SSO_CLOUDFLARE_REDIRECT_URL` | 無 | `https://<host>/api/auth/sso/callback` |
+| `SSO_CLOUDFLARE_BEARER_ISSUER_URL` | 無 | 簽發 CLI token 的 application issuer，https，須與 discovery 的 `issuer` 完全相同 |
+| `SSO_CLOUDFLARE_BEARER_AUDIENCES` | 無 | 允許的 client id 清單，逗號分隔；與 issuer 必須同時設定 |
+
 ## Session 管理
 
 使用者可以在 `/account/sessions` 查看自己的 active refresh sessions，並撤銷不認識的 session。
