@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import { useDismissOnEscape } from '@/shared/lib/useDismissOnEscape'
 
 type ConfirmDialogProps = {
   open: boolean
@@ -31,13 +32,15 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const { t } = useTranslation()
+  // Escape cancels, the same as the Cancel button; not while the confirmed action is running.
+  useDismissOnEscape(open && !loading, onCancel)
   if (!open) {
     return null
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 px-4">
-      <div className={cn('w-full max-w-md rounded-card border border-border bg-panel p-5 shadow-card', panelClassName)}>
+    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/30 px-4">
+      <div role="alertdialog" aria-modal="true" aria-label={title} className={cn('w-full max-w-md rounded-card border border-border bg-panel p-5 shadow-card', panelClassName)}>
         <h3 className="font-display text-xl font-black tracking-tight text-ink">{title}</h3>
         <div className="mt-2 text-sm text-muted">{description}</div>
         <div className="mt-5 flex justify-end gap-2">

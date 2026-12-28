@@ -347,7 +347,7 @@ describe('UsersPage', () => {
     expect(screen.getByText('online')).toBeInTheDocument()
     expect(screen.getByText('offline')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Online' }))
+    fireEvent.click(within(screen.getByRole('table')).getByRole('button', { name: 'Online' }))
     fireEvent.click(screen.getByRole('button', { name: 'Online ASC' }))
 
     const rows = screen.getAllByRole('row')
@@ -455,8 +455,8 @@ describe('UsersPage', () => {
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } })
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'alice@example.com' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Secret123!' } })
-    fireEvent.change(screen.getByLabelText('User auth group membership selection'), { target: { value: 'developer' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add to Group' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Permissions and scope' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Developer' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Create' }))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Create User' }))[1])
 
@@ -626,8 +626,12 @@ describe('UsersPage', () => {
     renderPage()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Permissions and scope' }))
 
-    expect(await screen.findByRole('button', { name: 'Remove Admin' })).toBeDisabled()
+    // The membership is shown ticked, and locked for a viewer who does not hold every permission.
+    const admin = await screen.findByRole('checkbox', { name: 'Admin' })
+    expect(admin).toBeChecked()
+    expect(admin).toBeDisabled()
   })
 
   it('建立 auth group 不需要 group key 且可帶 users / permissions / db scope', async () => {
@@ -685,14 +689,11 @@ describe('UsersPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: '建立權限群組' }))
     fireEvent.change(screen.getByLabelText('名稱'), { target: { value: 'Ops' } })
     fireEvent.change(screen.getByLabelText('描述'), { target: { value: 'operations' } })
-    selectOption('權限群組使用者選擇', 'amy')
-    fireEvent.click(screen.getByRole('button', { name: '加入使用者' }))
-    expect(screen.getByText('使用者 · 讀取')).toBeInTheDocument()
-    expect(screen.getByText('使用者／讀取權限。')).toBeInTheDocument()
-    fireEvent.click(screen.getAllByRole('button', { name: '加入' })[0])
-    fireEvent.change(screen.getByPlaceholderText('搜尋連線名稱、類型或資料庫'), { target: { value: 'analytics' } })
-    const addButtons = screen.getAllByRole('button', { name: '加入' })
-    fireEvent.click(addButtons[addButtons.length - 1])
+    fireEvent.click(screen.getByRole('checkbox', { name: 'amy' }))
+    fireEvent.click(await screen.findByRole('tab', { name: '權限與範圍' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '使用者 · 讀取' }))
+    fireEvent.change(screen.getByPlaceholderText('搜尋連線名稱'), { target: { value: 'analytics' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'analytics' }))
     fireEvent.click(screen.getAllByRole('button', { name: '建立權限群組' })[1])
     fireEvent.click((await screen.findAllByRole('button', { name: '建立權限群組' }))[2])
 
@@ -712,13 +713,14 @@ describe('UsersPage', () => {
     await i18n.changeLanguage('zh-TW')
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: '建立權限群組' }))
+    fireEvent.click(await screen.findByRole('tab', { name: '權限與範圍' }))
     for (const label of [
       'Binlog 匯出 · 讀取', 'Binlog 匯出 · 執行',
       '連線階段管理 · 讀取', '連線階段管理 · 終止連線', '連線階段管理 · 循環終止',
       '資料表結構 · 讀取', '資料表結構 · 同步',
       '資料歸檔 · 讀取', '資料歸檔 · 執行',
     ]) {
-      expect(screen.getByText(label)).toBeInTheDocument()
+      expect(screen.getByRole('checkbox', { name: label })).toBeInTheDocument()
     }
   })
 
@@ -781,9 +783,12 @@ describe('UsersPage', () => {
     fireEvent.click(manage!)
     expect(await screen.findByRole('button', { name: 'Save Auth Group' })).toBeInTheDocument()
     expect(mockedGetAuthGroup).toHaveBeenLastCalledWith(group)
+    // Deleting lives on its own tab; a group that cannot be deleted has no such tab at all.
     if (deletable) {
+      fireEvent.click(screen.getByRole('tab', { name: 'Group controls' }))
       expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
     } else {
+      expect(screen.queryByRole('tab', { name: 'Group controls' })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
     }
   })
@@ -824,9 +829,8 @@ describe('UsersPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Auth Groups' }))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Manage' }))[0])
-    fireEvent.change(await screen.findByPlaceholderText('Search connection name, type, database'), { target: { value: 'analytics' } })
-    const addButtons = screen.getAllByRole('button', { name: 'Add' })
-    fireEvent.click(addButtons[addButtons.length - 1])
+    fireEvent.click(await screen.findByRole('tab', { name: 'Permissions and scope' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'analytics' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save Auth Group' }))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Save Changes' }))[0])
 
@@ -861,7 +865,8 @@ describe('UsersPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Auth Groups' }))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Manage' }))[0])
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove Tickets · Apply' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Permissions and scope' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Tickets · Apply' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save Auth Group' }))
     expect(await screen.findByText('Confirm Save Auth Group Changes')).toBeInTheDocument()
     fireEvent.click((await screen.findAllByRole('button', { name: 'Save Changes' }))[0])
@@ -909,6 +914,7 @@ describe('UsersPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
     // Two steps: the Delete button opens the confirmation, confirming deletes.
+    fireEvent.click(await screen.findByRole('tab', { name: 'Account Controls' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
 
     expect(mockedDeleteUser).not.toHaveBeenCalled()
@@ -1086,10 +1092,178 @@ describe('UsersPage', () => {
     const manage = screen.getAllByRole('button', { name: 'Manage' }).find((button) => (button.parentElement?.parentElement?.textContent || '').startsWith('Developer'))
     fireEvent.click(manage!)
 
+    fireEvent.click(await screen.findByRole('tab', { name: 'Group controls' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
     expect(vi.mocked(deleteAuthGroup)).not.toHaveBeenCalled()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Delete Auth Group' }))
     await waitFor(() => expect(vi.mocked(deleteAuthGroup)).toHaveBeenCalledWith('developer'))
+  })
+  describe('manage panel', () => {
+    function seedDave(overrides: { is_active?: boolean } = {}) {
+      const base = { id: 6, username: 'dave', email: 'dave@example.com', lark_recipient: '', protected: false, is_active: overrides.is_active ?? true, created_at: '2026-06-10T00:00:00Z', updated_at: '2026-06-10T00:00:00Z' }
+      mockedListUsers.mockResolvedValue({ users: [{ ...base, auth_groups: ['developer'], db_connection_ids: [] }] })
+      mockedGetUser.mockResolvedValue({
+        ...base,
+        memberships: [{ id: 1, user_id: 6, auth_group: 'developer', granted_by: 1, expires_at: null, created_at: '2026-06-10T00:00:00Z' }],
+        permissions: [], db_connection_ids: [], direct_permissions: [], direct_db_connection_ids: [],
+      })
+    }
+
+    async function openDave() {
+      renderPage()
+      fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+      return screen.findByRole('dialog')
+    }
+
+    // The three account actions used to behave three different ways (MFA reset ran at once, disabling waited
+    // for Save, deleting asked). Each now asks once and applies on confirm, independent of Save changes.
+    it('resets MFA only after a confirmation', async () => {
+      seedDave()
+      await openDave()
+      fireEvent.click(await screen.findByRole('tab', { name: 'Account Controls' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Reset MFA' }))
+
+      const confirm = await screen.findByRole('alertdialog')
+      expect(within(confirm).getByText(/signs this account out on every device/)).toBeInTheDocument()
+      expect(mockedResetUserMFA).not.toHaveBeenCalled()
+
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Reset MFA' }))
+      await waitFor(() => expect(mockedResetUserMFA).toHaveBeenCalledWith(6))
+    })
+
+    it('disables the account as soon as it is confirmed, without Save changes, and keeps the panel open', async () => {
+      seedDave()
+      mockedPatchUser.mockResolvedValue(undefined as never)
+      const panel = await openDave()
+      fireEvent.click(await screen.findByRole('tab', { name: 'Account Controls' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Disable account' }))
+      expect(mockedPatchUser).not.toHaveBeenCalled()
+
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Disable account' }))
+      await waitFor(() => expect(mockedPatchUser).toHaveBeenCalledWith(6, { is_active: false }))
+      expect(await within(panel).findByRole('button', { name: 'Enable account' })).toBeInTheDocument()
+      // The status change is not an unsaved edit: nothing is left for Save changes to do.
+      expect(within(panel).getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+    })
+
+    // One table answers both "what can this account do" and "what is granted here": what an auth group already
+    // grants is ticked and locked with the group's name, and only the direct grants can be changed.
+    it('shows group permissions as locked and saves only the direct ones', async () => {
+      seedDave()
+      seedAuthGroupDetails((group) => ({
+        id: group === 'developer' ? 2 : 9, name: group, label: group === 'developer' ? 'Developer' : group, description: '', system_defined: true, protected: false, users: [],
+        permissions: group === 'developer' ? ['tickets.read'] : [], db_connection_ids: group === 'developer' ? [11] : [],
+        created_at: '2026-06-10T00:00:00Z', updated_at: '2026-06-10T00:00:00Z',
+      }))
+      mockedListUserDBConnections.mockResolvedValue({ connections: [{ id: 11, name: 'analytics', db_type: 'mysql' }, { id: 12, name: 'orders', db_type: 'mysql' }] as never })
+      mockedPatchUser.mockResolvedValue(undefined as never)
+      const panel = await openDave()
+      fireEvent.click(await screen.findByRole('tab', { name: 'Permissions and scope' }))
+
+      const inherited = within(panel).getByRole('checkbox', { name: 'Tickets · Read' })
+      expect(inherited).toBeChecked()
+      expect(inherited).toBeDisabled()
+      expect(inherited.closest('label')).toHaveAttribute('title', 'From auth group: Developer')
+      expect(within(panel).getByRole('checkbox', { name: 'analytics' })).toBeDisabled()
+
+      const direct = within(panel).getByRole('checkbox', { name: 'Tickets · Apply' })
+      expect(direct).not.toBeChecked()
+      fireEvent.click(direct)
+      fireEvent.click(within(panel).getByRole('checkbox', { name: 'orders' }))
+      expect(within(panel).getByText('Unsaved changes: 2')).toBeInTheDocument()
+
+      fireEvent.click(within(panel).getByRole('button', { name: 'Save Changes' }))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Save Changes' }))
+      await waitFor(() => expect(mockedPatchUser).toHaveBeenCalledWith(6, expect.objectContaining({ direct_permissions: ['tickets.apply'], direct_db_connection_ids: [12] })))
+    })
+
+    it('keeps Save changes in view, disabled until something differs, and counts the edits', async () => {
+      seedDave()
+      const panel = await openDave()
+      const save = await within(panel).findByRole('button', { name: 'Save Changes' })
+      expect(save).toBeDisabled()
+      expect(within(panel).getByText('No unsaved changes')).toBeInTheDocument()
+
+      fireEvent.change(within(panel).getByLabelText('Email'), { target: { value: 'dave@corp.example' } })
+      expect(save).toBeEnabled()
+      expect(within(panel).getByText('Unsaved changes: 1')).toBeInTheDocument()
+
+      // The button stays reachable from every tab.
+      fireEvent.click(within(panel).getByRole('tab', { name: 'Sessions' }))
+      expect(within(panel).getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+    })
+
+    it('closes on Escape, and asks first when edits would be lost', async () => {
+      seedDave()
+      await openDave()
+      await screen.findByRole('tab', { name: 'Account Controls' })
+      fireEvent.keyDown(document, { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+      fireEvent.click(screen.getByRole('button', { name: 'Manage' }))
+      const panel = await screen.findByRole('dialog')
+      fireEvent.change(await within(panel).findByLabelText('Email'), { target: { value: 'dave@corp.example' } })
+      fireEvent.keyDown(document, { key: 'Escape' })
+      const ask = await screen.findByRole('alertdialog')
+      expect(within(ask).getByText('Discard unsaved changes?')).toBeInTheDocument()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+      // Escape on the question answers the question (keep editing), not the panel under it.
+      fireEvent.keyDown(document, { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+      expect(within(screen.getByRole('dialog')).getByLabelText('Email')).toHaveValue('dave@corp.example')
+
+      fireEvent.keyDown(document, { key: 'Escape' })
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard changes' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(mockedPatchUser).not.toHaveBeenCalled()
+    })
+
+    it('closes when the backdrop is pressed, but not on a press inside the panel', async () => {
+      seedDave()
+      const panel = await openDave()
+      await within(panel).findByLabelText('Email')
+      fireEvent.mouseDown(panel)
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      fireEvent.mouseDown(panel.parentElement!)
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+  })
+
+  describe('list filters', () => {
+    const user = (id: number, username: string, extra: Record<string, unknown> = {}) => ({
+      id, username, email: `${username}@example.com`, lark_recipient: '', auth_groups: ['developer'], db_connection_ids: [], protected: false, is_active: true,
+      created_at: '2026-06-10T00:00:00Z', updated_at: '2026-06-10T00:00:00Z', ...extra,
+    })
+    const rowNames = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0].textContent)
+
+    // With dozens of accounts, "who is disabled" must not mean reading every row.
+    it('narrows the users table by search and by status, says how many match, and clears', async () => {
+      mockedListUsers.mockResolvedValue({ users: [user(1, 'alice'), user(2, 'bob', { is_active: false }), user(3, 'carol')] as never })
+      renderPage()
+      expect(await screen.findByText('alice')).toBeInTheDocument()
+      expect(screen.getByText('3 in total')).toBeInTheDocument()
+
+      fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'car' } })
+      expect(rowNames()).toEqual(['carol'])
+      expect(screen.getByText('1 of 3 match')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+      expect(rowNames()).toEqual(['alice', 'bob', 'carol'])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Filter by Status' }))
+      fireEvent.click(screen.getByRole('option', { name: 'disabled' }))
+      expect(rowNames()).toEqual(['bob'])
+    })
+
+    it('says so when nothing matches instead of showing an empty table', async () => {
+      mockedListUsers.mockResolvedValue({ users: [user(1, 'alice')] as never })
+      renderPage()
+      await screen.findByText('alice')
+      fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'nobody' } })
+      expect(screen.getByText(/Nothing matches these filters/)).toBeInTheDocument()
+      expect(screen.getByText('0 of 1 match')).toBeInTheDocument()
+    })
   })
 })

@@ -1,3 +1,4 @@
+import { useDismissablePanel } from '@/shared/ui/useDismissablePanel'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -1333,12 +1334,16 @@ function DrawerLayout({
   children: ReactNode
 }) {
   const { t } = useTranslation()
+  // Escape, a press outside the panel and the close button all ask first when something was edited.
+  const panel = useDismissablePanel({ open: true, onClose })
   return (
-    <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
+    <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...panel.backdropProps}>
+      {panel.discardDialog}
       <div
         role="dialog"
         aria-modal="true"
         className="flex h-full w-full max-w-[620px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]"
+        {...panel.panelProps}
       >
         <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
           <div>
@@ -1347,7 +1352,7 @@ function DrawerLayout({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={panel.requestClose}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
             aria-label={t('maskingRulesPage.actions.close')}
           >
