@@ -748,7 +748,9 @@ describe('SQLEditorPage', () => {
     fireEvent.click(screen.getByText('EXPORT'))
 
     expect(screen.getByText('Confirm Export Request')).toBeInTheDocument()
-    expect(screen.getByText('Asset Context')).toBeInTheDocument()
+    // Each value in the dialog carries its own label; there is no extra heading above them.
+    expect(screen.getByText('Connection')).toBeInTheDocument()
+    expect(screen.queryByText('Asset Context')).not.toBeInTheDocument()
     expect(screen.getAllByText('Primary MySQL').length).toBeGreaterThan(0)
     expect(screen.getAllByText('SELECT 1;').length).toBeGreaterThan(0)
     expect(mockedCreateExportRequest).not.toHaveBeenCalled()
@@ -826,8 +828,7 @@ describe('SQLEditorPage', () => {
     await act(async () => { await i18n.changeLanguage('zh-TW') })
     expect(screen.getByText(/最長 4320 分鐘（3 天）/)).toBeInTheDocument()
     await act(async () => { await i18n.changeLanguage(DEFAULT_LOCALE) })
-    expect(screen.getByText('Quick Select')).toBeInTheDocument()
-    expect(screen.getByText('Access Preview')).toBeInTheDocument()
+    expect(screen.getByText('Human Readable')).toBeInTheDocument()
     expect(screen.getByText('10 minutes')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Requested Access Duration (minutes)'), { target: { value: '120' } })
     expect(screen.getByText('2 hours')).toBeInTheDocument()

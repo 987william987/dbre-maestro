@@ -447,8 +447,7 @@ function TicketList() {
               {columnMenuOpen ? (
                 <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[260px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
                   <div className="px-3 py-2">
-                    <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-faint">{t('tickets.list.tableFields')}</p>
-                    <p className="mt-1 text-[14px] font-semibold text-ink">{t('tickets.list.columnFilter')}</p>
+                    <p className="text-[14px] font-semibold text-ink">{t('tickets.list.columnFilter')}</p>
                   </div>
                   <div role="menu" aria-label={t('tickets.list.visibleColumnsMenu')} className="grid gap-1">
                     {TICKET_COLUMNS.map((column) => {

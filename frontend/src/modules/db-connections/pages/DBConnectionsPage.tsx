@@ -1,3 +1,4 @@
+import { useDismissablePanel } from '@/shared/ui/useDismissablePanel'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -193,6 +194,9 @@ export function DBConnectionsPage() {
     setSelectedConnection(null)
     setForm(EMPTY_FORM)
   }
+
+  // Escape, a press outside the panel and the close button all ask first when something was edited.
+  const drawerPanel = useDismissablePanel({ open: drawerState !== null, onClose: closeDrawer, busy: submitting })
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -517,23 +521,23 @@ export function DBConnectionsPage() {
 
 
       {drawerState ? createPortal(
-        <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
+        <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...drawerPanel.backdropProps}>
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="db-connections-drawer-title"
             className="flex h-full w-full max-w-[680px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]"
+            {...drawerPanel.panelProps}
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('dbConnections.detail.title')}</p>
-                <h3 id="db-connections-drawer-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
+                <h3 id="db-connections-drawer-title" className="text-[22px] font-bold tracking-[-0.03em] text-ink">
                   {drawerState.mode === 'create' ? t('dbConnections.list.actions.new') : selectedConnection?.name ?? (canWrite ? t('dbConnections.list.actions.editConnection') : t('dbConnections.list.actions.viewConnection'))}
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={closeDrawer}
+                onClick={drawerPanel.requestClose}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
                 aria-label={t('dbConnections.list.actions.close')}
               >
@@ -770,6 +774,8 @@ export function DBConnectionsPage() {
         </div>,
         document.body,
       ) : null}
+
+      {drawerPanel.discardDialog}
 
       <ConfirmDialog
         open={pendingDeleteId !== null}

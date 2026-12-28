@@ -3448,7 +3448,7 @@ export function SQLEditorPage() {
                       {activeColumnFilterOpen && activeTab.result ? (
                         <div className="absolute right-0 top-[calc(100%+8px)] z-10 w-64 rounded-lg border border-border bg-panel p-3 shadow-soft">
                           <div className="mb-2 flex items-center justify-between">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.visibleColumns')}</p>
+                            <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.visibleColumns')}</p>
                             <button
                               type="button"
                               onClick={() => updateActiveTab({ visibleColumnIndexes: activeTab.result?.columns.map((_, index) => index) ?? [] })}
@@ -3694,7 +3694,7 @@ export function SQLEditorPage() {
                       <div className="divide-y divide-border">
                         {pagedResultRows.map((row, rowOffset) => (
                           <div key={`${activeTab.id}-vertical-${activeResultPage}-${rowOffset}`} className="px-4 py-2.5">
-                            <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-faint">
+                            <p className="mb-2 text-[11px] font-semibold text-faint">
                               {t('sqlEditorPage.results.row', { number: (activeResultPage - 1) * RESULT_PAGE_SIZE + rowOffset + 1 })}
                             </p>
                             <div className="grid grid-cols-[max-content_minmax(240px,1fr)] rounded-lg border border-border bg-panel-soft">
@@ -3702,7 +3702,8 @@ export function SQLEditorPage() {
                                 <Fragment key={`${activeTab.id}-vertical-${rowOffset}-${columnIndex}`}>
                                   <p
                                     className={cn(
-                                      'whitespace-nowrap px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em]',
+                                      // A column name is data: shown as the database spells it, never upper-cased.
+                                      'whitespace-nowrap px-3 py-2 font-mono text-[11px] font-semibold',
                                       fieldOffset > 0 ? 'border-t border-border' : '',
                                       sensitiveColumnIndexSet.has(columnIndex) ? 'text-danger' : 'text-faint',
                                     )}
@@ -3809,7 +3810,6 @@ export function SQLEditorPage() {
               {t('sqlEditorPage.dialogs.durationDescription', { max: MAX_SENSITIVE_ACCESS_DURATION_MINUTES })}
             </p>
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.dialogs.quickSelect')}</p>
               <div className="flex flex-wrap gap-2">
                 {SENSITIVE_ACCESS_DURATION_PRESETS.map((preset) => (
                   <button
@@ -3841,7 +3841,7 @@ export function SQLEditorPage() {
             <div className="space-y-2">
               <label
                 htmlFor="sensitive-access-duration"
-                className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint"
+                className="text-[11px] font-semibold text-faint"
               >
                 {t('sqlEditorPage.dialogs.requestedDurationMinutes')}
               </label>
@@ -3879,8 +3879,7 @@ export function SQLEditorPage() {
 
               return (
                 <div className="rounded-xl border border-border bg-panel/80 p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.dialogs.accessPreview')}</p>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <div>
                       <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.dialogs.humanReadable')}</p>
                       <p className="mt-1 text-[13px] font-semibold text-ink">{formatSensitiveAccessDuration(validation.minutes)}</p>
@@ -3907,8 +3906,7 @@ export function SQLEditorPage() {
         description={requestConfirmState ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-border bg-panel/80 p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('sqlEditorPage.dialogs.assetContext')}</p>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2 sm:grid-cols-2">
                 <div>
                   <p className="text-[11px] font-semibold text-faint">{t('sqlEditorPage.columns.connection')}</p>
                   <p className="mt-1 text-[13px] font-semibold text-ink">{requestConfirmState.connectionName}</p>
@@ -3940,7 +3938,7 @@ export function SQLEditorPage() {
             <div className="space-y-2">
               <label
                 htmlFor="request-reason"
-                className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint"
+                className="text-[11px] font-semibold text-faint"
               >
                 {requestConfirmState.kind === 'export' ? t('sqlEditorPage.dialogs.exportReason') : t('sqlEditorPage.dialogs.accessReason')}
               </label>
@@ -3954,7 +3952,7 @@ export function SQLEditorPage() {
               />
             </div>
             <div className="rounded-xl border border-border bg-slate-950 p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-300">{t('sqlEditorPage.dialogs.sqlToSubmit')}</p>
+              <p className="text-[11px] font-semibold text-slate-300">{t('sqlEditorPage.dialogs.sqlToSubmit')}</p>
               <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-slate-100">
                 {requestConfirmState.sql}
               </pre>
@@ -3982,7 +3980,7 @@ export function SQLEditorPage() {
             <div className="space-y-2">
               <label
                 htmlFor="saved-query-alias"
-                className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint"
+                className="text-[11px] font-semibold text-faint"
               >
                 {t('sqlEditorPage.dialogs.alias')}
               </label>
@@ -4010,7 +4008,7 @@ export function SQLEditorPage() {
               ) : null}
             </div>
             <div className="rounded-xl border border-border bg-slate-950 p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-300">{t('sqlEditorPage.dialogs.sqlToSave')}</p>
+              <p className="text-[11px] font-semibold text-slate-300">{t('sqlEditorPage.dialogs.sqlToSave')}</p>
               <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-slate-100">
                 {saveQueryDialog.sql}
               </pre>

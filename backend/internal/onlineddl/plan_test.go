@@ -305,3 +305,32 @@ func TestPartitionStatementsOnExistingPartitionsNeverGoToATool(t *testing.T) {
 		}
 	}
 }
+
+// Adding partitions to a table that ends in MAXVALUE is written as REORGANIZE of that partition. While it is
+// empty no row moves, so sending it to gh-ost / pt-osc like other re-partitioning would copy the whole table
+// for nothing. Only that exact shape qualifies, and only when the caller found the partition empty.
+func TestSuggestPlanRunsAnEmptyMaxValueSplitNatively(t *testing.T) {
+	split := "ALTER TABLE t REORGANIZE PARTITION pmax INTO (PARTITION p202701 VALUES LESS THAN ('2027-02-01'), PARTITION pmax VALUES LESS THAN (MAXVALUE))"
+	input := PlanInput{SQL: split, GhostAvailable: true, PTOSCAvailable: true, MaxValueSplitEmpty: true}
+	if got := SuggestPlan(input); got.Mode != ModeNative || got.Status != PlanStatusConfirmed || got.Reason != PlanReasonPartitionSplitEmptyMaxValue {
+		t.Fatalf("empty MAXVALUE split: %+v", got)
+	}
+	// Rows in MAXVALUE (or an unreadable table): the split moves data, so it still goes to a tool.
+	input.MaxValueSplitEmpty = false
+	if got := SuggestPlan(input); got.Mode != ModeGhost || got.Reason != PlanReasonPartitionRebuild {
+		t.Fatalf("MAXVALUE split not known to be empty: %+v", got)
+	}
+
+	for sql, want := range map[string]string{
+		split: "pmax",
+		"ALTER TABLE t REORGANIZE PARTITION `p_future` INTO (PARTITION p1 VALUES LESS THAN (100), PARTITION p_future VALUES LESS THAN MAXVALUE)":        "p_future",
+		"ALTER TABLE t REORGANIZE PARTITION p1 INTO (PARTITION p1a VALUES LESS THAN (50), PARTITION p1b VALUES LESS THAN (100))":                        "",
+		"ALTER TABLE t REORGANIZE PARTITION p1, pmax INTO (PARTITION p1 VALUES LESS THAN (50), PARTITION pmax VALUES LESS THAN MAXVALUE)":               "",
+		"ALTER TABLE t ADD COLUMN c INT, REORGANIZE PARTITION pmax INTO (PARTITION p1 VALUES LESS THAN (50), PARTITION pmax VALUES LESS THAN MAXVALUE)": "",
+		"ALTER TABLE t ADD PARTITION (PARTITION p1 VALUES LESS THAN (50))":                                                                              "",
+	} {
+		if got, ok := MaxValueSplitPartition(sql); got != want || ok != (want != "") {
+			t.Errorf("MaxValueSplitPartition(%q) = %q, %v; want %q", sql, got, ok, want)
+		}
+	}
+}

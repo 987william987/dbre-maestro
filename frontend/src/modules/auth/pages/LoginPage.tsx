@@ -350,7 +350,7 @@ export function LoginPage() {
               ) : null}
               {mfaChallenge.setupRequired && mfaChallenge.mfaSecret ? (
                 <div className="rounded-lg border border-border bg-panel px-3 py-2">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('login.mfa.setupKey')}</p>
+                  <p className="text-[11px] font-semibold text-faint">{t('login.mfa.setupKey')}</p>
                   <p className="mt-1 break-all font-mono text-[12px] text-ink">{mfaChallenge.mfaSecret}</p>
                 </div>
               ) : null}
@@ -432,7 +432,7 @@ export function LoginPage() {
 
         {setupCompleted === false ? (
           <div className="mt-6 rounded-card border border-border bg-panel-soft px-4 py-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-faint">{t('login.setup.firstTime')}</p>
+            <p className="text-xs font-semibold text-faint">{t('login.setup.firstTime')}</p>
             <p className="mt-2 text-sm leading-6 text-muted">
               {t('login.setup.prefix')}{' '}
               <button

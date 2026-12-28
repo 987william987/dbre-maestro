@@ -89,8 +89,7 @@ export function SlowQueryDetailDrawer({ hash, timeWindow, canWrite, onClose, onS
       <div role="dialog" aria-modal="true" aria-labelledby="slow-query-drawer-title" className="flex h-full w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]">
         <div className="flex items-start justify-between gap-3 border-b border-border/80 px-5 py-4">
           <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('slowQueriesPage.detail.title')}</p>
-            <h3 id="slow-query-drawer-title" className="mt-1 break-all font-mono text-[15px] font-semibold text-ink">{hash}</h3>
+            <h3 id="slow-query-drawer-title" className="break-all font-mono text-[15px] font-semibold text-ink">{hash}</h3>
             {detail ? <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted"><SlowQueryStatusBadge status={detail.display_status} /><span>{detail.engine}</span></div> : null}
           </div>
           <button type="button" onClick={onClose} aria-label={t('slowQueriesPage.detail.close')} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink">
