@@ -16,13 +16,14 @@ func NewPartitionPolicyRepo(db *sqlx.DB) *PartitionPolicyRepo { return &Partitio
 
 const partitionPolicySelect = `SELECT p.id, p.db_connection_id, c.name AS connection_name, c.deleted_at AS connection_deleted_at,
 	p.database_name, p.table_name, p.enabled, p.key_kind, p.lead_value, p.create_count, p.run_hour,
+	p.retention_mode, p.retention_value, p.retention_unit, p.retention_auto,
 	DATE_FORMAT(p.last_checked_on, '%Y-%m-%d') AS last_checked_on, p.created_by, p.updated_by,
 	IFNULL(u.username, '') AS updated_by_name, p.created_at, p.updated_at
 	FROM partition_policies p
 	INNER JOIN db_connections c ON c.id = p.db_connection_id
 	LEFT JOIN users u ON u.id = p.updated_by`
 
-const partitionPolicyRunSelect = `SELECT r.id, r.policy_id, r.trigger_kind, r.actor_id, u.username AS actor_name, r.outcome, r.reason_code,
+const partitionPolicyRunSelect = `SELECT r.id, r.policy_id, r.action, r.trigger_kind, r.actor_id, u.username AS actor_name, r.outcome, r.reason_code,
 	r.message, r.sql_text, r.started_at, r.finished_at
 	FROM partition_policy_runs r
 	LEFT JOIN users u ON u.id = r.actor_id`
@@ -37,15 +38,20 @@ func (r *PartitionPolicyRepo) List(ctx context.Context) ([]model.PartitionPolicy
 		return items, nil
 	}
 	runs := []model.PartitionPolicyRun{}
-	if err := r.db.SelectContext(ctx, &runs, partitionPolicyRunSelect+` WHERE r.id IN (SELECT MAX(id) FROM partition_policy_runs GROUP BY policy_id)`); err != nil {
+	if err := r.db.SelectContext(ctx, &runs, partitionPolicyRunSelect+` WHERE r.id IN (SELECT MAX(id) FROM partition_policy_runs GROUP BY policy_id, action)`); err != nil {
 		return nil, err
 	}
-	latest := make(map[uint64]*model.PartitionPolicyRun, len(runs))
 	for index := range runs {
-		latest[runs[index].PolicyID] = &runs[index]
-	}
-	for index := range items {
-		items[index].LastRun = latest[items[index].ID]
+		for item := range items {
+			if items[item].ID != runs[index].PolicyID {
+				continue
+			}
+			if runs[index].Action == model.PartitionPolicyActionDrop {
+				items[item].LastDropRun = &runs[index]
+			} else {
+				items[item].LastRun = &runs[index]
+			}
+		}
 	}
 	return items, nil
 }
@@ -65,9 +71,11 @@ func (r *PartitionPolicyRepo) Get(ctx context.Context, id uint64) (*model.Partit
 // already checked: saving a policy must not start a check, see PartitionPolicySkipDay.
 func (r *PartitionPolicyRepo) Create(ctx context.Context, policy model.PartitionPolicy, skipDay *string) (uint64, error) {
 	result, err := r.db.ExecContext(ctx, `INSERT INTO partition_policies
-		(db_connection_id, database_name, table_name, enabled, key_kind, lead_value, create_count, run_hour, last_checked_on, created_by, updated_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		policy.DBConnectionID, policy.DatabaseName, policy.TableName, policy.Enabled, policy.KeyKind, policy.LeadValue, policy.CreateCount, policy.RunHour, skipDay, policy.CreatedBy, policy.UpdatedBy)
+		(db_connection_id, database_name, table_name, enabled, key_kind, lead_value, create_count, run_hour,
+		 retention_mode, retention_value, retention_unit, retention_auto, last_checked_on, created_by, updated_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		policy.DBConnectionID, policy.DatabaseName, policy.TableName, policy.Enabled, policy.KeyKind, policy.LeadValue, policy.CreateCount, policy.RunHour,
+		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto, skipDay, policy.CreatedBy, policy.UpdatedBy)
 	if err != nil {
 		if IsDuplicate(err) {
 			return 0, ErrAlreadyExists
@@ -82,9 +90,11 @@ func (r *PartitionPolicyRepo) Create(ctx context.Context, policy model.Partition
 func (r *PartitionPolicyRepo) Update(ctx context.Context, policy model.PartitionPolicy, skipDay *string) (bool, error) {
 	result, err := r.db.ExecContext(ctx, `UPDATE partition_policies
 		SET enabled = ?, lead_value = ?, create_count = ?, run_hour = ?, updated_by = ?,
+		    retention_mode = ?, retention_value = ?, retention_unit = ?, retention_auto = ?,
 		    last_checked_on = IF(? IS NOT NULL AND (last_checked_on IS NULL OR last_checked_on < ?), ?, last_checked_on)
 		WHERE id = ?`,
-		policy.Enabled, policy.LeadValue, policy.CreateCount, policy.RunHour, policy.UpdatedBy, skipDay, skipDay, skipDay, policy.ID)
+		policy.Enabled, policy.LeadValue, policy.CreateCount, policy.RunHour, policy.UpdatedBy,
+		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto, skipDay, skipDay, skipDay, policy.ID)
 	if err != nil {
 		return false, err
 	}
@@ -126,9 +136,9 @@ func (r *PartitionPolicyRepo) ClaimDailyCheck(ctx context.Context, id uint64, lo
 
 func (r *PartitionPolicyRepo) RecordRun(ctx context.Context, run model.PartitionPolicyRun) (uint64, error) {
 	result, err := r.db.ExecContext(ctx, `INSERT INTO partition_policy_runs
-		(policy_id, trigger_kind, actor_id, outcome, reason_code, message, sql_text, started_at, finished_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.PolicyID, run.TriggerKind, run.ActorID, run.Outcome, run.ReasonCode, run.Message, run.SQLText, run.StartedAt.UTC(), run.FinishedAt.UTC())
+		(policy_id, action, trigger_kind, actor_id, outcome, reason_code, message, sql_text, started_at, finished_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.PolicyID, run.Action, run.TriggerKind, run.ActorID, run.Outcome, run.ReasonCode, run.Message, run.SQLText, run.StartedAt.UTC(), run.FinishedAt.UTC())
 	if err != nil {
 		return 0, err
 	}

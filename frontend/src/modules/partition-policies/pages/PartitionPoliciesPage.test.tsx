@@ -12,15 +12,15 @@ vi.mock('@/shared/auth/AuthContext', () => ({ useAuth: () => ({ user: { permissi
 vi.mock('@/modules/db-metadata/api', () => ({ listDBPartitionSnapshots: vi.fn() }))
 vi.mock('@/modules/partition-policies/api', () => ({
   listPartitionPolicies: vi.fn(), previewPartitionPolicy: vi.fn(), createPartitionPolicy: vi.fn(), updatePartitionPolicy: vi.fn(),
-  deletePartitionPolicy: vi.fn(), runPartitionPolicy: vi.fn(), listPartitionPolicyRuns: vi.fn(),
+  deletePartitionPolicy: vi.fn(), runPartitionPolicy: vi.fn(), listPartitionPolicyRuns: vi.fn(), dropExpiredPartitions: vi.fn(),
 }))
 
 import { listDBPartitionSnapshots } from '@/modules/db-metadata/api'
-import { createPartitionPolicy, listPartitionPolicies, listPartitionPolicyRuns, previewPartitionPolicy, runPartitionPolicy, updatePartitionPolicy } from '@/modules/partition-policies/api'
+import { createPartitionPolicy, dropExpiredPartitions, listPartitionPolicies, listPartitionPolicyRuns, previewPartitionPolicy, runPartitionPolicy, updatePartitionPolicy } from '@/modules/partition-policies/api'
 
 const policy = (overrides: Partial<PartitionPolicy> = {}): PartitionPolicy => ({
   id: 7, db_connection_id: 3, connection_name: 'orders-prod', database_name: 'app', table_name: 'events', enabled: true, key_kind: 'time', lead_value: 30, create_count: 3, run_hour: 3,
-  updated_by_name: 'dba', created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', ...overrides,
+  retention_mode: 'none', retention_value: 0, retention_unit: 'days', retention_auto: false, updated_by_name: 'dba', created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', ...overrides,
 })
 
 const createPreview: PartitionPolicyPreview = {
@@ -86,12 +86,12 @@ describe('PartitionPoliciesPage', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'orders-prod / app.events' }))
     fireEvent.change(within(panel).getByLabelText('Lead'), { target: { value: '45' } })
 
-    await waitFor(() => expect(previewPartitionPolicy).toHaveBeenLastCalledWith({ db_connection_id: 3, database_name: 'app', table_name: 'events', lead_value: 45, create_count: 3 }), { timeout: 2000 })
+    await waitFor(() => expect(previewPartitionPolicy).toHaveBeenLastCalledWith({ db_connection_id: 3, database_name: 'app', table_name: 'events', lead_value: 45, create_count: 3, retention_mode: 'none', retention_value: 0, retention_unit: 'days', retention_auto: false }), { timeout: 2000 })
     expect(await within(panel).findByText(/ADD PARTITION \(PARTITION `p202701`/)).toBeInTheDocument()
     expect(within(panel).getByText('Each partition holds 1 mo; last bound 2027-01-01; 4 days left.')).toBeInTheDocument()
 
     fireEvent.click(within(panel).getByRole('button', { name: 'New policy' }))
-    await waitFor(() => expect(createPartitionPolicy).toHaveBeenCalledWith({ db_connection_id: 3, database_name: 'app', table_name: 'events', enabled: true, lead_value: 45, create_count: 3, run_hour: 3 }))
+    await waitFor(() => expect(createPartitionPolicy).toHaveBeenCalledWith({ db_connection_id: 3, database_name: 'app', table_name: 'events', enabled: true, lead_value: 45, create_count: 3, run_hour: 3, retention_mode: 'none', retention_value: 0, retention_unit: 'days', retention_auto: false }))
   })
 
   // A table the platform cannot maintain must not get a policy that would only ever report "not handled".
@@ -136,7 +136,68 @@ describe('PartitionPoliciesPage', () => {
     fireEvent.change(within(panel).getByLabelText('Lead'), { target: { value: '60' } })
     await waitFor(() => expect(within(panel).getByRole('button', { name: 'Save changes' })).toBeEnabled(), { timeout: 2000 })
     fireEvent.click(within(panel).getByRole('button', { name: 'Save changes' }))
-    await waitFor(() => expect(updatePartitionPolicy).toHaveBeenCalledWith(7, { enabled: true, lead_value: 60, create_count: 3, run_hour: 3 }))
+    await waitFor(() => expect(updatePartitionPolicy).toHaveBeenCalledWith(7, { enabled: true, lead_value: 60, create_count: 3, run_hour: 3, retention_mode: 'none', retention_value: 0, retention_unit: 'days', retention_auto: false }))
+  })
+
+  // Dropping partitions deletes data. The DBA must see exactly which partitions go, confirm them by name, and
+  // the platform must be told those same names so it can refuse if the table has changed since.
+  it('lists the partitions past the retention and drops them only after the DBA confirms that list', async () => {
+    const keeping = policy({ retention_mode: 'drop', retention_value: 90, retention_unit: 'days', last_drop_run: { id: 9, policy_id: 7, action: 'drop', trigger_kind: 'schedule', outcome: 'awaiting_confirmation', message: 'p202607, p202608', started_at: '2026-12-27T19:00:00Z', finished_at: '2026-12-27T19:00:01Z' } })
+    vi.mocked(listPartitionPolicies).mockResolvedValue([keeping])
+    vi.mocked(previewPartitionPolicy).mockResolvedValue({
+      can_save: true, decision: { action: 'none', kind: 'time', partitions: [], has_maxvalue: false, name_inferred: true },
+      retention: { action: 'drop', closed: 5, kept: 3, next: { name: 'p202609', bound: "'2026-10-01'", at: '2026-12-30T00:00:00Z' }, sql: 'ALTER TABLE `app`.`events` DROP PARTITION `p202607`, `p202608`', partitions: [{ name: 'p202607', bound: "'2026-08-01'", rows: 1200 }, { name: 'p202608', bound: "'2026-09-01'", rows: 3400 }] },
+    })
+    vi.mocked(dropExpiredPartitions).mockResolvedValue({ id: 10, policy_id: 7, action: 'drop', trigger_kind: 'manual', outcome: 'executed', reason_code: 'drop', message: 'p202607, p202608', started_at: '', finished_at: '' })
+    renderPage()
+
+    // The list says a drop is waiting, and the rule says how much the policy keeps.
+    expect(await screen.findByText('Waiting for confirmation to drop p202607, p202608')).toBeInTheDocument()
+    expect(screen.getByText('Keeps 90 days · drop needs confirmation')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by state' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Drop awaiting confirmation' }))
+    expect(screen.getByText('app.events')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Manage' }))
+    const panel = screen.getByRole('dialog')
+    expect(await within(panel).findByText(/2 partitions are past the retention \(3 closed partitions stay\)/, undefined, { timeout: 2000 })).toBeInTheDocument()
+    expect(within(panel).getByText("bound '2026-08-01' · about 1,200 rows")).toBeInTheDocument()
+    // The DBA is told which partition goes next and when, so the rule is not a surprise.
+    expect(within(panel).getByText("Next to pass the retention: p202609 (bound '2026-10-01'), on 2026-12-30; the first check after that lists it.")).toBeInTheDocument()
+    await waitFor(() => expect(previewPartitionPolicy).toHaveBeenLastCalledWith(expect.objectContaining({ retention_mode: 'drop', retention_value: 90, retention_unit: 'days', retention_auto: false })))
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Drop these 2 partitions' }))
+    const confirm = await screen.findByRole('alertdialog')
+    expect(within(confirm).getByText(/dropping: p202607, p202608\. The data in these partitions is deleted and cannot be recovered/)).toBeInTheDocument()
+    expect(dropExpiredPartitions).not.toHaveBeenCalled()
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Drop these 2 partitions' }))
+    await waitFor(() => expect(dropExpiredPartitions).toHaveBeenCalledWith(7, ['p202607', 'p202608']))
+  })
+
+  // Turning retention on is a change like any other: nothing can be dropped from an unsaved setting, and
+  // "drop automatically" has to be an explicit choice that is saved as such.
+  it('saves a retention with automatic drop only when the DBA switches it on, and offers no drop before saving', async () => {
+    vi.mocked(listPartitionPolicies).mockResolvedValue([policy()])
+    vi.mocked(updatePartitionPolicy).mockResolvedValue(policy())
+    vi.mocked(previewPartitionPolicy).mockResolvedValue({
+      can_save: true, decision: { action: 'none', kind: 'time', partitions: [], has_maxvalue: false, name_inferred: true },
+      retention: { action: 'drop', closed: 5, kept: 4, sql: 'ALTER TABLE `app`.`events` DROP PARTITION `p202607`', partitions: [{ name: 'p202607', bound: "'2026-08-01'", rows: 10 }] },
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+    const panel = screen.getByRole('dialog')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Old partitions' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Drop partitions past the retention' }))
+    fireEvent.change(within(panel).getByLabelText('Keep'), { target: { value: '120' } })
+
+    expect(await within(panel).findByText('Save the settings first, then confirm the drop.', undefined, { timeout: 2000 })).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /Drop these/ })).not.toBeInTheDocument()
+
+    fireEvent.click(within(panel).getByRole('switch', { name: 'Drop automatically, without confirmation' }))
+    expect(within(panel).getByText('The daily check runs DROP PARTITION itself. The data cannot be recovered.')).toBeInTheDocument()
+    await waitFor(() => expect(within(panel).getByRole('button', { name: 'Save changes' })).toBeEnabled(), { timeout: 2000 })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(updatePartitionPolicy).toHaveBeenCalledWith(7, { enabled: true, lead_value: 30, create_count: 3, run_hour: 3, retention_mode: 'drop', retention_value: 120, retention_unit: 'days', retention_auto: true }))
   })
 
   it('offers no way to change anything to someone who may only read policies', async () => {

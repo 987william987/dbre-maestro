@@ -632,6 +632,7 @@ func main() {
 			r.With(middleware.RequirePermission("partition_policies.manage")).Put("/{id}", partitionPolicyH.Update)
 			r.With(middleware.RequirePermission("partition_policies.manage")).Delete("/{id}", partitionPolicyH.Delete)
 			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/{id}/run", partitionPolicyH.Run)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/{id}/drop-expired", partitionPolicyH.DropExpired)
 		})
 
 		r.Route("/dba-tools/data-archive", func(r chi.Router) {

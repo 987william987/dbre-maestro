@@ -33,6 +33,7 @@ const (
 	partitionPolicyRunsShown        = 50
 	partitionPolicyMaxLead          = 3650
 	partitionPolicyMaxCreateCount   = 24
+	partitionPolicyMaxRetention     = 3650
 )
 
 var partitionPolicyZone = time.FixedZone("Asia/Taipei", 8*60*60)
@@ -169,92 +170,136 @@ func (h *PartitionPolicyHandler) lockWaitSeconds(ctx context.Context) int {
 	return model.DefaultDDLNativeLockWaitTimeoutSeconds
 }
 
-// inspect reads the table and says what the policy would do right now.
-func (h *PartitionPolicyHandler) inspect(ctx context.Context, target partitionPolicyTarget, policy model.PartitionPolicy) (partitionPolicyDecision, error) {
+// read returns the table's partitions as they are now (nil: missing or not partitioned).
+func (h *PartitionPolicyHandler) read(ctx context.Context, target partitionPolicyTarget, policy model.PartitionPolicy) (*model.DBPartitionSnapshot, error) {
 	readCtx, cancel := context.WithTimeout(ctx, partitionPolicyReadTimeout)
 	defer cancel()
-	snapshot, err := target.Read(readCtx, policy.DatabaseName, policy.TableName)
-	if err != nil {
-		return partitionPolicyDecision{}, err
-	}
-	return decidePartitionPolicy(snapshot, policy, h.now().UTC(), h.assessOptions(ctx)), nil
+	return target.Read(readCtx, policy.DatabaseName, policy.TableName)
 }
 
-// runPolicy checks one policy and, when partitions are due, creates them. It always leaves a run record.
-func (h *PartitionPolicyHandler) runPolicy(ctx context.Context, policy model.PartitionPolicy, trigger string, actorID *uint64) model.PartitionPolicyRun {
-	run := model.PartitionPolicyRun{PolicyID: policy.ID, TriggerKind: trigger, ActorID: actorID, StartedAt: h.now().UTC()}
-	finish := func(outcome, reason, message, statement string) model.PartitionPolicyRun {
-		run.Outcome, run.FinishedAt = outcome, h.now().UTC()
-		if reason != "" {
-			run.ReasonCode = &reason
-		}
-		if message != "" {
-			run.Message = &message
-		}
-		if statement != "" {
-			run.SQLText = &statement
-		}
-		if id, err := h.repo.RecordRun(context.WithoutCancel(ctx), run); err != nil {
-			slog.Error("record partition policy run failed", "policy_id", policy.ID, "err", err)
-		} else {
-			run.ID = id
-		}
-		level := slog.LevelInfo
-		if outcome == model.PartitionPolicyOutcomeFailed || outcome == model.PartitionPolicyOutcomeBlocked {
-			level = slog.LevelWarn
-		}
-		slog.Log(ctx, level, "partition policy run", "policy_id", policy.ID, "connection_id", policy.DBConnectionID, "table", policy.DatabaseName+"."+policy.TableName,
-			"trigger", trigger, "outcome", outcome, "reason", reason, "message", message)
-		if h.audit != nil && outcome != model.PartitionPolicyOutcomeNoAction {
-			_ = h.audit.Log(context.WithoutCancel(ctx), repository.AuditEntry{
-				ActorID: actorID, ActorName: h.actorName(ctx, actorID), ActionType: "partition_policy_run", ResourceType: "partition_policy", ResourceID: &policy.ID,
-				Details: map[string]any{"db_connection_id": policy.DBConnectionID, "connection_name": policy.ConnectionName, "database": policy.DatabaseName, "table": policy.TableName,
-					"trigger": trigger, "outcome": outcome, "reason_code": reason, "message": message, "sql": statement},
-			})
-		}
-		return run
+// inspect reads the table and says what the policy would do right now: the partitions it would create and
+// the ones it would drop.
+func (h *PartitionPolicyHandler) inspect(ctx context.Context, target partitionPolicyTarget, policy model.PartitionPolicy) (partitionPolicyDecision, partitionRetentionDecision, error) {
+	snapshot, err := h.read(ctx, target, policy)
+	if err != nil {
+		return partitionPolicyDecision{}, partitionRetentionDecision{}, err
 	}
+	now, options := h.now().UTC(), h.assessOptions(ctx)
+	return decidePartitionPolicy(snapshot, policy, now, options), decidePartitionRetention(snapshot, policy, now, options), nil
+}
 
+// finishRun stores a run, logs it, and audits it when the platform acted or could not.
+func (h *PartitionPolicyHandler) finishRun(ctx context.Context, policy model.PartitionPolicy, run model.PartitionPolicyRun, outcome, reason, message, statement string) model.PartitionPolicyRun {
+	run.Outcome, run.FinishedAt = outcome, h.now().UTC()
+	if reason != "" {
+		run.ReasonCode = &reason
+	}
+	if message != "" {
+		run.Message = &message
+	}
+	if statement != "" {
+		run.SQLText = &statement
+	}
+	if id, err := h.repo.RecordRun(context.WithoutCancel(ctx), run); err != nil {
+		slog.Error("record partition policy run failed", "policy_id", policy.ID, "err", err)
+	} else {
+		run.ID = id
+	}
+	level := slog.LevelInfo
+	if outcome == model.PartitionPolicyOutcomeFailed || outcome == model.PartitionPolicyOutcomeBlocked {
+		level = slog.LevelWarn
+	}
+	slog.Log(ctx, level, "partition policy run", "policy_id", policy.ID, "connection_id", policy.DBConnectionID, "table", policy.DatabaseName+"."+policy.TableName,
+		"action", run.Action, "trigger", run.TriggerKind, "outcome", outcome, "reason", reason, "message", message)
+	// "Nothing to do" and "waiting for a DBA" repeat every day and change nothing: the run record is enough.
+	if h.audit != nil && outcome != model.PartitionPolicyOutcomeNoAction && outcome != model.PartitionPolicyOutcomeAwaiting {
+		_ = h.audit.Log(context.WithoutCancel(ctx), repository.AuditEntry{
+			ActorID: run.ActorID, ActorName: h.actorName(ctx, run.ActorID), ActionType: "partition_policy_run", ResourceType: "partition_policy", ResourceID: &policy.ID,
+			Details: map[string]any{"db_connection_id": policy.DBConnectionID, "connection_name": policy.ConnectionName, "database": policy.DatabaseName, "table": policy.TableName,
+				"action": run.Action, "trigger": run.TriggerKind, "outcome": outcome, "reason_code": reason, "message": message, "sql": statement},
+		})
+	}
+	return run
+}
+
+// execute runs one ALTER TABLE and names the failure: a lock wait timeout changed nothing and is retried.
+func (h *PartitionPolicyHandler) execute(ctx context.Context, target partitionPolicyTarget, policy model.PartitionPolicy, statement string) (reason, message string, ok bool) {
+	executeCtx, cancel := context.WithTimeout(ctx, partitionPolicyStatementTimeout)
+	defer cancel()
+	err := target.Execute(executeCtx, statement, h.lockWaitSeconds(ctx))
+	if err == nil {
+		return "", "", true
+	}
+	reason = "execute_failed"
+	if isMySQLLockWaitTimeout(err) {
+		reason = "lock_wait_timeout"
+	}
+	return reason, partitionPolicyErrorText(policy, model.DBCredentialRoleReadwrite, err), false
+}
+
+// runPolicy checks one policy: it creates the partitions that are due, then deals with the ones past the
+// retention. Each part leaves its own run record; the second is nil when the policy keeps every partition
+// or the table could not be read at all (that failure is on the first).
+func (h *PartitionPolicyHandler) runPolicy(ctx context.Context, policy model.PartitionPolicy, trigger string, actorID *uint64) (model.PartitionPolicyRun, *model.PartitionPolicyRun) {
+	run := model.PartitionPolicyRun{PolicyID: policy.ID, Action: model.PartitionPolicyActionCreate, TriggerKind: trigger, ActorID: actorID, StartedAt: h.now().UTC()}
 	if _, busy := h.running.LoadOrStore(policy.ID, struct{}{}); busy {
-		return finish(model.PartitionPolicyOutcomeBlocked, "already_running", "", "")
+		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeBlocked, "already_running", "", ""), nil
 	}
 	defer h.running.Delete(policy.ID)
 
 	if policy.ConnectionDeletedAt != nil {
-		return finish(model.PartitionPolicyOutcomeBlocked, partitionPolicyBlockConnectionGone, "", "")
+		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeBlocked, partitionPolicyBlockConnectionGone, "", ""), nil
 	}
 	target, err := h.open(ctx, policy.DBConnectionID)
 	if err != nil {
-		return finish(model.PartitionPolicyOutcomeFailed, "connect_failed", partitionPolicyErrorText(policy, model.DBCredentialRoleReadwrite, err), "")
+		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeFailed, "connect_failed", partitionPolicyErrorText(policy, model.DBCredentialRoleReadwrite, err), ""), nil
 	}
 	defer target.Close()
 
-	decision, err := h.inspect(ctx, target, policy)
+	decision, retention, err := h.inspect(ctx, target, policy)
 	if err != nil {
-		return finish(model.PartitionPolicyOutcomeFailed, "read_failed", partitionPolicyErrorText(policy, model.DBCredentialRoleReadwrite, err), "")
+		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeFailed, "read_failed", partitionPolicyErrorText(policy, model.DBCredentialRoleReadwrite, err), ""), nil
 	}
 	switch decision.Action {
 	case partitionPolicyActionNone:
-		return finish(model.PartitionPolicyOutcomeNoAction, "", "", "")
+		run = h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeNoAction, "", "", "")
 	case partitionPolicyActionBlocked:
-		return finish(model.PartitionPolicyOutcomeBlocked, decision.ReasonCode, "", "")
-	}
-
-	executeCtx, cancel := context.WithTimeout(ctx, partitionPolicyStatementTimeout)
-	defer cancel()
-	if err := target.Execute(executeCtx, decision.SQL, h.lockWaitSeconds(ctx)); err != nil {
-		reason := "execute_failed"
-		if isMySQLLockWaitTimeout(err) {
-			// Nothing changed; the table was busy. The next check tries again.
-			reason = "lock_wait_timeout"
+		run = h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeBlocked, decision.ReasonCode, "", "")
+	default:
+		if reason, message, ok := h.execute(ctx, target, policy, decision.SQL); !ok {
+			run = h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeFailed, reason, message, decision.SQL)
+		} else {
+			created := make([]string, 0, len(decision.Partitions))
+			for _, partition := range decision.Partitions {
+				created = append(created, partition.Name)
+			}
+			run = h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeExecuted, decision.Statement, strings.Join(created, ", "), decision.SQL)
 		}
-		return finish(model.PartitionPolicyOutcomeFailed, reason, partitionPolicyErrorText(policy, model.DBCredentialRoleReadwrite, err), decision.SQL)
 	}
-	created := make([]string, 0, len(decision.Partitions))
-	for _, partition := range decision.Partitions {
-		created = append(created, partition.Name)
+	if retention.Action == partitionRetentionActionOff {
+		return run, nil
 	}
-	return finish(model.PartitionPolicyOutcomeExecuted, decision.Statement, strings.Join(created, ", "), decision.SQL)
+	dropRun := h.runRetention(ctx, target, policy, retention, trigger, actorID, policy.RetentionAuto)
+	return run, &dropRun
+}
+
+// runRetention records what became of the partitions past the retention. It drops them only when allowed:
+// the policy says so itself (retention_auto), or a DBA confirmed exactly this list.
+func (h *PartitionPolicyHandler) runRetention(ctx context.Context, target partitionPolicyTarget, policy model.PartitionPolicy, retention partitionRetentionDecision, trigger string, actorID *uint64, allowed bool) model.PartitionPolicyRun {
+	run := model.PartitionPolicyRun{PolicyID: policy.ID, Action: model.PartitionPolicyActionDrop, TriggerKind: trigger, ActorID: actorID, StartedAt: h.now().UTC()}
+	names := strings.Join(retention.names(), ", ")
+	switch {
+	case retention.Action == partitionRetentionActionNone:
+		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeNoAction, "", "", "")
+	case retention.Action == partitionRetentionActionBlocked:
+		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeBlocked, retention.ReasonCode, "", "")
+	case !allowed:
+		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeAwaiting, "", names, retention.SQL)
+	}
+	if reason, message, ok := h.execute(ctx, target, policy, retention.SQL); !ok {
+		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeFailed, reason, message, retention.SQL)
+	}
+	return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeExecuted, model.PartitionPolicyActionDrop, names, retention.SQL)
 }
 
 func partitionPolicyErrorText(policy model.PartitionPolicy, role string, err error) string {
@@ -333,6 +378,20 @@ type partitionPolicyRequest struct {
 	LeadValue      int    `json:"lead_value"`
 	CreateCount    int    `json:"create_count"`
 	RunHour        *int   `json:"run_hour"`
+	// Retention: omitted means "keep every partition".
+	RetentionMode  string `json:"retention_mode"`
+	RetentionValue int    `json:"retention_value"`
+	RetentionUnit  string `json:"retention_unit"`
+	RetentionAuto  bool   `json:"retention_auto"`
+}
+
+// applyRetention copies the retention settings onto the policy; with retention off the rest is reset so a
+// stale "drop automatically" cannot come back when retention is switched on again.
+func (req partitionPolicyRequest) applyRetention(policy *model.PartitionPolicy) {
+	policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto = model.PartitionRetentionNone, 0, model.PartitionRetentionUnitDays, false
+	if req.RetentionMode == model.PartitionRetentionDrop {
+		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto = model.PartitionRetentionDrop, req.RetentionValue, req.RetentionUnit, req.RetentionAuto
+	}
 }
 
 func partitionPolicyError(w http.ResponseWriter, status int, code, message string) {
@@ -355,6 +414,8 @@ func partitionPolicyBlockMessage(reason string) string {
 		return "Subpartitioned tables are not supported yet. Maintain this table with a DDL ticket."
 	case partitionPolicyBlockIntervalUnknown:
 		return "The table has only one bounded partition, so the width of the next one would be a guess. Add a second partition with a DDL ticket first."
+	case partitionRetentionBlockDaysNeedTime:
+		return "This table is partitioned by its AUTO_INCREMENT id, which says nothing about age. Keep a number of partitions instead of a number of days."
 	case partitionPolicyBlockMaxValueHasRows:
 		return "The MAXVALUE partition already holds rows, so splitting it would move data. Split it with a DDL ticket (gh-ost / pt-osc for a large table); the policy resumes once MAXVALUE is empty."
 	}
@@ -379,6 +440,12 @@ func (h *PartitionPolicyHandler) validate(w http.ResponseWriter, req *partitionP
 		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_create_count", fmt.Sprintf("create_count must be between 1 and %d.", partitionPolicyMaxCreateCount))
 	case req.RunHour != nil && (*req.RunHour < 0 || *req.RunHour > 23):
 		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_run_hour", "run_hour must be between 0 and 23.")
+	case req.RetentionMode != "" && req.RetentionMode != model.PartitionRetentionNone && req.RetentionMode != model.PartitionRetentionDrop:
+		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_retention", `retention_mode must be "none" or "drop".`)
+	case req.RetentionMode == model.PartitionRetentionDrop && req.RetentionUnit != model.PartitionRetentionUnitDays && req.RetentionUnit != model.PartitionRetentionUnitPartitions:
+		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_retention", `retention_unit must be "days" or "partitions".`)
+	case req.RetentionMode == model.PartitionRetentionDrop && (req.RetentionValue < 1 || req.RetentionValue > partitionPolicyMaxRetention):
+		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_retention", fmt.Sprintf("retention_value must be between 1 and %d.", partitionPolicyMaxRetention))
 	default:
 		return true
 	}
@@ -399,19 +466,28 @@ func (h *PartitionPolicyHandler) allowConnection(w http.ResponseWriter, r *http.
 }
 
 // previewDecision reads the table live. A failure to reach or read it is answered here.
-func (h *PartitionPolicyHandler) previewDecision(w http.ResponseWriter, r *http.Request, policy model.PartitionPolicy) (partitionPolicyDecision, bool) {
+func (h *PartitionPolicyHandler) previewDecision(w http.ResponseWriter, r *http.Request, policy model.PartitionPolicy) (partitionPolicyDecision, partitionRetentionDecision, bool) {
 	target, err := h.open(r.Context(), policy.DBConnectionID)
 	if err != nil {
 		h.writeTargetError(w, policy, err)
-		return partitionPolicyDecision{}, false
+		return partitionPolicyDecision{}, partitionRetentionDecision{}, false
 	}
 	defer target.Close()
-	decision, err := h.inspect(r.Context(), target, policy)
+	decision, retention, err := h.inspect(r.Context(), target, policy)
 	if err != nil {
 		h.writeTargetError(w, policy, err)
-		return partitionPolicyDecision{}, false
+		return partitionPolicyDecision{}, partitionRetentionDecision{}, false
 	}
-	return decision, true
+	return decision, retention, true
+}
+
+// retentionRefusal answers a retention setting the table cannot honour (days on an id-partitioned table).
+func retentionRefusal(w http.ResponseWriter, retention partitionRetentionDecision) bool {
+	if retention.Action == partitionRetentionActionBlocked && retention.ReasonCode == partitionRetentionBlockDaysNeedTime {
+		partitionPolicyError(w, http.StatusUnprocessableEntity, retention.ReasonCode, partitionPolicyBlockMessage(retention.ReasonCode))
+		return true
+	}
+	return false
 }
 
 func (h *PartitionPolicyHandler) writeTargetError(w http.ResponseWriter, policy model.PartitionPolicy, err error) {
@@ -462,14 +538,18 @@ func (h *PartitionPolicyHandler) Preview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	policy := model.PartitionPolicy{DBConnectionID: req.DBConnectionID, DatabaseName: req.DatabaseName, TableName: req.TableName, LeadValue: req.LeadValue, CreateCount: req.CreateCount}
+	req.applyRetention(&policy)
 	if conn, err := h.dbConns.GetByID(r.Context(), req.DBConnectionID); err == nil && conn != nil {
 		policy.ConnectionName = conn.Name
 	}
-	decision, ok := h.previewDecision(w, r, policy)
+	decision, retention, ok := h.previewDecision(w, r, policy)
 	if !ok {
 		return
 	}
-	response := map[string]any{"decision": decision}
+	response := map[string]any{"decision": decision, "retention": retention}
+	if retention.Action == partitionRetentionActionBlocked {
+		response["retention_message"] = partitionPolicyBlockMessage(retention.ReasonCode)
+	}
 	if decision.Action == partitionPolicyActionBlocked {
 		response["blocked_message"] = partitionPolicyBlockMessage(decision.ReasonCode)
 		response["can_save"] = !partitionPolicyBlockIsStructural(decision.ReasonCode)
@@ -498,13 +578,17 @@ func (h *PartitionPolicyHandler) Create(w http.ResponseWriter, r *http.Request) 
 	if req.RunHour != nil {
 		policy.RunHour = *req.RunHour
 	}
+	req.applyRetention(&policy)
 	// A policy for a table the platform cannot maintain would only ever report "blocked".
-	decision, ok := h.previewDecision(w, r, policy)
+	decision, retention, ok := h.previewDecision(w, r, policy)
 	if !ok {
 		return
 	}
 	if decision.Action == partitionPolicyActionBlocked && partitionPolicyBlockIsStructural(decision.ReasonCode) {
 		partitionPolicyError(w, http.StatusUnprocessableEntity, decision.ReasonCode, partitionPolicyBlockMessage(decision.ReasonCode))
+		return
+	}
+	if retentionRefusal(w, retention) {
 		return
 	}
 	policy.KeyKind = decision.Kind
@@ -573,6 +657,11 @@ func (h *PartitionPolicyHandler) Update(w http.ResponseWriter, r *http.Request) 
 	if req.RunHour != nil {
 		policy.RunHour = *req.RunHour
 	}
+	req.applyRetention(policy)
+	if policy.RetentionMode == model.PartitionRetentionDrop && policy.RetentionUnit == model.PartitionRetentionUnitDays && policy.KeyKind != partitionKindTime {
+		partitionPolicyError(w, http.StatusUnprocessableEntity, partitionRetentionBlockDaysNeedTime, partitionPolicyBlockMessage(partitionRetentionBlockDaysNeedTime))
+		return
+	}
 	if _, err := h.repo.Update(r.Context(), *policy, partitionPolicySkipDay(h.now(), policy.RunHour)); err != nil {
 		partitionPolicyError(w, http.StatusInternalServerError, "update_failed", "update partition policy failed")
 		return
@@ -601,10 +690,78 @@ func (h *PartitionPolicyHandler) Run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actorID := middleware.UserIDFromCtx(r.Context())
-	run := h.runPolicy(r.Context(), *policy, model.PartitionPolicyTriggerManual, &actorID)
+	run, dropRun := h.runPolicy(r.Context(), *policy, model.PartitionPolicyTriggerManual, &actorID)
 	name := h.actorName(r.Context(), &actorID)
 	run.ActorName = &name
-	jsonOK(w, run)
+	if dropRun != nil {
+		dropRun.ActorName = &name
+	}
+	jsonOK(w, struct {
+		model.PartitionPolicyRun
+		DropRun *model.PartitionPolicyRun `json:"drop_run,omitempty"`
+	}{run, dropRun})
+}
+
+// POST /dba-tools/partition-policies/{id}/drop-expired: a DBA confirms the drop of the partitions past the
+// retention. The body names the partitions they were shown; the table is read again and the drop only runs
+// when that is still exactly the list, so nothing is dropped that the DBA did not see.
+func (h *PartitionPolicyHandler) DropExpired(w http.ResponseWriter, r *http.Request) {
+	policy, ok := h.loadPolicy(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Partitions []string `json:"partitions"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || len(req.Partitions) == 0 {
+		partitionPolicyError(w, http.StatusBadRequest, "invalid_request", "partitions is required: the names of the partitions to drop, as shown in the preview.")
+		return
+	}
+	if policy.RetentionMode != model.PartitionRetentionDrop {
+		partitionPolicyError(w, http.StatusConflict, "retention_off", "This policy keeps every partition. Set a retention first.")
+		return
+	}
+	actorID := middleware.UserIDFromCtx(r.Context())
+	run, err := h.confirmDrop(r.Context(), *policy, req.Partitions, actorID)
+	switch {
+	case errors.Is(err, errPartitionPolicyBusy):
+		partitionPolicyError(w, http.StatusConflict, "already_running", "A check of this policy is running. Try again in a moment.")
+	case errors.Is(err, errPartitionPolicyExpiredSetChanged):
+		partitionPolicyError(w, http.StatusConflict, partitionRetentionExpiredSetChanged, "The partitions past the retention are no longer the ones you confirmed. Nothing was dropped; review the current list and confirm again.")
+	case err != nil:
+		h.writeTargetError(w, *policy, err)
+	default:
+		name := h.actorName(r.Context(), &actorID)
+		run.ActorName = &name
+		jsonOK(w, run)
+	}
+}
+
+var (
+	errPartitionPolicyBusy              = errors.New("a check of this policy is running")
+	errPartitionPolicyExpiredSetChanged = errors.New("the partitions past the retention changed")
+)
+
+// confirmDrop reads the table again and drops the partitions past the retention only when they are exactly
+// the confirmed ones. Any other error is a failure to reach or read the table.
+func (h *PartitionPolicyHandler) confirmDrop(ctx context.Context, policy model.PartitionPolicy, confirmed []string, actorID uint64) (model.PartitionPolicyRun, error) {
+	if _, busy := h.running.LoadOrStore(policy.ID, struct{}{}); busy {
+		return model.PartitionPolicyRun{}, errPartitionPolicyBusy
+	}
+	defer h.running.Delete(policy.ID)
+	target, err := h.open(ctx, policy.DBConnectionID)
+	if err != nil {
+		return model.PartitionPolicyRun{}, err
+	}
+	defer target.Close()
+	_, retention, err := h.inspect(ctx, target, policy)
+	if err != nil {
+		return model.PartitionPolicyRun{}, err
+	}
+	if retention.Action != partitionRetentionActionDrop || strings.Join(retention.names(), ",") != strings.Join(confirmed, ",") {
+		return model.PartitionPolicyRun{}, errPartitionPolicyExpiredSetChanged
+	}
+	return h.runRetention(ctx, target, policy, retention, model.PartitionPolicyTriggerManual, &actorID, true), nil
 }
 
 func (h *PartitionPolicyHandler) Runs(w http.ResponseWriter, r *http.Request) {
@@ -628,6 +785,7 @@ func (h *PartitionPolicyHandler) auditChange(r *http.Request, action string, id 
 	_ = h.audit.Log(r.Context(), repository.AuditEntry{
 		ActorID: &actorID, ActorName: h.actorName(r.Context(), &actorID), ActionType: action, ResourceType: "partition_policy", ResourceID: &id, IPAddress: clientIP(r),
 		Details: map[string]any{"db_connection_id": policy.DBConnectionID, "database": policy.DatabaseName, "table": policy.TableName, "enabled": policy.Enabled,
-			"lead_value": policy.LeadValue, "create_count": policy.CreateCount, "run_hour": policy.RunHour},
+			"lead_value": policy.LeadValue, "create_count": policy.CreateCount, "run_hour": policy.RunHour,
+			"retention_mode": policy.RetentionMode, "retention_value": policy.RetentionValue, "retention_unit": policy.RetentionUnit, "retention_auto": policy.RetentionAuto},
 	})
 }

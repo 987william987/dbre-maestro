@@ -284,7 +284,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 
 | API | Gate |
 |---|---|
-| `/api/dba-tools/partition-policies/*` | `partition_policies.read`（清單、執行紀錄）／`partition_policies.manage`（預覽、建立、修改、刪除、立刻檢查）+ 該連線的 DB Scope。平台以讀寫帳號直接執行 `ALTER TABLE`，不經過工單。見 [分區策略](partition-policies.md) |
+| `/api/dba-tools/partition-policies/*` | `partition_policies.read`（清單、執行紀錄）／`partition_policies.manage`（預覽、建立、修改、刪除、立刻檢查、確認刪除過期分區）+ 該連線的 DB Scope。平台以讀寫帳號直接執行 `ALTER TABLE`，不經過工單。見 [分區策略](partition-policies.md) |
 | `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output；pt-archiver 版本同樣取自 image build 時寫入的 `PERCONA_TOOLKIT_VERSION`，不在請求中啟動工具 |
 | `GET /api/dba-tools/data-archive/connections`、`/connections/{connectionID}/databases`、`/connections/{connectionID}/tables?database=`、`/connections/{connectionID}/indexes?database=&table=` | `data_archive.read` + DB Scope；任務表單用的 MySQL metadata（不需 Table Schema 權限）；indexes 回傳各 index 是否 unique 與欄位 |
 | `POST /api/dba-tools/data-archive/preview` | `data_archive.execute` + source（跨實例時含 dest）DB Scope；功能旗標關閉或 pt-archiver 不可用回 409。以 readonly credential 檢查 MySQL 8.0、PK、WHERE 標準化與 dest 相容性，以 readwrite credential 執行 `pt-archiver --dry-run`，回傳標準化條件、dry-run 語句、第一批 SELECT 的 EXPLAIN、整體預估列數與 10 分鐘一次性 token；驗證失敗回 422 與 stable code。帶 `task_id` 時為修改既有任務：dest 未變更不要求為空；dest 已被其他任務佔用回 `dest_owned` |

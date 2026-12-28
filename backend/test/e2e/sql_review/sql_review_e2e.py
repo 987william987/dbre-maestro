@@ -1580,6 +1580,65 @@ def group_m():
           [] if (s1, b1.get("code")) == (422, "not_range") and "RANGE" in b1.get("error", "") and (s2, b2.get("code")) == (409, "policy_exists") and (s3, b3.get("code")) == (422, "table_missing")
           else [f"LIST: {s1} {b1}; duplicate: {s2} {b2}; not partitioned: {s3} {b3}"])
 
+    # ---- 保留：刪除超過保留期限的分區。刪除就是刪資料，預設要 DBA 確認，而且只能刪 DBA 看到的那一份清單。
+    offsets = list(range(-5, 3))  # 每月一個分區：五個月前到兩個月後
+    keep_parts = ", ".join(f"PARTITION p{month_start(o - 1):%Y%m} VALUES LESS THAN ('{month_start(o)}')" for o in offsets)
+    all_names = [f"p{month_start(o - 1):%Y%m}" for o in offsets]
+    cutoff = datetime.datetime.utcnow() - datetime.timedelta(days=90)
+    by_age = [f"p{month_start(o - 1):%Y%m}" for o in offsets if datetime.datetime.combine(month_start(o), datetime.time()) <= cutoff]
+    closed = [f"p{month_start(o - 1):%Y%m}" for o in offsets if o <= 0]
+    target_sql(f"""USE {DB}; DROP TABLE IF EXISTS pp_keep, pp_keepauto;
+        CREATE TABLE pp_keep (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'id', d DATE NOT NULL COMMENT 'd', PRIMARY KEY (id, d)) COMMENT 'k' PARTITION BY RANGE COLUMNS (d) ({keep_parts});
+        INSERT INTO pp_keep (d) VALUES ('{month_start(-6)}'), ('{month_start(-5)}'), ('{today}');
+        CREATE TABLE pp_keepauto LIKE pp_keep;
+        INSERT INTO pp_keepauto (d) VALUES ('{month_start(-6)}'), ('{today}');""")
+
+    def keeping(table, value, unit, auto):
+        return {**policy(table, 30, 1), "retention_mode": "drop", "retention_value": value, "retention_unit": unit, "retention_auto": auto}
+
+    problems = []
+    s, preview = call("POST", f"{base}/preview", keeping("pp_keep", 90, "days", False))
+    shown = [p["name"] for p in ((preview or {}).get("retention") or {}).get("partitions") or []]
+    if s != 200 or shown != by_age or len(by_age) < 2:
+        problems.append(f"preview HTTP {s} retention={shown}, want {by_age}")
+    s, created = call("POST", f"{base}/", keeping("pp_keep", 90, "days", False))
+    keep_id = created.get("id")
+    s, run = call("POST", f"{base}/{keep_id}/run")
+    drop_run = (run or {}).get("drop_run") or {}
+    if drop_run.get("outcome") != "awaiting_confirmation" or target_partitions("pp_keep").split() != all_names:
+        problems.append(f"daily check without retention_auto must only report: drop_run={drop_run} partitions={target_partitions('pp_keep')!r}")
+    listed = next((item for item in call("GET", f"{base}/")[1].get("items", []) if item["id"] == keep_id), {})
+    if (listed.get("last_drop_run") or {}).get("outcome") != "awaiting_confirmation":
+        problems.append(f"list last_drop_run={listed.get('last_drop_run')}")
+    check("M9 保留預設需要確認：每日檢查只列出過期的分區，不刪除", problems)
+
+    # 確認的清單和資料表目前會被刪的不一樣（少一個）：拒絕，什麼都不刪。
+    s, b = call("POST", f"{base}/{keep_id}/drop-expired", {"partitions": by_age[:-1]})
+    refused = (s, b.get("code")) == (409, "expired_set_changed") and target_partitions("pp_keep").split() == all_names
+    s2, run = call("POST", f"{base}/{keep_id}/drop-expired", {"partitions": by_age})
+    left = target_partitions("pp_keep").split()
+    rows = target_sql(f"SELECT COUNT(*) FROM {DB}.pp_keep")
+    check("M10 確認刪除：清單不符時拒絕；相符時只刪那幾個分區，其餘資料不動",
+          [] if refused and s2 == 200 and run.get("outcome") == "executed" and left == all_names[len(by_age):] and rows == "1"
+          else [f"mismatch: HTTP {s} {b} | confirm: HTTP {s2} {run} | left={left} want {all_names[len(by_age):]} rows={rows}"])
+
+    # 開了自動刪除的策略：檢查時直接刪；正在寫入的分區與之後的分區一定留著。
+    s, created = call("POST", f"{base}/", keeping("pp_keepauto", 2, "partitions", True))
+    s2, run = call("POST", f"{base}/{created.get('id')}/run")
+    drop_run = (run or {}).get("drop_run") or {}
+    left = target_partitions("pp_keepauto").split()
+    check("M11 自動刪除：只留最近 2 個已結束的分區，正在寫入與之後的分區不受影響",
+          [] if s == 201 and s2 == 200 and drop_run.get("outcome") == "executed" and left == all_names[len(closed) - 2:] and target_sql(f"SELECT COUNT(*) FROM {DB}.pp_keepauto") == "1"
+          else [f"create HTTP {s} {created}; run HTTP {s2} drop_run={drop_run}; left={left} want {all_names[len(closed) - 2:]}"])
+
+    # 依自增主鍵分區的表，ID 沒有時間含義：不能用天數設定保留。
+    s, b = call("POST", f"{base}/preview", keeping("pp_id", 30, "days", False))
+    pid = next((item["id"] for item in call("GET", f"{base}/")[1].get("items", []) if item["table_name"] == "pp_id" and item["db_connection_id"] == connection_id), 0)
+    s2, b2 = call("PUT", f"{base}/{pid}", {"enabled": True, "lead_value": 1, "create_count": 2, "run_hour": 3, "retention_mode": "drop", "retention_value": 30, "retention_unit": "days", "retention_auto": False})
+    check("M12 自增主鍵分區表不能以天數設定保留，並說明改用分區數",
+          [] if s == 200 and (b.get("retention") or {}).get("reason_code") == "retention_days_needs_time_key" and (s2, b2.get("code")) == (422, "retention_days_needs_time_key")
+          else [f"preview HTTP {s} retention={b.get('retention')}; update HTTP {s2} {b2}"])
+
     # 人工提工單做同一件事時，執行計畫也要選原生：只切開空的 MAXVALUE 分區不搬動資料，交給 gh-ost 會白抄整張表。
     sql = f"ALTER TABLE pp_max REORGANIZE PARTITION pmax INTO (PARTITION p{day(3):%Y%m%d} VALUES LESS THAN (TO_DAYS('{day(4)}')), PARTITION pmax VALUES LESS THAN MAXVALUE)"
     s, b = create_ticket("M7 empty maxvalue split", "ddl", sql)

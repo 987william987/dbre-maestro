@@ -1,7 +1,7 @@
 # 分區策略（Partition Policies）
 
-替已經是分區表的 MySQL 資料表設定策略：最後一個分區快用完時，平台自動建立接下來的分區。
-入口在「DBA 工具 › 分區管理」。保留與刪除舊分區尚未提供。
+替已經是分區表的 MySQL 資料表設定策略：最後一個分區快用完時，平台自動建立接下來的分區；也可以設定保留期限，刪除過期的舊分區。
+入口在「DBA 工具 › 分區管理」。把舊分區換出成獨立資料表（EXCHANGE）尚未提供。
 
 ## 平台做什麼
 
@@ -37,6 +37,29 @@
 - **名稱**：依最後幾個分區的名稱推算，接續同一套規則，例如 `p202612` → `p202701`、`part_2027_01`（以上界命名）→ `part_2027_02`、`p009` → `p010`。推不出規律時使用平台預設（以分區開始時間命名，如 `p202701`），預覽會標示 `name_inferred: false`。
 - **語句**：沒有 `MAXVALUE` 分區用 `ADD PARTITION`；有的話用 `REORGANIZE PARTITION <maxvalue> INTO (...)` 把它切開，`MAXVALUE` 分區保留在最後。
 
+## 保留與刪除舊分區
+
+每條策略可以選擇「全部保留」（預設）或「刪除超過保留期限的分區」。每日檢查先建立分區，再處理保留，兩部分各留一筆執行紀錄（`action` 為 `create`／`drop`）。
+
+| 欄位 | 說明 |
+|---|---|
+| `retention_mode` | `none`（預設，不刪除）或 `drop` |
+| `retention_unit`＝`days` | 整個分區的資料都早於 `retention_value` 天（上界 ≤ 現在 − N 天）才算過期。只適用分區鍵是時間的表 |
+| `retention_unit`＝`partitions` | 只保留最近 `retention_value` 個**已結束**的分區，更早的算過期。時間型與自增主鍵型都適用 |
+| `retention_auto` | `false`（預設）：平台只列出過期的分區，等 DBA 確認。`true`：每日檢查時直接執行 `DROP PARTITION` |
+
+「已結束」的分區：時間型是上界已經過去；自增主鍵型是 `AUTO_INCREMENT` 已經到達或超過上界。**正在寫入的分區、之後的分區、`MAXVALUE` 分區，以及資料表最新的一個分區永遠不會被刪除。**
+
+確認流程（`retention_auto = false`）：
+
+1. 每日檢查發現過期的分區時，記錄一筆 `awaiting_confirmation`（`message` 是分區名稱、`sql_text` 是語句），不執行任何語句。清單的狀態篩選「有分區待確認刪除」可以找出這些策略。
+2. DBA 在策略面板看到過期分區的清單（名稱、上界、MySQL 估計的列數）與語句，按「確認刪除」。
+3. 平台重新讀取資料表，**只有當過期的分區和 DBA 確認的清單完全相同時才執行**；不同則回 `409 expired_set_changed`，什麼都不刪。
+
+「立刻檢查」對 `retention_auto = true` 的策略會直接刪除，確認視窗會說明。刪除與建立一樣設定 `lock_wait_timeout`，等不到鎖就放棄。
+
+依自增主鍵分區的表不能用 `days`：預覽的 `retention.reason_code` 與儲存時的錯誤代碼都是 `retention_days_needs_time_key`（`422`）。
+
 ## 平台不會自己處理的情況
 
 | `reason_code` | 情況 | 處理方式 |
@@ -63,9 +86,12 @@ Base：`/api/dba-tools/partition-policies`。需要對該連線有 DB Scope。
 | `POST /` | `partition_policies.manage` | 建立。同一張表已有策略回 `409 policy_exists`；無法維護的表回 `422` 與原因代碼 |
 | `PUT /{id}` | `partition_policies.manage` | 修改 `lead_value`、`create_count`、`run_hour`、`enabled` |
 | `DELETE /{id}` | `partition_policies.manage` | 刪除策略與其執行紀錄；已建立的分區不受影響 |
-| `POST /{id}/run` | `partition_policies.manage` | 立刻檢查一次，需要時直接執行。回傳這次的執行紀錄 |
+| `POST /{id}/run` | `partition_policies.manage` | 立刻檢查一次，需要時直接執行。回傳建立部分的執行紀錄；有設定保留時另帶 `drop_run` |
+| `POST /{id}/drop-expired` | `partition_policies.manage` | 確認刪除過期的分區。body `{"partitions": [...]}` 是預覽顯示的名稱；與目前過期的分區不同時回 `409 expired_set_changed` |
 
-執行紀錄的 `outcome`：`no_action`（分區足夠）、`executed`（已執行，`message` 是建立的分區名稱、`sql_text` 是語句）、`blocked`、`failed`。
+執行紀錄的 `outcome`：`no_action`（分區足夠／沒有過期的分區）、`executed`（已執行，`message` 是建立或刪除的分區名稱、`sql_text` 是語句）、`awaiting_confirmation`（有過期的分區等待確認）、`blocked`、`failed`。`no_action` 與 `awaiting_confirmation` 不寫入稽核日誌。
+
+預覽（`POST /preview`）的請求可帶保留設定，回應多一個 `retention`：`action`（`off`／`none`／`drop`／`blocked`）、`partitions`（名稱、上界、估計列數）、`sql`、`closed`（已結束的分區數）、`kept`。
 
 連不上目標庫與帳號被拒的回應沿用[統一的連線失敗回應](backend-api-and-permissions.md)（`424 target_unreachable`、`422 target_account_rejected`）。
 
@@ -76,4 +102,5 @@ Base：`/api/dba-tools/partition-policies`。需要對該連線有 DB Scope。
 ## 資料表
 
 - `partition_policies`：每張表一筆（`uk_partition_policies_table`）。`key_kind` 是建立當下判斷的分區鍵類型（`time`／`auto_increment`），決定 `lead_value` 的單位。
-- `partition_policy_runs`：執行紀錄，隨策略刪除。
+- `partition_policy_runs`：執行紀錄，隨策略刪除。`action` 區分建立與刪除（migration `120`）。
+- 保留設定在 `partition_policies` 的 `retention_mode`、`retention_value`、`retention_unit`、`retention_auto`（migration `120`）。

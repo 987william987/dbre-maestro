@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { listDBPartitionSnapshots } from '@/modules/db-metadata/api'
 import {
-  createPartitionPolicy, deletePartitionPolicy, listPartitionPolicies, listPartitionPolicyRuns, previewPartitionPolicy, runPartitionPolicy, updatePartitionPolicy,
-  type PartitionPolicy, type PartitionPolicyPreview, type PartitionPolicyRun,
+  createPartitionPolicy, deletePartitionPolicy, dropExpiredPartitions, listPartitionPolicies, listPartitionPolicyRuns, previewPartitionPolicy, runPartitionPolicy, updatePartitionPolicy,
+  type PartitionPolicy, type PartitionPolicyPreview, type PartitionPolicyRun, type PartitionRetentionInput,
 } from '@/modules/partition-policies/api'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
@@ -26,16 +26,21 @@ import { useDismissablePanel } from '@/shared/ui/useDismissablePanel'
 
 type PanelState = { mode: 'create' } | { mode: 'edit'; policy: PartitionPolicy } | null
 type PanelTab = 'settings' | 'runs'
-type Draft = { table: string; lead: string; count: string; runHour: string; enabled: boolean }
-type ConfirmState = { kind: 'run' | 'delete'; policy: PartitionPolicy } | null
+type Draft = { table: string; lead: string; count: string; runHour: string; enabled: boolean; retention: 'none' | 'drop'; keep: string; keepUnit: 'days' | 'partitions'; autoDrop: boolean }
+type ConfirmState = { kind: 'run' | 'delete'; policy: PartitionPolicy } | { kind: 'drop'; policy: PartitionPolicy; names: string[] } | null
 
-const EMPTY_DRAFT: Draft = { table: '', lead: '30', count: '3', runHour: '3', enabled: true }
+const EMPTY_DRAFT: Draft = { table: '', lead: '30', count: '3', runHour: '3', enabled: true, retention: 'none', keep: '90', keepUnit: 'days', autoDrop: false }
+
+function retentionOf(policy: PartitionPolicy): PartitionRetentionInput {
+  return { retention_mode: policy.retention_mode, retention_value: policy.retention_value, retention_unit: policy.retention_unit, retention_auto: policy.retention_auto }
+}
 
 const OUTCOME_TONE: Record<PartitionPolicyRun['outcome'], string> = {
   executed: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
   no_action: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
   blocked: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
   failed: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+  awaiting_confirmation: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300',
 }
 
 function tableKey(connectionID: number, database: string, table: string) {
@@ -82,7 +87,8 @@ export function PartitionPoliciesPage() {
     return policies.filter((policy) => {
       if (needle && !`${policy.connection_name} ${policy.database_name}.${policy.table_name}`.toLowerCase().includes(needle)) return false
       if (stateFilter === 'enabled' || stateFilter === 'disabled') return policy.enabled === (stateFilter === 'enabled')
-      if (stateFilter === 'attention') return policy.last_run?.outcome === 'blocked' || policy.last_run?.outcome === 'failed'
+      if (stateFilter === 'attention') return [policy.last_run?.outcome, policy.last_drop_run?.outcome].some((outcome) => outcome === 'blocked' || outcome === 'failed')
+      if (stateFilter === 'awaiting') return policy.last_drop_run?.outcome === 'awaiting_confirmation'
       return true
     })
   }, [keyword, policies, stateFilter])
@@ -111,7 +117,8 @@ export function PartitionPoliciesPage() {
   }
 
   function openEdit(policy: PartitionPolicy) {
-    setDraft({ table: tableKey(policy.db_connection_id, policy.database_name, policy.table_name), lead: String(policy.lead_value), count: String(policy.create_count), runHour: String(policy.run_hour), enabled: policy.enabled })
+    setDraft({ table: tableKey(policy.db_connection_id, policy.database_name, policy.table_name), lead: String(policy.lead_value), count: String(policy.create_count), runHour: String(policy.run_hour), enabled: policy.enabled,
+      retention: policy.retention_mode, keep: policy.retention_mode === 'drop' ? String(policy.retention_value) : EMPTY_DRAFT.keep, keepUnit: policy.retention_mode === 'drop' ? policy.retention_unit : policy.key_kind === 'time' ? 'days' : 'partitions', autoDrop: policy.retention_auto })
     setPanelTab('settings')
     setPanelError('')
     setPanel({ mode: 'edit', policy })
@@ -136,11 +143,20 @@ export function PartitionPoliciesPage() {
 
   const lead = Number(draft.lead)
   const count = Number(draft.count)
-  const numbersValid = Number.isInteger(lead) && lead >= 1 && lead <= 3650 && Number.isInteger(count) && count >= 1 && count <= 24
+  const keep = Number(draft.keep)
+  const numbersValid = Number.isInteger(lead) && lead >= 1 && lead <= 3650 && Number.isInteger(count) && count >= 1 && count <= 24 && (draft.retention === 'none' || (Number.isInteger(keep) && keep >= 1 && keep <= 3650))
   const editing = panel?.mode === 'edit' ? panel.policy : null
+  // With retention off the other retention fields mean nothing and are sent as their resting values.
+  const retentionInput = useMemo<PartitionRetentionInput>(
+    () => (draft.retention === 'drop' ? { retention_mode: 'drop', retention_value: keep, retention_unit: draft.keepUnit, retention_auto: draft.autoDrop } : { retention_mode: 'none', retention_value: 0, retention_unit: 'days', retention_auto: false }),
+    [draft.autoDrop, draft.keepUnit, draft.retention, keep],
+  )
   const dirty = editing
-    ? editing.lead_value !== lead || editing.create_count !== count || String(editing.run_hour) !== draft.runHour || editing.enabled !== draft.enabled
+    ? editing.lead_value !== lead || editing.create_count !== count || String(editing.run_hour) !== draft.runHour || editing.enabled !== draft.enabled ||
+      editing.retention_mode !== retentionInput.retention_mode || (retentionInput.retention_mode === 'drop' && (editing.retention_value !== retentionInput.retention_value || editing.retention_unit !== retentionInput.retention_unit || editing.retention_auto !== retentionInput.retention_auto))
     : undefined
+  // Bumped after a confirmed drop so the preview reads the table again.
+  const [previewTick, setPreviewTick] = useState(0)
 
   // Preview what the policy would do, read from the table itself, a moment after the inputs settle.
   const previewSeq = useRef(0)
@@ -152,12 +168,12 @@ export function PartitionPoliciesPage() {
     const seq = ++previewSeq.current
     setPreview((current) => ({ ...current, loading: true, error: '' }))
     const timer = window.setTimeout(() => {
-      previewPartitionPolicy({ ...splitTableKey(draft.table), lead_value: lead, create_count: count })
+      previewPartitionPolicy({ ...splitTableKey(draft.table), lead_value: lead, create_count: count, ...retentionInput })
         .then((data) => seq === previewSeq.current && setPreview({ loading: false, data, error: '' }))
         .catch((error) => seq === previewSeq.current && setPreview({ loading: false, data: null, error: errorMessage(error, t('partitionPoliciesPage.errors.preview')) }))
     }, 400)
     return () => window.clearTimeout(timer)
-  }, [canManage, count, draft.table, lead, numbersValid, panel, t])
+  }, [canManage, count, draft.table, lead, numbersValid, panel, previewTick, retentionInput, t])
 
   const dismiss = useDismissablePanel({ open: panel !== null, onClose: closePanel, busy: saving, dirty })
 
@@ -167,7 +183,7 @@ export function PartitionPoliciesPage() {
     setSaving(true)
     setPanelError('')
     try {
-      const settings = { enabled: draft.enabled, lead_value: lead, create_count: count, run_hour: Number(draft.runHour) }
+      const settings = { enabled: draft.enabled, lead_value: lead, create_count: count, run_hour: Number(draft.runHour), ...retentionInput }
       if (panel.mode === 'create') {
         await createPartitionPolicy({ ...splitTableKey(draft.table), ...settings })
         pushToast(t('partitionPoliciesPage.messages.created'), 'success')
@@ -192,11 +208,19 @@ export function PartitionPoliciesPage() {
         await deletePartitionPolicy(confirm.policy.id)
         pushToast(t('partitionPoliciesPage.messages.deleted'), 'success')
         closePanel()
+      } else if (confirm.kind === 'drop') {
+        const run = await dropExpiredPartitions(confirm.policy.id, confirm.names)
+        pushToast(runSummary(run), run.outcome === 'failed' ? 'error' : 'success', run.outcome === 'failed' ? { placement: 'center', durationMs: 4200 } : undefined)
+        setRuns((current) => ({ loading: false, items: [run, ...current.items] }))
+        setPreviewTick((tick) => tick + 1)
       } else {
-        const run = await runPartitionPolicy(confirm.policy.id)
-        pushToast(t(`partitionPoliciesPage.outcomes.${run.outcome}`) + (run.outcome === 'executed' && run.message ? `: ${run.message}` : ''), run.outcome === 'failed' ? 'error' : run.outcome === 'blocked' ? 'info' : 'success')
+        const { drop_run: dropRun, ...run } = await runPartitionPolicy(confirm.policy.id)
+        const results = [run, ...(dropRun && dropRun.outcome !== 'no_action' ? [dropRun] : [])]
+        const worst = results.some((item) => item.outcome === 'failed') ? 'error' : results.some((item) => item.outcome === 'blocked') ? 'info' : 'success'
+        pushToast(results.map((item) => `${t(`partitionPoliciesPage.outcomes.${item.outcome}`)}${item.outcome === 'no_action' ? '' : `: ${runSummary(item)}`}`).join(' · '), worst)
         if (editing?.id === confirm.policy.id) {
-          setRuns((current) => ({ loading: false, items: [run, ...current.items] }))
+          setRuns((current) => ({ loading: false, items: [...(dropRun ? [dropRun] : []), run, ...current.items] }))
+          setPreviewTick((tick) => tick + 1)
         }
       }
       setConfirm(null)
@@ -211,7 +235,7 @@ export function PartitionPoliciesPage() {
 
   async function toggleEnabled(policy: PartitionPolicy, enabled: boolean) {
     try {
-      await updatePartitionPolicy(policy.id, { enabled, lead_value: policy.lead_value, create_count: policy.create_count, run_hour: policy.run_hour })
+      await updatePartitionPolicy(policy.id, { enabled, lead_value: policy.lead_value, create_count: policy.create_count, run_hour: policy.run_hour, ...retentionOf(policy) })
       await policiesQuery.reload()
     } catch (error) {
       pushToast(errorMessage(error, t('partitionPoliciesPage.errors.save')), 'error')
@@ -242,9 +266,19 @@ export function PartitionPoliciesPage() {
   // Bounds are the table's own values with no time zone: show them as written, not shifted to the viewer's zone.
   const boundText = (iso: string) => (iso.slice(11, 16) === '00:00' ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${iso.slice(11, 16)}`)
   const reasonText = (code?: string | null) => (code ? t(`partitionPoliciesPage.reasons.${code}`, { defaultValue: code }) : '')
-  const runSummary = (run: PartitionPolicyRun) =>
-    run.outcome === 'executed' ? t('partitionPoliciesPage.runs.created', { names: run.message ?? '' }) : run.outcome === 'no_action' ? t('partitionPoliciesPage.runs.noAction') : [reasonText(run.reason_code), run.message].filter(Boolean).join(' — ')
+  const runSummary = (run: PartitionPolicyRun) => {
+    const drop = run.action === 'drop'
+    if (run.outcome === 'executed') return t(drop ? 'partitionPoliciesPage.runs.dropped' : 'partitionPoliciesPage.runs.created', { names: run.message ?? '' })
+    if (run.outcome === 'awaiting_confirmation') return t('partitionPoliciesPage.runs.awaiting', { names: run.message ?? '' })
+    if (run.outcome === 'no_action') return t(drop ? 'partitionPoliciesPage.runs.noDrop' : 'partitionPoliciesPage.runs.noAction')
+    return [reasonText(run.reason_code), run.message].filter(Boolean).join(' — ')
+  }
+  const retentionText = (policy: PartitionPolicy) =>
+    policy.retention_mode === 'drop'
+      ? `${t(`partitionPoliciesPage.retention.keep_${policy.retention_unit}`, { count: policy.retention_value })} · ${t(policy.retention_auto ? 'partitionPoliciesPage.retention.autoShort' : 'partitionPoliciesPage.retention.confirmShort')}`
+      : t('partitionPoliciesPage.retention.keepAll')
   const decision = preview.data?.decision
+  const retention = draft.retention === 'drop' ? preview.data?.retention : undefined
   const draftKind = editing?.key_kind ?? kindOf(draft.table, decision?.kind === 'time' || decision?.kind === 'auto_increment' ? decision.kind : undefined)
   const error = policiesQuery.error ? errorMessage(policiesQuery.error, t('partitionPoliciesPage.errors.load')) : ''
   // Saving never starts a check: once today's hour has come (Asia/Taipei), the next check is tomorrow's.
@@ -262,7 +296,7 @@ export function PartitionPoliciesPage() {
           className="w-[190px] shrink-0"
           value={stateFilter}
           onChange={setStateFilter}
-          options={['', 'enabled', 'disabled', 'attention'].map((value) => ({ value, label: t(`partitionPoliciesPage.states.${value || 'all'}`) }))}
+          options={['', 'enabled', 'disabled', 'attention', 'awaiting'].map((value) => ({ value, label: t(`partitionPoliciesPage.states.${value || 'all'}`) }))}
         />
         <p className="shrink-0 whitespace-nowrap px-1 text-[12px] text-muted">{t('partitionPoliciesPage.count', { shown: shown.length, total: policies.length })}</p>
         {canManage ? (
@@ -303,7 +337,10 @@ export function PartitionPoliciesPage() {
                       {policy.connection_deleted_at ? <span className="ml-2 text-[11px] text-danger">{t('partitionPoliciesPage.connectionDeleted')}</span> : null}
                     </DataTableCell>
                     <DataTableCell className="whitespace-nowrap font-mono text-ink">{policy.database_name}.{policy.table_name}</DataTableCell>
-                    <DataTableCell>{ruleText(policy)}</DataTableCell>
+                    <DataTableCell>
+                      <p>{ruleText(policy)}</p>
+                      <p className="mt-0.5 text-[11px] text-muted">{retentionText(policy)}</p>
+                    </DataTableCell>
                     <DataTableCell className="whitespace-nowrap">{t('partitionPoliciesPage.dailyAt', { hour: String(policy.run_hour).padStart(2, '0') })}</DataTableCell>
                     <DataTableCell className="max-w-[420px]">
                       {policy.last_run ? (
@@ -315,6 +352,12 @@ export function PartitionPoliciesPage() {
                           </div>
                         </div>
                       ) : <span className="text-muted">{t('partitionPoliciesPage.neverRun')}</span>}
+                      {policy.last_drop_run && policy.last_drop_run.outcome !== 'no_action' ? (
+                        <div className="mt-1.5 flex items-start gap-2">
+                          <Pill tone={OUTCOME_TONE[policy.last_drop_run.outcome]}>{t(`partitionPoliciesPage.outcomes.${policy.last_drop_run.outcome}`)}</Pill>
+                          <p className="min-w-0 truncate text-[12px] text-ink" title={runSummary(policy.last_drop_run)}>{runSummary(policy.last_drop_run)}</p>
+                        </div>
+                      ) : null}
                     </DataTableCell>
                     <DataTableCell>
                       <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -391,6 +434,39 @@ export function PartitionPoliciesPage() {
                 <p className="text-[11px] text-muted">{t(draftKind === 'auto_increment' ? 'partitionPoliciesPage.fields.helpAutoIncrement' : 'partitionPoliciesPage.fields.helpTime')}</p>
                 {!numbersValid ? <InlineAlert tone="warning">{t('partitionPoliciesPage.errors.numbers')}</InlineAlert> : null}
 
+                <section className="grid gap-3 rounded-lg border border-border px-3 py-3" aria-label={t('partitionPoliciesPage.retention.title')}>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                      {t('partitionPoliciesPage.retention.title')}
+                      <DropdownSelect ariaLabel={t('partitionPoliciesPage.retention.title')} value={draft.retention} onChange={(value) => setDraft((current) => ({ ...current, retention: value as Draft['retention'], keepUnit: draftKind === 'auto_increment' ? 'partitions' : current.keepUnit }))} disabled={!canManage || saving}
+                        options={[{ value: 'none', label: t('partitionPoliciesPage.retention.keepAll') }, { value: 'drop', label: t('partitionPoliciesPage.retention.drop') }]} />
+                    </label>
+                    {draft.retention === 'drop' ? (
+                      <>
+                        <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                          {t('partitionPoliciesPage.retention.keep')}
+                          <input aria-label={t('partitionPoliciesPage.retention.keep')} type="number" min={1} max={3650} value={draft.keep} disabled={!canManage || saving} onChange={(event) => setDraft((current) => ({ ...current, keep: event.target.value }))} className="h-10 rounded-lg border border-border bg-panel-soft px-3 text-[13px] text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:opacity-60" />
+                        </label>
+                        <label className="grid gap-1.5 text-[12px] font-medium text-muted">
+                          {t('partitionPoliciesPage.retention.unit')}
+                          <DropdownSelect ariaLabel={t('partitionPoliciesPage.retention.unit')} value={draft.keepUnit} onChange={(value) => setDraft((current) => ({ ...current, keepUnit: value as Draft['keepUnit'] }))} disabled={!canManage || saving}
+                            options={[...(draftKind === 'auto_increment' ? [] : [{ value: 'days', label: t('partitionPoliciesPage.retention.unitDays') }]), { value: 'partitions', label: t('partitionPoliciesPage.retention.unitPartitions') }]} />
+                        </label>
+                      </>
+                    ) : null}
+                  </div>
+                  <p className="text-[11px] text-muted">{t(draft.retention === 'drop' ? (draft.keepUnit === 'days' ? 'partitionPoliciesPage.retention.helpDays' : 'partitionPoliciesPage.retention.helpPartitions') : 'partitionPoliciesPage.retention.helpOff')}</p>
+                  {draft.retention === 'drop' ? (
+                    <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2.5">
+                      <span>
+                        <span className="block text-[12px] font-semibold text-ink">{t('partitionPoliciesPage.retention.auto')}</span>
+                        <span className="block text-[11px] text-muted">{t(draft.autoDrop ? 'partitionPoliciesPage.retention.autoOnHelp' : 'partitionPoliciesPage.retention.autoOffHelp')}</span>
+                      </span>
+                      <Switch checked={draft.autoDrop} disabled={!canManage || saving} onChange={(autoDrop) => setDraft((current) => ({ ...current, autoDrop }))} ariaLabel={t('partitionPoliciesPage.retention.auto')} />
+                    </label>
+                  ) : null}
+                </section>
+
                 <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2.5">
                   <span>
                     <span className="block text-[12px] font-semibold text-ink">{t('partitionPoliciesPage.fields.enabled')}</span>
@@ -432,6 +508,44 @@ export function PartitionPoliciesPage() {
                             <ExpandableSql value={decision.sql ?? ''} showToggle={false} />
                           </>
                         )}
+                        {retention && retention.action !== 'off' ? (
+                          <div className="mt-1 grid gap-2 border-t border-border/80 pt-3" aria-label={t('partitionPoliciesPage.retention.previewTitle')}>
+                            <p className="font-semibold text-ink">{t('partitionPoliciesPage.retention.previewTitle')}</p>
+                            {retention.action === 'blocked' ? (
+                              <InlineAlert tone="error">{reasonText(retention.reason_code)}</InlineAlert>
+                            ) : retention.action === 'none' ? (
+                              <InlineAlert tone="info">{t('partitionPoliciesPage.retention.nothingExpired', { closed: retention.closed })}</InlineAlert>
+                            ) : (
+                              <>
+                                <InlineAlert tone="warning">{t(draft.autoDrop ? 'partitionPoliciesPage.retention.willDropAuto' : 'partitionPoliciesPage.retention.willDropConfirm', { count: retention.partitions.length, kept: retention.kept })}</InlineAlert>
+                                <ul className="max-h-[168px] overflow-y-auto rounded-lg border border-border text-[12px]">
+                                  {retention.partitions.map((partition) => (
+                                    <li key={partition.name} className="flex items-center justify-between gap-3 border-b border-border/60 px-3 py-1.5 last:border-b-0">
+                                      <span className="font-mono text-ink">{partition.name}</span>
+                                      <span className="text-muted">{t('partitionPoliciesPage.retention.partitionLine', { bound: partition.bound, rows: partition.rows.toLocaleString() })}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                                <ExpandableSql value={retention.sql ?? ''} showToggle={false} />
+                                {editing && canManage ? (
+                                  dirty || editing.retention_mode !== 'drop' ? (
+                                    <p className="text-muted">{t('partitionPoliciesPage.retention.saveFirst')}</p>
+                                  ) : (
+                                    <button type="button" disabled={preview.loading || saving} onClick={() => setConfirm({ kind: 'drop', policy: editing, names: retention.partitions.map((partition) => partition.name) })} className="inline-flex h-9 w-fit items-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[12px] font-semibold text-danger transition hover:bg-red-200 disabled:opacity-50 dark:bg-red-950/60">
+                                      {t('partitionPoliciesPage.retention.confirmDrop', { count: retention.partitions.length })}
+                                    </button>
+                                  )
+                                ) : null}
+                              </>
+                            )}
+                            {retention.next ? (
+                              <p className="text-muted">
+                                {t(retention.next.at ? 'partitionPoliciesPage.retention.nextAt' : retention.next.at_id ? 'partitionPoliciesPage.retention.nextAtId' : 'partitionPoliciesPage.retention.nextUnknown',
+                                  { name: retention.next.name, bound: retention.next.bound, date: retention.next.at ? boundText(retention.next.at) : '', id: retention.next.at_id ?? '' })}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
                         {draft.enabled && decision.action !== 'blocked' ? <p className="text-muted">{nextCheckText}</p> : null}
                       </>
                     )}
@@ -462,6 +576,7 @@ export function PartitionPoliciesPage() {
                       <li key={run.id} className="rounded-lg border border-border px-3 py-2.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <Pill tone={OUTCOME_TONE[run.outcome]}>{t(`partitionPoliciesPage.outcomes.${run.outcome}`)}</Pill>
+                          <span className="text-[11px] font-semibold text-muted">{t(run.action === 'drop' ? 'partitionPoliciesPage.runs.partDrop' : 'partitionPoliciesPage.runs.partCreate')}</span>
                           <span className="text-[12px] text-ink">{formatDateTime(run.finished_at, true)}</span>
                           <span className="text-[11px] text-muted">{run.trigger_kind === 'manual' ? t('partitionPoliciesPage.runs.manual', { name: run.actor_name ?? '' }) : t('partitionPoliciesPage.runs.schedule')}</span>
                         </div>
@@ -494,10 +609,14 @@ export function PartitionPoliciesPage() {
 
       <ConfirmDialog
         open={confirm !== null}
-        title={confirm?.kind === 'delete' ? t('partitionPoliciesPage.confirm.deleteTitle') : t('partitionPoliciesPage.confirm.runTitle')}
-        description={confirm ? t(confirm.kind === 'delete' ? 'partitionPoliciesPage.confirm.deleteBody' : 'partitionPoliciesPage.confirm.runBody', { table: `${confirm.policy.database_name}.${confirm.policy.table_name}`, connection: confirm.policy.connection_name }) : null}
-        confirmLabel={confirm?.kind === 'delete' ? t('partitionPoliciesPage.actions.delete') : t('partitionPoliciesPage.actions.runNow')}
-        tone={confirm?.kind === 'delete' ? 'danger' : 'default'}
+        title={confirm?.kind === 'delete' ? t('partitionPoliciesPage.confirm.deleteTitle') : confirm?.kind === 'drop' ? t('partitionPoliciesPage.confirm.dropTitle', { count: confirm.names.length }) : t('partitionPoliciesPage.confirm.runTitle')}
+        description={confirm ? (
+          confirm.kind === 'drop'
+            ? t('partitionPoliciesPage.confirm.dropBody', { table: `${confirm.policy.database_name}.${confirm.policy.table_name}`, connection: confirm.policy.connection_name, names: confirm.names.join(', ') })
+            : t(confirm.kind === 'delete' ? 'partitionPoliciesPage.confirm.deleteBody' : confirm.policy.retention_mode === 'drop' && confirm.policy.retention_auto ? 'partitionPoliciesPage.confirm.runBodyAutoDrop' : 'partitionPoliciesPage.confirm.runBody', { table: `${confirm.policy.database_name}.${confirm.policy.table_name}`, connection: confirm.policy.connection_name })
+        ) : null}
+        confirmLabel={confirm?.kind === 'delete' ? t('partitionPoliciesPage.actions.delete') : confirm?.kind === 'drop' ? t('partitionPoliciesPage.retention.confirmDrop', { count: confirm.names.length }) : t('partitionPoliciesPage.actions.runNow')}
+        tone={confirm?.kind === 'run' ? 'default' : 'danger'}
         loading={acting}
         onCancel={() => !acting && setConfirm(null)}
         onConfirm={() => void handleConfirm()}
