@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -91,6 +93,116 @@ func (h *QueryAccessAdminHandler) Create(w http.ResponseWriter, r *http.Request)
 		IPAddress:    clientIP(r),
 	})
 	jsonCreated(w, rule)
+}
+
+// maxQueryAccessRulesPerBatch bounds one batch: subjects x scopes x tables multiplies quickly, and a slip
+// of the hand should not create thousands of rules.
+const maxQueryAccessRulesPerBatch = 200
+
+type queryAccessBatchScope struct {
+	ConnectionID    uint64   `json:"connection_id"`
+	DatabasePattern string   `json:"database_pattern"`
+	TablePatterns   []string `json:"table_patterns"`
+}
+
+type queryAccessBatchRequest struct {
+	SubjectType     model.QueryAccessSubjectType `json:"subject_type"`
+	SubjectIDs      []uint64                     `json:"subject_ids"`
+	Effect          model.QueryAccessEffect      `json:"effect"`
+	DurationMinutes int                          `json:"duration_minutes"`
+	Scopes          []queryAccessBatchScope      `json:"scopes"`
+}
+
+// expandQueryAccessBatch turns "these subjects, these scopes" into one rule per subject, scope and table.
+func expandQueryAccessBatch(req queryAccessBatchRequest, expiresAt time.Time) []model.QueryAccessRule {
+	rules := []model.QueryAccessRule{}
+	for _, subjectID := range req.SubjectIDs {
+		for _, scope := range req.Scopes {
+			tables := scope.TablePatterns
+			if len(tables) == 0 {
+				tables = []string{"*"}
+			}
+			for _, table := range tables {
+				expires := expiresAt
+				rules = append(rules, model.QueryAccessRule{SubjectType: req.SubjectType, SubjectID: subjectID, Effect: req.Effect, ConnectionID: scope.ConnectionID,
+					DatabasePattern: scope.DatabasePattern, TablePattern: table, ExpiresAt: &expires})
+			}
+		}
+	}
+	return rules
+}
+
+// POST /users/query-access-rules/batch: the same grant for several subjects and several scopes at once.
+// Either every rule is created or none is; rules the subject already holds are skipped and reported.
+func (h *QueryAccessAdminHandler) CreateBatch(w http.ResponseWriter, r *http.Request) {
+	var req queryAccessBatchRequest
+	if err := bindJSON(r, &req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Effect != model.QueryAccessEffectAllow && req.Effect != model.QueryAccessEffectDeny {
+		jsonErr(w, http.StatusUnprocessableEntity, "effect must be allow or deny")
+		return
+	}
+	durationMinutes, err := normalizeQueryAccessDurationMinutes(req.DurationMinutes)
+	if err != nil {
+		jsonErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if len(req.SubjectIDs) == 0 || len(req.Scopes) == 0 {
+		jsonErrCode(w, http.StatusUnprocessableEntity, "empty_batch", "Pick at least one subject and one scope (connection, database and table).")
+		return
+	}
+	expiresAt := time.Now().UTC().Add(time.Duration(durationMinutes) * time.Minute)
+	rules := expandQueryAccessBatch(req, expiresAt)
+	if len(rules) > maxQueryAccessRulesPerBatch {
+		jsonErrCode(w, http.StatusUnprocessableEntity, "too_many_rules", fmt.Sprintf(
+			"This would create %d rules; one request can create at most %d. Select fewer subjects or tables, or use \"all tables\" for a database.", len(rules), maxQueryAccessRulesPerBatch))
+		return
+	}
+	// Each subject must be allowed the connection at all; one that is not fails the whole batch, by name.
+	checked := map[string]bool{}
+	for _, rule := range rules {
+		pair := fmt.Sprintf("%d|%d", rule.SubjectID, rule.ConnectionID)
+		if checked[pair] {
+			continue
+		}
+		checked[pair] = true
+		if err := h.validateSubjectDBScope(r.Context(), rule.SubjectType, rule.SubjectID, rule.ConnectionID); err != nil {
+			var invalid errInvalidQueryAccessRule
+			if !errors.As(err, &invalid) {
+				jsonErr(w, http.StatusInternalServerError, "check subject db scope failed")
+				return
+			}
+			subject := h.queryAccessSubjectName(r.Context(), rule.SubjectType, rule.SubjectID)
+			if subject == "" {
+				subject = fmt.Sprintf("#%d", rule.SubjectID)
+			}
+			connection := fmt.Sprintf("#%d", rule.ConnectionID)
+			if conn, connErr := h.dbConns.GetByID(r.Context(), rule.ConnectionID); connErr == nil && conn != nil {
+				connection = conn.Name
+			}
+			jsonErrCode(w, http.StatusUnprocessableEntity, "invalid_rule", fmt.Sprintf("%s on connection %s: %s. Nothing was created; fix or remove this entry and save again.", subject, connection, err.Error()))
+			return
+		}
+	}
+	actorID := middleware.UserIDFromCtx(r.Context())
+	created, skipped, err := h.queryAccess.CreateManualRules(r.Context(), rules, actorID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "create query access rules failed")
+		return
+	}
+	for index := range created {
+		expires := expiresAt
+		if created[index].ExpiresAt != nil {
+			expires = *created[index].ExpiresAt
+		}
+		h.audit.Log(r.Context(), repository.AuditEntry{
+			ActorID: &actorID, ActorName: middleware.UsernameFromCtx(r.Context()), ActionType: "query_access_rule_create", ResourceType: "query_access_rule",
+			ResourceID: &created[index].ID, Details: h.queryAccessRuleAuditDetails(r.Context(), created[index], expires), IPAddress: clientIP(r),
+		})
+	}
+	jsonCreated(w, map[string]any{"created": created, "skipped": skipped})
 }
 
 func (h *QueryAccessAdminHandler) Update(w http.ResponseWriter, r *http.Request) {

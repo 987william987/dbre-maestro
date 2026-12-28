@@ -2,12 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { Database, Info, KeyRound, Loader2, Plus, RefreshCw, Shield, Trash2, UserPlus, Users as UsersIcon, X } from 'lucide-react'
+import { Database, Info, KeyRound, Loader2, RefreshCw, Shield, Trash2, UserPlus, Users as UsersIcon, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { createAuthGroup, deleteAuthGroup, getAuthGroup, listAuthGroups, patchAuthGroup } from '@/modules/auth-groups/api'
 import { getDBConnectionBindingsBatch } from '@/modules/db-connections/api'
-import { listMetadata } from '@/modules/sql-editor/api'
-import { createQueryAccessRule, createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions, updateQueryAccessRule } from '@/modules/users/api'
+import { createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions } from '@/modules/users/api'
 import type { QueryAccessRule } from '@/modules/users/api'
 import type { AccountSession } from '@/modules/account/api'
 import { ApiError } from '@/shared/api/client'
@@ -19,7 +18,6 @@ import type { AuthGroup, CurrentUser } from '@/shared/types/auth'
 import type { AuthGroupDetail } from '@/shared/types/authGroup'
 import type { DBConnection, DBConnectionBindings } from '@/shared/types/dbConnection'
 import type { UserDetail, UserSummary } from '@/shared/types/user'
-import type { QueryAccessEffect } from '@/shared/types/ticket'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import type { DropdownOptionGroup } from '@/shared/ui/DropdownSelect'
@@ -31,6 +29,7 @@ import { PageTabs } from '@/shared/ui/PageTabs'
 import { useDismissablePanel } from '@/shared/ui/useDismissablePanel'
 import { ListFilterBar, type ListFilterSelect } from '@/modules/users/components/ListFilterBar'
 import { PermissionMatrix, type PermissionMatrixRow } from '@/modules/users/components/PermissionMatrix'
+import { QueryAccessPanel } from '@/modules/users/components/QueryAccessPanel'
 import { PickList, type PickListGroup } from '@/modules/users/components/PickList'
 import {
   filterAuthGroups, filterQueryAccessRules, filterResources, filterUsers, normalizeDBType, readFilter,
@@ -207,26 +206,6 @@ const LARK_RECIPIENT_TYPE_OPTIONS = [
   { value: 'union_id', label: 'Union ID' },
 ]
 
-type QueryAccessRuleDraft = {
-  subjectType: 'user' | 'auth_group'
-  subjectID: string
-  effect: QueryAccessEffect
-  connectionID: string
-  databasePattern: string
-  tablePattern: string
-  durationMinutes: string
-}
-
-const EMPTY_QUERY_ACCESS_RULE_DRAFT: QueryAccessRuleDraft = {
-  subjectType: 'user',
-  subjectID: '',
-  effect: 'allow',
-  connectionID: '',
-  databasePattern: '*',
-  tablePattern: '*',
-  durationMinutes: String(24 * 60),
-}
-
 function formatConnectionGroupLabel(dbType: string) {
   switch (dbType) {
     case 'mysql':
@@ -343,12 +322,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   // which also refreshes what is remembered for the next visit.
   const reloadAll = workspace.reload
   const [queryAccessOffset, setQueryAccessOffset] = useState(0)
-  const [queryAccessRuleDraft, setQueryAccessRuleDraft] = useState<QueryAccessRuleDraft>(EMPTY_QUERY_ACCESS_RULE_DRAFT)
-  const [editingQueryAccessRuleID, setEditingQueryAccessRuleID] = useState<number | null>(null)
-  const [queryAccessDatabases, setQueryAccessDatabases] = useState<string[]>([])
-  const [queryAccessTables, setQueryAccessTables] = useState<string[]>([])
-  const [queryAccessMetadataLoading, setQueryAccessMetadataLoading] = useState(false)
-  const [savingQueryAccessRule, setSavingQueryAccessRule] = useState(false)
+  // The query access panel: creating (rule null) or editing one rule.
+  const [queryAccessPanel, setQueryAccessPanel] = useState<{ rule: QueryAccessRule | null } | null>(null)
   // Errors from actions; a failed load is reported through loadErrorMessage.
   const [error, setError] = useState('')
   const [drawerState, setDrawerState] = useState<DrawerState>(null)
@@ -368,76 +343,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   useEffect(() => {
     setViewMode(initialView)
   }, [initialView])
-
-  useEffect(() => {
-    const connectionID = Number(queryAccessRuleDraft.connectionID)
-    if (!connectionID) {
-      setQueryAccessDatabases([])
-      setQueryAccessTables([])
-      return
-    }
-    let active = true
-    setQueryAccessMetadataLoading(true)
-    listMetadata(connectionID)
-      .then((response) => {
-        if (!active) {
-          return
-        }
-        const databases = response.items
-          .filter((item) => item.kind === 'database' || item.kind === 'schema' || item.kind === 'redis_db')
-          .map((item) => item.database || item.schema || item.name)
-          .filter((name, index, values) => name.trim() !== '' && values.indexOf(name) === index)
-        setQueryAccessDatabases(databases)
-      })
-      .catch(() => {
-        if (active) {
-          setQueryAccessDatabases([])
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setQueryAccessMetadataLoading(false)
-        }
-      })
-    return () => {
-      active = false
-    }
-  }, [queryAccessRuleDraft.connectionID])
-
-  useEffect(() => {
-    const connectionID = Number(queryAccessRuleDraft.connectionID)
-    const database = queryAccessRuleDraft.databasePattern.trim()
-    if (!connectionID || database === '' || database === '*') {
-      setQueryAccessTables([])
-      return
-    }
-    let active = true
-    setQueryAccessMetadataLoading(true)
-    listMetadata(connectionID, { database })
-      .then((response) => {
-        if (!active) {
-          return
-        }
-        const tables = response.items
-          .filter((item) => item.kind === 'table')
-          .map((item) => item.name)
-          .filter((name, index, values) => name.trim() !== '' && values.indexOf(name) === index)
-        setQueryAccessTables(tables)
-      })
-      .catch(() => {
-        if (active) {
-          setQueryAccessTables([])
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setQueryAccessMetadataLoading(false)
-        }
-      })
-    return () => {
-      active = false
-    }
-  }, [queryAccessRuleDraft.connectionID, queryAccessRuleDraft.databasePattern])
 
   const authGroupLabelMap = useMemo(() => {
     return new Map(authGroups.map((group) => [group.name, group.label] as const))
@@ -915,75 +820,10 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     }
   }
 
-  async function handleCreateQueryAccessRule(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!canWrite) {
-      return
-    }
-    if (
-      queryAccessRuleDraft.subjectID === '' ||
-      queryAccessRuleDraft.connectionID === '' ||
-      queryAccessRuleDraft.databasePattern.trim() === '' ||
-      queryAccessRuleDraft.tablePattern.trim() === ''
-    ) {
-      setError(t('usersPage.queryAccess.required'))
-      return
-    }
-    setSavingQueryAccessRule(true)
-    setError('')
-    try {
-      const payload = {
-        subject_type: queryAccessRuleDraft.subjectType,
-        subject_id: Number(queryAccessRuleDraft.subjectID),
-        effect: queryAccessRuleDraft.effect,
-        connection_id: Number(queryAccessRuleDraft.connectionID),
-        database_pattern: queryAccessRuleDraft.databasePattern.trim(),
-        table_pattern: queryAccessRuleDraft.tablePattern.trim(),
-        duration_minutes: Number(queryAccessRuleDraft.durationMinutes),
-      }
-      if (editingQueryAccessRuleID == null) {
-        await createQueryAccessRule(payload)
-      } else {
-        await updateQueryAccessRule(editingQueryAccessRuleID, payload)
-      }
-      await reloadAll()
-      setQueryAccessRuleDraft(EMPTY_QUERY_ACCESS_RULE_DRAFT)
-      setEditingQueryAccessRuleID(null)
-      pushToast(editingQueryAccessRuleID == null ? t('usersPage.queryAccess.created') : t('usersPage.queryAccess.updated'), 'success')
-    } catch (createError) {
-      setError(createError instanceof ApiError ? createError.message : t('usersPage.queryAccess.saveError'))
-    } finally {
-      setSavingQueryAccessRule(false)
-    }
-  }
-
-  function handleEditQueryAccessRule(rule: QueryAccessRule) {
-    if (!canWrite) {
-      return
-    }
-    setEditingQueryAccessRuleID(rule.id)
-    setQueryAccessRuleDraft({
-      subjectType: rule.subject_type,
-      subjectID: String(rule.subject_id),
-      effect: rule.effect,
-      connectionID: String(rule.connection_id),
-      databasePattern: rule.database_pattern,
-      tablePattern: rule.table_pattern,
-      durationMinutes: minutesUntil(rule.expires_at),
-    })
-    setError('')
-  }
-
-  function handleCancelEditQueryAccessRule() {
-    setEditingQueryAccessRuleID(null)
-    setQueryAccessRuleDraft(EMPTY_QUERY_ACCESS_RULE_DRAFT)
-  }
-
   async function handleRevokeQueryAccessRule(ruleID: number) {
     if (!canWrite) {
       return
     }
-    setSavingQueryAccessRule(true)
     setError('')
     try {
       await revokeQueryAccessRule(ruleID)
@@ -991,8 +831,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       pushToast(t('usersPage.queryAccess.revokedMessage'), 'success')
     } catch (revokeError) {
       setError(revokeError instanceof ApiError ? revokeError.message : t('usersPage.queryAccess.revokeError'))
-    } finally {
-      setSavingQueryAccessRule(false)
     }
   }
 
@@ -1123,20 +961,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
     ...option,
     label: t(`usersPage.queryAccess.durations.${['day', 'week', 'month', 'year', 'years'][index]}`),
   }))
-  const databaseScopeOptions = [
-    { value: '*', label: `${t('usersPage.queryAccess.allDatabases')} (*)` },
-    ...(queryAccessRuleDraft.databasePattern && queryAccessRuleDraft.databasePattern !== '*' && !queryAccessDatabases.includes(queryAccessRuleDraft.databasePattern)
-      ? [{ value: queryAccessRuleDraft.databasePattern, label: queryAccessRuleDraft.databasePattern }]
-      : []),
-    ...queryAccessDatabases.map((database) => ({ value: database, label: database })),
-  ]
-  const tableScopeOptions = [
-    { value: '*', label: `${t('usersPage.queryAccess.allTables')} (*)` },
-    ...(queryAccessRuleDraft.tablePattern && queryAccessRuleDraft.tablePattern !== '*' && !queryAccessTables.includes(queryAccessRuleDraft.tablePattern)
-      ? [{ value: queryAccessRuleDraft.tablePattern, label: queryAccessRuleDraft.tablePattern }]
-      : []),
-    ...queryAccessTables.map((table) => ({ value: table, label: table })),
-  ]
   const groupedQueryAccessConnectionOptions = useMemo(() => groupConnectionOptions(connections), [connections])
   const pagedSelectedUserSessions = useMemo(
     () => selectedUserSessions.slice(selectedUserSessionsOffset, selectedUserSessionsOffset + SESSION_PAGE_SIZE),
@@ -1349,6 +1173,16 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
               <UserPlus className="h-4 w-4" />
               {t('usersPage.actions.createUser')}
             </button>
+            {viewMode === 'query-access' ? (
+              <button
+                type="button"
+                onClick={() => setQueryAccessPanel({ rule: null })}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90"
+              >
+                <KeyRound className="h-4 w-4" />
+                {t('usersPage.queryAccess.panel.create')}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={openCreateAuthGroupDrawer}
@@ -1535,137 +1369,6 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             </DataTableSurface>
           ) : (
             <section className="grid gap-3">
-              {canWrite ? (
-              <form
-                className="rounded-xl border border-border bg-panel p-4 shadow-soft"
-                onSubmit={(event) => {
-                  void handleCreateQueryAccessRule(event)
-                }}
-              >
-                <div className="mb-4 flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-accent" />
-                  <div>
-                    <p className="text-[13px] font-semibold text-ink">{editingQueryAccessRuleID == null ? t('usersPage.queryAccess.manual') : t('usersPage.queryAccess.edit', { id: editingQueryAccessRuleID })}</p>
-                    <p className="text-[12px] text-muted">{t('usersPage.queryAccess.help')}</p>
-                  </div>
-                </div>
-                <div className="grid gap-3 xl:grid-cols-[120px_minmax(150px,220px)_100px_120px_minmax(220px,300px)_minmax(220px,1fr)_minmax(220px,1fr)_auto]">
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.subjectType')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.subjectType')}`}
-                      value={queryAccessRuleDraft.subjectType}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, subjectType: value as 'user' | 'auth_group', subjectID: '' }))}
-                      disabled={savingQueryAccessRule}
-                      options={[
-                        { value: 'user', label: t('usersPage.queryAccess.user') },
-                        { value: 'auth_group', label: t('usersPage.queryAccess.authGroup') },
-                      ]}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint xl:max-w-[220px]">
-                    {t('usersPage.queryAccess.subject')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.subject')}`}
-                      value={queryAccessRuleDraft.subjectID}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, subjectID: value }))}
-                      disabled={savingQueryAccessRule}
-                      options={[
-                        { value: '', label: t('usersPage.queryAccess.notSelected') },
-                        ...(queryAccessRuleDraft.subjectType === 'user'
-                          ? users.map((user) => ({ value: String(user.id), label: user.username }))
-                          : authGroups.map((group) => ({ value: String(group.id ?? ''), label: group.label })).filter((item) => item.value !== '')),
-                      ]}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.effect')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.effect')}`}
-                      value={queryAccessRuleDraft.effect}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, effect: value as QueryAccessEffect }))}
-                      disabled={savingQueryAccessRule}
-                      options={[
-                        { value: 'allow', label: t('usersPage.queryAccess.allow') },
-                        { value: 'deny', label: t('usersPage.queryAccess.deny') },
-                      ]}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.duration')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.duration')}`}
-                      value={queryAccessRuleDraft.durationMinutes}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, durationMinutes: value }))}
-                      disabled={savingQueryAccessRule}
-                      options={queryAccessDurationOptions}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.connection')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.connection')}`}
-                      value={queryAccessRuleDraft.connectionID}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, connectionID: value, databasePattern: '*', tablePattern: '*' }))}
-                      disabled={savingQueryAccessRule}
-                      options={[
-                        { value: '', label: t('usersPage.queryAccess.notSelected') },
-                        ...groupedQueryAccessConnectionOptions,
-                      ]}
-                      menuClassName="max-h-[360px] overflow-y-auto"
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.database')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.database')}`}
-                      value={queryAccessRuleDraft.databasePattern}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({
-                        ...current,
-                        databasePattern: value,
-                        tablePattern: '*',
-                      }))}
-                      disabled={savingQueryAccessRule || queryAccessRuleDraft.connectionID === ''}
-                      options={databaseScopeOptions}
-                      menuClassName="max-h-[320px] overflow-y-auto"
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
-                    {t('usersPage.queryAccess.table')}
-                    <DropdownSelect
-                      ariaLabel={`${t('usersPage.tabs.queryAccess')} ${t('usersPage.queryAccess.table')}`}
-                      value={queryAccessRuleDraft.tablePattern}
-                      onChange={(value) => setQueryAccessRuleDraft((current) => ({ ...current, tablePattern: value }))}
-                      disabled={savingQueryAccessRule || queryAccessRuleDraft.connectionID === '' || queryAccessRuleDraft.databasePattern.trim() === ''}
-                      options={tableScopeOptions}
-                      menuClassName="max-h-[320px] overflow-y-auto"
-                    />
-                  </label>
-                  <div className="flex items-end gap-2 xl:justify-self-start">
-                    {editingQueryAccessRuleID != null ? (
-                      <button
-                        type="button"
-                        onClick={handleCancelEditQueryAccessRule}
-                        disabled={savingQueryAccessRule}
-                        className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel px-3 text-[12px] font-bold text-ink shadow-soft transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {t('common.actions.cancel')}
-                      </button>
-                    ) : null}
-                    <button
-                      type="submit"
-                      disabled={savingQueryAccessRule}
-                      className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <Plus className="h-4 w-4" />
-                      {editingQueryAccessRuleID == null ? t('usersPage.queryAccess.add') : t('usersPage.queryAccess.save')}
-                    </button>
-                  </div>
-                </div>
-                {queryAccessMetadataLoading ? <p className="mt-3 text-[11px] text-muted">{t('usersPage.queryAccess.loading')}</p> : null}
-              </form>
-              ) : null}
-
               <DataTableSurface>
                 <DataTableScroll aria-busy={workspace.stale} className={workspace.stale ? STALE_ROWS_CLASS : undefined}>
                   <DataTable>
@@ -1708,8 +1411,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                               <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => handleEditQueryAccessRule(rule)}
-                                  disabled={!active || savingQueryAccessRule}
+                                  onClick={() => setQueryAccessPanel({ rule })}
+                                  disabled={!active}
                                   className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   {t('usersPage.queryAccess.editAction')}
@@ -1717,7 +1420,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                               <button
                                 type="button"
                                 onClick={() => void handleRevokeQueryAccessRule(rule.id)}
-                                disabled={!active || savingQueryAccessRule}
+                                disabled={!active}
                                 className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {t('usersPage.queryAccess.revoke')}
@@ -2244,6 +1947,24 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
       </div>
 
       {drawerPanel.discardDialog}
+
+      {queryAccessPanel && canWrite ? (
+        <QueryAccessPanel
+          key={queryAccessPanel.rule?.id ?? 'new'}
+          rule={queryAccessPanel.rule}
+          users={users.map((user) => ({ id: String(user.id), label: user.username }))}
+          authGroups={authGroups.filter((group) => group.id != null).map((group) => ({ id: String(group.id), label: group.label }))}
+          connectionOptions={groupedQueryAccessConnectionOptions}
+          durationOptions={queryAccessDurationOptions}
+          initialDuration={queryAccessPanel.rule ? minutesUntil(queryAccessPanel.rule.expires_at) : QUERY_ACCESS_DURATION_OPTIONS[0].value}
+          onClose={() => setQueryAccessPanel(null)}
+          onSaved={(message) => {
+            setQueryAccessPanel(null)
+            pushToast(message, 'success')
+            void reloadAll()
+          }}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={confirmState !== null}

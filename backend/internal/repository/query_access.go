@@ -420,6 +420,68 @@ func (r *QueryAccessRepo) CreateManualRule(ctx context.Context, rule model.Query
 	return &rule, nil
 }
 
+// CreateManualRules creates several manual rules in one transaction: all of them or none. A rule the
+// subject already holds (same connection, database, table and effect, not revoked or expired at now) is not
+// created again; those come back as skipped. Two identical rules in the input count once.
+func (r *QueryAccessRepo) CreateManualRules(ctx context.Context, rules []model.QueryAccessRule, actorID uint64) (created, skipped []model.QueryAccessRule, err error) {
+	created, skipped = []model.QueryAccessRule{}, []model.QueryAccessRule{}
+	if len(rules) == 0 {
+		return created, skipped, nil
+	}
+	key := func(rule model.QueryAccessRule) string {
+		return fmt.Sprintf("%s|%d|%s|%d|%s|%s", rule.SubjectType, rule.SubjectID, rule.Effect, rule.ConnectionID, rule.DatabasePattern, rule.TablePattern)
+	}
+	now := timeutil.NowUTC()
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("begin create manual query access rules: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	held := map[string]bool{}
+	existing := []model.QueryAccessRule{}
+	if err := tx.SelectContext(ctx, &existing, `
+		SELECT subject_type, subject_id, effect, connection_id, database_pattern, table_pattern
+		  FROM query_access_rules
+		 WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, now); err != nil {
+		return nil, nil, fmt.Errorf("load active query access rules: %w", err)
+	}
+	for _, rule := range existing {
+		held[key(rule)] = true
+	}
+	for _, rule := range rules {
+		rule.Effect = normalizeQueryAccessEffect(rule.Effect)
+		rule.DatabasePattern = normalizePattern(rule.DatabasePattern)
+		rule.TablePattern = normalizePattern(rule.TablePattern)
+		if rule.SubjectType != model.QueryAccessSubjectTypeUser && rule.SubjectType != model.QueryAccessSubjectTypeAuthGroup {
+			return nil, nil, fmt.Errorf("invalid query access subject_type")
+		}
+		if rule.SubjectID == 0 || rule.ConnectionID == 0 {
+			return nil, nil, fmt.Errorf("subject_id and connection_id are required")
+		}
+		if held[key(rule)] {
+			skipped = append(skipped, rule)
+			continue
+		}
+		held[key(rule)] = true
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO query_access_rules
+			 (subject_type, subject_id, effect, connection_id, database_pattern, table_pattern, granted_via, source_ticket_id, expires_at, revoked_at, revoked_by, created_by, updated_by, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 'manual', NULL, ?, NULL, NULL, ?, ?, ?, ?)
+		`, rule.SubjectType, rule.SubjectID, rule.Effect, rule.ConnectionID, rule.DatabasePattern, rule.TablePattern, rule.ExpiresAt, actorID, actorID, now, now)
+		if err != nil {
+			return nil, nil, fmt.Errorf("create manual query access rule: %w", err)
+		}
+		id, _ := res.LastInsertId()
+		rule.ID, rule.GrantedVia, rule.CreatedBy, rule.UpdatedBy, rule.CreatedAt, rule.UpdatedAt = uint64(id), "manual", &actorID, &actorID, now, now
+		created = append(created, rule)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, fmt.Errorf("commit create manual query access rules: %w", err)
+	}
+	return created, skipped, nil
+}
+
 func (r *QueryAccessRepo) ReplaceManualRule(ctx context.Context, oldRuleID uint64, rule model.QueryAccessRule, actorID uint64) (*model.QueryAccessRule, error) {
 	rule.Effect = normalizeQueryAccessEffect(rule.Effect)
 	rule.DatabasePattern = normalizePattern(rule.DatabasePattern)

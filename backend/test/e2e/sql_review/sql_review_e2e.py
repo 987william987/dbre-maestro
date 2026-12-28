@@ -1792,12 +1792,47 @@ def group_t():
 GROUPS["T"] = group_t
 
 
+def group_q():
+    """後台手動授予查詢權限：一次替多個對象、多個範圍建立規則。全部成功或全部不建立；
+    對象已經有的規則跳過並回報，不重複授予。"""
+    base = "/users/query-access-rules"
+    me = next((u["id"] for u in call("GET", "/users")[1].get("users", []) if u["username"] == os.environ.get("MAESTRO_E2E_USER", "")), 0)
+    tag = f"e2e_q_{int(time.time())}"
+    tables = [f"{tag}_a", f"{tag}_b", f"{tag}_c"]
+
+    def batch(subjects, names):
+        return call("POST", f"{base}/batch", {"subject_type": "user", "subject_ids": subjects, "effect": "allow", "duration_minutes": 1440,
+                                              "scopes": [{"connection_id": connection_id, "database_pattern": DB, "table_patterns": names}]})
+
+    def mine():
+        return [r for r in call("GET", base)[1].get("rules", []) if r["table_pattern"].startswith(tag) and not r.get("revoked_at")]
+
+    s, b = batch([me], tables[:2])
+    check("Q1 一次建立多條規則：一個對象、兩張表建立兩條", [] if s == 201 and len(b.get("created") or []) == 2 and not b.get("skipped") and len(mine()) == 2
+          else [f"HTTP {s} {str(b)[:300]} listed={len(mine())}"])
+    s, b = batch([me], tables)
+    check("Q2 對象已經有的規則跳過並回報，只建立新的那一條",
+          [] if s == 201 and [r["table_pattern"] for r in b.get("created") or []] == tables[2:] and sorted(r["table_pattern"] for r in b.get("skipped") or []) == tables[:2] and len(mine()) == 3
+          else [f"HTTP {s} created={[r['table_pattern'] for r in b.get('created') or []]} skipped={[r['table_pattern'] for r in b.get('skipped') or []]} listed={len(mine())}"])
+    # 其中一個對象不存在：整批都不建立，並指出是哪一個。
+    s, b = batch([me, 99999999], [f"{tag}_x"])
+    s2, b2 = batch([me], [f"{tag}_n{i}" for i in range(201)])
+    check("Q3 任何一條不合法就整批不建立並說明原因；超過 200 條時說明上限",
+          [] if (s, b.get("code")) == (422, "invalid_rule") and "Nothing was created" in b.get("error", "") and (s2, b2.get("code")) == (422, "too_many_rules") and "200" in b2.get("error", "") and len(mine()) == 3
+          else [f"invalid: {s} {b}; too many: {s2} {str(b2)[:200]}; listed={len(mine())}"])
+    for rule in mine():
+        call("POST", f"{base}/{rule['id']}/revoke")
+
+
+GROUPS["Q"] = group_q
+
+
 def main():
     login()
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U,M,T").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U,M,T,Q").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

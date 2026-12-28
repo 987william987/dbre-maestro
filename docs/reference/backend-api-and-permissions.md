@@ -404,12 +404,20 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `GET /api/users/db-connections` | `requireUsersRead` |
 | `GET /api/users/query-access-rules` | `requireUsersRead` |
 | `POST /api/users/query-access-rules` | `requireUsersWrite` |
+| `POST /api/users/query-access-rules/batch` | `requireUsersWrite`。一次替多個對象、多個範圍建立手動規則，見下方說明 |
 | `PUT /api/users/query-access-rules/{id}` | `requireUsersWrite` |
 | `POST /api/users/query-access-rules/{id}/revoke` | `requireUsersWrite` |
 | `POST /api/users` | `requireUsersWrite` |
 | `GET /api/users/{id}` | `requireUsersRead` |
 | `PATCH /api/users/{id}` | `requireUsersWrite` |
 | `DELETE /api/users/{id}` | `requireUsersWrite` |
+
+`POST /api/users/query-access-rules/batch`：body 為 `subject_type`、`subject_ids`、`effect`、`duration_minutes`、`scopes`（每筆 `connection_id`、`database_pattern`、`table_patterns`；沒有列出資料表代表全部）。每個「對象 × 範圍 × 資料表」建立一條規則。
+
+- 全部成功或全部不建立：任何一個對象不存在或沒有該連線的 DB Scope 時回 `422 invalid_rule`，訊息指出是哪個對象與連線。
+- 一次最多 200 條，超過回 `422 too_many_rules`。
+- 對象已經持有的規則（同連線、資料庫、資料表、效果，未撤銷且未過期）不重複建立，列在回應的 `skipped`；新建立的在 `created`。
+- 每條建立的規則各寫一筆 `query_access_rule_create` 稽核紀錄。
 | `POST /api/users/{id}/memberships` | `requireUsersWrite` |
 | `DELETE /api/users/{id}/memberships/{group}` | `requireUsersWrite` |
 | `POST /api/users/{id}/permissions` | `requireUsersWrite` |

@@ -44,7 +44,7 @@
 | `/users` | `UsersPage` | W | `UsersPage.test.tsx` | 達標 |
 | `/users/groups` | `UsersPage` | W | `UsersPage.test.tsx` | 達標 |
 | `/users/resources` | `UsersPage` | R | `UsersPage.test.tsx` | 達標 |
-| `/users/query-access` | `UsersPage` | W | `UsersPage.test.tsx` | 達標 |
+| `/users/query-access` | `UsersPage` | W | `UsersPage.test.tsx`、`QueryAccessPanel.test.tsx` | 達標；涵蓋以面板新增（多個對象 × 多筆範圍 × 多張表一次建立、已存在的規則回報）、具名資料表未選不可儲存、超過 200 條的提示、編輯單一規則、建立失敗保留面板內容、Redis DB 選項 |
 | `/sql-editor` | `SQLEditorPage` | X | `SQLEditorPage.test.tsx` | 達標；涵蓋 AppShell route 切換、navigation render-loop 與 Filter Columns 回歸 |
 | `/scheduled-sql-reports` | `ScheduledSQLReportsPage` | W | `ScheduledSQLReportsPage.test.tsx` | 達標 |
 | `/dba-tools/binlog-export` | `BinlogExportPage` | X | `BinlogExportPage.test.tsx` | 達標；涵蓋 time／position payload、未篩選確認、read-only、timestamp probe、取消／重試、preview／download／expired、錯誤狀態與 terminal polling |

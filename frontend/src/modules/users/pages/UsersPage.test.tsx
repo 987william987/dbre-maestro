@@ -37,6 +37,8 @@ vi.mock('@/modules/users/api', () => ({
   resetUserMFA: vi.fn(),
   listQueryAccessRules: vi.fn(),
   createQueryAccessRule: vi.fn(),
+  createQueryAccessRulesBatch: vi.fn(),
+  updateQueryAccessRule: vi.fn(),
   revokeQueryAccessRule: vi.fn(),
 }))
 
@@ -59,7 +61,7 @@ vi.mock('@/modules/sql-editor/api', () => ({
 import { createAuthGroup, deleteAuthGroup, getAuthGroup, listAuthGroups, patchAuthGroup } from '@/modules/auth-groups/api'
 import { getDBConnectionBindingsBatch } from '@/modules/db-connections/api'
 import { listMetadata } from '@/modules/sql-editor/api'
-import { createQueryAccessRule, createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions } from '@/modules/users/api'
+import { createQueryAccessRule, createQueryAccessRulesBatch, createUser, deleteUser, getUser, listQueryAccessRules, listUserDBConnections, listUserSessions, listUsers, patchUser, resetUserMFA, revokeQueryAccessRule, revokeUserSession, revokeUserSessions } from '@/modules/users/api'
 
 const mockedListUsers = vi.mocked(listUsers)
 const mockedGetUser = vi.mocked(getUser)
@@ -1006,13 +1008,15 @@ describe('UsersPage', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Manual Query Access Rule')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Query Access DB Connection' }))
+    // The form no longer sits above the list: it opens as a panel, like creating a user or an auth group.
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Query Access' }))
+    const panel = screen.getByRole('dialog')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Scope 1 DB Connection' }))
     expect(screen.getByText('Redis')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('option', { name: 'cache-prod' }))
     await waitFor(() => expect(mockedListMetadata).toHaveBeenCalledWith(12))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Query Access Database' }))
+    fireEvent.click(within(panel).getByRole('button', { name: 'Scope 1 Database' }))
 
     expect(screen.getByRole('option', { name: '0' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: '15' })).toBeInTheDocument()
@@ -1030,23 +1034,24 @@ describe('UsersPage', () => {
       encryption_key_version: 1, ssl_mode: 'prefer', created_by: 1,
       created_at: '2026-06-10T00:00:00Z', updated_at: '2026-06-10T00:00:00Z',
     }] })
-    mockedCreateQueryAccessRule.mockRejectedValue(new Error('offline'))
+    vi.mocked(createQueryAccessRulesBatch).mockRejectedValue(new Error('offline'))
     render(<MemoryRouter><ToastProvider><UsersPage initialView="query-access" /></ToastProvider></MemoryRouter>)
-    expect(await screen.findByText('手動查詢權限規則')).toBeInTheDocument()
-    selectOption('查詢權限 主體', 'fly')
-    selectOption('查詢權限 資料庫連線', 'orders-prod')
-    fireEvent.click(screen.getByRole('button', { name: '新增' }))
+    fireEvent.click(await screen.findByRole('button', { name: '新增查詢權限' }))
+    const panel = screen.getByRole('dialog')
+    fireEvent.click(within(panel).getByRole('checkbox', { name: 'fly' }))
+    selectOption('範圍 1 資料庫連線', 'orders-prod')
+    fireEvent.click(within(panel).getByRole('button', { name: '新增查詢權限' }))
     expect(await screen.findByText('無法儲存查詢權限規則。')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '查詢權限 主體' })).toHaveTextContent('fly')
-    expect(mockedCreateQueryAccessRule).toHaveBeenCalledWith({
+    // The panel stays open with what was chosen, so the admin can try again.
+    expect(within(screen.getByRole('dialog')).getByRole('checkbox', { name: 'fly' })).toBeChecked()
+    expect(createQueryAccessRulesBatch).toHaveBeenCalledWith({
       subject_type: 'user',
-      subject_id: 2,
+      subject_ids: [2],
       effect: 'allow',
-      connection_id: 12,
-      database_pattern: '*',
-      table_pattern: '*',
       duration_minutes: 1440,
+      scopes: [{ connection_id: 12, database_pattern: '*', table_patterns: ['*'] }],
     })
+    expect(mockedCreateQueryAccessRule).not.toHaveBeenCalled()
   })
 
   // The page needs five lists and none depends on another. Waiting for the
