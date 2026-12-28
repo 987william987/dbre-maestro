@@ -800,7 +800,6 @@ export function MaskingRulesPage() {
 
       {ruleDrawer ? createPortal(
         <DrawerLayout
-          eyebrow={t('maskingRulesPage.rules.singular')}
           title={ruleDrawer.mode === 'create' ? t('maskingRulesPage.actions.newRule') : t('maskingRulesPage.actions.editItem', { name: ruleDrawer.rule.column_name })}
           onClose={closeRuleDrawer}
         >
@@ -868,7 +867,6 @@ export function MaskingRulesPage() {
 
       {whitelistDrawer ? createPortal(
         <DrawerLayout
-          eyebrow={t('maskingRulesPage.whitelist.title')}
           title={
             whitelistDrawer.mode === 'create'
               ? t('maskingRulesPage.actions.newWhitelist')
@@ -1041,7 +1039,6 @@ export function MaskingRulesPage() {
 
       {redisPrefixDrawer ? createPortal(
         <DrawerLayout
-          eyebrow={t('maskingRulesPage.redis.singular')}
           title={redisPrefixDrawer.mode === 'create' ? t('maskingRulesPage.actions.newRedisPrefix') : t('maskingRulesPage.actions.editItem', { name: redisPrefixDrawer.prefix.key_prefix })}
           onClose={closeRedisPrefixDrawer}
         >
@@ -1323,12 +1320,10 @@ function ActionCell({
 }
 
 function DrawerLayout({
-  eyebrow,
   title,
   onClose,
   children,
 }: {
-  eyebrow: string
   title: string
   onClose: () => void
   children: ReactNode
@@ -1347,8 +1342,7 @@ function DrawerLayout({
       >
         <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{eyebrow}</p>
-            <h3 className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">{title}</h3>
+            <h3 className="text-[22px] font-bold tracking-[-0.03em] text-ink">{title}</h3>
           </div>
           <button
             type="button"

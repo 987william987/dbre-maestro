@@ -58,7 +58,10 @@ export function SortableDataTableHeaderCell<TSortKey extends string>({
         type="button"
         aria-label={active ? `${label} ${sortState.direction.toUpperCase()}` : label}
         onClick={() => onSort(sortKey)}
-        className={cn('inline-flex items-center gap-1 text-left uppercase tracking-[0.16em] transition hover:text-ink', active ? 'text-ink' : 'text-faint')}
+        // Same type as a column that cannot be sorted: only the arrow and the darker colour mark the sort.
+        // Upper-casing with wide tracking here made sortable columns look like a different kind of heading
+        // and wider than their content.
+        className={cn('inline-flex items-center gap-1 text-left transition hover:text-ink', active ? 'text-ink' : 'text-faint')}
       >
         {label}
         {active ? sortState.direction === 'desc' ? <ArrowDown className="h-3 w-3" aria-hidden="true" /> : <ArrowUp className="h-3 w-3" aria-hidden="true" /> : null}

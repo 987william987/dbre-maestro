@@ -531,8 +531,7 @@ export function DBConnectionsPage() {
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('dbConnections.detail.title')}</p>
-                <h3 id="db-connections-drawer-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
+                <h3 id="db-connections-drawer-title" className="text-[22px] font-bold tracking-[-0.03em] text-ink">
                   {drawerState.mode === 'create' ? t('dbConnections.list.actions.new') : selectedConnection?.name ?? (canWrite ? t('dbConnections.list.actions.editConnection') : t('dbConnections.list.actions.viewConnection'))}
                 </h3>
               </div>

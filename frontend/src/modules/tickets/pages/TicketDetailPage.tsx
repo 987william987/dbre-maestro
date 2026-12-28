@@ -2346,11 +2346,11 @@ export function TicketDetailPage() {
                       </label>
                       <div className="grid gap-2 lg:grid-cols-2">
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold uppercase text-faint">{t('tickets.detailActions.rollbackDialog.originalSQL')}</p>
+                          <p className="mb-1 text-[11px] font-semibold text-faint">{t('tickets.detailActions.rollbackDialog.originalSQL')}</p>
                           <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{item.original_sql || '—'}</pre>
                         </div>
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold uppercase text-faint">{t('tickets.detailActions.rollbackDialog.rollbackSQL')}</p>
+                          <p className="mb-1 text-[11px] font-semibold text-faint">{t('tickets.detailActions.rollbackDialog.rollbackSQL')}</p>
                           {rollbackSQLByID[item.rollback.id]?.data ? (
                             <>
                               <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{rollbackSQLByID[item.rollback.id]?.data?.rollback_sql}</pre>
@@ -2533,7 +2533,7 @@ function ScopeRow({ scope, ticket }: { scope: TicketScope; ticket: Ticket }) {
       <div className="flex flex-wrap items-center gap-2.5">
         {scopeParts.map((part) => (
           <span key={part.label} className="inline-flex items-center gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-faint">{part.label}</span>
+            <span className="text-[10px] font-semibold text-faint">{part.label}</span>
             <span className="font-mono text-[12px] text-ink">{part.value}</span>
           </span>
         ))}

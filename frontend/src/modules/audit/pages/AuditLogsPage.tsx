@@ -350,8 +350,7 @@ export function AuditLogsPage() {
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('auditLogsPage.auditDetail')}</p>
-                <h3 id="audit-log-detail-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
+                <h3 id="audit-log-detail-title" className="text-[22px] font-bold tracking-[-0.03em] text-ink">
                   {formatActionType(selectedLog.action_type, t)}
                 </h3>
               </div>
@@ -444,7 +443,7 @@ function FilterHint({
 function InfoBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{label}</p>
+      <p className="text-[11px] font-semibold text-faint">{label}</p>
       <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-ink">{value || '—'}</p>
     </div>
   )

@@ -209,8 +209,7 @@ export function QueryAccessPanel({ rule, users, authGroups, connectionOptions, d
         <div role="dialog" aria-modal="true" aria-labelledby="query-access-panel-title" className="flex h-full w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]" {...dismiss.panelProps}>
           <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
             <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('usersPage.tabs.queryAccess')}</p>
-              <h3 id="query-access-panel-title" className="mt-1 truncate text-[20px] font-bold tracking-[-0.03em] text-ink">{title}</h3>
+              <h3 id="query-access-panel-title" className="truncate text-[20px] font-bold tracking-[-0.03em] text-ink">{title}</h3>
             </div>
             <button type="button" onClick={dismiss.requestClose} aria-label={t('common.actions.close')} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink">
               <X className="h-4 w-4" />

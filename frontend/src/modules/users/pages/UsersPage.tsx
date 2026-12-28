@@ -1458,8 +1458,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           >
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{drawerState.mode === 'create-auth-group' || drawerState.mode === 'edit-auth-group' ? t('usersPage.access.detail') : t('usersPage.accountDetail')}</p>
-                <h3 id="users-drawer-title" className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">
+                <h3 id="users-drawer-title" className="text-[22px] font-bold tracking-[-0.03em] text-ink">
                   {drawerTitle}
                 </h3>
               </div>
@@ -2387,7 +2386,7 @@ function CardSection({ title, icon, children }: { title: string; icon: ReactNode
 function InfoBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{label}</p>
+      <p className="text-[11px] font-semibold text-faint">{label}</p>
       <p className="mt-1 text-[13px] text-ink">{value || '—'}</p>
     </div>
   )
@@ -2415,8 +2414,7 @@ function ConfirmSummary({ lines }: { lines: string[] }) {
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-border bg-panel-soft/80 p-4">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">{t('usersPage.access.changeSummary')}</p>
-        <div className="mt-3 grid gap-2">
+        <div className="grid gap-2">
           {lines.length > 0 ? (
             lines.map((line) => (
               <div key={line} className="rounded-lg border border-border/80 bg-panel px-3 py-2 text-[13px] text-ink">

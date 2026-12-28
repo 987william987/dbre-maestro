@@ -389,8 +389,7 @@ export function PartitionPoliciesPage() {
           <div role="dialog" aria-modal="true" aria-labelledby="partition-policy-panel-title" className="flex h-full w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]" {...dismiss.panelProps}>
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{t('partitionPoliciesPage.panel.eyebrow')}</p>
-                <h3 id="partition-policy-panel-title" className="mt-1 truncate text-[20px] font-bold tracking-[-0.03em] text-ink">
+                <h3 id="partition-policy-panel-title" className="truncate text-[20px] font-bold tracking-[-0.03em] text-ink">
                   {editing ? `${editing.database_name}.${editing.table_name}` : t('partitionPoliciesPage.actions.create')}
                 </h3>
               </div>
