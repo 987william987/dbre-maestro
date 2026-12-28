@@ -12,8 +12,8 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 2026-12-16 在本機驗證：
 
 - 後端：`go vet ./...`、`go test ./...` 通過。全速平行時 `my2sql` 的兩個 5 秒逾時測試偶爾失敗，`-p 2` 或單獨執行皆通過。
-- 前端：`npm run lint` 0 errors、0 warnings；`npm test` 56 個檔案、585 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
-- 真實提交測試：`make test-sql-review-e2e` 136/136 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
+- 前端：`npm run lint` 0 errors、0 warnings；`npm test` 56 個檔案、591 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
+- 真實提交測試：`make test-sql-review-e2e` 140/140 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
 - 整合測試：`make test-change-plan-integration`（含 Lark 卡片動作權限）、`make test-db-metadata-bloat-integration` 通過。
 - Migration 最新為 `121`。
 - `AppErrorBoundary` 測試會刻意把 `NotFoundError` 的 stack trace 寫到 stderr；suite 通過時不是測試失敗。
@@ -45,6 +45,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 - **12-24** 文件截圖由 10 個畫面擴充到 31 個（執行計畫與工具參數、執行前檢查、SQL Editor 管理員模式、遮罩與敏感欄位申請、分區表檢查、DBA 工具各頁、變更計畫、工作流程規則、權限群組、稽核日誌、排程報表），見[畫面導覽](explanation/product-tour.md)。製作截圖時發現並修正的介面問題：連線階段管理的操作按鈕折行、保護原因與 SQL 展開按鈕未翻譯、分區表修復提示仍寫外部工具不支援分區操作、排程報表啟用中顯示「已完成」、資料表結構同步工作顯示連線編號。
 - **12-24** 刪除 DB 連線時一併刪除只適用於它的工作流程規則。原本是把規則的連線清空，而沒有連線的規則適用所有連線，刪除一個連線可能讓它的專屬規則（例如測試連線的免審批、自動執行）接管其他連線的工單。
 - **12-24** 已刪除的 DB 連線不再佔用名稱（migration `118`：唯一性只算未刪除的連線，需 MySQL 8.0.13 以上）；已刪除的連線在工單、變更計畫、儀表板統計、稽核紀錄、Lark 卡片與通知上顯示為「名稱（已刪除 日期）」，同名的新舊連線與多次刪除重建都分得出來；SQL 編輯器的查詢歷史與已儲存查詢，連線已不可用時標示。
+- **12-28** 修正生產兩次 OOM 重啟（容器上限 4 GB）：讀取工單詳情時 `SELECT *` 會把該工單每一句的整份回滾語句（每句搬十幾萬列時約 6–7 MB，數百句合計數 GB）讀進記憶體，而執行中的詳情頁每完成一句就重抓一次。改為詳情只讀回滾的狀態與大小（`ListByTicket` 不含 `rollback_sql_encrypted`），查看回滾與建立回滾工單時才讀取選定的幾筆；新增 `GET /tickets/{id}/progress`，執行中的 DML 工單詳情頁只抓進度並合併同時到達的更新。本機重現：3 個分頁輪詢時多佔的記憶體由約 190 MB 降為 0，單次請求 78 ms → 14 ms。回滾視窗同步調整：清單只列每句的狀態與大小，逐句點開才讀取內容（超過 256 KB 只顯示開頭）；建立回滾工單前先以大小判斷，所選合計超過 15 MB 回 `422 rollback_ticket_too_large`。影響 0 列的語句回滾狀態改為 `no_changes`，不再是原因空白的失敗；my2sql 失敗而 stderr 為空時改帶 stdout 最後一行或結束碼。
 - **12-28** 分區策略第三階段（migration `121`）：保留方式新增「換出成獨立資料表」。過期的分區以 `EXCHANGE PARTITION` 換成 `<資料表>_<分區名>`（可指定同一連線上的歸檔資料庫），資料保留，再移除空分區。換出前失敗會移除剛建立的空表；換出後失敗則保留歸檔表，下次只補做移除分區。歸檔資料庫不存在或名稱已被使用時平台不處理並說明。做過 INSTANT 欄位變更的表在 MySQL 8.0 不能 EXCHANGE（錯誤 1731），平台事先偵測並說明要重建整張表。
 - **12-28** 分區策略第二階段（migration `120`）：每條策略可設定保留期限（保留幾天的資料，或保留最近幾個已結束的分區），過期的分區以 `DROP PARTITION` 刪除。預設需要 DBA 確認：每日檢查只列出過期的分區（`awaiting_confirmation`），DBA 在面板確認後平台重新讀表，清單相同才執行；也可以逐條開啟自動刪除。正在寫入的分區、之後的分區與 `MAXVALUE` 永遠不刪。
 - **12-28** 分區策略（第一階段，migration `119`）：DBA 替分區表設定「提前多久、一次建幾個」，平台每天讀取目標庫的實際分區，需要時以讀寫帳號直接執行 `ALTER TABLE`（不經過工單），並留下執行紀錄與稽核。沒有 `MAXVALUE` 用 `ADD PARTITION`，有則切開空的 `MAXVALUE` 分區；`MAXVALUE` 已有資料、非 RANGE、有子分區等情況平台不處理並說明原因。新權限 `partition_policies.read`／`.manage`（預設給 DBA）。工單的執行計畫同步新增例外：只切開空的 `MAXVALUE` 分區時選原生。見 [分區策略](reference/partition-policies.md)。

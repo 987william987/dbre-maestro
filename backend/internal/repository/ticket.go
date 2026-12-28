@@ -1635,6 +1635,18 @@ func (r *TicketRepo) ListExecutions(ctx context.Context, ticketID uint64) ([]mod
 	return execs, err
 }
 
+// ListExecutionProgress returns the execution rows without their SQL text: what changes while a ticket runs.
+func (r *TicketRepo) ListExecutionProgress(ctx context.Context, ticketID uint64) ([]model.TicketExecution, error) {
+	execs := []model.TicketExecution{}
+	err := r.db.SelectContext(ctx, &execs,
+		`SELECT id, ticket_id, seq, status, rows_affected, error_msg, started_at, completed_at, duration_ms, stats_warmup, sent_to_db_at,
+		        db_process_type, db_process_id, interruption_reason, outcome_confidence, lock_wait_retry_count
+		   FROM ticket_executions WHERE ticket_id = ? ORDER BY seq`,
+		ticketID,
+	)
+	return execs, err
+}
+
 func (r *TicketRepo) ReplaceReviewResults(ctx context.Context, ticketID uint64, results []model.TicketReviewResult) error {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {

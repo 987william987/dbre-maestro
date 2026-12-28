@@ -194,6 +194,14 @@ func (h *TicketHandler) finalizeMySQLRollback(ctx context.Context, ticket *model
 		}
 		return
 	}
+	// A statement that changed no rows wrote nothing to the binlog. my2sql would exit with an error and no
+	// message, which used to show up as a rollback "failure" with a blank reason.
+	if rowsAffected != nil && *rowsAffected == 0 {
+		if err := h.rollbacks.MarkNoChanges(ctx, ticket, execRow); err != nil {
+			slog.Warn("ticket rollback state update failed", "ticket_id", ticket.ID, "execution_id", execRow.ID, "err", err)
+		}
+		return
+	}
 	settings, err := h.settings.Get(ctx)
 	if err != nil || settings == nil || !settings.MySQLRollbackEnabled {
 		_ = h.rollbacks.MarkGenerationFailed(ctx, ticket, execRow, "rollback settings became unavailable")

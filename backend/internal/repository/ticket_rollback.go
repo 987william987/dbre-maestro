@@ -21,6 +21,8 @@ const (
 	RollbackStatusGenerated   = "generated"
 	RollbackStatusFailed      = "failed"
 	RollbackStatusSubmitted   = "submitted"
+	// RollbackStatusNoChanges: the statement changed no rows, so there is nothing to roll back.
+	RollbackStatusNoChanges = "no_changes"
 )
 
 type TicketRollbackRepo struct {
@@ -64,6 +66,27 @@ func (r *TicketRollbackRepo) MarkUnsupported(ctx context.Context, ticket *model.
 		   failure_message = NULL,
 		   updated_at = VALUES(updated_at)`,
 		ticket.ID, execRow.ID, execRow.Seq, RollbackStatusUnsupported, nullableTrimmed(reason), *ticket.DBConnectionID, ticket.DatabaseName, ticket.SchemaName, now, now,
+	)
+	return err
+}
+
+// MarkNoChanges records that the statement changed no rows: not a failure, there is just nothing to undo.
+func (r *TicketRollbackRepo) MarkNoChanges(ctx context.Context, ticket *model.Ticket, execRow model.TicketExecution) error {
+	if ticket == nil || ticket.DBConnectionID == nil {
+		return nil
+	}
+	now := timeutil.NowUTC()
+	_, err := r.db.ExecContext(ctx,
+		`INSERT INTO ticket_execution_rollbacks
+		 (ticket_id, execution_id, seq, status, source_connection_id, source_database_name, source_schema_name, statement_count, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+		 ON DUPLICATE KEY UPDATE
+		   status = VALUES(status),
+		   unsupported_reason = NULL,
+		   failure_message = NULL,
+		   statement_count = 0,
+		   updated_at = VALUES(updated_at)`,
+		ticket.ID, execRow.ID, execRow.Seq, RollbackStatusNoChanges, *ticket.DBConnectionID, ticket.DatabaseName, ticket.SchemaName, now, now,
 	)
 	return err
 }
@@ -216,12 +239,35 @@ func (r *TicketRollbackRepo) MarkGenerationFailed(ctx context.Context, ticket *m
 	return err
 }
 
+// ticketRollbackSummaryColumns is every column except rollback_sql_encrypted. One statement's rollback SQL
+// can be megabytes (a DELETE per inserted row) and a ticket has hundreds of statements: reading them all to
+// show a status list took gigabytes per request and got the server killed.
+const ticketRollbackSummaryColumns = `id, ticket_id, execution_id, seq, status, unsupported_reason, failure_message, generator, generator_version,
+	source_connection_id, source_database_name, source_schema_name, binlog_start_file, binlog_start_pos, binlog_end_file, binlog_end_pos,
+	rollback_sql_sha256, rollback_sql_bytes, statement_count, confidence, warning_message, rollback_ticket_id, generated_at, created_at, updated_at`
+
+// ListByTicket returns the rollback records of a ticket without their SQL: status, size and counts only.
 func (r *TicketRollbackRepo) ListByTicket(ctx context.Context, ticketID uint64) ([]model.TicketExecutionRollback, error) {
 	items := []model.TicketExecutionRollback{}
 	err := r.db.SelectContext(ctx, &items,
-		`SELECT * FROM ticket_execution_rollbacks WHERE ticket_id = ? ORDER BY seq ASC, id ASC`,
+		`SELECT `+ticketRollbackSummaryColumns+` FROM ticket_execution_rollbacks WHERE ticket_id = ? ORDER BY seq ASC, id ASC`,
 		ticketID,
 	)
+	return items, err
+}
+
+// ListWithSQLByIDs returns the chosen rollback records of a ticket including their SQL. Callers pass only
+// the records whose SQL they are about to use.
+func (r *TicketRollbackRepo) ListWithSQLByIDs(ctx context.Context, ticketID uint64, ids []uint64) ([]model.TicketExecutionRollback, error) {
+	items := []model.TicketExecutionRollback{}
+	if len(ids) == 0 {
+		return items, nil
+	}
+	query, args, err := sqlx.In(`SELECT * FROM ticket_execution_rollbacks WHERE ticket_id = ? AND id IN (?) ORDER BY seq ASC, id ASC`, ticketID, ids)
+	if err != nil {
+		return nil, err
+	}
+	err = r.db.SelectContext(ctx, &items, r.db.Rebind(query), args...)
 	return items, err
 }
 

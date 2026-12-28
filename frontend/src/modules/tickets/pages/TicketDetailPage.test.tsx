@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ticket, TicketDetail, TicketStatus, TicketType } from '@/shared/types/ticket'
@@ -11,6 +11,10 @@ vi.mock('@/shared/auth/AuthContext', () => ({
 
 vi.mock('@/modules/tickets/api', () => ({
   getTicket: vi.fn(),
+  getTicketProgress: vi.fn(),
+  previewRollbackTicket: vi.fn(),
+  getRollbackSQL: vi.fn(),
+  createRollbackTicket: vi.fn(),
   approveTicket: vi.fn(),
   rejectTicket: vi.fn(),
   withdrawTicket: vi.fn(),
@@ -35,7 +39,7 @@ vi.mock('@/shared/ui/ToastContext', () => ({
 }))
 
 import { useAuth } from '@/shared/auth/AuthContext'
-import { confirmExecutionPlan, downloadTicketExport, executeTicket, getOnlineDDLReadiness, getTicket, precheckTicketDDL, retryTicketStatement, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
+import { confirmExecutionPlan, downloadTicketExport, executeTicket, createRollbackTicket, getOnlineDDLReadiness, getRollbackSQL, getTicket, getTicketProgress, precheckTicketDDL, previewRollbackTicket, retryTicketStatement, retryTicketStatementLockWait, withdrawTicket } from '@/modules/tickets/api'
 import type { DDLPrecheckResult } from '@/shared/types/ticket'
 
 const mockedUseAuth = vi.mocked(useAuth)
@@ -1831,5 +1835,133 @@ describe('TicketDetailPage role visibility', () => {
     expect(screen.getByRole('button', { name: 'Execution · Rejected' })).toHaveAttribute('title', reason)
     expect(screen.getByLabelText('Complete: upcoming')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Review · / })).not.toBeInTheDocument()
+  })
+
+  // A ticket with hundreds of statements sends an update per statement. Fetching the whole detail each time
+  // (megabytes of SQL and review results) is what made the page crawl and the server run out of memory, so
+  // while a DML ticket executes the page asks only for its progress, and never for two refreshes at once.
+  describe('while a DML ticket executes', () => {
+    const execution = (id: number, status: string, rows: number | null = null) => ({ id, ticket_id: 12, seq: id - 20, sql_stmt: `UPDATE users SET flagged = ${id} WHERE id < 10;`, status, rows_affected: rows, error_msg: null, started_at: '2026-06-09T10:00:00.000Z', completed_at: null })
+    const executing = () => buildDetail({ ...baseTicket, status: 'executing' }, { executions: [execution(21, 'running'), execution(22, 'pending')] as TicketDetail['executions'] })
+    beforeEach(() => { vi.mocked(getTicketProgress).mockReset() })
+    const update = () => act(() => { window.dispatchEvent(new CustomEvent('maestro:realtime', { detail: { event: 'ticket.updated', data: { ticket_id: 12 } } })) })
+
+    it('takes only the progress on an update and keeps the SQL it already has', async () => {
+      mockedGetTicket.mockResolvedValue(executing())
+      vi.mocked(getTicketProgress).mockResolvedValue({ status: 'executing', updated_at: '', execution_rollbacks: [], executions: [{ ...execution(21, 'completed', 7), sql_stmt: '' }, { ...execution(22, 'running'), sql_stmt: '' }] as TicketDetail['executions'] })
+      renderPage()
+      expect(await screen.findByText('Statement Results')).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      const loads = mockedGetTicket.mock.calls.length
+
+      update()
+      // The page has moved to the ticket number by now; the progress is asked for by that reference.
+      await waitFor(() => expect(getTicketProgress).toHaveBeenCalledWith(baseTicket.ticket_no))
+      await waitFor(() => expect(screen.getAllByText(/UPDATE users SET flagged = 21/).length).toBeGreaterThan(0))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(mockedGetTicket).toHaveBeenCalledTimes(loads)
+    })
+
+    it('loads the full detail once when the progress says the ticket is no longer executing', async () => {
+      mockedGetTicket.mockResolvedValueOnce(executing()).mockResolvedValueOnce(executing()).mockResolvedValue(buildDetail({ ...baseTicket, status: 'completed' }, { executions: [execution(21, 'completed', 7), execution(22, 'completed', 3)] as TicketDetail['executions'] }))
+      vi.mocked(getTicketProgress).mockResolvedValue({ status: 'completed', updated_at: '', execution_rollbacks: [], executions: [] })
+      renderPage()
+      expect(await screen.findByText('Statement Results')).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      const loads = mockedGetTicket.mock.calls.length
+
+      update()
+      await waitFor(() => expect(mockedGetTicket).toHaveBeenCalledTimes(loads + 1))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(mockedGetTicket).toHaveBeenCalledTimes(loads + 1)
+    })
+
+    it('never runs two refreshes at once: updates that arrive meanwhile become one more refresh', async () => {
+      mockedGetTicket.mockResolvedValue(executing())
+      let release: (value: Awaited<ReturnType<typeof getTicketProgress>>) => void = () => undefined
+      const progress = { status: 'executing' as const, updated_at: '', execution_rollbacks: [], executions: [{ ...execution(21, 'running'), sql_stmt: '' }, { ...execution(22, 'pending'), sql_stmt: '' }] as TicketDetail['executions'] }
+      vi.mocked(getTicketProgress).mockImplementationOnce(() => new Promise((resolve) => { release = resolve })).mockResolvedValue(progress)
+      renderPage()
+      expect(await screen.findByText('Statement Results')).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+
+      update()
+      await waitFor(() => expect(getTicketProgress).toHaveBeenCalledTimes(1))
+      update()
+      update()
+      update()
+      expect(getTicketProgress).toHaveBeenCalledTimes(1)
+      await act(async () => { release(progress) })
+      await waitFor(() => expect(getTicketProgress).toHaveBeenCalledTimes(2))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(getTicketProgress).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  // One statement of a bulk copy has megabytes of rollback SQL and a ticket has hundreds of statements.
+  // Loading them all to open this dialog took the server down, so the dialog lists sizes and fetches the SQL
+  // of a statement only when the DBA asks for it.
+  describe('the rollback dialog', () => {
+    const rollback = (id: number, bytes: number, status = 'generated') => ({ id, ticket_id: 12, execution_id: id + 20, seq: id, status, source_connection_id: 3, statement_count: 120000, rollback_sql_bytes: bytes, created_at: '', updated_at: '' })
+    const completed = (rollbacks: ReturnType<typeof rollback>[]) => buildDetail({ ...baseTicket, status: 'completed' }, {
+      executions: rollbacks.map((item) => ({ id: item.execution_id, ticket_id: 12, seq: item.seq, sql_stmt: `INSERT INTO snap_new SELECT * FROM snap WHERE h = ${item.seq};`, status: 'completed', rows_affected: 120000, error_msg: null, started_at: null, completed_at: null })) as TicketDetail['executions'],
+      execution_rollbacks: rollbacks as TicketDetail['execution_rollbacks'],
+    })
+    const asApplicant = () => mockedUseAuth.mockReturnValue({
+      status: 'authenticated', isAuthenticated: true, accessToken: 'token', login: vi.fn(), logout: vi.fn(), clearAuth: vi.fn(),
+      user: { id: 1, username: 'alice', authGroups: ['dba'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+    })
+    beforeEach(() => {
+      vi.mocked(previewRollbackTicket).mockReset()
+      vi.mocked(getRollbackSQL).mockReset()
+      vi.mocked(createRollbackTicket).mockReset()
+    })
+
+    it('lists each statement with its size and reads the SQL of one statement only when asked', async () => {
+      asApplicant()
+      const rollbacks = [rollback(1, 6_600_000), rollback(2, 3_300_000)]
+      mockedGetTicket.mockResolvedValue(completed(rollbacks))
+      vi.mocked(previewRollbackTicket).mockResolvedValue({ max_ticket_sql_bytes: 15 * 1048576, items: rollbacks.map((item) => ({ rollback: item as TicketDetail['execution_rollbacks'][number], original_sql: `INSERT ${item.seq}` })) })
+      vi.mocked(getRollbackSQL).mockResolvedValue({ rollback_sql: 'DELETE FROM snap_new WHERE id=1;', truncated: true, total_bytes: 6_600_000 })
+      renderPage()
+      fireEvent.click(await screen.findByRole('button', { name: 'Rollback' }))
+
+      expect(await screen.findByText('2 of 2 statements selected, 9.4 MB of rollback SQL.')).toBeInTheDocument()
+      expect(screen.getByText(/120,000 rollback statements, 6\.3 MB/)).toBeInTheDocument()
+      expect(getRollbackSQL).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Show rollback SQL' })[0])
+      expect(await screen.findByText('DELETE FROM snap_new WHERE id=1;')).toBeInTheDocument()
+      expect(getRollbackSQL).toHaveBeenCalledTimes(1)
+      expect(getRollbackSQL).toHaveBeenCalledWith(baseTicket.ticket_no, 1)
+      expect(screen.getByText(/Showing the beginning only; the full rollback SQL is 6\.3 MB/)).toBeInTheDocument()
+    })
+
+    it('preselects nothing and refuses to create when the selection would not fit in one ticket', async () => {
+      asApplicant()
+      const rollbacks = [rollback(1, 9_000_000), rollback(2, 9_000_000)]
+      mockedGetTicket.mockResolvedValue(completed(rollbacks))
+      vi.mocked(previewRollbackTicket).mockResolvedValue({ max_ticket_sql_bytes: 15 * 1048576, items: rollbacks.map((item) => ({ rollback: item as TicketDetail['execution_rollbacks'][number], original_sql: `INSERT ${item.seq}` })) })
+      renderPage()
+      fireEvent.click(await screen.findByRole('button', { name: 'Rollback' }))
+
+      expect(await screen.findByText('0 of 2 statements selected, 0 B of rollback SQL.')).toBeInTheDocument()
+      const create = screen.getByRole('button', { name: 'Create Ticket' })
+      expect(create).toBeDisabled()
+      const boxes = screen.getAllByRole('checkbox')
+      fireEvent.click(boxes[0])
+      expect(create).toBeEnabled()
+      fireEvent.click(boxes[1])
+      expect(screen.getByText(/The selected rollback SQL is 17\.2 MB; one ticket holds at most 15\.0 MB/)).toBeInTheDocument()
+      expect(create).toBeDisabled()
+    })
+
+    // A statement that changed nothing has nothing to undo: that is not a failed rollback.
+    it('says "No rows changed" for a statement that changed nothing', async () => {
+      mockedGetTicket.mockResolvedValue(completed([rollback(1, 0, 'no_changes')]))
+      renderPage()
+      expect(await screen.findByText('No rows changed')).toBeInTheDocument()
+      expect(screen.queryByText('Generation Failed')).not.toBeInTheDocument()
+    })
   })
 })

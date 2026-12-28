@@ -121,6 +121,7 @@
 | `GET /api/tickets` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；篩選參數 `status`、`type`、`ticket_no`、`title`、`submitter`、`db_connection`（連線名稱模糊比對）、`database`（資料庫名稱模糊比對）、`from`、`to` |
 | `GET /api/tickets/workflow-dashboard-summary` | `requireTicketsRead` | 回傳目前使用者可見的 workflow dashboard 聚合資料 |
 | `GET /api/tickets/{id}` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；DDL detail 同時回傳 `online_ddl_runs`、不含 secret 的 mode enablement，以及 `online_ddl_eligible_execution_ids`（可用 gh-ost／pt-osc 的語句，僅單句 `ALTER TABLE`，與 dry run／執行共用 parser） |
+| `GET /api/tickets/{id}/progress` | `tickets.read` + 與詳情相同的可見性檢查。只回傳執行期間會變動的部分：`status`、`updated_at`、`executions`（不含 `sql_stmt`）、`execution_rollbacks`（狀態、筆數、大小，不含回滾語句）。執行中的 DML 工單詳情頁以它更新畫面 |
 | `GET /api/tickets/connections` | `requireTicketsApply` | DB 清單再受 DB Scope 過濾 |
 | `GET /api/tickets/connections/{id}/databases` | `requireTicketsApply` | 目標 DB 或 Redis DB index 選單 |
 | `POST /api/tickets/review` | `requireTicketsApply` | SQL / Redis review、parser、policy、validation。MySQL DDL 的影子表驗證結果會保留 5 分鐘（最多 200 筆，存在單一 app 行程的記憶體中）：審查後直接送單、或重複審查相同內容時重用，不再重建影子表（分區多的表建影子表需數秒）。只有連線、資料庫、語句、審查規則、metadata 快照中的表統計，以及目標資料庫各表的定義時間（`information_schema.TABLES.CREATE_TIME`）都相同時才重用；含錯誤的結果、跨資料庫的語句、讀不到目標庫時不重用。重用時 log `mysql ddl shadow validation reused` |
@@ -153,7 +154,8 @@
 | `POST /api/tickets/{id}/executions/{executionID}/online-ddl/resume` | `requireTicketsExecute` | handler 重驗 `can_execute`、DB Scope與 execution owner |
 | `POST /api/tickets/{id}/executions/{executionID}/online-ddl/cancel` | `requireTicketsExecute` | handler 仍會重驗 `can_stop` 與 DB Scope |
 | `PATCH /api/tickets/{id}/executions/{executionID}/online-ddl/runtime-parameters` | `requireTicketsExecute` | handler 重驗 `can_execute`、DB Scope與 execution owner；只接受 typed patch + OCC version |
-| `GET /api/tickets/{id}/rollbacks/preview` | `requireTicketsApply` | 預覽已產生的 MySQL DML rollback SQL |
+| `GET /api/tickets/{id}/rollbacks/preview` | `requireTicketsApply` | 列出已產生 MySQL DML rollback 的語句（狀態、語句數、大小、原始 SQL），**不含 rollback SQL 本文**；另回傳 `max_ticket_sql_bytes`（一張回滾工單可容納的上限） |
+| `GET /api/tickets/{id}/rollbacks/{rollbackID}/sql` | `requireTicketsApply` | 單一語句的 rollback SQL：`rollback_sql`（最多約 256 KB，於換行處截斷）、`truncated`、`total_bytes` |
 | `POST /api/tickets/{id}/rollbacks/create-ticket` | `requireTicketsApply` | 用選定 rollback SQL 建立新的 DML ticket |
 | `POST /api/tickets/{id}/rollbacks/{rollbackID}/create-ticket` | `requireTicketsApply` | legacy 單筆 rollback ticket 建立 API |
 | `POST /api/tickets/{id}/retry-workflow-resolution` | `requireSettingsWrite` | 重試單一需要管理員處理的 workflow resolution |

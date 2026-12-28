@@ -100,11 +100,19 @@ type ticketWorkflowParticipants struct {
 	Executors []string `json:"executors"`
 }
 
+// rollbackPreviewItem lists one statement's rollback: what it is and how big, not the SQL itself. The SQL
+// of one statement can be megabytes and is fetched per statement (RollbackSQL handler).
 type rollbackPreviewItem struct {
 	Rollback    model.TicketExecutionRollback `json:"rollback"`
 	OriginalSQL string                        `json:"original_sql"`
-	RollbackSQL string                        `json:"rollback_sql"`
 }
+
+const (
+	// A rollback ticket's SQL goes into tickets.sql_content (MEDIUMTEXT, 16 MiB); leave room for separators.
+	rollbackTicketMaxSQLBytes = 15 * 1024 * 1024
+	// What the dialog shows of one statement's rollback SQL: enough to judge it, not megabytes in the page.
+	rollbackSQLPreviewBytes = 256 * 1024
+)
 
 type createRollbackTicketRequest struct {
 	RollbackIDs []uint64 `json:"rollback_ids"`
@@ -1558,18 +1566,64 @@ func (h *TicketHandler) PreviewRollbackTicket(w http.ResponseWriter, r *http.Req
 		if rollbackRecord.Status != repository.RollbackStatusGenerated {
 			continue
 		}
-		rollbackSQL, err := h.rollbacks.DecryptSQL(&rollbackRecord)
-		if err != nil {
-			jsonErr(w, http.StatusInternalServerError, "load rollback sql failed")
-			return
-		}
-		items = append(items, rollbackPreviewItem{
-			Rollback:    rollbackRecord,
-			OriginalSQL: executionSQL[rollbackRecord.ExecutionID],
-			RollbackSQL: rollbackSQL,
-		})
+		items = append(items, rollbackPreviewItem{Rollback: rollbackRecord, OriginalSQL: executionSQL[rollbackRecord.ExecutionID]})
 	}
-	jsonOK(w, map[string]any{"items": items})
+	jsonOK(w, map[string]any{"items": items, "max_ticket_sql_bytes": rollbackTicketMaxSQLBytes})
+}
+
+// GET /tickets/{id}/rollbacks/{rollbackID}/sql: the rollback SQL of one statement, for the DBA to read
+// before choosing it. Long SQL is cut at a line break; the rollback ticket always gets all of it.
+func (h *TicketHandler) RollbackSQL(w http.ResponseWriter, r *http.Request) {
+	if h.rollbacks == nil {
+		jsonErr(w, http.StatusUnprocessableEntity, "rollback is not configured")
+		return
+	}
+	rollbackID, err := strconv.ParseUint(chi.URLParam(r, "rollbackID"), 10, 64)
+	if err != nil {
+		jsonErr(w, http.StatusBadRequest, "invalid rollback id")
+		return
+	}
+	sourceTicket, resolved := h.resolveTicketRef(w, r)
+	if !resolved {
+		return
+	}
+	if sourceTicket == nil {
+		jsonErr(w, http.StatusNotFound, "ticket not found")
+		return
+	}
+	canView, err := h.canViewTicket(r.Context(), sourceTicket, middleware.UserIDFromCtx(r.Context()))
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
+		return
+	}
+	if !canView {
+		h.forbidTicketAccess(w, r, sourceTicket, "create_rollback_ticket", "not_visible")
+		return
+	}
+	records, err := h.rollbacks.ListWithSQLByIDs(r.Context(), sourceTicket.ID, []uint64{rollbackID})
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load rollback failed")
+		return
+	}
+	if len(records) == 0 || records[0].Status != repository.RollbackStatusGenerated {
+		jsonErr(w, http.StatusNotFound, "This statement has no generated rollback SQL. Reload the ticket to see its current rollback state.")
+		return
+	}
+	sqlText, err := h.rollbacks.DecryptSQL(&records[0])
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load rollback sql failed")
+		return
+	}
+	total := len(sqlText)
+	shown := sqlText
+	if total > rollbackSQLPreviewBytes {
+		shown = sqlText[:rollbackSQLPreviewBytes]
+		if cut := strings.LastIndexByte(shown, '\n'); cut > 0 {
+			shown = shown[:cut]
+		}
+		shown = strings.ToValidUTF8(shown, "")
+	}
+	jsonOK(w, map[string]any{"rollback_sql": shown, "truncated": len(shown) < total, "total_bytes": total})
 }
 
 // POST /tickets/{id}/rollbacks/create-ticket
@@ -1623,20 +1677,34 @@ func (h *TicketHandler) createRollbackTicket(w http.ResponseWriter, r *http.Requ
 		jsonErr(w, http.StatusBadRequest, "select at least one rollback statement")
 		return
 	}
-	rollbackRecords, err := h.rollbacks.ListByTicket(r.Context(), sourceTicket.ID)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "load rollback failed")
-		return
-	}
 	selectedIDs := map[uint64]bool{}
 	for _, id := range rollbackIDs {
 		selectedIDs[id] = true
 	}
-	selected := []model.TicketExecutionRollback{}
-	for _, rollbackRecord := range rollbackRecords {
-		if selectedIDs[rollbackRecord.ID] {
-			selected = append(selected, rollbackRecord)
+	// Check the size on the summaries before reading any SQL: a ticket's SQL is limited, and the statements
+	// of a bulk copy can add up to gigabytes.
+	summaries, err := h.rollbacks.ListByTicket(r.Context(), sourceTicket.ID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load rollback failed")
+		return
+	}
+	var totalBytes int64
+	for _, summary := range summaries {
+		if selectedIDs[summary.ID] && summary.RollbackSQLBytes != nil {
+			totalBytes += *summary.RollbackSQLBytes
 		}
+	}
+	if totalBytes > rollbackTicketMaxSQLBytes {
+		jsonErrCode(w, http.StatusUnprocessableEntity, "rollback_ticket_too_large", fmt.Sprintf(
+			"The selected rollback SQL is %.1f MB; one ticket can hold at most %d MB. Select fewer statements and create several rollback tickets.",
+			float64(totalBytes)/1048576, rollbackTicketMaxSQLBytes/1048576))
+		return
+	}
+	// Only the chosen statements' rollback SQL is read.
+	selected, err := h.rollbacks.ListWithSQLByIDs(r.Context(), sourceTicket.ID, rollbackIDs)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load rollback failed")
+		return
 	}
 	if len(selected) != len(selectedIDs) {
 		jsonErr(w, http.StatusNotFound, "rollback not found")
@@ -1950,6 +2018,48 @@ func (h *TicketHandler) Get(w http.ResponseWriter, r *http.Request) {
 				ticket.Status == model.TicketStatusNeedsAdminAttention,
 			"can_download_export": exportDetail != nil && exportDetail["download_url"] != nil,
 		},
+	})
+}
+
+// GET /tickets/{id}/progress: what changes while a ticket executes, and nothing else. The detail page asks
+// for this on every statement that finishes; the full detail repeats the SQL text and review results, which
+// for a ticket with hundreds of statements is megabytes per refresh.
+func (h *TicketHandler) Progress(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withAccessCache(r.Context()))
+	ticket, resolved := h.resolveTicketRef(w, r)
+	if !resolved {
+		return
+	}
+	if ticket == nil {
+		jsonErr(w, http.StatusNotFound, "ticket not found")
+		return
+	}
+	canView, err := h.canViewTicket(r.Context(), ticket, middleware.UserIDFromCtx(r.Context()))
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "ticket access check failed")
+		return
+	}
+	if !canView {
+		h.forbidTicketAccess(w, r, ticket, "view", "not_visible")
+		return
+	}
+	executions, err := h.tickets.ListExecutionProgress(r.Context(), ticket.ID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "get ticket executions failed")
+		return
+	}
+	rollbackRecords := []model.TicketExecutionRollback{}
+	if h.rollbacks != nil {
+		if rollbackRecords, err = h.rollbacks.ListByTicket(r.Context(), ticket.ID); err != nil {
+			jsonErr(w, http.StatusInternalServerError, "get ticket rollbacks failed")
+			return
+		}
+	}
+	jsonOK(w, map[string]any{
+		"status":              ticket.Status,
+		"updated_at":          ticket.UpdatedAt,
+		"executions":          executions,
+		"execution_rollbacks": rollbackRecords,
 	})
 }
 

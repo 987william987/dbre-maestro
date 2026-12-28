@@ -1725,12 +1725,79 @@ def group_m():
 GROUPS["M"] = group_m
 
 
+def group_t():
+    """工單詳情與執行進度。生產曾因為讀取工單詳情時把每一句的整份回滾語句都讀進記憶體而兩度當機：
+    詳情頁只需要回滾的狀態與大小；執行中的頁面只需要「進度」，不需要每次重抓所有 SQL。"""
+    # 每一句都要真的改到資料：沒有變動的語句不會進 binlog，也就沒有回滾語句可以產生。
+    stamp = int(time.time()) % 100000
+    sql = ";\n".join(f"UPDATE t_small SET v = {stamp + n} WHERE id = {n}" for n in (1, 2, 3))
+    s, b = create_ticket("T1 progress", "dml", sql)
+    if s >= 300:
+        check("T1 執行進度只回傳會變動的部分", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    if ticket_status(no) == "pending_execution":
+        call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+    wait_for(lambda: ticket_status(no) in ("completed", "failed"), 60)
+    ds, detail = call("GET", f"/tickets/{no}")
+    ps, progress = call("GET", f"/tickets/{no}/progress")
+    problems = []
+    executions = progress.get("executions") or []
+    if ps != 200 or progress.get("status") != detail["ticket"]["status"] or [e["id"] for e in executions] != [e["id"] for e in detail["executions"]]:
+        problems.append(f"progress HTTP {ps} status={progress.get('status')} executions={len(executions)}")
+    if any(e.get("sql_stmt") for e in executions) or [e["status"] for e in executions] != [e["status"] for e in detail["executions"]]:
+        problems.append("progress must carry each statement's status and no SQL text")
+    extra = set(progress) - {"status", "updated_at", "executions", "execution_rollbacks"}
+    if extra or len(json.dumps(progress)) >= len(json.dumps(detail)) / 2:
+        problems.append(f"progress is not the small answer it should be: extra keys {sorted(extra)}, {len(json.dumps(progress))} vs detail {len(json.dumps(detail))} bytes")
+    check("T1 執行進度只回傳會變動的部分（狀態、每句結果、回滾狀態），不含 SQL 本文", problems)
+
+    # 回滾語句仍然照常產生，也仍然拿得到：只是不再隨著詳情整批讀出。
+    wait_for(lambda: all(r.get("status") not in ("pending", "generating") for r in call("GET", f"/tickets/{no}/progress")[1].get("execution_rollbacks") or [{}]), 60)
+    rollbacks = call("GET", f"/tickets/{no}")[1].get("execution_rollbacks") or []
+    generated = [r for r in rollbacks if r.get("status") == "generated"]
+    ps, preview = call("GET", f"/tickets/{no}/rollbacks/preview")
+    items = (preview or {}).get("items") or []
+    first = items[0]["rollback"]["id"] if items else 0
+    ss, one = call("GET", f"/tickets/{no}/rollbacks/{first}/sql")
+    check("T2 回滾語句照常產生：清單只帶狀態與大小，逐句讀取時才拿到內容",
+          [] if len(generated) == 3 and all(r.get("rollback_sql_bytes") for r in generated) and ps == 200 and len(items) == 3 and not any("rollback_sql" in i for i in items)
+          and preview.get("max_ticket_sql_bytes", 0) > 0 and ss == 200 and "t_small" in (one.get("rollback_sql") or "") and one.get("truncated") is False and one.get("total_bytes") == items[0]["rollback"]["rollback_sql_bytes"]
+          else [f"rollbacks={[(r.get('status'), r.get('rollback_sql_bytes'), r.get('failure_message')) for r in rollbacks]}; preview HTTP {ps} items={len(items)} keys={sorted(items[0]) if items else None}; one HTTP {ss} {str(one)[:200]}"])
+    # 選取的語句仍然可以建立回滾工單（只讀選到的那一句）。
+    cs, created = call("POST", f"/tickets/{no}/rollbacks/create-ticket", {"rollback_ids": [first]})
+    new_no = (created.get("ticket") or created).get("ticket_no") if isinstance(created, dict) else None
+    new_sql = call("GET", f"/tickets/{new_no}")[1].get("ticket", {}).get("sql_content", "") if new_no else ""
+    check("T3 以選取的語句建立回滾工單：內容就是那一句的回滾語句", [] if cs in (200, 201) and "t_small" in new_sql else [f"HTTP {cs} {str(created)[:300]}"])
+    if new_no and ticket_status(new_no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{new_no}/withdraw", {"reason": "e2e cleanup"})
+
+    # 沒有改到任何資料的語句：不是「回滾產生失敗」，而是沒有東西需要回滾。
+    current = target_sql(f"SELECT v FROM {DB}.t_small WHERE id = 1")
+    s, b = create_ticket("T4 no change", "dml", f"UPDATE t_small SET v = {current} WHERE id = 1")
+    no2 = b.get("ticket_no")
+    if s < 300:
+        if ticket_status(no2) == "pending_review":
+            call("POST", f"/tickets/{no2}/approve", {"comment": "e2e"})
+        if ticket_status(no2) == "pending_execution":
+            call("POST", f"/tickets/{no2}/execute", {"comment": "e2e"})
+        wait_for(lambda: ticket_status(no2) in ("completed", "failed"), 60)
+        wait_for(lambda: all(r.get("status") != "generating" for r in call("GET", f"/tickets/{no2}/progress")[1].get("execution_rollbacks") or [{"status": "generating"}]), 30)
+    states = [(r.get("status"), r.get("failure_message")) for r in (call("GET", f"/tickets/{no2}")[1].get("execution_rollbacks") or [])] if s < 300 else []
+    check("T4 沒有資料變動的語句：回滾狀態是「沒有資料變動」，不是原因空白的失敗", [] if states == [("no_changes", None)] else [f"create HTTP {s}; rollback states={states}"])
+
+
+GROUPS["T"] = group_t
+
+
 def main():
     login()
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U,M").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U,M,T").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

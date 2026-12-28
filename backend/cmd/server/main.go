@@ -862,6 +862,7 @@ func main() {
 
 			r.Route("/{id}", func(r chi.Router) {
 				r.With(requireTicketsRead).Get("/", ticketH.Get)
+				r.With(requireTicketsRead).Get("/progress", ticketH.Progress)
 				r.With(requireTicketsExecute).Post("/online-ddl/dry-run", ticketH.OnlineDDLDryRun)
 				r.With(requireTicketsExecute).Get("/online-ddl/readiness", ticketH.OnlineDDLReadiness)
 				r.With(requireTicketsRead).Get("/execution-plan", ticketH.GetExecutionPlan)
@@ -889,6 +890,7 @@ func main() {
 				r.With(requireTicketsApply).Get("/rollbacks/preview", ticketH.PreviewRollbackTicket)
 				r.With(requireTicketsApply).Post("/rollbacks/create-ticket", ticketH.CreateRollbackTicketFromSelection)
 				r.With(requireTicketsApply).Post("/rollbacks/{rollbackID}/create-ticket", ticketH.CreateRollbackTicket)
+				r.With(requireTicketsApply).Get("/rollbacks/{rollbackID}/sql", ticketH.RollbackSQL)
 				r.With(requireSettingsWrite).Post("/retry-workflow-resolution", ticketH.RetryWorkflowResolution)
 			})
 		})

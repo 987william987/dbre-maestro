@@ -26,10 +26,10 @@ import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
 import { useToast } from '@/shared/ui/ToastContext'
 import { connectionLabel } from '@/shared/lib/connectionLabel'
-import { approveTicket, confirmExecutionPlan, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getTicket, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatement, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, updateExecutionPlanItem, withdrawTicket } from '@/modules/tickets/api'
+import { approveTicket, confirmExecutionPlan, createRollbackTicket, downloadTicketExport, executeTicket, executeTicketStatement, getOnlineDDLReadiness, getRollbackSQL, getTicket, getTicketProgress, precheckTicketDDL, previewRollbackTicket, rejectTicket, retryTicketStatement, retryTicketStatementLockWait, retryWorkflowResolution, revokeTicket, stopTicketStatement, updateExecutionPlanItem, withdrawTicket } from '@/modules/tickets/api'
 import { apiErrorText } from '@/modules/tickets/executionPlanErrors'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
-import type { RollbackPreviewItem } from '@/modules/tickets/api'
+import type { RollbackPreviewItem, RollbackSQLPreview } from '@/modules/tickets/api'
 
 function DetailTable({
   headers,
@@ -308,6 +308,12 @@ function RollbackStatusCell({
   return <span className="text-[12px] font-semibold text-muted" title={title}>{label}</span>
 }
 
+function formatByteSize(bytes: number) {
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
 function formatRollbackStatus(status: string) {
   switch (status) {
     case 'unsupported':
@@ -320,6 +326,8 @@ function formatRollbackStatus(status: string) {
       return i18n.t('tickets.detailRollback.failed')
     case 'submitted':
       return i18n.t('tickets.detailRollback.ticketCreated')
+    case 'no_changes':
+      return i18n.t('tickets.detailRollback.noChanges')
     default:
       return status || '—'
   }
@@ -1170,6 +1178,9 @@ export function TicketDetailPage() {
   const [rollbackPreviewOpen, setRollbackPreviewOpen] = useState(false)
   const [rollbackPreviewItems, setRollbackPreviewItems] = useState<RollbackPreviewItem[]>([])
   const [selectedRollbackIDs, setSelectedRollbackIDs] = useState<Set<number>>(() => new Set())
+  // One statement's rollback SQL can be megabytes: it is fetched only when the DBA opens that statement.
+  const [rollbackSQLByID, setRollbackSQLByID] = useState<Record<number, { loading: boolean; error?: string; data?: RollbackSQLPreview }>>({})
+  const [rollbackTicketMaxBytes, setRollbackTicketMaxBytes] = useState(0)
   const [rollbackPreviewLoading, setRollbackPreviewLoading] = useState(false)
   const [rollbackCreateLoading, setRollbackCreateLoading] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'withdraw' | 'execute' | 'revoke' | null>(null)
@@ -1240,6 +1251,52 @@ export function TicketDetailPage() {
     })
   }, [id])
 
+  // A realtime update arrives for every statement that finishes. Two things keep that from hammering the
+  // server on a ticket with hundreds of statements: refreshes never overlap (one in flight, at most one
+  // queued behind it), and while a DML ticket executes only its progress is fetched, not the whole detail
+  // with every statement's SQL and review results again.
+  const detailRef = useRef<TicketDetail | null>(null)
+  useEffect(() => {
+    detailRef.current = detail
+  }, [detail])
+  const realtimeRefresh = useRef({ running: false, queued: false })
+  const refreshFromRealtime = useCallback(async () => {
+    const state = realtimeRefresh.current
+    if (state.running) {
+      state.queued = true
+      return
+    }
+    state.running = true
+    try {
+      do {
+        state.queued = false
+        const current = detailRef.current
+        if (!id || !current || current.ticket.status !== 'executing' || current.ticket.ticket_type !== 'dml') {
+          await reloadTicket({ background: true })
+          continue
+        }
+        const progress = await getTicketProgress(id)
+        const known = new Map(current.executions.map((execution) => [execution.id, execution]))
+        // The ticket left "executing", or the rows are not the ones on screen: take the full detail once.
+        if (progress.status !== 'executing' || progress.executions.length !== current.executions.length || progress.executions.some((execution) => !known.has(execution.id))) {
+          await reloadTicket({ background: true })
+          continue
+        }
+        startTransition(() => {
+          setDetail((latest) => latest && latest.ticket.id === current.ticket.id ? {
+            ...latest,
+            executions: progress.executions.map((execution) => ({ ...execution, sql_stmt: known.get(execution.id)?.sql_stmt ?? execution.sql_stmt })),
+            execution_rollbacks: progress.execution_rollbacks,
+          } : latest)
+        })
+      } while (state.queued)
+    } catch {
+      // A background refresh: the next update tries again.
+    } finally {
+      state.running = false
+    }
+  }, [id, reloadTicket])
+
   const updateOnlineDDLRun = useCallback((run: OnlineDDLRun) => {
     setDetail((current) => current ? {
       ...current,
@@ -1261,14 +1318,14 @@ export function TicketDetailPage() {
       if (!matchesTicket) {
         return
       }
-      void reloadTicket({ background: true })
+      void refreshFromRealtime()
     }
 
     window.addEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
     return () => {
       window.removeEventListener(MAESTRO_REALTIME_EVENT, handleRealtime)
     }
-  }, [detail?.ticket, id, reloadTicket])
+  }, [detail?.ticket, id, refreshFromRealtime])
 
   useEffect(() => {
     const nextStatus = detail?.ticket.status ?? null
@@ -1534,6 +1591,22 @@ export function TicketDetailPage() {
     }
   }
 
+  const rollbackSelectedBytes = rollbackPreviewItems.reduce((sum, item) => sum + (selectedRollbackIDs.has(item.rollback.id) ? item.rollback.rollback_sql_bytes ?? 0 : 0), 0)
+  const rollbackSelectionTooLarge = rollbackTicketMaxBytes > 0 && rollbackSelectedBytes > rollbackTicketMaxBytes
+
+  async function loadRollbackSQL(rollbackID: number) {
+    if (!ticket) {
+      return
+    }
+    setRollbackSQLByID((current) => ({ ...current, [rollbackID]: { loading: true } }))
+    try {
+      const data = await getRollbackSQL(ticket.ticket_no, rollbackID)
+      setRollbackSQLByID((current) => ({ ...current, [rollbackID]: { loading: false, data } }))
+    } catch (loadError) {
+      setRollbackSQLByID((current) => ({ ...current, [rollbackID]: { loading: false, error: loadError instanceof ApiError ? loadError.message : t('tickets.detailActions.rollbackDialog.loadFailed') } }))
+    }
+  }
+
   async function openRollbackPreview() {
     if (!ticket) {
       return
@@ -1543,7 +1616,11 @@ export function TicketDetailPage() {
     try {
       const response = await previewRollbackTicket(ticket.ticket_no)
       setRollbackPreviewItems(response.items)
-      setSelectedRollbackIDs(new Set(response.items.map((item) => item.rollback.id)))
+      setRollbackSQLByID({})
+      setRollbackTicketMaxBytes(response.max_ticket_sql_bytes)
+      // Everything is preselected unless that would not fit in one ticket; then the DBA picks.
+      const totalBytes = response.items.reduce((sum, item) => sum + (item.rollback.rollback_sql_bytes ?? 0), 0)
+      setSelectedRollbackIDs(new Set(response.max_ticket_sql_bytes > 0 && totalBytes > response.max_ticket_sql_bytes ? [] : response.items.map((item) => item.rollback.id)))
       setRollbackPreviewOpen(true)
     } catch (actionError) {
       setError(actionError instanceof ApiError ? actionError.message : t('tickets.detailActions.errors.rollbackPreview'))
@@ -2231,6 +2308,13 @@ export function TicketDetailPage() {
             <p className="text-[12px] leading-5 text-muted">
               {t('tickets.detailActions.rollbackDialog.description')}
             </p>
+            {rollbackPreviewItems.length > 0 ? (
+              <p className={cn('text-[12px] leading-5', rollbackSelectionTooLarge ? 'font-semibold text-danger' : 'text-muted')}>
+                {t(rollbackSelectionTooLarge ? 'tickets.detailActions.rollbackDialog.tooLarge' : 'tickets.detailActions.rollbackDialog.selected', {
+                  count: selectedRollbackIDs.size, total: rollbackPreviewItems.length, size: formatByteSize(rollbackSelectedBytes), max: formatByteSize(rollbackTicketMaxBytes),
+                })}
+              </p>
+            ) : null}
             {rollbackPreviewItems.length === 0 ? (
               <div className="rounded-lg border border-border bg-panel-soft px-3 py-4 text-[12px] text-muted">
                 {t('tickets.detailActions.rollbackDialog.empty')}
@@ -2258,6 +2342,7 @@ export function TicketDetailPage() {
                           }}
                         />
                         {t('tickets.detailActions.rollbackDialog.statement', { number: item.rollback.seq })}
+                        <span className="font-normal text-muted">{t('tickets.detailActions.rollbackDialog.size', { count: item.rollback.statement_count ?? 0, statements: formatNumber(item.rollback.statement_count ?? 0), size: formatByteSize(item.rollback.rollback_sql_bytes ?? 0) })}</span>
                       </label>
                       <div className="grid gap-2 lg:grid-cols-2">
                         <div>
@@ -2266,7 +2351,22 @@ export function TicketDetailPage() {
                         </div>
                         <div>
                           <p className="mb-1 text-[11px] font-semibold uppercase text-faint">{t('tickets.detailActions.rollbackDialog.rollbackSQL')}</p>
-                          <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{item.rollback_sql}</pre>
+                          {rollbackSQLByID[item.rollback.id]?.data ? (
+                            <>
+                              <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{rollbackSQLByID[item.rollback.id]?.data?.rollback_sql}</pre>
+                              {rollbackSQLByID[item.rollback.id]?.data?.truncated ? (
+                                <p className="mt-1 text-[11px] text-muted">{t('tickets.detailActions.rollbackDialog.truncated', { size: formatByteSize(rollbackSQLByID[item.rollback.id]?.data?.total_bytes ?? 0) })}</p>
+                              ) : null}
+                            </>
+                          ) : (
+                            <div className="grid gap-1">
+                              <button type="button" disabled={rollbackSQLByID[item.rollback.id]?.loading} onClick={() => void loadRollbackSQL(item.rollback.id)} className="inline-flex h-8 w-fit items-center gap-1.5 rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-60">
+                                {rollbackSQLByID[item.rollback.id]?.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                                {t('tickets.detailActions.rollbackDialog.showSQL')}
+                              </button>
+                              {rollbackSQLByID[item.rollback.id]?.error ? <p className="text-[11px] text-danger">{rollbackSQLByID[item.rollback.id]?.error}</p> : null}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2278,7 +2378,7 @@ export function TicketDetailPage() {
         )}
         confirmLabel={t('tickets.detailActions.rollbackDialog.create')}
         loading={rollbackCreateLoading}
-        confirmDisabled={rollbackPreviewItems.length === 0 || selectedRollbackIDs.size === 0}
+        confirmDisabled={rollbackPreviewItems.length === 0 || selectedRollbackIDs.size === 0 || rollbackSelectionTooLarge}
         onCancel={() => {
           if (!rollbackCreateLoading) {
             setRollbackPreviewOpen(false)
