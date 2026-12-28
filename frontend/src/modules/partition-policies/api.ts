@@ -27,7 +27,9 @@ export type PartitionPolicy = {
   lead_value: number
   create_count: number
   run_hour: number
-  retention_mode: 'none' | 'drop'
+  retention_mode: 'none' | 'drop' | 'exchange'
+  /** For exchange: where the archive tables go; empty is the table's own database. */
+  archive_database: string
   retention_value: number
   retention_unit: 'days' | 'partitions'
   /** false: partitions past the retention wait for a DBA to confirm the drop. */
@@ -42,10 +44,14 @@ export type PartitionPolicy = {
 
 export type PartitionRetentionDecision = {
   action: 'off' | 'none' | 'drop' | 'blocked'
+  mode?: 'drop' | 'exchange'
+  archive_database?: string
+  /** What a blocked reason is about, e.g. the tables that are in the way. */
+  detail?: string
   reason_code?: string
   sql?: string
   /** rows is MySQL's estimate. */
-  partitions: Array<{ name: string; bound: string; rows: number }>
+  partitions: Array<{ name: string; bound: string; rows: number; archive_table?: string; resumes?: boolean }>
   closed: number
   kept: number
   /** The partition that passes the retention next; at (a time) or at_id (an AUTO_INCREMENT value) when known. */
@@ -53,7 +59,9 @@ export type PartitionRetentionDecision = {
 }
 
 export type PartitionRetentionInput = {
-  retention_mode: 'none' | 'drop'
+  retention_mode: 'none' | 'drop' | 'exchange'
+  /** For exchange: where the archive tables go; empty is the table's own database. */
+  archive_database: string
   retention_value: number
   retention_unit: 'days' | 'partitions'
   retention_auto: boolean

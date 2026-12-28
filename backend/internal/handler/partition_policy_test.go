@@ -23,6 +23,12 @@ type fakePartitionPolicyTarget struct {
 	executed   []string
 	lockWait   int
 	closed     bool
+	// archive is what ArchiveState reports per partition; failOn makes the statement containing it fail.
+	archive map[string]partitionArchiveState
+	failOn  string
+	instant bool
+	// executeErrOn fails the statement containing the key with that error.
+	executeErrOn map[string]error
 }
 
 func (f *fakePartitionPolicyTarget) Read(context.Context, string, string) (*model.DBPartitionSnapshot, error) {
@@ -31,7 +37,19 @@ func (f *fakePartitionPolicyTarget) Read(context.Context, string, string) (*mode
 
 func (f *fakePartitionPolicyTarget) Execute(_ context.Context, statement string, lockWaitSeconds int) error {
 	f.executed, f.lockWait = append(f.executed, statement), lockWaitSeconds
+	if f.failOn != "" && strings.Contains(statement, f.failOn) {
+		return &mysql.MySQLError{Number: 1205, Message: "Lock wait timeout exceeded; try restarting transaction"}
+	}
+	for fragment, err := range f.executeErrOn {
+		if strings.Contains(statement, fragment) {
+			return err
+		}
+	}
 	return f.executeErr
+}
+
+func (f *fakePartitionPolicyTarget) ArchiveState(_ context.Context, _, _, archiveDatabase string, _ []partitionRetentionItem) (partitionArchiveSurvey, error) {
+	return partitionArchiveSurvey{DatabaseExists: archiveDatabase != "missing", States: f.archive, InstantColumns: f.instant}, nil
 }
 
 func (f *fakePartitionPolicyTarget) Close() { f.closed = true }
@@ -378,5 +396,133 @@ func TestPartitionRetentionSaysWhichPartitionGoesNextAndWhen(t *testing.T) {
 		Partitions: []model.DBPartitionInfo{{Name: "p1000", Description: "1000"}, {Name: "p2000", Description: "2000"}, {Name: "p3000", Description: "3000"}, {Name: "p4000", Description: "4000"}, {Name: "p5000", Description: "5000"}}}
 	if got := next(byID, retentionPolicy(1, model.PartitionRetentionUnitPartitions, false)); got != "p3000@4000" {
 		t.Fatalf("by id: %s", got)
+	}
+}
+
+// ---- exchange
+
+func exchangePolicy(archiveDatabase string, auto bool) model.PartitionPolicy {
+	policy := retentionPolicy(90, model.PartitionRetentionUnitDays, auto)
+	policy.RetentionMode, policy.ArchiveDatabase = model.PartitionRetentionExchange, archiveDatabase
+	return policy
+}
+
+func exchangeDecision(policy model.PartitionPolicy, databaseExists bool, states map[string]partitionArchiveState) partitionRetentionDecision {
+	return planPartitionExchange(decidePartitionRetention(monthsTable(true), policy, policyNow, partitionAssessOptions{}), policy, partitionArchiveSurvey{DatabaseExists: databaseExists, States: states})
+}
+
+// Exchanging a partition out keeps its rows in a table of its own. The order matters: the archive table is
+// created first, the rows move with EXCHANGE, and only then is the (now empty) partition removed.
+func TestPartitionExchangeMovesEachPartitionIntoItsOwnTableBeforeRemovingIt(t *testing.T) {
+	decision := exchangeDecision(exchangePolicy("", false), true, nil)
+	want := strings.Join([]string{
+		"CREATE TABLE `app`.`events_p202607` LIKE `app`.`events`",
+		"ALTER TABLE `app`.`events_p202607` REMOVE PARTITIONING",
+		"ALTER TABLE `app`.`events` EXCHANGE PARTITION `p202607` WITH TABLE `app`.`events_p202607`",
+		"ALTER TABLE `app`.`events` DROP PARTITION `p202607`",
+		"CREATE TABLE `app`.`events_p202608` LIKE `app`.`events`",
+		"ALTER TABLE `app`.`events_p202608` REMOVE PARTITIONING",
+		"ALTER TABLE `app`.`events` EXCHANGE PARTITION `p202608` WITH TABLE `app`.`events_p202608`",
+		"ALTER TABLE `app`.`events` DROP PARTITION `p202608`",
+	}, ";\n")
+	if decision.Action != partitionRetentionActionDrop || decision.SQL != want || decision.Partitions[0].ArchiveTable != "events_p202607" {
+		t.Fatalf("decision = %+v", decision)
+	}
+	// A database chosen for the archive tables.
+	if decision := exchangeDecision(exchangePolicy("archive", false), true, nil); !strings.Contains(decision.SQL, "CREATE TABLE `archive`.`events_p202607` LIKE `app`.`events`") || decision.ArchiveDatabase != "archive" {
+		t.Fatalf("archive database: %+v", decision)
+	}
+	// The platform does not create databases.
+	if decision := exchangeDecision(exchangePolicy("missing", false), false, nil); decision.Action != partitionRetentionActionBlocked || decision.ReasonCode != partitionRetentionBlockArchiveDatabaseMissing || decision.SQL != "" {
+		t.Fatalf("missing archive database: %+v", decision)
+	}
+}
+
+// A table that already has the archive table's name is someone's data. While the partition still has rows
+// the platform must stop and name the table. With the partition empty an earlier exchange got that far, and
+// all that is left is removing the empty partition: it must not create or exchange again.
+func TestPartitionExchangeNeverReusesATableThatIsAlreadyThere(t *testing.T) {
+	decision := exchangeDecision(exchangePolicy("", false), true, map[string]partitionArchiveState{"p202607": {TableExists: true}})
+	if decision.Action != partitionRetentionActionBlocked || decision.ReasonCode != partitionRetentionBlockArchiveTableExists || decision.Detail != "app.events_p202607" || decision.SQL != "" || decision.steps != nil {
+		t.Fatalf("name taken, partition has rows: %+v", decision)
+	}
+	decision = exchangeDecision(exchangePolicy("", false), true, map[string]partitionArchiveState{"p202607": {TableExists: true, PartitionEmpty: true}})
+	if decision.Action != partitionRetentionActionDrop || !decision.Partitions[0].Resumes || !strings.HasPrefix(decision.SQL, "ALTER TABLE `app`.`events` DROP PARTITION `p202607`;\nCREATE TABLE `app`.`events_p202608`") {
+		t.Fatalf("interrupted exchange: %+v", decision)
+	}
+	long := exchangePolicy("", false)
+	long.TableName = strings.Repeat("t", 60)
+	if decision := decidePartitionRetention(monthsTable(true), long, policyNow, partitionAssessOptions{}); decision.Action != partitionRetentionActionBlocked || decision.ReasonCode != partitionRetentionBlockArchiveNameTooLong {
+		t.Fatalf("archive name over 64 characters: %+v", decision)
+	}
+}
+
+// A failure half way must leave nothing that loses data or blocks the next try. Before the exchange the
+// archive table is empty and is removed again. After the exchange it holds the partition's rows and must
+// stay, whatever fails next.
+func TestPartitionExchangeFailureCleansUpOnlyAnEmptyArchiveTable(t *testing.T) {
+	run := func(failOn string) (model.PartitionPolicyRun, []string) {
+		target := &fakePartitionPolicyTarget{snapshot: monthsTable(true), failOn: failOn}
+		h, mock := partitionPolicyRunner(t, target)
+		mock.ExpectExec("INSERT INTO partition_policy_runs").WillReturnResult(sqlmock.NewResult(1, 1))
+		mock.ExpectExec("INSERT INTO partition_policy_runs").WillReturnResult(sqlmock.NewResult(2, 1))
+		_, dropRun := h.runPolicy(context.Background(), exchangePolicy("", true), model.PartitionPolicyTriggerSchedule, nil)
+		return *dropRun, target.executed
+	}
+	// The second partition cannot be exchanged (table busy): its empty archive table goes, the first partition is done.
+	failed, executed := run("EXCHANGE PARTITION `p202608`")
+	if failed.Outcome != model.PartitionPolicyOutcomeFailed || *failed.ReasonCode != "lock_wait_timeout" || executed[len(executed)-1] != "DROP TABLE IF EXISTS `app`.`events_p202608`" ||
+		!strings.Contains(*failed.Message, "p202608") || !strings.Contains(*failed.Message, "finished before the failure: p202607") {
+		t.Fatalf("failure at the exchange: run=%+v message=%s executed=%v", failed, *failed.Message, executed)
+	}
+	// The exchange happened, removing the empty partition did not: the archive table now holds the rows.
+	failed, executed = run("DROP PARTITION `p202607`")
+	for _, statement := range executed {
+		if strings.HasPrefix(statement, "DROP TABLE") {
+			t.Fatalf("an archive table holding rows was dropped: %v", executed)
+		}
+	}
+	if failed.Outcome != model.PartitionPolicyOutcomeFailed || len(executed) != 4 {
+		t.Fatalf("failure after the exchange: run=%+v executed=%v", failed, executed)
+	}
+	// All goes well: eight statements, and the run says it was an exchange.
+	done, executed := run("")
+	if done.Outcome != model.PartitionPolicyOutcomeExecuted || *done.ReasonCode != model.PartitionRetentionExchange || *done.Message != "p202607, p202608" || len(executed) != 8 {
+		t.Fatalf("exchange: run=%+v executed=%v", done, executed)
+	}
+}
+
+// MySQL 8.0 refuses EXCHANGE PARTITION on a table that has had an INSTANT column change until the table is
+// rebuilt. The platform says so before trying, and if it could not see it beforehand (no PROCESS privilege)
+// it names the refusal for what it is instead of a bare error number.
+func TestPartitionExchangeStopsOnATableWithInstantColumnChanges(t *testing.T) {
+	policy := exchangePolicy("", true)
+	base := decidePartitionRetention(monthsTable(true), policy, policyNow, partitionAssessOptions{})
+	decision := planPartitionExchange(base, policy, partitionArchiveSurvey{DatabaseExists: true, InstantColumns: true})
+	if decision.Action != partitionRetentionActionBlocked || decision.ReasonCode != partitionRetentionBlockInstantColumns || decision.SQL != "" {
+		t.Fatalf("known beforehand: %+v", decision)
+	}
+	// Both partitions were already exchanged by an earlier run: only empty partitions are removed, which works.
+	emptied := map[string]partitionArchiveState{"p202607": {TableExists: true, PartitionEmpty: true}, "p202608": {TableExists: true, PartitionEmpty: true}}
+	if decision := planPartitionExchange(base, policy, partitionArchiveSurvey{DatabaseExists: true, States: emptied, InstantColumns: true}); decision.Action != partitionRetentionActionDrop {
+		t.Fatalf("nothing left to exchange: %+v", decision)
+	}
+
+	target := &fakePartitionPolicyTarget{snapshot: monthsTable(true), instant: true}
+	h, mock := partitionPolicyRunner(t, target)
+	expectRun(mock, model.PartitionPolicyOutcomeNoAction, nil, nil, nil)
+	expectRunOf(mock, model.PartitionPolicyActionDrop, model.PartitionPolicyTriggerSchedule, nil, model.PartitionPolicyOutcomeBlocked, partitionRetentionBlockInstantColumns, nil, nil)
+	if _, dropRun := h.runPolicy(context.Background(), policy, model.PartitionPolicyTriggerSchedule, nil); dropRun.Outcome != model.PartitionPolicyOutcomeBlocked || len(target.executed) != 0 {
+		t.Fatalf("daily check: run=%+v executed=%v", dropRun, target.executed)
+	}
+
+	// Not visible beforehand: MySQL refuses the exchange. The empty archive table goes and the reason is named.
+	target = &fakePartitionPolicyTarget{snapshot: monthsTable(true), executeErrOn: map[string]error{"EXCHANGE PARTITION": &mysql.MySQLError{Number: 1731, Message: "Non matching attribute 'INSTANT COLUMN(s)' between partition and table"}}}
+	h, mock = partitionPolicyRunner(t, target)
+	expectRun(mock, model.PartitionPolicyOutcomeNoAction, nil, nil, nil)
+	mock.ExpectExec("INSERT INTO partition_policy_runs").WillReturnResult(sqlmock.NewResult(2, 1))
+	_, dropRun := h.runPolicy(context.Background(), policy, model.PartitionPolicyTriggerSchedule, nil)
+	if dropRun.Outcome != model.PartitionPolicyOutcomeFailed || *dropRun.ReasonCode != partitionRetentionBlockInstantColumns || target.executed[len(target.executed)-1] != "DROP TABLE IF EXISTS `app`.`events_p202607`" {
+		t.Fatalf("refused by MySQL: run=%+v reason=%s executed=%v", dropRun, *dropRun.ReasonCode, target.executed)
 	}
 }

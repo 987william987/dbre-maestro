@@ -1639,6 +1639,70 @@ def group_m():
           [] if s == 200 and (b.get("retention") or {}).get("reason_code") == "retention_days_needs_time_key" and (s2, b2.get("code")) == (422, "retention_days_needs_time_key")
           else [f"preview HTTP {s} retention={b.get('retention')}; update HTTP {s2} {b2}"])
 
+    # ---- 換出：過期的分區換成獨立的資料表（資料保留），再移除分區。
+    target_sql(f"""DROP DATABASE IF EXISTS e2e_arch; CREATE DATABASE e2e_arch; USE {DB}; DROP TABLE IF EXISTS pp_ex, pp_exauto, pp_exbusy, pp_exbusy_{all_names[0]};
+        CREATE TABLE pp_ex LIKE pp_keepauto; INSERT INTO pp_ex (d) VALUES ('{month_start(-6)}'), ('{month_start(-6)}'), ('{month_start(-5)}'), ('{today}');
+        ALTER TABLE pp_ex REMOVE PARTITIONING; ALTER TABLE pp_ex PARTITION BY RANGE COLUMNS (d) ({keep_parts});
+        CREATE TABLE pp_exauto LIKE pp_ex; INSERT INTO pp_exauto (d) VALUES ('{month_start(-6)}'), ('{today}');
+        CREATE TABLE pp_exbusy LIKE pp_ex; INSERT INTO pp_exbusy (d) VALUES ('{month_start(-6)}');
+        CREATE TABLE pp_exbusy_{all_names[0]} (id INT PRIMARY KEY COMMENT 'someone else');""")
+
+    def exchanging(table, archive, auto):
+        return {**keeping(table, 90, "days", auto), "retention_mode": "exchange", "archive_database": archive}
+
+    problems = []
+    s, preview = call("POST", f"{base}/preview", exchanging("pp_ex", "", False))
+    retention = (preview or {}).get("retention") or {}
+    if s != 200 or [p.get("archive_table") for p in retention.get("partitions") or []] != [f"pp_ex_{name}" for name in by_age] or "EXCHANGE PARTITION" not in (retention.get("sql") or ""):
+        problems.append(f"preview HTTP {s} retention={retention}")
+    s, created = call("POST", f"{base}/", exchanging("pp_ex", "", False))
+    s2, run = call("POST", f"{base}/{created.get('id')}/drop-expired", {"partitions": by_age})
+    archived = target_sql(f"SELECT (SELECT COUNT(*) FROM {DB}.pp_ex_{by_age[0]}), (SELECT COUNT(*) FROM {DB}.pp_ex_{by_age[1]}), (SELECT COUNT(*) FROM {DB}.pp_ex)")
+    plain = target_sql(f"SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME = 'pp_ex_{by_age[0]}' AND PARTITION_NAME IS NOT NULL")
+    if s != 201 or s2 != 200 or run.get("outcome") != "executed" or run.get("reason_code") != "exchange" or target_partitions("pp_ex").split() != all_names[len(by_age):] or archived.split() != ["2", "1", "1"] or plain != "0":
+        problems.append(f"create HTTP {s}; confirm HTTP {s2} {run}; left={target_partitions('pp_ex')!r}; rows(archive1, archive2, source)={archived}; archive still partitioned={plain}")
+    check("M13 換出：確認後每個過期的分區變成一張獨立的資料表，資料一筆不少，分區從原表移除", problems)
+
+    problems = []
+    s, b = call("POST", f"{base}/preview", exchanging("pp_exauto", "e2e_no_such_db", False))
+    if s != 200 or (b.get("retention") or {}).get("reason_code") != "archive_database_missing":
+        problems.append(f"missing archive database: HTTP {s} {b.get('retention')}")
+    s, created = call("POST", f"{base}/", exchanging("pp_exauto", "e2e_arch", True))
+    s2, run = call("POST", f"{base}/{created.get('id')}/run")
+    drop_run = (run or {}).get("drop_run") or {}
+    moved = target_sql(f"SELECT (SELECT COUNT(*) FROM e2e_arch.pp_exauto_{by_age[0]}), (SELECT COUNT(*) FROM {DB}.pp_exauto)")
+    if s != 201 or s2 != 200 or drop_run.get("outcome") != "executed" or target_partitions("pp_exauto").split() != all_names[len(by_age):] or moved.split() != ["1", "1"]:
+        problems.append(f"create HTTP {s} {created}; run HTTP {s2} drop_run={drop_run}; left={target_partitions('pp_exauto')!r}; rows(archive, source)={moved}")
+    check("M14 自動換出到指定的歸檔資料庫；歸檔資料庫不存在時說明原因", problems)
+
+    # 歸檔用的名稱已經有一張別人的表，而分區裡還有資料：平台不能覆蓋也不能沿用，什麼都不做。
+    s, created = call("POST", f"{base}/", exchanging("pp_exbusy", "", True))
+    before = target_partitions("pp_exbusy")
+    s2, run = call("POST", f"{base}/{created.get('id')}/run")
+    drop_run = (run or {}).get("drop_run") or {}
+    check("M15 歸檔資料表名稱已被使用：停下並說明，原表與那張表都不動",
+          [] if s == 201 and drop_run.get("outcome") == "blocked" and drop_run.get("reason_code") == "archive_table_exists" and target_partitions("pp_exbusy") == before
+          and target_sql(f"SELECT COUNT(*) FROM {DB}.pp_exbusy") == "1" and target_sql(f"SELECT COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME = 'pp_exbusy_{all_names[0]}'") == "someone else"
+          else [f"create HTTP {s}; run HTTP {s2} drop_run={drop_run}; partitions {target_partitions('pp_exbusy')!r}"])
+    # MySQL 8.0：做過 INSTANT 欄位變更的表在整張表重建之前不能 EXCHANGE（錯誤 1731）。平台要事先說明，
+    # 不可以建了歸檔表才失敗；重建（OPTIMIZE）之後同一條策略要能直接換出。
+    target_sql(f"""USE {DB}; DROP TABLE IF EXISTS pp_exinstant; CREATE TABLE pp_exinstant LIKE pp_ex; INSERT INTO pp_exinstant (d) VALUES ('{month_start(-6)}'), ('{today}');
+        ALTER TABLE pp_exinstant REMOVE PARTITIONING; ALTER TABLE pp_exinstant PARTITION BY RANGE COLUMNS (d) ({keep_parts});
+        ALTER TABLE pp_exinstant ADD COLUMN note VARCHAR(20) NULL COMMENT 'n', ALGORITHM=INSTANT;""")
+    s, created = call("POST", f"{base}/", exchanging("pp_exinstant", "", True))
+    s2, run = call("POST", f"{base}/{created.get('id')}/run")
+    blocked = (run or {}).get("drop_run") or {}
+    leftovers = target_sql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME LIKE 'pp\\_exinstant\\_%'")
+    untouched = target_partitions("pp_exinstant").split() == all_names
+    target_sql(f"OPTIMIZE TABLE {DB}.pp_exinstant")
+    s3, run = call("POST", f"{base}/{created.get('id')}/run")
+    after = (run or {}).get("drop_run") or {}
+    check("M16 做過 INSTANT 欄位變更的表：換出前先說明要重建整張表，不留下歸檔表；重建後可以換出",
+          [] if s == 201 and blocked.get("outcome") == "blocked" and blocked.get("reason_code") == "instant_ddl_blocks_exchange" and leftovers == "0" and untouched
+          and after.get("outcome") == "executed" and target_partitions("pp_exinstant").split() == all_names[len(by_age):] and target_sql(f"SELECT COUNT(*) FROM {DB}.pp_exinstant_{by_age[0]}") == "1"
+          else [f"create HTTP {s}; first run HTTP {s2} drop_run={blocked}; leftover tables={leftovers}; untouched={untouched}; after OPTIMIZE HTTP {s3} drop_run={after}; left={target_partitions('pp_exinstant')!r}"])
+    target_sql("DROP DATABASE IF EXISTS e2e_arch")
+
     # 人工提工單做同一件事時，執行計畫也要選原生：只切開空的 MAXVALUE 分區不搬動資料，交給 gh-ost 會白抄整張表。
     sql = f"ALTER TABLE pp_max REORGANIZE PARTITION pmax INTO (PARTITION p{day(3):%Y%m%d} VALUES LESS THAN (TO_DAYS('{day(4)}')), PARTITION pmax VALUES LESS THAN MAXVALUE)"
     s, b = create_ticket("M7 empty maxvalue split", "ddl", sql)

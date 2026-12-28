@@ -1,9 +1,11 @@
 # 分區策略（Partition Policies）
 
-替已經是分區表的 MySQL 資料表設定策略：最後一個分區快用完時，平台自動建立接下來的分區；也可以設定保留期限，刪除過期的舊分區。
-入口在「DBA 工具 › 分區管理」。把舊分區換出成獨立資料表（EXCHANGE）尚未提供。
+替已經是分區表的 MySQL 資料表設定策略：最後一個分區快用完時，平台自動建立接下來的分區；也可以設定保留期限，把過期的舊分區刪除，或換出成獨立的資料表。
+入口在「DBA 工具 › 分區管理」。
 
 ## 平台做什麼
+
+- 讀取分區、建立、刪除與換出都使用連線的**讀寫帳號**（readwrite），與原生 DDL 工單相同。
 
 - 每條策略每天檢查一次，從設定的小時（Asia/Taipei）起。檢查時**讀取目標庫上資料表實際的分區**，不使用 DB Metadata 的快照。
 - **存檔不會觸發檢查**：新增、修改或重新啟用策略時，如果當天的檢查時間已經過了，當天就不再檢查，第一次檢查是隔天的那個時間；還沒到則是當天。要馬上檢查請用「立刻檢查」。
@@ -43,7 +45,7 @@
 
 | 欄位 | 說明 |
 |---|---|
-| `retention_mode` | `none`（預設，不刪除）或 `drop` |
+| `retention_mode` | `none`（預設，不處理）、`drop`（刪除）或 `exchange`（換出成獨立資料表，見下節） |
 | `retention_unit`＝`days` | 整個分區的資料都早於 `retention_value` 天（上界 ≤ 現在 − N 天）才算過期。只適用分區鍵是時間的表 |
 | `retention_unit`＝`partitions` | 只保留最近 `retention_value` 個**已結束**的分區，更早的算過期。時間型與自增主鍵型都適用 |
 | `retention_auto` | `false`（預設）：平台只列出過期的分區，等 DBA 確認。`true`：每日檢查時直接執行 `DROP PARTITION` |
@@ -59,6 +61,44 @@
 「立刻檢查」對 `retention_auto = true` 的策略會直接刪除，確認視窗會說明。刪除與建立一樣設定 `lock_wait_timeout`，等不到鎖就放棄。
 
 依自增主鍵分區的表不能用 `days`：預覽的 `retention.reason_code` 與儲存時的錯誤代碼都是 `retention_days_needs_time_key`（`422`）。
+
+## 換出成獨立資料表（`retention_mode = exchange`）
+
+過期的分區不刪除，而是變成一張獨立的資料表，資料原封不動；之後要保留多久由 DBA 自行處理。確認流程、`retention_auto`、過期的判斷都和刪除相同，`POST /{id}/drop-expired` 也用來確認換出。
+
+- 資料表名稱是 `<資料表>_<分區名>`，例如 `t_order_p202401`。
+- `archive_database`：歸檔資料表放在哪個資料庫，留空是資料表自己的資料庫。必須是**同一個連線上已經存在**的資料庫；平台不建立資料庫。
+- 每個分區依序執行四句，逐一設定 `lock_wait_timeout`：
+
+  ```sql
+  CREATE TABLE archive.t_order_p202401 LIKE app.t_order;
+  ALTER TABLE archive.t_order_p202401 REMOVE PARTITIONING;
+  ALTER TABLE app.t_order EXCHANGE PARTITION p202401 WITH TABLE archive.t_order_p202401;
+  ALTER TABLE app.t_order DROP PARTITION p202401;
+  ```
+
+  `EXCHANGE` 只交換中繼資料、不搬動資料列（本機實測 30 萬列約 0.007 秒）。
+
+失敗與中斷：
+
+| 情況 | 平台的處理 |
+|---|---|
+| `EXCHANGE` 之前失敗（例如等不到鎖） | 剛建立的歸檔資料表是空的，平台移除它；分區不變，下次重試 |
+| `EXCHANGE` 之後、`DROP PARTITION` 失敗 | 資料已在歸檔資料表，**不會被移除**。下次檢查看到「歸檔資料表存在、分區是空的」，只補做 `DROP PARTITION`（預覽標示 `resumes`） |
+| 多個分區做到一半失敗 | 已完成的分區維持完成，執行紀錄的訊息寫明做到哪一個 |
+
+平台不處理的情況（`retention.reason_code`，`detail` 帶名稱）：
+
+| 代碼 | 情況 |
+|---|---|
+| `archive_database_missing` | 歸檔資料庫不存在 |
+| `archive_table_exists` | 歸檔資料表的名稱已經被使用，而分區裡還有資料。平台不覆蓋也不沿用不是它剛建立的資料表 |
+| `archive_name_too_long` | `<資料表>_<分區名>` 超過 64 個字元 |
+| `instant_ddl_blocks_exchange` | 資料表做過 INSTANT 的欄位變更（加欄位或刪欄位）。MySQL 8.0 在整張表重建之前拒絕 `EXCHANGE PARTITION`（錯誤 1731） |
+
+**INSTANT 欄位變更與 EXCHANGE**（本機 MySQL 8.0.46 實測）：INSTANT 之後才建立的分區同樣受影響；`REBUILD PARTITION` 單一分區沒有用；整張表 `OPTIMIZE TABLE` 或 `ALTER TABLE … ENGINE=InnoDB`（大表以 DDL 工單走 gh-ost／pt-osc）之後就能換出，策略不需要修改。平台以 `information_schema.INNODB_TABLES` 的 `INSTANT_COLS`／`TOTAL_ROW_VERSIONS` 事先判斷；讀寫帳號沒有 `PROCESS` 權限時看不到，改由 `EXCHANGE` 本身的錯誤 1731 辨識（執行紀錄為 `failed`、同一個原因代碼，剛建立的空歸檔表會被移除）。
+
+執行紀錄的 `reason_code` 是 `exchange`（刪除則是 `drop`）。
 
 ## 平台不會自己處理的情況
 
@@ -103,4 +143,4 @@ Base：`/api/dba-tools/partition-policies`。需要對該連線有 DB Scope。
 
 - `partition_policies`：每張表一筆（`uk_partition_policies_table`）。`key_kind` 是建立當下判斷的分區鍵類型（`time`／`auto_increment`），決定 `lead_value` 的單位。
 - `partition_policy_runs`：執行紀錄，隨策略刪除。`action` 區分建立與刪除（migration `120`）。
-- 保留設定在 `partition_policies` 的 `retention_mode`、`retention_value`、`retention_unit`、`retention_auto`（migration `120`）。
+- 保留設定在 `partition_policies` 的 `retention_mode`、`retention_value`、`retention_unit`、`retention_auto`（migration `120`）與 `archive_database`（migration `121`）。

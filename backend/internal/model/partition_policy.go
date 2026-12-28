@@ -23,6 +23,8 @@ const (
 
 	PartitionRetentionNone = "none"
 	PartitionRetentionDrop = "drop"
+	// PartitionRetentionExchange moves a partition past the retention into a table of its own, then removes it.
+	PartitionRetentionExchange = "exchange"
 
 	PartitionRetentionUnitDays       = "days"
 	PartitionRetentionUnitPartitions = "partitions"
@@ -46,11 +48,13 @@ type PartitionPolicy struct {
 	RetentionValue int    `db:"retention_value" json:"retention_value"`
 	RetentionUnit  string `db:"retention_unit" json:"retention_unit"`
 	// RetentionAuto false: the drop waits for a DBA to confirm it on the page.
-	RetentionAuto bool    `db:"retention_auto" json:"retention_auto"`
-	LastCheckedOn *string `db:"last_checked_on" json:"last_checked_on,omitempty"`
-	CreatedBy     uint64  `db:"created_by" json:"created_by"`
-	UpdatedBy     uint64  `db:"updated_by" json:"updated_by"`
-	UpdatedByName string  `db:"updated_by_name" json:"updated_by_name"`
+	RetentionAuto bool `db:"retention_auto" json:"retention_auto"`
+	// ArchiveDatabase is where exchanged partitions go; empty means the table's own database.
+	ArchiveDatabase string  `db:"archive_database" json:"archive_database"`
+	LastCheckedOn   *string `db:"last_checked_on" json:"last_checked_on,omitempty"`
+	CreatedBy       uint64  `db:"created_by" json:"created_by"`
+	UpdatedBy       uint64  `db:"updated_by" json:"updated_by"`
+	UpdatedByName   string  `db:"updated_by_name" json:"updated_by_name"`
 	// ConnectionDeletedAt is set when the connection was deleted: the policy no longer runs.
 	ConnectionDeletedAt *time.Time          `db:"connection_deleted_at" json:"connection_deleted_at,omitempty"`
 	CreatedAt           time.Time           `db:"created_at" json:"created_at"`

@@ -23,17 +23,63 @@ const (
 	partitionRetentionBlockDaysNeedTime = "retention_days_needs_time_key"
 	// The DBA confirmed a list that is no longer what the table would lose.
 	partitionRetentionExpiredSetChanged = "expired_set_changed"
+	// Exchange: the database for the archive tables is missing, or a table already has the name an archive
+	// table would get while the partition still holds rows, or that name is longer than MySQL allows.
+	partitionRetentionBlockArchiveDatabaseMissing = "archive_database_missing"
+	partitionRetentionBlockArchiveTableExists     = "archive_table_exists"
+	partitionRetentionBlockArchiveNameTooLong     = "archive_name_too_long"
+	// MySQL 8.0 refuses EXCHANGE PARTITION (error 1731) on a table that has had an INSTANT column change
+	// (ADD or DROP COLUMN) until the whole table is rebuilt. Rebuilding one partition is not enough.
+	partitionRetentionBlockInstantColumns = "instant_ddl_blocks_exchange"
+	mysqlErrorNonMatchingAttribute        = 1731
+
+	mysqlIdentifierMaxLength = 64
 )
+
+// partitionArchiveState is what the target says about one partition that is to be exchanged out.
+type partitionArchiveState struct {
+	// TableExists: a table with the archive table's name is already there.
+	TableExists bool
+	// PartitionEmpty: the partition holds no rows (looked at, not estimated).
+	PartitionEmpty bool
+}
+
+// partitionArchiveSurvey is what the target holds that an exchange depends on.
+type partitionArchiveSurvey struct {
+	DatabaseExists bool
+	States         map[string]partitionArchiveState
+	// InstantColumns: the table carries INSTANT column changes, so MySQL would refuse the exchange.
+	InstantColumns bool
+}
+
+// partitionRetentionStep is the work for one partition, statement by statement.
+type partitionRetentionStep struct {
+	partition  string
+	statements []string
+	// createsArchive: the first statement creates the archive table, which is dropped again (still empty) if
+	// a later statement fails before the exchange.
+	createsArchive bool
+	archiveTable   string
+}
 
 type partitionRetentionItem struct {
 	Name  string `json:"name"`
 	Bound string `json:"bound"`
 	// Rows is MySQL's estimate (information_schema), shown so the DBA sees roughly how much goes.
 	Rows int64 `json:"rows"`
+	// ArchiveTable is the table the partition is exchanged into, for an exchange.
+	ArchiveTable string `json:"archive_table,omitempty"`
+	// Resumes: an earlier exchange already moved this partition's rows; only the empty partition is left to remove.
+	Resumes bool `json:"resumes,omitempty"`
 }
 
 type partitionRetentionDecision struct {
-	Action     string                   `json:"action"`
+	Action string `json:"action"`
+	// Mode is "drop" or "exchange".
+	Mode            string `json:"mode,omitempty"`
+	ArchiveDatabase string `json:"archive_database,omitempty"`
+	// Detail names what a blocked reason is about (the tables that are in the way).
+	Detail     string                   `json:"detail,omitempty"`
 	ReasonCode string                   `json:"reason_code,omitempty"`
 	SQL        string                   `json:"sql,omitempty"`
 	Partitions []partitionRetentionItem `json:"partitions"`
@@ -42,6 +88,8 @@ type partitionRetentionDecision struct {
 	Kept   int `json:"kept"`
 	// Next is the partition that passes the retention next, so the DBA sees when the rule bites.
 	Next *partitionRetentionNext `json:"next,omitempty"`
+	// steps is the exchange, one partition after the other; nil for a plain drop (SQL is the one statement).
+	steps []partitionRetentionStep
 }
 
 type partitionRetentionNext struct {
@@ -64,10 +112,10 @@ func (d partitionRetentionDecision) names() []string {
 // decidePartitionRetention says which partitions the policy would drop right now.
 func decidePartitionRetention(snapshot *model.DBPartitionSnapshot, policy model.PartitionPolicy, now time.Time, options partitionAssessOptions) partitionRetentionDecision {
 	decision := partitionRetentionDecision{Action: partitionRetentionActionOff, Partitions: []partitionRetentionItem{}}
-	if policy.RetentionMode != model.PartitionRetentionDrop {
+	if policy.RetentionMode != model.PartitionRetentionDrop && policy.RetentionMode != model.PartitionRetentionExchange {
 		return decision
 	}
-	decision.Action = partitionRetentionActionBlocked
+	decision.Action, decision.Mode = partitionRetentionActionBlocked, policy.RetentionMode
 	if snapshot == nil {
 		decision.ReasonCode = partitionPolicyBlockTableMissing
 		return decision
@@ -160,6 +208,90 @@ func decidePartitionRetention(snapshot *model.DBPartitionSnapshot, policy model.
 		quoted = append(quoted, quoteMySQLIdentifier(partition.Name))
 	}
 	decision.Action = partitionRetentionActionDrop
+	if policy.RetentionMode == model.PartitionRetentionExchange {
+		decision.ArchiveDatabase = partitionArchiveDatabase(policy)
+		for index := range decision.Partitions {
+			decision.Partitions[index].ArchiveTable = policy.TableName + "_" + decision.Partitions[index].Name
+			if len(decision.Partitions[index].ArchiveTable) > mysqlIdentifierMaxLength {
+				decision.Action, decision.ReasonCode, decision.Detail = partitionRetentionActionBlocked, partitionRetentionBlockArchiveNameTooLong, decision.Partitions[index].ArchiveTable
+				return decision
+			}
+		}
+		// The statements depend on what is already on the target; planPartitionExchange writes them.
+		return decision
+	}
 	decision.SQL = fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION %s", quoteMySQLIdentifier(policy.DatabaseName), quoteMySQLIdentifier(policy.TableName), strings.Join(quoted, ", "))
+	return decision
+}
+
+func partitionArchiveDatabase(policy model.PartitionPolicy) string {
+	if policy.ArchiveDatabase != "" {
+		return policy.ArchiveDatabase
+	}
+	return policy.DatabaseName
+}
+
+// planPartitionExchange turns "these partitions are past the retention" into the statements that exchange
+// each one out, given what the target already holds. Per partition:
+//
+//	CREATE TABLE archive LIKE source      an empty copy of the table's structure
+//	ALTER TABLE archive REMOVE PARTITIONING
+//	ALTER TABLE source EXCHANGE PARTITION p WITH TABLE archive   swaps the two: metadata only, no rows move
+//	ALTER TABLE source DROP PARTITION p   the partition is empty now
+//
+// A table already carrying the archive name stops everything while the partition still has rows: the
+// platform will not guess whose table that is. With the partition empty, an earlier run got as far as the
+// exchange and only the last statement is left.
+func planPartitionExchange(decision partitionRetentionDecision, policy model.PartitionPolicy, survey partitionArchiveSurvey) partitionRetentionDecision {
+	databaseExists, states := survey.DatabaseExists, survey.States
+	if decision.Action != partitionRetentionActionDrop || decision.Mode != model.PartitionRetentionExchange {
+		return decision
+	}
+	if !databaseExists {
+		decision.Action, decision.ReasonCode, decision.Detail = partitionRetentionActionBlocked, partitionRetentionBlockArchiveDatabaseMissing, decision.ArchiveDatabase
+		return decision
+	}
+	source := quoteMySQLIdentifier(policy.DatabaseName) + "." + quoteMySQLIdentifier(policy.TableName)
+	inTheWay := []string{}
+	statements := []string{}
+	for index := range decision.Partitions {
+		partition := &decision.Partitions[index]
+		archive := quoteMySQLIdentifier(decision.ArchiveDatabase) + "." + quoteMySQLIdentifier(partition.ArchiveTable)
+		dropPartition := fmt.Sprintf("ALTER TABLE %s DROP PARTITION %s", source, quoteMySQLIdentifier(partition.Name))
+		step := partitionRetentionStep{partition: partition.Name, archiveTable: archive}
+		state := states[partition.Name]
+		switch {
+		case state.TableExists && !state.PartitionEmpty:
+			inTheWay = append(inTheWay, decision.ArchiveDatabase+"."+partition.ArchiveTable)
+			continue
+		case state.TableExists:
+			partition.Resumes = true
+			step.statements = []string{dropPartition}
+		default:
+			step.createsArchive = true
+			step.statements = []string{
+				fmt.Sprintf("CREATE TABLE %s LIKE %s", archive, source),
+				fmt.Sprintf("ALTER TABLE %s REMOVE PARTITIONING", archive),
+				fmt.Sprintf("ALTER TABLE %s EXCHANGE PARTITION %s WITH TABLE %s", source, quoteMySQLIdentifier(partition.Name), archive),
+				dropPartition,
+			}
+		}
+		decision.steps = append(decision.steps, step)
+		statements = append(statements, step.statements...)
+	}
+	// Only an exchange itself trips over INSTANT columns; removing a partition an earlier run emptied does not.
+	if survey.InstantColumns && len(inTheWay) == 0 {
+		for _, step := range decision.steps {
+			if step.createsArchive {
+				decision.Action, decision.ReasonCode, decision.steps = partitionRetentionActionBlocked, partitionRetentionBlockInstantColumns, nil
+				return decision
+			}
+		}
+	}
+	if len(inTheWay) > 0 {
+		decision.Action, decision.ReasonCode, decision.Detail, decision.steps = partitionRetentionActionBlocked, partitionRetentionBlockArchiveTableExists, strings.Join(inTheWay, ", "), nil
+		return decision
+	}
+	decision.SQL = strings.Join(statements, ";\n")
 	return decision
 }

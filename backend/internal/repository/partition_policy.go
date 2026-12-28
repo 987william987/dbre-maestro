@@ -16,7 +16,7 @@ func NewPartitionPolicyRepo(db *sqlx.DB) *PartitionPolicyRepo { return &Partitio
 
 const partitionPolicySelect = `SELECT p.id, p.db_connection_id, c.name AS connection_name, c.deleted_at AS connection_deleted_at,
 	p.database_name, p.table_name, p.enabled, p.key_kind, p.lead_value, p.create_count, p.run_hour,
-	p.retention_mode, p.retention_value, p.retention_unit, p.retention_auto,
+	p.retention_mode, p.retention_value, p.retention_unit, p.retention_auto, p.archive_database,
 	DATE_FORMAT(p.last_checked_on, '%Y-%m-%d') AS last_checked_on, p.created_by, p.updated_by,
 	IFNULL(u.username, '') AS updated_by_name, p.created_at, p.updated_at
 	FROM partition_policies p
@@ -72,10 +72,10 @@ func (r *PartitionPolicyRepo) Get(ctx context.Context, id uint64) (*model.Partit
 func (r *PartitionPolicyRepo) Create(ctx context.Context, policy model.PartitionPolicy, skipDay *string) (uint64, error) {
 	result, err := r.db.ExecContext(ctx, `INSERT INTO partition_policies
 		(db_connection_id, database_name, table_name, enabled, key_kind, lead_value, create_count, run_hour,
-		 retention_mode, retention_value, retention_unit, retention_auto, last_checked_on, created_by, updated_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 retention_mode, retention_value, retention_unit, retention_auto, archive_database, last_checked_on, created_by, updated_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		policy.DBConnectionID, policy.DatabaseName, policy.TableName, policy.Enabled, policy.KeyKind, policy.LeadValue, policy.CreateCount, policy.RunHour,
-		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto, skipDay, policy.CreatedBy, policy.UpdatedBy)
+		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto, policy.ArchiveDatabase, skipDay, policy.CreatedBy, policy.UpdatedBy)
 	if err != nil {
 		if IsDuplicate(err) {
 			return 0, ErrAlreadyExists
@@ -90,11 +90,11 @@ func (r *PartitionPolicyRepo) Create(ctx context.Context, policy model.Partition
 func (r *PartitionPolicyRepo) Update(ctx context.Context, policy model.PartitionPolicy, skipDay *string) (bool, error) {
 	result, err := r.db.ExecContext(ctx, `UPDATE partition_policies
 		SET enabled = ?, lead_value = ?, create_count = ?, run_hour = ?, updated_by = ?,
-		    retention_mode = ?, retention_value = ?, retention_unit = ?, retention_auto = ?,
+		    retention_mode = ?, retention_value = ?, retention_unit = ?, retention_auto = ?, archive_database = ?,
 		    last_checked_on = IF(? IS NOT NULL AND (last_checked_on IS NULL OR last_checked_on < ?), ?, last_checked_on)
 		WHERE id = ?`,
 		policy.Enabled, policy.LeadValue, policy.CreateCount, policy.RunHour, policy.UpdatedBy,
-		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto, skipDay, skipDay, skipDay, policy.ID)
+		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto, policy.ArchiveDatabase, skipDay, skipDay, skipDay, policy.ID)
 	if err != nil {
 		return false, err
 	}

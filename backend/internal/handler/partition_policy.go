@@ -19,6 +19,7 @@ import (
 	"github.com/dbre-maestro/maestro/internal/pool"
 	"github.com/dbre-maestro/maestro/internal/repository"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-sql-driver/mysql"
 )
 
 // Partition policies: the platform keeps a partitioned table ahead of its data. Once a day it reads the
@@ -44,6 +45,9 @@ type partitionPolicyTarget interface {
 	// the table has a MAXVALUE partition its Rows says exactly whether it holds data (0 or 1), not an estimate.
 	Read(ctx context.Context, database, table string) (*model.DBPartitionSnapshot, error)
 	Execute(ctx context.Context, statement string, lockWaitSeconds int) error
+	// ArchiveState says, for an exchange, whether archiveDatabase exists and, per partition, whether its
+	// archive table is already there and whether the partition still holds rows.
+	ArchiveState(ctx context.Context, database, table, archiveDatabase string, partitions []partitionRetentionItem) (partitionArchiveSurvey, error)
 	Close()
 }
 
@@ -138,6 +142,52 @@ func (t *mysqlPartitionPolicyTarget) Execute(ctx context.Context, statement stri
 	return err
 }
 
+func (t *mysqlPartitionPolicyTarget) ArchiveState(ctx context.Context, database, table, archiveDatabase string, partitions []partitionRetentionItem) (partitionArchiveSurvey, error) {
+	survey := partitionArchiveSurvey{}
+	var one int
+	switch err := t.pinned.QueryRowContext(ctx, `SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?`, archiveDatabase).Scan(&one); {
+	case errors.Is(err, sql.ErrNoRows):
+		return survey, nil
+	case err != nil:
+		return survey, err
+	}
+	survey.DatabaseExists, survey.States = true, make(map[string]partitionArchiveState, len(partitions))
+	for _, partition := range partitions {
+		state := partitionArchiveState{}
+		switch err := t.pinned.QueryRowContext(ctx, `SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, archiveDatabase, partition.ArchiveTable).Scan(&one); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return survey, err
+		default:
+			state.TableExists = true
+			err := t.pinned.QueryRowContext(ctx, fmt.Sprintf("SELECT 1 FROM %s.%s PARTITION (%s) LIMIT 1", quoteMySQLIdentifier(database), quoteMySQLIdentifier(table), quoteMySQLIdentifier(partition.Name))).Scan(&one)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return survey, err
+			}
+			state.PartitionEmpty = errors.Is(err, sql.ErrNoRows)
+		}
+		survey.States[partition.Name] = state
+	}
+	survey.InstantColumns = t.hasInstantColumns(ctx, database, table)
+	return survey, nil
+}
+
+// hasInstantColumns reports whether InnoDB records INSTANT column changes on the table's partitions. It is
+// a look ahead only: the answer needs the PROCESS privilege and the column differs by version (INSTANT_COLS
+// before 8.0.29, TOTAL_ROW_VERSIONS from it), so anything it cannot read counts as "no" and the exchange
+// itself reports error 1731 if MySQL refuses.
+func (t *mysqlPartitionPolicyTarget) hasInstantColumns(ctx context.Context, database, table string) bool {
+	escape := strings.NewReplacer(`\`, `\\`, `_`, `\_`, `%`, `\%`)
+	pattern := escape.Replace(database) + "/" + escape.Replace(table) + "#p#%"
+	for _, condition := range []string{"INSTANT_COLS > 0 OR TOTAL_ROW_VERSIONS > 0", "INSTANT_COLS > 0"} {
+		var count int
+		if err := t.pinned.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.INNODB_TABLES WHERE NAME LIKE ? AND (`+condition+`)`, pattern).Scan(&count); err == nil {
+			return count > 0
+		}
+	}
+	return false
+}
+
 func (t *mysqlPartitionPolicyTarget) Close() {
 	_ = t.pinned.Close()
 	_ = t.db.Close()
@@ -185,7 +235,46 @@ func (h *PartitionPolicyHandler) inspect(ctx context.Context, target partitionPo
 		return partitionPolicyDecision{}, partitionRetentionDecision{}, err
 	}
 	now, options := h.now().UTC(), h.assessOptions(ctx)
-	return decidePartitionPolicy(snapshot, policy, now, options), decidePartitionRetention(snapshot, policy, now, options), nil
+	retention := decidePartitionRetention(snapshot, policy, now, options)
+	if retention.Action == partitionRetentionActionDrop && retention.Mode == model.PartitionRetentionExchange {
+		readCtx, cancel := context.WithTimeout(ctx, partitionPolicyReadTimeout)
+		defer cancel()
+		survey, err := target.ArchiveState(readCtx, policy.DatabaseName, policy.TableName, retention.ArchiveDatabase, retention.Partitions)
+		if err != nil {
+			return partitionPolicyDecision{}, partitionRetentionDecision{}, err
+		}
+		retention = planPartitionExchange(retention, policy, survey)
+	}
+	return decidePartitionPolicy(snapshot, policy, now, options), retention, nil
+}
+
+// executeRetention runs the drop, or the exchange one partition after the other. done names the partitions
+// that are finished, so a failure half way says how far it got. An archive table created for a partition
+// whose exchange then did not happen is removed again: it is empty, and leaving it would block the next try.
+func (h *PartitionPolicyHandler) executeRetention(ctx context.Context, target partitionPolicyTarget, policy model.PartitionPolicy, retention partitionRetentionDecision) (reason, message string, done []string, ok bool) {
+	if retention.steps == nil {
+		if reason, message, ok := h.execute(ctx, target, policy, retention.SQL); !ok {
+			return reason, message, nil, false
+		}
+		return "", "", retention.names(), true
+	}
+	for _, step := range retention.steps {
+		for index, statement := range step.statements {
+			reason, message, ok := h.execute(ctx, target, policy, statement)
+			if ok {
+				continue
+			}
+			// Statements 1 and 2 (after CREATE, before EXCHANGE) leave an empty archive table behind.
+			if step.createsArchive && (index == 1 || index == 2) {
+				if _, cleanupMessage, cleaned := h.execute(ctx, target, policy, "DROP TABLE IF EXISTS "+step.archiveTable); !cleaned {
+					message += " (the empty archive table " + step.archiveTable + " could not be removed: " + cleanupMessage + ")"
+				}
+			}
+			return reason, fmt.Sprintf("%s: %s", step.partition, message), done, false
+		}
+		done = append(done, step.partition)
+	}
+	return "", "", done, true
 }
 
 // finishRun stores a run, logs it, and audits it when the platform acted or could not.
@@ -231,8 +320,13 @@ func (h *PartitionPolicyHandler) execute(ctx context.Context, target partitionPo
 		return "", "", true
 	}
 	reason = "execute_failed"
-	if isMySQLLockWaitTimeout(err) {
+	var mysqlErr *mysql.MySQLError
+	switch {
+	case isMySQLLockWaitTimeout(err):
 		reason = "lock_wait_timeout"
+	case errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrorNonMatchingAttribute && strings.Contains(mysqlErr.Message, "INSTANT"):
+		// The look ahead could not see it (no PROCESS privilege): MySQL refused the exchange itself.
+		reason = partitionRetentionBlockInstantColumns
 	}
 	return reason, partitionPolicyErrorText(policy, model.DBCredentialRoleReadwrite, err), false
 }
@@ -296,10 +390,15 @@ func (h *PartitionPolicyHandler) runRetention(ctx context.Context, target partit
 	case !allowed:
 		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeAwaiting, "", names, retention.SQL)
 	}
-	if reason, message, ok := h.execute(ctx, target, policy, retention.SQL); !ok {
+	reason, message, done, ok := h.executeRetention(ctx, target, policy, retention)
+	if !ok {
+		if len(done) > 0 {
+			message = fmt.Sprintf("%s (finished before the failure: %s)", message, strings.Join(done, ", "))
+		}
 		return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeFailed, reason, message, retention.SQL)
 	}
-	return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeExecuted, model.PartitionPolicyActionDrop, names, retention.SQL)
+	// reason_code says what was done: "drop" or "exchange".
+	return h.finishRun(ctx, policy, run, model.PartitionPolicyOutcomeExecuted, retention.Mode, names, retention.SQL)
 }
 
 func partitionPolicyErrorText(policy model.PartitionPolicy, role string, err error) string {
@@ -383,14 +482,23 @@ type partitionPolicyRequest struct {
 	RetentionValue int    `json:"retention_value"`
 	RetentionUnit  string `json:"retention_unit"`
 	RetentionAuto  bool   `json:"retention_auto"`
+	// ArchiveDatabase: for retention_mode "exchange", where the archive tables go; empty is the table's database.
+	ArchiveDatabase string `json:"archive_database"`
+}
+
+func (req partitionPolicyRequest) retains() bool {
+	return req.RetentionMode == model.PartitionRetentionDrop || req.RetentionMode == model.PartitionRetentionExchange
 }
 
 // applyRetention copies the retention settings onto the policy; with retention off the rest is reset so a
 // stale "drop automatically" cannot come back when retention is switched on again.
 func (req partitionPolicyRequest) applyRetention(policy *model.PartitionPolicy) {
-	policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto = model.PartitionRetentionNone, 0, model.PartitionRetentionUnitDays, false
-	if req.RetentionMode == model.PartitionRetentionDrop {
-		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto = model.PartitionRetentionDrop, req.RetentionValue, req.RetentionUnit, req.RetentionAuto
+	policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto, policy.ArchiveDatabase = model.PartitionRetentionNone, 0, model.PartitionRetentionUnitDays, false, ""
+	if req.retains() {
+		policy.RetentionMode, policy.RetentionValue, policy.RetentionUnit, policy.RetentionAuto = req.RetentionMode, req.RetentionValue, req.RetentionUnit, req.RetentionAuto
+	}
+	if req.RetentionMode == model.PartitionRetentionExchange {
+		policy.ArchiveDatabase = strings.TrimSpace(req.ArchiveDatabase)
 	}
 }
 
@@ -416,6 +524,14 @@ func partitionPolicyBlockMessage(reason string) string {
 		return "The table has only one bounded partition, so the width of the next one would be a guess. Add a second partition with a DDL ticket first."
 	case partitionRetentionBlockDaysNeedTime:
 		return "This table is partitioned by its AUTO_INCREMENT id, which says nothing about age. Keep a number of partitions instead of a number of days."
+	case partitionRetentionBlockInstantColumns:
+		return "This table has had an INSTANT column change (ADD or DROP COLUMN), and MySQL 8.0 refuses EXCHANGE PARTITION on such a table (error 1731) until the whole table is rebuilt. Rebuild it with a DDL ticket (ALTER TABLE ... ENGINE=InnoDB; use gh-ost / pt-osc for a large table) or OPTIMIZE TABLE; rebuilding single partitions does not help. The policy resumes by itself afterwards."
+	case partitionRetentionBlockArchiveDatabaseMissing:
+		return "The archive database does not exist on this connection. Create it, or pick another one; the platform does not create databases."
+	case partitionRetentionBlockArchiveTableExists:
+		return "A table with the name an archive table would get already exists, and the partition still holds rows. Rename or drop that table; the platform will not overwrite or reuse a table it did not just create."
+	case partitionRetentionBlockArchiveNameTooLong:
+		return "The archive table's name (table name + '_' + partition name) is longer than the 64 characters MySQL allows. Exchange this partition with a DDL ticket, or use drop."
 	case partitionPolicyBlockMaxValueHasRows:
 		return "The MAXVALUE partition already holds rows, so splitting it would move data. Split it with a DDL ticket (gh-ost / pt-osc for a large table); the policy resumes once MAXVALUE is empty."
 	}
@@ -440,12 +556,14 @@ func (h *PartitionPolicyHandler) validate(w http.ResponseWriter, req *partitionP
 		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_create_count", fmt.Sprintf("create_count must be between 1 and %d.", partitionPolicyMaxCreateCount))
 	case req.RunHour != nil && (*req.RunHour < 0 || *req.RunHour > 23):
 		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_run_hour", "run_hour must be between 0 and 23.")
-	case req.RetentionMode != "" && req.RetentionMode != model.PartitionRetentionNone && req.RetentionMode != model.PartitionRetentionDrop:
-		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_retention", `retention_mode must be "none" or "drop".`)
-	case req.RetentionMode == model.PartitionRetentionDrop && req.RetentionUnit != model.PartitionRetentionUnitDays && req.RetentionUnit != model.PartitionRetentionUnitPartitions:
+	case req.RetentionMode != "" && req.RetentionMode != model.PartitionRetentionNone && !req.retains():
+		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_retention", `retention_mode must be "none", "drop" or "exchange".`)
+	case req.retains() && req.RetentionUnit != model.PartitionRetentionUnitDays && req.RetentionUnit != model.PartitionRetentionUnitPartitions:
 		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_retention", `retention_unit must be "days" or "partitions".`)
-	case req.RetentionMode == model.PartitionRetentionDrop && (req.RetentionValue < 1 || req.RetentionValue > partitionPolicyMaxRetention):
+	case req.retains() && (req.RetentionValue < 1 || req.RetentionValue > partitionPolicyMaxRetention):
 		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_retention", fmt.Sprintf("retention_value must be between 1 and %d.", partitionPolicyMaxRetention))
+	case req.RetentionMode == model.PartitionRetentionExchange && (len(strings.TrimSpace(req.ArchiveDatabase)) > mysqlIdentifierMaxLength || strings.ContainsAny(req.ArchiveDatabase, "`/\\.\x00")):
+		partitionPolicyError(w, http.StatusUnprocessableEntity, "invalid_archive_database", "archive_database must be the name of a database on the same connection (at most 64 characters), or empty for the table's own database.")
 	default:
 		return true
 	}
@@ -658,7 +776,7 @@ func (h *PartitionPolicyHandler) Update(w http.ResponseWriter, r *http.Request) 
 		policy.RunHour = *req.RunHour
 	}
 	req.applyRetention(policy)
-	if policy.RetentionMode == model.PartitionRetentionDrop && policy.RetentionUnit == model.PartitionRetentionUnitDays && policy.KeyKind != partitionKindTime {
+	if policy.RetentionMode != model.PartitionRetentionNone && policy.RetentionUnit == model.PartitionRetentionUnitDays && policy.KeyKind != partitionKindTime {
 		partitionPolicyError(w, http.StatusUnprocessableEntity, partitionRetentionBlockDaysNeedTime, partitionPolicyBlockMessage(partitionRetentionBlockDaysNeedTime))
 		return
 	}
@@ -717,7 +835,7 @@ func (h *PartitionPolicyHandler) DropExpired(w http.ResponseWriter, r *http.Requ
 		partitionPolicyError(w, http.StatusBadRequest, "invalid_request", "partitions is required: the names of the partitions to drop, as shown in the preview.")
 		return
 	}
-	if policy.RetentionMode != model.PartitionRetentionDrop {
+	if policy.RetentionMode == model.PartitionRetentionNone {
 		partitionPolicyError(w, http.StatusConflict, "retention_off", "This policy keeps every partition. Set a retention first.")
 		return
 	}
@@ -786,6 +904,6 @@ func (h *PartitionPolicyHandler) auditChange(r *http.Request, action string, id 
 		ActorID: &actorID, ActorName: h.actorName(r.Context(), &actorID), ActionType: action, ResourceType: "partition_policy", ResourceID: &id, IPAddress: clientIP(r),
 		Details: map[string]any{"db_connection_id": policy.DBConnectionID, "database": policy.DatabaseName, "table": policy.TableName, "enabled": policy.Enabled,
 			"lead_value": policy.LeadValue, "create_count": policy.CreateCount, "run_hour": policy.RunHour,
-			"retention_mode": policy.RetentionMode, "retention_value": policy.RetentionValue, "retention_unit": policy.RetentionUnit, "retention_auto": policy.RetentionAuto},
+			"retention_mode": policy.RetentionMode, "retention_value": policy.RetentionValue, "retention_unit": policy.RetentionUnit, "retention_auto": policy.RetentionAuto, "archive_database": policy.ArchiveDatabase},
 	})
 }
