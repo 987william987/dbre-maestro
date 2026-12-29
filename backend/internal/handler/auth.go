@@ -339,10 +339,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	if requiresMFA {
 		if !user.MFAEnabled || len(user.MFASecret) == 0 {
-			h.startMFASetup(w, r, user)
+			h.startMFASetup(w, r, user, "password", "")
 			return
 		}
-		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false)
+		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false, "password", "")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "token error")
 			return
@@ -524,10 +524,10 @@ func (h *AuthHandler) ConsumeLarkLoginResult(w http.ResponseWriter, r *http.Requ
 	}
 	if requiresMFA {
 		if !user.MFAEnabled || len(user.MFASecret) == 0 {
-			h.startMFASetup(w, r, user)
+			h.startMFASetup(w, r, user, "lark", "lark")
 			return
 		}
-		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false)
+		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false, "lark", "lark")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "token error")
 			return
@@ -765,10 +765,10 @@ func (h *AuthHandler) ConsumeSSOLoginResult(w http.ResponseWriter, r *http.Reque
 	}
 	if requiresMFA && !cfg.TrustMFA {
 		if !user.MFAEnabled || len(user.MFASecret) == 0 {
-			h.startMFASetup(w, r, user)
+			h.startMFASetup(w, r, user, "sso", provider)
 			return
 		}
-		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false)
+		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false, "sso", provider)
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "token error")
 			return
@@ -1336,7 +1336,7 @@ func (h *AuthHandler) completeLoginWithPayloadAndSession(w http.ResponseWriter, 
 	jsonOK(w, payload)
 }
 
-func (h *AuthHandler) startMFASetup(w http.ResponseWriter, r *http.Request, user *model.User) {
+func (h *AuthHandler) startMFASetup(w http.ResponseWriter, r *http.Request, user *model.User, authMethod, authProvider string) {
 	key, err := totp.Generate(totp.GenerateOpts{
 		Issuer:      "DBRE Maestro",
 		AccountName: user.Username,
@@ -1349,7 +1349,7 @@ func (h *AuthHandler) startMFASetup(w http.ResponseWriter, r *http.Request, user
 		jsonErr(w, http.StatusInternalServerError, "mfa setup failed")
 		return
 	}
-	mfaToken, err := h.newMFAChallenge(r.Context(), r, user, true)
+	mfaToken, err := h.newMFAChallenge(r.Context(), r, user, true, authMethod, authProvider)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "token error")
 		return
@@ -1368,7 +1368,9 @@ func (h *AuthHandler) startMFASetup(w http.ResponseWriter, r *http.Request, user
 	})
 }
 
-func (h *AuthHandler) newMFAChallenge(ctx context.Context, r *http.Request, user *model.User, setup bool) (string, error) {
+// newMFAChallenge records that user must enter a TOTP code to finish a sign-in that started with authMethod
+// (and authProvider for SSO), so the session created afterwards says how the user really signed in.
+func (h *AuthHandler) newMFAChallenge(ctx context.Context, r *http.Request, user *model.User, setup bool, authMethod, authProvider string) (string, error) {
 	if h.mfaChallenges == nil {
 		return "", fmt.Errorf("mfa challenge repository is not configured")
 	}
@@ -1379,11 +1381,13 @@ func (h *AuthHandler) newMFAChallenge(ctx context.Context, r *http.Request, user
 	createdIP := clientIP(r)
 	expiresAt := time.Now().Add(auth.MFAChallengeTTL)
 	if err := h.mfaChallenges.Create(ctx, model.MFAChallenge{
-		TokenID:   tokenID,
-		UserID:    user.ID,
-		Setup:     setup,
-		ExpiresAt: expiresAt,
-		CreatedIP: &createdIP,
+		TokenID:      tokenID,
+		UserID:       user.ID,
+		Setup:        setup,
+		AuthMethod:   authMethod,
+		AuthProvider: authProvider,
+		ExpiresAt:    expiresAt,
+		CreatedIP:    &createdIP,
 	}); err != nil {
 		return "", err
 	}
@@ -1479,8 +1483,15 @@ func (h *AuthHandler) VerifyMFA(w http.ResponseWriter, r *http.Request) {
 			ResourceType: "auth",
 		})
 	}
+	// The session records how the sign-in started, not that a code was typed: a Cloudflare, Authentik or Lark
+	// sign-in that needed a code is still that sign-in. Challenges from before the columns existed say password.
+	authMethod := strings.TrimSpace(challenge.AuthMethod)
+	if authMethod == "" {
+		authMethod = "password"
+	}
 	h.completeLoginWithPayloadAndSession(w, r, user, nil, repository.SessionCreateOptions{
-		AuthMethod:   "password",
+		AuthMethod:   authMethod,
+		AuthProvider: strings.TrimSpace(challenge.AuthProvider),
 		MFASatisfied: true,
 		MFASource:    "platform_totp",
 	})
