@@ -175,7 +175,7 @@ export function SlowQueriesPage() {
     <div className="flex flex-wrap items-center gap-2">
       <div className="inline-flex h-9 items-center rounded-lg border border-border bg-panel-soft p-0.5" role="group" aria-label={t('slowQueriesPage.range.label')}>
         {RANGES.map((item) => (
-          <button key={item} type="button" aria-pressed={range === item} onClick={() => changeRange(item)} className={cn('h-8 rounded-md px-3 text-[12px] font-semibold transition', range === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink')}>
+          <button key={item} type="button" aria-pressed={range === item} onClick={() => changeRange(item)} className={cn('h-8 rounded-lg px-3 text-[12px] font-semibold transition', range === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink')}>
             {t(`slowQueriesPage.range.${item}`)}
           </button>
         ))}

@@ -105,7 +105,7 @@ export function AccessScopesPage() {
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
             placeholder={t('accessScopesPage.search')}
-            className="h-9 w-full rounded-md border border-border bg-panel pl-9 pr-3 text-[12px] outline-none transition focus:border-accent"
+            className="h-9 w-full rounded-lg border border-border bg-panel pl-9 pr-3 text-[12px] outline-none transition focus:border-accent"
           />
         </div>
       </div>
@@ -208,7 +208,7 @@ export function AccessScopesPage() {
                           </DataTableCell>
                           <DataTableCell className="whitespace-nowrap text-right">
                             {isRenewableQueryScope(scope, renewableConnectionIDs) ? (
-                              <Link to={scope.renew_ticket_path} className="inline-flex h-8 items-center rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft">
+                              <Link to={scope.renew_ticket_path} className="inline-flex h-8 items-center rounded-lg border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft">
                                 {t('accessScopesPage.renew')}
                               </Link>
                             ) : (

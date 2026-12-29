@@ -325,7 +325,7 @@ export function AuditLogsPage() {
                       <button
                         type="button"
                         onClick={() => setSelectedLog(log)}
-                        className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted transition hover:bg-page hover:text-ink"
+                        className="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted transition hover:bg-page hover:text-ink"
                       >
                         {t('auditLogsPage.view')}
                       </button>
@@ -433,7 +433,7 @@ function FilterHint({
   return (
     <div className={`group relative ${className ?? ''}`}>
       {children}
-      <div className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-20 hidden w-64 rounded-md border border-border bg-panel px-3 py-2 text-[11px] font-medium text-muted shadow-soft group-hover:block">
+      <div className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-20 hidden w-64 rounded-lg border border-border bg-panel px-3 py-2 text-[11px] font-medium text-muted shadow-soft group-hover:block">
         {hint}
       </div>
     </div>

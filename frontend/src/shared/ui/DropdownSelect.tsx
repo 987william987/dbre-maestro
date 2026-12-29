@@ -212,7 +212,7 @@ export function DropdownSelect({
                           setOpen(false)
                         }}
                         className={cn(
-                          'flex items-center justify-between rounded-md px-3 py-1.5 text-left text-[12px] font-medium transition',
+                          'flex items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12px] font-medium transition',
                           selected ? 'bg-panel-soft text-ink' : 'text-ink hover:bg-panel-soft/70',
                           option.disabled && 'cursor-not-allowed text-muted opacity-60 hover:bg-transparent',
                           optionClassName,
@@ -242,7 +242,7 @@ export function DropdownSelect({
                 setOpen(false)
               }}
               className={cn(
-                'flex items-center justify-between rounded-md px-3 py-1.5 text-left text-[12px] font-medium transition',
+                'flex items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12px] font-medium transition',
                 selected ? 'bg-panel-soft text-ink' : 'text-ink hover:bg-panel-soft/70',
                 option.disabled && 'cursor-not-allowed text-muted opacity-60 hover:bg-transparent',
                 optionClassName,

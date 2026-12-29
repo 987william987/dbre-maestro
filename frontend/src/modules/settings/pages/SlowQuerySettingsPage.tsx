@@ -281,7 +281,7 @@ export function SlowQuerySettingsPage() {
                   type="button"
                   onClick={() => void handleSave()}
                   disabled={saving || !dirty}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Save className="h-4 w-4" />
                   {saving ? t('settingsPage.saving') : t('settingsPage.save')}
@@ -313,7 +313,7 @@ export function SlowQuerySettingsPage() {
                         type="button"
                         onClick={() => void handleSend(kind, false)}
                         disabled={busyDigest !== null}
-                        className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <Send className="h-4 w-4" />
                         {t(`settingsPage.slowQuery.send.${kind}`)}
@@ -360,7 +360,7 @@ export function SlowQuerySettingsPage() {
                       type="button"
                       onClick={() => void handleTrigger()}
                       disabled={triggering}
-                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {t('settingsPage.slowQuery.runRollupNow')}
                     </button>

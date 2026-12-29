@@ -181,7 +181,7 @@ export function ArchiveTaskForm({ task, canExecute, onSaved, onCancelEdit }: { t
         {draft.scheduleType === 'cron' ? <div className="grid gap-3 sm:grid-cols-2"><Field label={t('dataArchivePage.fields.cron')}><input aria-label={t('dataArchivePage.fields.cron')} className={`${inputClass} font-mono`} value={draft.cron} onChange={(event) => set({ cron: event.target.value })} placeholder="0 3 * * *" /></Field><Field label={t('dataArchivePage.fields.timezone')}><input aria-label={t('dataArchivePage.fields.timezone')} className={inputClass} value={draft.timezone} onChange={(event) => set({ timezone: event.target.value })} /></Field></div> : null}
       </Panel>
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={!valid || busy || !canExecute} onClick={() => void runPreview()} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-white disabled:opacity-50">{busy && !preview ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}{t('dataArchivePage.actions.preview')}</button>
+        <button type="button" disabled={!valid || busy || !canExecute} onClick={() => void runPreview()} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg disabled:opacity-50">{busy && !preview ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}{t('dataArchivePage.actions.preview')}</button>
         {task ? <button type="button" onClick={onCancelEdit} className="inline-flex h-10 items-center rounded-lg border border-border px-4 text-[13px] font-semibold text-ink">{t('dataArchivePage.actions.cancelEdit')}</button> : null}
       </div>
     </div>
@@ -200,7 +200,7 @@ function PreviewPanel({ preview, remaining, expired, busy, canExecute, editing, 
   return <div className="min-w-0 space-y-0 overflow-hidden rounded-lg border border-border">
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
       <div><h2 className="text-[14px] font-semibold text-ink">{t('dataArchivePage.preview.title')}</h2><p className={`text-[12px] ${expired ? 'text-danger' : 'text-muted'}`}>{expired ? t('dataArchivePage.preview.expired') : t('dataArchivePage.preview.expiresIn', { time: `${minutes}:${seconds}` })}</p></div>
-      <button type="button" disabled={busy || expired || !canExecute} onClick={onSave} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white disabled:opacity-50"><Save className="h-4 w-4" />{t(editing ? 'dataArchivePage.actions.update' : 'dataArchivePage.actions.create')}</button>
+      <button type="button" disabled={busy || expired || !canExecute} onClick={onSave} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg disabled:opacity-50"><Save className="h-4 w-4" />{t(editing ? 'dataArchivePage.actions.update' : 'dataArchivePage.actions.create')}</button>
     </div>
     {preview.warnings.map((warning) => <div key={warning} className="border-b border-border px-4 py-2 text-[12px] text-warning">{t(`dataArchivePage.warnings.${warning}`, { defaultValue: warning })}</div>)}
     <dl className="grid gap-3 border-b border-border p-4 text-[12px] sm:grid-cols-2">

@@ -55,7 +55,7 @@ function ChangePlanItemCard({ item, failedStage }: { item: PlanItem; failedStage
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
       <p className="min-w-0 text-[11px] text-muted">{connectionLabel(item.db_connection_name, item.db_connection_deleted_at)} · {item.database_name}</p>
     </div>
-    <div className={`mt-3 rounded-md border border-border bg-panel ${sqlExpanded ? 'p-3' : 'flex min-h-12 items-center px-3'}`}>
+    <div className={`mt-3 rounded-lg border border-border bg-panel ${sqlExpanded ? 'p-3' : 'flex min-h-12 items-center px-3'}`}>
       <ExpandableSql value={item.sql_content} label={`${item.title} SQL`} expanded={sqlExpanded} onExpandedChange={setSQLExpanded} hideWhenCollapsed />
     </div>
   </div>
@@ -182,8 +182,8 @@ export function ChangePlanDetailPage() {
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {plan?.status === 'active' && isOwner ? <button type="button" disabled={actionPending != null} onClick={() => setWithdrawConfirmOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 text-[12px] font-semibold text-danger transition hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-60">{actionPending === 'withdraw' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}{t('tickets.changePlanDetail.withdraw')}</button> : null}
-        {plan?.status === 'needs_admin_attention' && canRetry ? <button type="button" disabled={actionPending != null} onClick={() => void runAction('retry')} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60">{actionPending === 'retry' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}{t('tickets.changePlanDetail.retry')}</button> : null}
-        {plan?.status === 'failed' && isOwner && !plan.continued_by_plan_id ? <Link to={`/tickets/change-plans/new?continueFrom=${plan.id}`} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90"><RotateCcw className="h-4 w-4" />{t('tickets.changePlanDetail.continuation')}</Link> : null}
+        {plan?.status === 'needs_admin_attention' && canRetry ? <button type="button" disabled={actionPending != null} onClick={() => void runAction('retry')} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60">{actionPending === 'retry' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}{t('tickets.changePlanDetail.retry')}</button> : null}
+        {plan?.status === 'failed' && isOwner && !plan.continued_by_plan_id ? <Link to={`/tickets/change-plans/new?continueFrom=${plan.id}`} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90"><RotateCcw className="h-4 w-4" />{t('tickets.changePlanDetail.continuation')}</Link> : null}
         <Link to="/tickets/change-plans" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"><ArrowLeft className="h-4 w-4" />{t('tickets.changePlanDetail.back')}</Link>
       </div>
     </div>

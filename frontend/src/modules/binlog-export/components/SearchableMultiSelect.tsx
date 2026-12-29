@@ -83,7 +83,7 @@ export function SearchableMultiSelect({
             {filtered.length === 0 ? <p className="px-3 py-2 text-[12px] text-muted">{t('binlogExportPage.tableSelect.noResults')}</p> : null}
             {filtered.map((option) => {
               const selected = values.includes(option)
-              return <button key={option} type="button" role="option" aria-selected={selected} onClick={() => toggle(option)} className={cn('flex items-center justify-between rounded-md px-3 py-2 text-left text-[12px] font-medium text-ink hover:bg-panel-soft/70', selected && 'bg-panel-soft')}><span className="break-all pr-3">{option}</span>{selected ? <Check className="h-4 w-4 shrink-0" /> : null}</button>
+              return <button key={option} type="button" role="option" aria-selected={selected} onClick={() => toggle(option)} className={cn('flex items-center justify-between rounded-lg px-3 py-2 text-left text-[12px] font-medium text-ink hover:bg-panel-soft/70', selected && 'bg-panel-soft')}><span className="break-all pr-3">{option}</span>{selected ? <Check className="h-4 w-4 shrink-0" /> : null}</button>
             })}
           </div>
         </div>

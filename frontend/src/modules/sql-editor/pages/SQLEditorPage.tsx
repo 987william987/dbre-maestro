@@ -3309,8 +3309,8 @@ export function SQLEditorPage() {
                       onClick={activeTabCanStop ? handleStopQuery : handleRunQuery}
                       disabled={activeTabRunning ? !activeTabCanStop : (!canQuery || !activeTab.connectionId || !(activeSelectedSQL.trim() || activeTab.sql.trim()))}
                       title={activeTabCanStop ? t('sqlEditorPage.stopTitle') : undefined}
-                      className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px] font-bold text-white transition disabled:cursor-not-allowed disabled:bg-border disabled:text-faint ${
-                        activeTabCanStop ? 'bg-danger hover:bg-red-700' : 'bg-brand hover:bg-brand/90'
+                      className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px] font-bold transition disabled:cursor-not-allowed disabled:bg-border disabled:text-faint ${
+                        activeTabCanStop ? 'bg-danger text-white hover:bg-red-700 dark:text-zinc-950' : 'bg-brand text-brand-fg hover:bg-brand/90'
                       }`}
                     >
                       {activeTabCanStop ? (
@@ -3401,7 +3401,7 @@ export function SQLEditorPage() {
                     <button
                       type="button"
                       onClick={() => updateActiveTab({ resultView: 'saved' })}
-                      className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Star className="h-4 w-4" />
                       {t('sqlEditorPage.views.saved')}
@@ -3410,7 +3410,7 @@ export function SQLEditorPage() {
                       type="button"
                       onClick={openSaveQueryDialog}
                       disabled={!canQuery || !activeTab.connectionId || !activeExecutionSQL || isFavorited}
-                      className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isFavorited ? <StarOff className="h-4 w-4" /> : <Star className="h-4 w-4" />}
                       {isFavorited ? t('sqlEditorPage.saved') : t('sqlEditorPage.save')}
@@ -3419,7 +3419,7 @@ export function SQLEditorPage() {
                       type="button"
                       onClick={openSensitiveAccessConfirm}
                       disabled={!canApplySensitiveAccess || activeTabCreatingSensitiveAccess || !activeTab.connectionId || !activeExecutionSQL || !activeResultMatchesSQL || !activeResultHasSensitiveColumns}
-                      className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {activeTabCreatingSensitiveAccess ? t('sqlEditorPage.submitting') : t('sqlEditorPage.sensitiveAccess')}
                     </button>
@@ -3429,7 +3429,7 @@ export function SQLEditorPage() {
                         type="button"
                         onClick={openQueryAccessTicket}
                         disabled={!activeTab.connectionId}
-                        className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {t('sqlEditorPage.queryAccess')}
                       </button>
@@ -3440,7 +3440,7 @@ export function SQLEditorPage() {
                         type="button"
                         onClick={() => updateActiveTab({ columnFilterOpen: !activeColumnFilterOpen })}
                         disabled={!activeTab.result}
-                        className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Filter className="h-4 w-4" />
                         {t('sqlEditorPage.filterColumns')}
@@ -3479,7 +3479,7 @@ export function SQLEditorPage() {
                       type="button"
                       onClick={openExportConfirm}
                       disabled={!canExport || activeTabExporting || !activeTab.connectionId || !activeExecutionSQL || !activeResultMatchesSQL}
-                      className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Download className="h-4 w-4" />
                       {activeTabExporting ? t('sqlEditorPage.exporting') : t('sqlEditorPage.export')}
@@ -3600,7 +3600,7 @@ export function SQLEditorPage() {
                                       event.stopPropagation()
                                       setSavedQueryToDelete(entry)
                                     }}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition hover:bg-page hover:text-danger"
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel text-muted transition hover:bg-page hover:text-danger"
                                     aria-label={t('sqlEditorPage.deleteSavedAria', { label: entry.label })}
                                   >
                                     <Trash2 className="h-4 w-4" />
@@ -3736,7 +3736,7 @@ export function SQLEditorPage() {
                                 <span className="group/sensitive relative inline-flex items-center gap-1 text-danger">
                                   {activeTab.result?.columns[columnIndex]}
                                   <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-warning" />
-                                  <span className="pointer-events-none absolute left-1/2 top-full z-10 mt-1.5 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-xs font-semibold text-white shadow-lg group-hover/sensitive:block">
+                                  <span className="pointer-events-none absolute left-1/2 top-full z-10 mt-1.5 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-xs font-semibold text-white shadow-lg group-hover/sensitive:block">
                                     {t('sqlEditorPage.sensitiveColumn')}
                                   </span>
                                 </span>
@@ -3827,7 +3827,7 @@ export function SQLEditorPage() {
                       ))
                     }
                     className={cn(
-                      'inline-flex h-8 items-center rounded-md border px-3 text-[12px] font-semibold transition',
+                      'inline-flex h-8 items-center rounded-lg border px-3 text-[12px] font-semibold transition',
                       sensitiveAccessDurationDialog.value.trim() === String(preset.minutes)
                         ? 'border-accent bg-accent/10 text-accent'
                         : 'border-border bg-panel text-ink hover:bg-page',

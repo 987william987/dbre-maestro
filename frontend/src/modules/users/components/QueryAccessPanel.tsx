@@ -275,7 +275,7 @@ export function QueryAccessPanel({ rule, users, authGroups, connectionOptions, d
               <p className="text-[12px] text-muted">
                 {rule ? t('usersPage.queryAccess.panel.editFooter') : incomplete ? t('usersPage.queryAccess.panel.incomplete') : t('usersPage.queryAccess.panel.willCreate', { count: ruleCount })}
               </p>
-              <button type="submit" form="query-access-form" disabled={saving || incomplete || tooMany || (rule !== null && !touched)} className="inline-flex h-10 min-w-[160px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50">
+              <button type="submit" form="query-access-form" disabled={saving || incomplete || tooMany || (rule !== null && !touched)} className="inline-flex h-10 min-w-[160px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:opacity-50">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 {rule ? t('usersPage.queryAccess.save') : t('usersPage.queryAccess.panel.create')}
               </button>

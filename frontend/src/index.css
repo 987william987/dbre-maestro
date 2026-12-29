@@ -18,12 +18,13 @@
   --text-muted:    104 104 113;
   --faint:         140 140 149;
   --brand:         24 24 27;
+  --brand-fg:      255 255 255;
   --accent:        24 24 27;
   --accent-soft:   244 244 245;
-  --success:       22 163 74;
+  --success:       21 128 61;
   --success-soft:  240 253 244;
-  --warning:       217 119 6;
-  --danger:        220 38 38;
+  --warning:       180 83 9;
+  --danger:        185 28 28;
   --border:        228 228 231;
   --border-strong: 212 212 216;
   --chart-ddl:     24 24 27;
@@ -109,7 +110,8 @@
   --text-secondary:212 212 216;
   --text-muted:    161 161 170;
   --faint:         130 130 139;
-  --brand:         63 63 70;
+  --brand:         244 244 245;
+  --brand-fg:      24 24 27;
   --accent:        228 228 231;
   --accent-soft:   39 39 42;
   --success:       74 222 128;
@@ -130,6 +132,7 @@
 }
 
 .dark[data-theme='ocean'] {
+  --brand-fg:      255 255 255;
   --panel-soft:    12 40 55;
   --sidebar:       10 22 30;
   --brand:         3 105 161;
@@ -143,6 +146,7 @@
 }
 
 .dark[data-theme='forest'] {
+  --brand-fg:      255 255 255;
   --panel-soft:    18 48 31;
   --sidebar:       11 25 17;
   --brand:         21 128 61;
@@ -156,6 +160,7 @@
 }
 
 .dark[data-theme='amber'] {
+  --brand-fg:      255 255 255;
   --panel-soft:    55 35 20;
   --sidebar:       27 19 13;
   --brand:         154 52 18;
@@ -169,6 +174,7 @@
 }
 
 .dark[data-theme='amethyst'] {
+  --brand-fg:      255 255 255;
   --panel-soft:    43 31 65;
   --sidebar:       22 16 31;
   --brand:         109 40 217;
@@ -397,6 +403,12 @@ a {
 }
 
 @layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: rgb(var(--border));
+  }
+
   /* Fields and rows change colour over 150ms instead of snapping. In the base layer, so any transition
      utility on an element still wins. */
   input,

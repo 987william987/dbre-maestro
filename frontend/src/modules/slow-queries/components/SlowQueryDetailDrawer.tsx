@@ -127,7 +127,7 @@ function SQLBlock({ label, value }: { label: string; value: string }) {
     <section className="grid gap-2">
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-[12px] font-semibold text-ink">{label}</h4>
-        <button type="button" onClick={() => void copy()} aria-label={t('slowQueriesPage.detail.copy', { label })} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 text-[11px] font-semibold text-ink transition hover:bg-page">
+        <button type="button" onClick={() => void copy()} aria-label={t('slowQueriesPage.detail.copy', { label })} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 text-[11px] font-semibold text-ink transition hover:bg-page">
           <Copy className="h-3.5 w-3.5" />{t('slowQueriesPage.detail.copyShort')}
         </button>
       </div>
@@ -239,7 +239,7 @@ function GovernanceForm({ detail, canWrite, onSaved }: { detail: SlowQueryPatter
       </label>
       {canWrite ? (
         <div className="flex justify-end">
-          <button type="submit" disabled={saving} className="h-10 rounded-lg bg-brand px-4 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:opacity-50">
+          <button type="submit" disabled={saving} className="h-10 rounded-lg bg-brand px-4 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:opacity-50">
             {saving ? t('slowQueriesPage.form.saving') : t('slowQueriesPage.form.save')}
           </button>
         </div>

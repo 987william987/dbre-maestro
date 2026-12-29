@@ -114,7 +114,7 @@ export function MaskingDSLGuidePage() {
         <div className="border-t border-border/80 px-4 py-4">
           <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.payload.title')}</p>
           <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.payload.description')}</p>
-          <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
+          <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
   "column_name": "^(email|contact_email|backup_email)$",
   "match_type": "regex",
@@ -144,7 +144,7 @@ export function MaskingDSLGuidePage() {
                   <li key={index}>{t(`maskingDSLGuide.modes.${item.mode}.note${index + 1}`)}</li>
                 ))}
               </ul>
-              <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
+              <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
                 {MASK_MODE_EXAMPLES[item.mode]}
               </pre>
             </div>
@@ -163,7 +163,7 @@ export function MaskingDSLGuidePage() {
               <p className="mt-1 text-[11px] leading-5 text-muted">
                 {t('maskingDSLGuide.examples.pattern')}: <code>{example.pattern}</code> / {t('maskingDSLGuide.examples.match')}: <code>{example.matchType}</code> / {t('maskingDSLGuide.examples.mode')}: <code>{example.maskMode}</code>
               </p>
-              <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
+              <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
                 {example.config}
               </pre>
             </div>
@@ -180,7 +180,7 @@ export function MaskingDSLGuidePage() {
           <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
             <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.step1Title')}</p>
             <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.step1Description')}</p>
-            <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
+            <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
   "column_name": "^(email|contact_email|backup_email)$",
   "match_type": "regex",
@@ -198,7 +198,7 @@ export function MaskingDSLGuidePage() {
           <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
             <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.step2Title')}</p>
             <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.step2Description')}</p>
-            <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
+            <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
   "db_connection_id": 1,
   "database_name": "analytics",

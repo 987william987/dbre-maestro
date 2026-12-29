@@ -124,7 +124,7 @@ export function DateTimeField({
             <button
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, -1))}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
               aria-label={t('common.date.previousMonth')}
             >
               <ChevronLeft className="h-4 w-4" />
@@ -133,7 +133,7 @@ export function DateTimeField({
             <button
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, 1))}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
               aria-label={t('common.date.nextMonth')}
             >
               <ChevronRight className="h-4 w-4" />
@@ -157,7 +157,7 @@ export function DateTimeField({
                   onClick={() => applyDate(cell.date)}
                   className={`h-9 rounded-md text-[12px] transition ${
                     isSelected
-                      ? 'bg-brand font-semibold text-white'
+                      ? 'bg-brand font-semibold text-brand-fg'
                       : isCurrentMonth
                         ? 'text-ink hover:bg-page'
                         : 'text-faint hover:bg-page'

@@ -167,7 +167,7 @@ function Button({ variant = 'primary', className, children, ...props }: {
       className={cn(
         'inline-flex h-9 items-center justify-center gap-2 rounded-control px-4 text-sm font-bold',
         'transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
-        variant === 'primary'   && 'bg-brand text-white hover:bg-brand/90',
+        variant === 'primary'   && 'bg-brand text-brand-fg hover:bg-brand/90',
         variant === 'secondary' && 'border border-border bg-panel text-ink hover:bg-page',
         variant === 'ghost'     && 'text-muted hover:bg-page',
         className,
@@ -188,7 +188,7 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
   return (
     <StepShell className="items-center gap-6 py-4 text-center">
       <div className="flex h-16 w-16 items-center justify-center rounded-card bg-brand shadow-card">
-        <span className="font-display text-2xl font-black text-white">M</span>
+        <span className="font-display text-2xl font-black text-brand-fg">M</span>
       </div>
 
       <div className="flex flex-col gap-2">

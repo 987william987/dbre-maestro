@@ -39,7 +39,7 @@ function ChartCard({ title, subtitle, empty, children }: { title: string; subtit
         {children}
         {empty ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="rounded-md border border-border bg-panel/90 px-3 py-2 text-[11px] text-muted">{t('slowQueriesPage.charts.empty')}</span>
+            <span className="rounded-lg border border-border bg-panel/90 px-3 py-2 text-[11px] text-muted">{t('slowQueriesPage.charts.empty')}</span>
           </div>
         ) : null}
       </div>

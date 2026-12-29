@@ -219,12 +219,12 @@ export function OnlineDDLExecutionPanel(props: Props) {
         triggerClassName="h-8"
       />
       {mode !== 'native' && mode !== '' ? (
-        <button type="button" aria-label={t(run ? 'onlineDDLPanel.manage' : 'onlineDDLPanel.configure', { seq: props.execution.seq, mode })} onClick={() => setModalOpen(true)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-panel text-muted transition hover:bg-panel-soft hover:text-ink">
+        <button type="button" aria-label={t(run ? 'onlineDDLPanel.manage' : 'onlineDDLPanel.configure', { seq: props.execution.seq, mode })} onClick={() => setModalOpen(true)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-panel text-muted transition hover:bg-panel-soft hover:text-ink">
           <Settings2 className="h-3.5 w-3.5" />
         </button>
       ) : null}
       {props.execution.status === 'pending' && props.canExecute && !run && !props.planLocked ? (
-        <button type="button" disabled={props.busy || Boolean(acting) || mode === '' || planBlocksExecute} title={planBlocksExecute && plan ? planBlockedText(plan, t) : undefined} onClick={() => void act('execute', () => props.onExecute(mode as 'native' | OnlineDDLMode, mode === 'native' ? undefined : parameters))} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[12px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" disabled={props.busy || Boolean(acting) || mode === '' || planBlocksExecute} title={planBlocksExecute && plan ? planBlockedText(plan, t) : undefined} onClick={() => void act('execute', () => props.onExecute(mode as 'native' | OnlineDDLMode, mode === 'native' ? undefined : parameters))} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-semibold text-brand-fg disabled:cursor-not-allowed disabled:opacity-50">
           {acting === 'execute' || props.busy || plan?.status === 'confirming' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} {t('onlineDDLPanel.actions.execute')}
         </button>
       ) : null}
@@ -245,7 +245,7 @@ export function OnlineDDLExecutionPanel(props: Props) {
                 <h3 id={`online-ddl-title-${props.execution.id}`} className="text-[16px] font-semibold text-ink">{t('onlineDDLPanel.statement', { seq: props.execution.seq })} · {mode}</h3>
                 <p className="mt-1 text-[12px] text-muted">{t(`onlineDDLPanel.descriptions.${mode}`)}</p>
               </div>
-              <button type="button" aria-label={t('onlineDDLPanel.closeSettings')} onClick={closeModal} disabled={Boolean(acting)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-panel-soft hover:text-ink disabled:opacity-50"><X className="h-4 w-4" /></button>
+              <button type="button" aria-label={t('onlineDDLPanel.closeSettings')} onClick={closeModal} disabled={Boolean(acting)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-panel-soft hover:text-ink disabled:opacity-50"><X className="h-4 w-4" /></button>
             </div>
             <div className="p-5">
               {run ? <div className="mb-4 flex items-center gap-2"><span className="rounded-full border border-border bg-panel-soft px-2 py-1 text-[11px] font-semibold text-muted">{run.mode} · {run.status}</span></div> : null}
@@ -285,16 +285,16 @@ export function OnlineDDLExecutionPanel(props: Props) {
               {run?.status === 'running' && props.canStop ? <ControlButton label={t('onlineDDLPanel.actions.pause')} icon={<Pause className="h-3.5 w-3.5" />} disabled={Boolean(acting)} onClick={() => void act('pause', () => controlOnlineDDL(props.ticketRef, props.execution.id, 'pause', run.version))} /> : null}
               {run?.status === 'paused' && props.canStop ? <ControlButton label={t('onlineDDLPanel.actions.resume')} icon={<Play className="h-3.5 w-3.5" />} disabled={Boolean(acting)} onClick={() => void act('resume', () => controlOnlineDDL(props.ticketRef, props.execution.id, 'resume', run.version))} /> : null}
               {run && (run.status === 'running' || run.status === 'paused') && props.canStop ? <ControlButton label={t('onlineDDLPanel.actions.cancel')} icon={<Square className="h-3.5 w-3.5" />} disabled={Boolean(acting)} danger onClick={() => void act('cancel', () => controlOnlineDDL(props.ticketRef, props.execution.id, 'cancel', run.version))} /> : null}
-              <button type="button" disabled={Boolean(acting)} onClick={closeModal} className="h-9 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">{t('onlineDDLPanel.actions.close')}</button>
+              <button type="button" disabled={Boolean(acting)} onClick={closeModal} className="h-9 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">{t('onlineDDLPanel.actions.close')}</button>
               {editable && savesToPlan ? (
-                <button type="button" disabled={modeDisabled || Boolean(acting)} onClick={() => void act('plan', savePlanChoice)} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">
+                <button type="button" disabled={modeDisabled || Boolean(acting)} onClick={() => void act('plan', savePlanChoice)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">
                   {acting === 'plan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} {t('executionPlan.saveParameters')}
                 </button>
               ) : null}
               {editable ? (
                 <button type="button" disabled={!props.canExecute || modeDisabled || Boolean(acting)} onClick={() => void act('dry-run', async () => {
                   setDryRun(await dryRunOnlineDDL(props.ticketRef, props.execution.id, mode as OnlineDDLMode, parameters))
-                })} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">
+                })} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">
                   {acting === 'dry-run' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} {t('onlineDDLPanel.actions.dryRun')}
                 </button>
               ) : null}
@@ -365,8 +365,8 @@ function PlanRiskDialog({ seq, plan, chosen, onCancel, onConfirm }: { seq: numbe
           ))}
         </div>
         <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
-          <button type="button" onClick={onCancel} className="h-9 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink">{t('executionPlan.risk.cancel')}</button>
-          <button type="button" onClick={onConfirm} className="h-9 rounded-md bg-brand px-3 text-[12px] font-semibold text-white">{t('executionPlan.risk.confirm', { mode: chosen === 'native' ? t('onlineDDLPanel.native') : chosen })}</button>
+          <button type="button" onClick={onCancel} className="h-9 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink">{t('executionPlan.risk.cancel')}</button>
+          <button type="button" onClick={onConfirm} className="h-9 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg">{t('executionPlan.risk.confirm', { mode: chosen === 'native' ? t('onlineDDLPanel.native') : chosen })}</button>
         </div>
       </div>
     </div>
@@ -395,13 +395,13 @@ function RuntimeTuning({ run, busy, onTune }: { run: OnlineDDLRun; busy: boolean
   return <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-border pt-3">
     <div className="grid gap-1 text-[11px] font-semibold text-muted">{t('onlineDDLPanel.runtime.parameter')}<DropdownSelect ariaLabel={t('onlineDDLPanel.runtime.parameter')} value={key} onChange={setKey} options={['max_load_threads_running', 'critical_load_threads_running', 'chunk_size', 'dml_batch_size', 'nice_ratio', 'max_lag_millis'].map((item) => ({ value: item, label: item }))} menuPortal className="min-w-[220px]" triggerClassName="h-8" /></div>
     <NumberField label={t('onlineDDLPanel.runtime.newValue')} value={value} min={0} max={100000} disabled={busy} onChange={setValue} />
-    <button type="button" disabled={busy} onClick={() => void onTune(key, value)} className="h-8 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">{t('onlineDDLPanel.runtime.apply')}</button>
+    <button type="button" disabled={busy} onClick={() => void onTune(key, value)} className="h-8 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink disabled:opacity-50">{t('onlineDDLPanel.runtime.apply')}</button>
   </div>
 }
 
 function NumberField({ label, value, min, max, disabled, onChange }: { label: string; value: number; min: number; max: number; disabled: boolean; onChange: (value: number) => void }) {
-  return <label className="grid gap-1 text-[11px] font-semibold text-muted">{label}<input type="number" value={value} min={min} max={max} step={label.includes('ratio') ? 0.1 : 1} disabled={disabled} onChange={(event) => onChange(Number(event.target.value))} className="h-8 rounded-md border border-border bg-panel px-2 text-[12px] text-ink disabled:opacity-70" /></label>
+  return <label className="grid gap-1 text-[11px] font-semibold text-muted">{label}<input type="number" value={value} min={min} max={max} step={label.includes('ratio') ? 0.1 : 1} disabled={disabled} onChange={(event) => onChange(Number(event.target.value))} className="h-8 rounded-lg border border-border bg-panel px-2 text-[12px] text-ink disabled:opacity-70" /></label>
 }
 function Metric({ label, value }: { label: string; value: string }) { return <div><span className="font-semibold text-muted">{label}</span><p className="mt-0.5 break-words text-ink">{value}</p></div> }
-function ControlButton({ label, icon, disabled, danger, onClick }: { label: string; icon: ReactNode; disabled: boolean; danger?: boolean; onClick: () => void }) { return <button type="button" disabled={disabled} onClick={onClick} className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12px] font-semibold disabled:opacity-50 ${danger ? 'border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'border-border bg-panel text-ink'}`}>{icon}{label}</button> }
+function ControlButton({ label, icon, disabled, danger, onClick }: { label: string; icon: ReactNode; disabled: boolean; danger?: boolean; onClick: () => void }) { return <button type="button" disabled={disabled} onClick={onClick} className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-semibold disabled:opacity-50 ${danger ? 'border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'border-border bg-panel text-ink'}`}>{icon}{label}</button> }
 function errorMessage(error: unknown, fallback: string) { return apiErrorText(error, fallback) }

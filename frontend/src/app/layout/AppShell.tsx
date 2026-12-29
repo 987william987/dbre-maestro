@@ -806,7 +806,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                                 </span>
                               </div>
                               <span className={cn(
-                                'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
+                                'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
                                 sidebarCollapsed ? 'group-hover/navitem:opacity-100 group-focus-visible/navitem:opacity-100' : 'hidden',
                               )}>
                                 {t(item.labelKey)}
@@ -854,7 +854,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                             )}
                           />
                           <span className={cn(
-                            'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
+                            'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
                             sidebarCollapsed ? 'group-hover/navitem:opacity-100 group-focus-visible/navitem:opacity-100' : 'hidden',
                           )}>
                             {t(item.labelKey)}
@@ -916,7 +916,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setMenuOpen(false)
                 }}
                 className={cn(
-                  'relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
+                  'relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel text-muted transition-colors',
                   notificationOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
                 aria-label={`${t('shell.notifications')}${notificationActionCount > 0 ? `, ${t('shell.pendingActions', { count: notificationActionCount })}` : ''}`}
@@ -986,7 +986,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setMenuOpen(false)
                 }}
                 className={cn(
-                  'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
+                  'inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel text-muted transition-colors',
                   languageOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
                 aria-label={`${t('language.selector')}: ${locale}`}
@@ -1007,7 +1007,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           setLocale(item as AppLocale)
                           setLanguageOpen(false)
                         }}
-                        className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                        className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                       >
                         <span className="flex-1 text-left">{t(labelKey)}</span>
                         {locale === item ? <Check className="h-4 w-4" /> : null}
@@ -1029,7 +1029,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setMenuOpen(false)
                 }}
                 className={cn(
-                  'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
+                  'inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel text-muted transition-colors',
                   themeOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
                 aria-label={`${t('shell.theme')}: ${t(`shell.${mode}`)}`}
@@ -1053,7 +1053,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           setMode(item.value)
                           setThemeOpen(false)
                         }}
-                        className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                        className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                         aria-label={`${t(item.labelKey)} ${t('shell.theme')}`}
                       >
                         <Icon className="h-4 w-4 text-muted" />
@@ -1077,7 +1077,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setMenuOpen(false)
                 }}
                 className={cn(
-                  'inline-flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink transition-colors',
+                  'inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-panel px-2 text-[12px] font-medium text-ink transition-colors',
                   presetOpen ? 'bg-panel-soft' : 'hover:bg-panel-soft',
                 )}
                 aria-label={`${t('shell.colorTheme')}: ${t(`shell.${selectedPreset.value}`)}`}
@@ -1103,7 +1103,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                         setPreset(item.value)
                         setPresetOpen(false)
                       }}
-                      className="flex h-10 w-full items-center gap-3 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                      className="flex h-10 w-full items-center gap-3 rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                       aria-label={`${t(`shell.${item.value}`)} ${t('shell.colorTheme')}`}
                     >
                       <span className="flex items-center -space-x-0.5" aria-hidden="true">
@@ -1130,7 +1130,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setLanguageOpen(false)
                 }}
                 className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-[12px] font-medium text-ink transition-colors',
+                  'inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition-colors',
                   menuOpen ? 'bg-panel-soft' : 'hover:bg-panel-soft',
                 )}
               >
@@ -1140,7 +1140,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
               {menuOpen ? (
                 <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 min-w-[200px] rounded-lg border border-border bg-panel p-1 shadow-card">
-                  <div className="flex items-center justify-between rounded-md px-2 py-2">
+                  <div className="flex items-center justify-between rounded-lg px-2 py-2">
                     <span className="text-[11px] font-medium text-muted">{t('shell.account')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
                       {user.username}
@@ -1149,7 +1149,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
                   <div className="my-1 h-px bg-border" />
 
-                  <div className="flex items-center justify-between gap-2 rounded-md px-2 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-2">
                     <span className="shrink-0 text-[11px] font-medium text-muted">{t('shell.signedInVia')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
                       {authMethodLabel}
@@ -1157,7 +1157,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   </div>
 
                   {/* Label on its own line so several groups wrap as one left-aligned block instead of a ragged right edge. */}
-                  <div className="space-y-1.5 rounded-md px-2 py-2">
+                  <div className="space-y-1.5 rounded-lg px-2 py-2">
                     <span className="block text-[11px] font-medium text-muted">{t('shell.authGroups')}</span>
                     <div className="flex max-h-[4.5rem] max-w-[220px] flex-wrap gap-1 overflow-y-auto">
                       {user.authGroups.length > 0 ? (
@@ -1183,7 +1183,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                       setMenuOpen(false)
                       navigate('/account/access-scopes')
                     }}
-                    className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                    className="flex h-8 w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
                     <span>{t('shell.accessScopes')}</span>
                     <KeyRound className="h-3.5 w-3.5 text-muted" />
@@ -1195,7 +1195,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                       setMenuOpen(false)
                       navigate('/account/sessions')
                     }}
-                    className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                    className="flex h-8 w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
                     <span>{t('shell.sessions')}</span>
                     <ShieldCheck className="h-3.5 w-3.5 text-muted" />
@@ -1204,7 +1204,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                    className="flex h-8 w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
                     <span>{t('shell.signOut')}</span>
                     <LogOut className="h-3.5 w-3.5 text-muted" />
@@ -1297,9 +1297,9 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   key={item.to}
                   to={item.to}
                   className={({ isActive }) => cn(
-                    'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                    'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors',
                     isActive
-                      ? 'border-brand bg-brand text-white'
+                      ? 'border-brand bg-brand text-brand-fg'
                       : 'border-border bg-panel text-muted hover:bg-panel-soft hover:text-ink',
                   )}
                 >
@@ -1311,7 +1311,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-panel-soft hover:text-ink"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-panel-soft hover:text-ink"
             >
               <LogOut className="h-3.5 w-3.5" />
               {t('shell.signOut')}

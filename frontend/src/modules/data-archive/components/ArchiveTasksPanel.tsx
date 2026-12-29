@@ -199,4 +199,4 @@ function RunStatus({ status }: { status: string }) {
   return <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${tone}`}>{t(`dataArchivePage.runs.status.${status}`, { defaultValue: status.replace(/_/g, ' ') })}</span>
 }
 function Item({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) { return <div className={wide ? 'sm:col-span-3' : ''}><dt className="text-muted">{label}</dt><dd className="mt-1 text-ink">{children}</dd></div> }
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) { return <button type="button" aria-label={label} title={label} onClick={onClick} className="grid h-8 w-8 place-items-center rounded-md border border-border text-muted hover:text-ink">{children}</button> }
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) { return <button type="button" aria-label={label} title={label} onClick={onClick} className="grid h-8 w-8 place-items-center rounded-lg border border-border text-muted hover:text-ink">{children}</button> }

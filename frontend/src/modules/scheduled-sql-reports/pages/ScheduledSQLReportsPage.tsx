@@ -316,7 +316,7 @@ export function ScheduledSQLReportsPage() {
             </div>
             <div className="flex shrink-0 items-center gap-3">
               {selectedReport && canWrite ? (
-                <button type="button" onClick={startCreate} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft hover:bg-brand/90">
+                <button type="button" onClick={startCreate} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft hover:bg-brand/90">
                   <Plus className="h-4 w-4" />
                   {t('scheduledReportsPage.actions.new')}
                 </button>
@@ -384,7 +384,7 @@ export function ScheduledSQLReportsPage() {
               {recipientOptions.map((recipient) => {
                 const selected = draft.recipientUserIDs.includes(recipient.id)
                 return (
-                  <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient.id)} className={`flex items-center justify-between rounded-md px-3 py-2 text-left text-[12px] transition ${selected ? 'bg-panel text-ink shadow-soft' : 'text-muted hover:bg-panel/70'}`}>
+                  <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient.id)} className={`flex items-center justify-between rounded-lg px-3 py-2 text-left text-[12px] transition ${selected ? 'bg-panel text-ink shadow-soft' : 'text-muted hover:bg-panel/70'}`}>
                     <span className="min-w-0">
                       <span className="block truncate font-semibold">{recipient.username}</span>
                       <span className="block truncate">{recipient.email}</span>
@@ -409,7 +409,7 @@ export function ScheduledSQLReportsPage() {
                 {t('scheduledReportsPage.actions.cancel')}
               </button>
             ) : null}
-            <button type="submit" disabled={saving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft disabled:opacity-60">
+            <button type="submit" disabled={saving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft disabled:opacity-60">
               <CalendarClock className="h-4 w-4" />
               {saving ? t('scheduledReportsPage.actions.saving') : t('scheduledReportsPage.actions.save')}
             </button>

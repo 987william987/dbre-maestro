@@ -994,7 +994,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               <button
                 type="button"
                 onClick={addWorkflowRule}
-                className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
               >
                 <Plus className="h-4 w-4" />
                 {t('settingsPage.workflow.addRule')}
@@ -1009,7 +1009,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             <button
               type="submit"
               disabled={saving || workflowIssues.length > 0}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Save className="h-4 w-4" />
               {saving ? t('settingsPage.saving') : t('settingsPage.save')}
@@ -1418,7 +1418,7 @@ function Checklist<T extends string | number>({
           {items.map((item) => {
             const checked = selectedIDs.includes(item.id)
             return (
-              <label key={String(item.id)} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-ink hover:bg-panel-soft">
+              <label key={String(item.id)} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] text-ink hover:bg-panel-soft">
                 <input
                   type="checkbox"
                   checked={checked}

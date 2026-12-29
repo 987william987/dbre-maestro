@@ -98,7 +98,7 @@ export function SessionsPage() {
               <button
                 type="button"
                 onClick={() => void loadSessions({ background: true })}
-                className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
               >
                 <RefreshCw className="h-4 w-4" />
                 {t('accountSessionsPage.refresh')}
@@ -107,7 +107,7 @@ export function SessionsPage() {
                 type="button"
                 disabled={acting !== null || sessions.length === 0}
                 onClick={() => void handleRevokeAll()}
-                className="inline-flex h-9 items-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
               >
                 <Trash2 className="h-4 w-4" />
                 {t('accountSessionsPage.revokeAll')}
@@ -167,7 +167,7 @@ export function SessionsPage() {
                               type="button"
                               disabled={acting !== null || revoked || session.is_current}
                               onClick={() => void handleRevoke(session.id)}
-                              className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                               {t('accountSessionsPage.revoke')}

@@ -388,7 +388,7 @@ export function LoginPage() {
             disabled={loginDisabled}
             className={cn(
               'mt-1 inline-flex h-10 items-center justify-center gap-2 rounded-control px-4 text-sm font-bold transition-colors',
-              'bg-brand text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50',
+              'bg-brand text-brand-fg hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50',
             )}
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

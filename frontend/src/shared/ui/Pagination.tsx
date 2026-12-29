@@ -30,7 +30,7 @@ export function Pagination({ offset, pageSize, count, total, onChange }: Paginat
           type="button"
           disabled={!hasPrev}
           onClick={() => onChange(Math.max(0, offset - pageSize))}
-          className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+          className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
         >
           {t('common.pagination.previous')}
         </button>
@@ -38,7 +38,7 @@ export function Pagination({ offset, pageSize, count, total, onChange }: Paginat
           type="button"
           disabled={!hasNext}
           onClick={() => onChange(offset + pageSize)}
-          className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+          className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
         >
           {t('common.pagination.next')}
         </button>

@@ -602,7 +602,7 @@ function WorkflowStepCommentToggle({ stepTitle, comments, open, onToggle }: { st
 // Expanded in place (not a popover) because the timeline scrolls horizontally and would clip overlays.
 function WorkflowStepCommentList({ comments }: { comments: StageComment[] }) {
   return (
-    <ul className="mt-2 grid max-w-[320px] gap-2 rounded-md border border-border bg-panel px-2.5 py-2">
+    <ul className="mt-2 grid max-w-[320px] gap-2 rounded-lg border border-border bg-panel px-2.5 py-2">
       {comments.map((entry) => (
         <li key={entry.key} className="grid gap-0.5">
           <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
@@ -1716,7 +1716,7 @@ export function TicketDetailPage() {
             <button
               type="button"
               onClick={handleReapplyTicket}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90"
             >
               <RotateCcw className="h-4 w-4" />
               {t('tickets.detailActions.resubmit')}
@@ -1988,7 +1988,7 @@ export function TicketDetailPage() {
                                   type="button"
                                   onClick={() => void runNativeDDLWithPrecheck(rowExecution.id, () => retryTicketStatementLockWait(ticket.ticket_no, rowExecution.id))}
                                   disabled={rowActionBusy}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
                                   {t('tickets.detailActions.retryLockWait', { count: rowLockWaitRetryCount, max: lockWaitMaxRetries })}
@@ -2018,7 +2018,7 @@ export function TicketDetailPage() {
                                     onClick={() => void runStatementAction(rowExecution.id, () => retryTicketStatement(ticket.ticket_no, rowExecution.id))}
                                     disabled={rowActionBusy}
                                     title={t('tickets.detailActions.retryStatementHint')}
-                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                                   >
                                     {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
                                     {t('tickets.detailActions.retryStatement')}
@@ -2030,7 +2030,7 @@ export function TicketDetailPage() {
                                   type="button"
                                   onClick={() => void runStatementAction(row.executionID!, () => executeTicketStatement(ticket.ticket_no, row.executionID!))}
                                   disabled={rowActionBusy}
-                                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
                                   {t('tickets.detailActions.execute')}
@@ -2040,7 +2040,7 @@ export function TicketDetailPage() {
                                   type="button"
                                   onClick={() => void runStatementAction(row.executionID!, () => stopTicketStatement(ticket.ticket_no, row.executionID!))}
                                   disabled={rowActionBusy}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-[12px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/70"
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[12px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/70"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
                                   {t('tickets.detailActions.stop')}
@@ -2093,7 +2093,7 @@ export function TicketDetailPage() {
                                 type="button"
                                 disabled={acting !== null}
                                 onClick={() => void runAction('approve', () => approveTicket(ticket.ticket_no, comment))}
-                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {acting === 'approve' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
                                 {t('tickets.detailActions.approve')}
@@ -2102,7 +2102,7 @@ export function TicketDetailPage() {
                                 type="button"
                                 disabled={acting !== null || comment.trim() === ''}
                                 onClick={() => void runAction('reject', () => rejectTicket(ticket.ticket_no, comment.trim()))}
-                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                               >
                                 {acting === 'reject' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
                                 {t('tickets.detailActions.reject')}
@@ -2114,7 +2114,7 @@ export function TicketDetailPage() {
                               type="button"
                               disabled={acting !== null}
                               onClick={() => setConfirmAction('withdraw')}
-                              className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+                              className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                             >
                               {acting === 'withdraw' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
                               {t('tickets.detailActions.withdrawTicket')}
@@ -2131,7 +2131,7 @@ export function TicketDetailPage() {
                         type="button"
                         disabled={acting !== null}
                         onClick={() => void runAction('retry_workflow', () => retryWorkflowResolution(ticket.ticket_no).then((response) => response.ticket))}
-                        className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-orange-200 bg-orange-50 px-3 text-[12px] font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-orange-200 bg-orange-50 px-3 text-[12px] font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {acting === 'retry_workflow' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
                         {t('tickets.detailActions.retryWorkflow')}
@@ -2163,7 +2163,7 @@ export function TicketDetailPage() {
                                 type="button"
                                 disabled={acting !== null || confirmingPlan}
                                 onClick={() => void confirmPlan()}
-                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {confirmingPlan ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
                                 {t('executionPlan.confirm')}
@@ -2174,7 +2174,7 @@ export function TicketDetailPage() {
                               disabled={acting !== null || !canExecute || planBlocksExecution}
                               title={planBlocksExecution ? planBlockedSummary : undefined}
                               onClick={openExecuteConfirm}
-                              className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               {acting === 'execute' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
                               {t('tickets.detailActions.executeTicket')}
@@ -2184,7 +2184,7 @@ export function TicketDetailPage() {
                                 type="button"
                                 disabled={acting !== null || reason.trim() === ''}
                                 onClick={() => void runAction('reject', () => rejectTicket(ticket.ticket_no, reason.trim()))}
-                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                               >
                                 {acting === 'reject' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
                                 {t('tickets.detailActions.reject')}
@@ -2197,7 +2197,7 @@ export function TicketDetailPage() {
                             type="button"
                             disabled={acting !== null || ticket.status !== 'approved' || (ticket.ticket_type !== 'sensitive_query_access' && ticket.ticket_type !== 'query_access')}
                             onClick={() => setConfirmAction('revoke')}
-                            className="inline-flex h-9 w-auto self-start items-center justify-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+                            className="inline-flex h-9 w-auto self-start items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                           >
                             {acting === 'revoke' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
                             {ticket.ticket_type === 'query_access' ? t('tickets.detailActions.revokeQueryAccess') : t('tickets.detailActions.revokeAccess')}
@@ -2213,7 +2213,7 @@ export function TicketDetailPage() {
                         type="button"
                         onClick={() => void handleDownloadExport()}
                         disabled={downloadingExport}
-                        className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-md bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {downloadingExport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                         {downloadingExport ? t('tickets.detailActions.downloading') : t('tickets.detailActions.downloadExport')}
@@ -2360,7 +2360,7 @@ export function TicketDetailPage() {
                             </>
                           ) : (
                             <div className="grid gap-1">
-                              <button type="button" disabled={rollbackSQLByID[item.rollback.id]?.loading} onClick={() => void loadRollbackSQL(item.rollback.id)} className="inline-flex h-8 w-fit items-center gap-1.5 rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-60">
+                              <button type="button" disabled={rollbackSQLByID[item.rollback.id]?.loading} onClick={() => void loadRollbackSQL(item.rollback.id)} className="inline-flex h-8 w-fit items-center gap-1.5 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-60">
                                 {rollbackSQLByID[item.rollback.id]?.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                                 {t('tickets.detailActions.rollbackDialog.showSQL')}
                               </button>

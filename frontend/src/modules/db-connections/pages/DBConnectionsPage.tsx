@@ -386,7 +386,7 @@ export function DBConnectionsPage() {
           <button
             type="button"
             onClick={openCreateDrawer}
-            className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90"
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90"
           >
             <Plus className="h-4 w-4" />
             {t('dbConnections.list.actions.new')}
@@ -419,7 +419,7 @@ export function DBConnectionsPage() {
                       <DataTableHeaderCell>
                         <div className="group relative inline-flex">
                           <span>SSL</span>
-                          <div className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-10 hidden w-52 rounded-md border border-border bg-panel px-3 py-2 text-[11px] font-medium normal-case tracking-normal text-muted shadow-soft group-hover:block">
+                          <div className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-10 hidden w-52 rounded-lg border border-border bg-panel px-3 py-2 text-[11px] font-medium normal-case tracking-normal text-muted shadow-soft group-hover:block">
                             {t('dbConnections.list.sslHint')}
                           </div>
                         </div>
@@ -758,7 +758,7 @@ export function DBConnectionsPage() {
                         <button
                           type="submit"
                           disabled={submitting || !isFormSubmittable(form, drawerState.mode === 'edit') || Boolean(endpointPasswordError)}
-                          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : drawerState.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
                           {drawerState.mode === 'create' ? t('dbConnections.list.actions.create') : t('dbConnections.list.actions.save')}

@@ -68,7 +68,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
               type="button"
               aria-pressed={mode === item}
               onClick={() => setMode(item)}
-              className={`h-7 rounded-md px-3 text-[11px] font-semibold transition ${mode === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
+              className={`h-7 rounded-lg px-3 text-[11px] font-semibold transition ${mode === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
             >
               {t(`dashboard.trend.modes.${item}`)}
             </button>
@@ -138,7 +138,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
           </ResponsiveContainer>
           {!hasData ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <span className="rounded-md border border-border bg-panel/90 px-3 py-2 text-[11px] text-muted">{t('dashboard.trend.empty')}</span>
+              <span className="rounded-lg border border-border bg-panel/90 px-3 py-2 text-[11px] text-muted">{t('dashboard.trend.empty')}</span>
             </div>
           ) : null}
         </div>
