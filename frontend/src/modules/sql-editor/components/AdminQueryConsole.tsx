@@ -112,7 +112,7 @@ function AdminResult({ entry }: { entry: AdminConsoleEntry }) {
           <button type="button" aria-label={t('sqlEditorPage.admin.verticalView')} onClick={() => setView('vertical')} className={`h-8 border-l border-slate-700 px-2 ${view === 'vertical' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}><List className="h-3.5 w-3.5" /></button>
         </div>
         <button type="button" onClick={() => void copyAll()} className="inline-flex h-8 items-center gap-1.5 border border-slate-700 px-2 text-[11px] text-slate-300 hover:bg-slate-800"><Copy className="h-3.5 w-3.5" />{t('sqlEditorPage.admin.copyAll')}</button>
-        <button type="button" onClick={exportCSV} className="inline-flex h-8 items-center gap-1.5 bg-indigo-500 px-2 text-[11px] font-semibold text-white hover:bg-indigo-400"><Download className="h-3.5 w-3.5" />{t('sqlEditorPage.admin.export')}</button>
+        <button type="button" onClick={exportCSV} className="inline-flex h-8 items-center gap-1.5 bg-indigo-500 px-2 text-[11px] font-medium text-white hover:bg-indigo-400"><Download className="h-3.5 w-3.5" />{t('sqlEditorPage.admin.export')}</button>
       </div>
       {view === 'vertical' ? (
         <div className="space-y-2">
@@ -222,7 +222,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
         <div className="flex min-w-0 items-center gap-3">
           <ShieldAlert className="h-5 w-5 shrink-0 text-amber-400" />
           <div className="min-w-0">
-            <p className="text-[13px] font-semibold text-white">{t('sqlEditorPage.admin.title')}</p>
+            <p className="text-[13px] font-medium text-white">{t('sqlEditorPage.admin.title')}</p>
             <p className="truncate font-mono text-[11px] text-slate-400">{connection.name} · {endpoint} · {credentialRole}{currentDatabase ? ` · ${currentDatabase}` : ''}</p>
           </div>
         </div>
@@ -230,7 +230,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
           type="button"
           onClick={onExit}
           disabled={running}
-          className="inline-flex h-9 items-center gap-2 border border-slate-600 px-3 text-[12px] font-semibold text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-9 items-center gap-2 border border-slate-600 px-3 text-[12px] font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <X className="h-4 w-4" />
           {t('sqlEditorPage.exitAdminMode')}
@@ -304,7 +304,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
             <button
               type="button"
               onClick={stopCommand}
-              className="inline-flex h-9 items-center gap-2 border border-rose-500 bg-rose-950/40 px-4 text-[12px] font-bold text-rose-200 transition hover:bg-rose-900/60"
+              className="inline-flex h-9 items-center gap-2 border border-rose-500 bg-rose-950/40 px-4 text-[12px] font-semibold text-rose-200 transition hover:bg-rose-900/60"
             >
               <Square className="h-4 w-4" />
               {t('sqlEditorPage.stop')}
@@ -314,7 +314,7 @@ export function AdminQueryConsole({ connection, database, schema, endpoint, cred
             type="button"
             onClick={() => void executeCommand()}
             disabled={running || !command.trim()}
-            className="inline-flex h-9 items-center gap-2 bg-amber-500 px-4 text-[12px] font-bold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+            className="inline-flex h-9 items-center gap-2 bg-amber-500 px-4 text-[12px] font-semibold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
           >
             <Play className="h-4 w-4" />
             {running ? t('sqlEditorPage.admin.executing') : t('sqlEditorPage.admin.execute')}

@@ -65,6 +65,7 @@
 - **篩選列**：左側搜尋框 + 多個下拉篩選（Category / Supplier / Stock level）；右側 "Manage Table"（欄位顯示設定）。
 - **表格**：
   - 表頭淺灰底、欄位可排序（名稱 + 排序箭頭）。可排序與不可排序的欄位名稱用同一種字體與大小寫（不轉全大寫、不加寬字距），只以箭頭與較深的顏色標示目前的排序。資料庫的欄位名、表名等屬於資料，一律照原樣顯示，不做大小寫轉換。
+  - **粗細**：層次靠字級與顏色，不靠粗體。11–13px 的文字最多用中等粗細（`font-medium`）；半粗體（`font-semibold`）留給標題元素（h1–h4）、14px 以上的強調，以及 10px 的小標籤；粗體只用於 20px 以上的標題與數字。
   - **主題色與其上的文字**：主要按鈕、選中的分頁用 `bg-brand text-brand-fg`，不要寫 `text-white`。預設主題在深色模式下主題色是近白色，`brand-fg` 會跟著變成深色；彩色主題兩種模式都是白字。
   - **語意色**：`text-success`、`text-warning`、`text-danger` 在白底與各自的淺色底上都達 4.5:1。紅底按鈕在深色模式用深色字（`bg-danger text-white dark:text-zinc-950`）。
   - **圓角分兩級**：控制項（按鈕、輸入框、下拉）8px（`rounded-lg`）；卡片、面板、對話框 12px（`rounded-xl`／`rounded-card`）。6px（`rounded-md`）只留給高度 28px 以下的小元件。

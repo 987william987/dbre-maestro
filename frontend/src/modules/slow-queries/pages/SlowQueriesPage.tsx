@@ -175,12 +175,12 @@ export function SlowQueriesPage() {
     <div className="flex flex-wrap items-center gap-2">
       <div className="inline-flex h-9 items-center rounded-lg border border-border bg-panel-soft p-0.5" role="group" aria-label={t('slowQueriesPage.range.label')}>
         {RANGES.map((item) => (
-          <button key={item} type="button" aria-pressed={range === item} onClick={() => changeRange(item)} className={cn('h-8 rounded-lg px-3 text-[12px] font-semibold transition', range === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink')}>
+          <button key={item} type="button" aria-pressed={range === item} onClick={() => changeRange(item)} className={cn('h-8 rounded-lg px-3 text-[12px] font-medium transition', range === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink')}>
             {t(`slowQueriesPage.range.${item}`)}
           </button>
         ))}
       </div>
-      <button type="button" onClick={() => setTimeWindow(windowFor(range))} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-page">
+      <button type="button" onClick={() => setTimeWindow(windowFor(range))} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-page">
         <RefreshCw className="h-3.5 w-3.5" />{t('slowQueriesPage.refresh')}
       </button>
     </div>
@@ -238,7 +238,7 @@ export function SlowQueriesPage() {
         <div className="grid gap-3 border-b border-border p-3">
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('slowQueriesPage.filters.status')}>
             {SLOW_QUERY_DISPLAY_STATUSES.map((status) => (
-              <button key={status} type="button" aria-pressed={statuses.includes(status)} onClick={() => toggleStatus(status)} className={cn('h-8 rounded-full border px-3 text-[11px] font-semibold transition', statuses.includes(status) ? 'border-ink bg-ink text-panel' : 'border-border bg-panel text-muted hover:text-ink')}>
+              <button key={status} type="button" aria-pressed={statuses.includes(status)} onClick={() => toggleStatus(status)} className={cn('h-8 rounded-full border px-3 text-[11px] font-medium transition', statuses.includes(status) ? 'border-ink bg-ink text-panel' : 'border-border bg-panel text-muted hover:text-ink')}>
                 {statusLabel(status)}
               </button>
             ))}
@@ -281,7 +281,7 @@ export function SlowQueriesPage() {
                 <DataTableRow key={item.pattern_hash} className={cn('cursor-pointer', selectedHash === item.pattern_hash && 'bg-panel-soft')} onClick={() => openPattern(item.pattern_hash)}>
                   <DataTableCell><SlowQueryStatusBadge status={item.display_status} /></DataTableCell>
                   <DataTableCell className="max-w-[420px]">
-                    <button type="button" onClick={(event) => { event.stopPropagation(); openPattern(item.pattern_hash) }} className="font-mono text-[11px] font-semibold text-primary hover:underline" aria-label={t('slowQueriesPage.openPattern', { hash: item.pattern_hash })}>
+                    <button type="button" onClick={(event) => { event.stopPropagation(); openPattern(item.pattern_hash) }} className="font-mono text-[11px] font-medium text-primary hover:underline" aria-label={t('slowQueriesPage.openPattern', { hash: item.pattern_hash })}>
                       {item.pattern_hash.slice(0, 12)}
                     </button>
                     <p translate="no" className="truncate font-mono text-[11px] text-muted" title={item.query_preview}>{item.query_preview}</p>

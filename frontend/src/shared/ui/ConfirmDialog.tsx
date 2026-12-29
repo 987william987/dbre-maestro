@@ -48,7 +48,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onCancel}
             disabled={loading}
-            className="inline-flex h-10 items-center justify-center rounded-control border border-border bg-panel px-4 text-sm font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+            className="inline-flex h-10 items-center justify-center rounded-control border border-border bg-panel px-4 text-sm font-medium text-ink transition hover:bg-page disabled:opacity-50"
           >
             {cancelLabel ?? t('common.actions.cancel')}
           </button>

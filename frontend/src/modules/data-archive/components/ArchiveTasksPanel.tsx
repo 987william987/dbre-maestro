@@ -170,7 +170,7 @@ function RunDetail({ run, events, canExecute, onStop }: { run: ArchiveRun; event
   return <section className="overflow-hidden rounded-lg border border-border bg-panel">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
       <div className="flex items-center gap-2"><h2 className="text-[15px] font-semibold text-ink">{t('dataArchivePage.runDetail.title', { id: run.run_no })}</h2><RunStatus status={run.status} />{isActive(run) ? <Loader2 className="h-4 w-4 animate-spin text-muted" /> : null}</div>
-      {canExecute && (run.status === 'queued' || run.status === 'running') ? <button type="button" onClick={onStop} className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/40 px-3 text-[12px] font-semibold text-danger"><CircleStop className="h-4 w-4" />{t('dataArchivePage.runDetail.stop')}</button> : null}
+      {canExecute && (run.status === 'queued' || run.status === 'running') ? <button type="button" onClick={onStop} className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/40 px-3 text-[12px] font-medium text-danger"><CircleStop className="h-4 w-4" />{t('dataArchivePage.runDetail.stop')}</button> : null}
     </header>
     <dl className="grid gap-3 p-4 text-[12px] sm:grid-cols-3">
       <Item label={t('dataArchivePage.runDetail.progress')}>{latest != null ? formatNumber(latest) : '—'}</Item>

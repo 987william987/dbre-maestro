@@ -234,7 +234,7 @@ function DebugWorkflowResolutionTrace({
       />
       {trace.resolution_trace ? (
         <details className="mt-3 rounded-xl border border-border bg-panel-soft px-4 py-3">
-          <summary className="cursor-pointer text-[12px] font-semibold text-muted">{i18n.t('tickets.detail.rawTrace')}</summary>
+          <summary className="cursor-pointer text-[12px] font-medium text-muted">{i18n.t('tickets.detail.rawTrace')}</summary>
           <pre className="mt-3 max-h-64 overflow-auto font-mono text-[12px] leading-6 text-ink">
             {JSON.stringify(readableTrace, null, 2)}
           </pre>
@@ -300,12 +300,12 @@ function RollbackStatusCell({
     rollback.warning_message ? `${i18n.t('tickets.detailRollback.warning')}: ${rollback.warning_message}` : '',
   ].filter(Boolean).join('\n') || label
   if (rollback.status === 'generated') {
-    return <span className="text-[12px] font-semibold text-emerald-700 dark:text-emerald-300" title={title}>{label}</span>
+    return <span className="text-[12px] font-medium text-emerald-700 dark:text-emerald-300" title={title}>{label}</span>
   }
   if (rollback.status === 'submitted') {
-    return <span className="text-[12px] font-semibold text-primary" title={title}>{label}</span>
+    return <span className="text-[12px] font-medium text-primary" title={title}>{label}</span>
   }
-  return <span className="text-[12px] font-semibold text-muted" title={title}>{label}</span>
+  return <span className="text-[12px] font-medium text-muted" title={title}>{label}</span>
 }
 
 function formatByteSize(bytes: number) {
@@ -585,7 +585,7 @@ function WorkflowStepCommentToggle({ stepTitle, comments, open, onToggle }: { st
       title={latest.comment}
       onClick={onToggle}
       className={cn(
-        'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-semibold transition',
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition',
         isRejectionComment(latest)
           ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
           : 'border-border bg-panel-soft text-muted hover:text-ink',
@@ -622,7 +622,7 @@ function WorkflowStepDetails({ step }: { step: WorkflowStep }) {
   return (
     <div className="mt-3">
       <div className="flex min-w-0 items-center gap-2">
-        <p className="text-[13px] font-semibold text-ink">{step.title}</p>
+        <p className="text-[13px] font-medium text-ink">{step.title}</p>
         {comments.length > 0 ? <WorkflowStepCommentToggle stepTitle={step.title} comments={comments} open={open} onToggle={() => setOpen((current) => !current)} /> : null}
       </div>
       <p className="mt-1 text-[12px] font-medium text-ink">{step.actor}</p>
@@ -1108,7 +1108,7 @@ function WorkflowStepIcon({ tone, running, label }: { tone: WorkflowStepTone; ru
     )
   }
   return (
-    <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-300 text-white text-sm font-bold dark:bg-slate-700 dark:text-slate-200" aria-label={`${label}: ${i18n.t('tickets.detail.workflow.upcoming')}`}>
+    <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-300 text-white text-sm font-semibold dark:bg-slate-700 dark:text-slate-200" aria-label={`${label}: ${i18n.t('tickets.detail.workflow.upcoming')}`}>
       •
     </span>
   )
@@ -1138,7 +1138,7 @@ function WorkflowTimeline({
     >
       <div className="border-b border-border/80 px-4 py-3">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[13px] font-semibold text-ink">{i18n.t('tickets.detail.approvalFlow')}</p>
+          <p className="text-[13px] font-medium text-ink">{i18n.t('tickets.detail.approvalFlow')}</p>
         </div>
       </div>
 
@@ -1698,7 +1698,7 @@ export function TicketDetailPage() {
               />
             ) : null}
           </div>
-          {ticket ? <p className="mt-1 truncate font-mono text-[12px] font-semibold text-accent">{ticket.ticket_no}</p> : null}
+          {ticket ? <p className="mt-1 truncate font-mono text-[12px] font-medium text-accent">{ticket.ticket_no}</p> : null}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {canCreateRollbackTicket ? (
@@ -1706,7 +1706,7 @@ export function TicketDetailPage() {
               type="button"
               onClick={() => void openRollbackPreview()}
               disabled={rollbackPreviewLoading}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
             >
               {rollbackPreviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
               {t('tickets.detailActions.rollback')}
@@ -1716,7 +1716,7 @@ export function TicketDetailPage() {
             <button
               type="button"
               onClick={handleReapplyTicket}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90"
             >
               <RotateCcw className="h-4 w-4" />
               {t('tickets.detailActions.resubmit')}
@@ -1724,7 +1724,7 @@ export function TicketDetailPage() {
           ) : null}
           <Link
             to="/tickets"
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
           >
             <ArrowLeft className="h-4 w-4" />
             {t('tickets.detailActions.backToList')}
@@ -1749,7 +1749,7 @@ export function TicketDetailPage() {
           />
           <section className="rounded-xl border border-border bg-panel shadow-soft">
             <div className="px-4 py-4">
-              <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.overview')}</p>
+              <p className="text-[12px] font-medium text-muted">{t('tickets.detail.overview')}</p>
               <DetailTable
                 headers={[
                   t('tickets.detail.fields.ticketType'), t('tickets.detail.fields.dbConnection'), t('tickets.detail.fields.databaseSchema'),
@@ -1771,7 +1771,7 @@ export function TicketDetailPage() {
 
             {ticket.ticket_type === 'query_access' ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.queryAccessDetails')}</p>
+                <p className="text-[12px] font-medium text-muted">{t('tickets.detail.queryAccessDetails')}</p>
                 <DetailTable
                   headers={[t('tickets.detail.queryAccess.ruleCount'), t('tickets.detail.queryAccess.accessDuration'), t('tickets.detail.queryAccess.approvedUntil'), t('tickets.detail.queryAccess.revokedAt'), t('tickets.detail.queryAccess.revokedBy')]}
                   rows={[[
@@ -1822,7 +1822,7 @@ export function TicketDetailPage() {
 
             {ticket.ticket_type === 'query_access' ? null : statementResults.length === 0 ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.sqlContent')}</p>
+                <p className="text-[12px] font-medium text-muted">{t('tickets.detail.sqlContent')}</p>
                 <pre className="mt-2 overflow-x-auto rounded-xl border border-border bg-panel-soft p-4 font-mono text-[13px] leading-7 text-ink">
                   <code>{displaySQLContent}</code>
                 </pre>
@@ -1830,7 +1830,7 @@ export function TicketDetailPage() {
             ) : (
               <div className="px-4 pb-4">
                 <div>
-                  <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.statementResults')}</p>
+                  <p className="text-[12px] font-medium text-muted">{t('tickets.detail.statementResults')}</p>
                   {showWholeTicketRollbackNotice ? (
                     <div className="mt-2">
                       <InlineAlert tone="warning" className="text-[12px]">
@@ -1842,7 +1842,7 @@ export function TicketDetailPage() {
                     <button
                       type="button"
                       onClick={toggleAllStatementSQLs}
-                      className="mt-1 inline-flex h-6 items-center gap-1 text-[11px] font-semibold text-muted transition hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                      className="mt-1 inline-flex h-6 items-center gap-1 text-[11px] font-medium text-muted transition hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                     >
                       {allStatementSQLsExpanded ? t('tickets.detail.collapseAllSQL') : t('tickets.detail.showAllSQL')}
                       <ChevronDown className={`h-3.5 w-3.5 transition-transform ${allStatementSQLsExpanded ? 'rotate-180' : ''}`} />
@@ -1954,7 +1954,7 @@ export function TicketDetailPage() {
                             ) : null}
                             <DataTableCell className="break-words align-middle leading-6">
                               {row.reviewStatus ? (
-                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewStatusClass(row.reviewStatus)}`}>
+                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${reviewStatusClass(row.reviewStatus)}`}>
                                   {row.reviewStatus === 'pass' || row.reviewStatus === 'warn' || row.reviewStatus === 'error'
                                     ? t(`tickets.detail.reviewStatuses.${row.reviewStatus}`)
                                     : row.reviewStatus}
@@ -1988,7 +1988,7 @@ export function TicketDetailPage() {
                                   type="button"
                                   onClick={() => void runNativeDDLWithPrecheck(rowExecution.id, () => retryTicketStatementLockWait(ticket.ticket_no, rowExecution.id))}
                                   disabled={rowActionBusy}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
                                   {t('tickets.detailActions.retryLockWait', { count: rowLockWaitRetryCount, max: lockWaitMaxRetries })}
@@ -2018,7 +2018,7 @@ export function TicketDetailPage() {
                                     onClick={() => void runStatementAction(rowExecution.id, () => retryTicketStatement(ticket.ticket_no, rowExecution.id))}
                                     disabled={rowActionBusy}
                                     title={t('tickets.detailActions.retryStatementHint')}
-                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                                   >
                                     {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
                                     {t('tickets.detailActions.retryStatement')}
@@ -2030,7 +2030,7 @@ export function TicketDetailPage() {
                                   type="button"
                                   onClick={() => void runStatementAction(row.executionID!, () => executeTicketStatement(ticket.ticket_no, row.executionID!))}
                                   disabled={rowActionBusy}
-                                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
                                   {t('tickets.detailActions.execute')}
@@ -2040,7 +2040,7 @@ export function TicketDetailPage() {
                                   type="button"
                                   onClick={() => void runStatementAction(row.executionID!, () => stopTicketStatement(ticket.ticket_no, row.executionID!))}
                                   disabled={rowActionBusy}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[12px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/70"
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[12px] font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/70"
                                 >
                                   {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
                                   {t('tickets.detailActions.stop')}
@@ -2060,7 +2060,7 @@ export function TicketDetailPage() {
 
             {detail.scopes.length > 0 ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.scopes')}</p>
+                <p className="text-[12px] font-medium text-muted">{t('tickets.detail.scopes')}</p>
                 <div className="mt-3 space-y-2">
                   {detail.scopes.map((scope) => (
                     <ScopeRow key={scope.id} scope={scope} ticket={ticket} />
@@ -2071,7 +2071,7 @@ export function TicketDetailPage() {
 
             {shouldShowActionPanel ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-muted">{t('tickets.detailActions.actions')}</p>
+                <p className="text-[12px] font-medium text-muted">{t('tickets.detailActions.actions')}</p>
                 <div className="mt-3 space-y-4">
                   {(canReview || canWithdraw) && ticket.status === 'pending_review' ? (
                     <div className="p-0">
@@ -2093,7 +2093,7 @@ export function TicketDetailPage() {
                                 type="button"
                                 disabled={acting !== null}
                                 onClick={() => void runAction('approve', () => approveTicket(ticket.ticket_no, comment))}
-                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {acting === 'approve' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
                                 {t('tickets.detailActions.approve')}
@@ -2102,7 +2102,7 @@ export function TicketDetailPage() {
                                 type="button"
                                 disabled={acting !== null || comment.trim() === ''}
                                 onClick={() => void runAction('reject', () => rejectTicket(ticket.ticket_no, comment.trim()))}
-                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-medium text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                               >
                                 {acting === 'reject' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
                                 {t('tickets.detailActions.reject')}
@@ -2114,7 +2114,7 @@ export function TicketDetailPage() {
                               type="button"
                               disabled={acting !== null}
                               onClick={() => setConfirmAction('withdraw')}
-                              className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+                              className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-medium text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                             >
                               {acting === 'withdraw' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
                               {t('tickets.detailActions.withdrawTicket')}
@@ -2131,7 +2131,7 @@ export function TicketDetailPage() {
                         type="button"
                         disabled={acting !== null}
                         onClick={() => void runAction('retry_workflow', () => retryWorkflowResolution(ticket.ticket_no).then((response) => response.ticket))}
-                        className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-orange-200 bg-orange-50 px-3 text-[12px] font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-orange-200 bg-orange-50 px-3 text-[12px] font-medium text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {acting === 'retry_workflow' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
                         {t('tickets.detailActions.retryWorkflow')}
@@ -2163,7 +2163,7 @@ export function TicketDetailPage() {
                                 type="button"
                                 disabled={acting !== null || confirmingPlan}
                                 onClick={() => void confirmPlan()}
-                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {confirmingPlan ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
                                 {t('executionPlan.confirm')}
@@ -2174,7 +2174,7 @@ export function TicketDetailPage() {
                               disabled={acting !== null || !canExecute || planBlocksExecution}
                               title={planBlocksExecution ? planBlockedSummary : undefined}
                               onClick={openExecuteConfirm}
-                              className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               {acting === 'execute' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
                               {t('tickets.detailActions.executeTicket')}
@@ -2184,7 +2184,7 @@ export function TicketDetailPage() {
                                 type="button"
                                 disabled={acting !== null || reason.trim() === ''}
                                 onClick={() => void runAction('reject', () => rejectTicket(ticket.ticket_no, reason.trim()))}
-                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+                                className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-medium text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                               >
                                 {acting === 'reject' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
                                 {t('tickets.detailActions.reject')}
@@ -2197,7 +2197,7 @@ export function TicketDetailPage() {
                             type="button"
                             disabled={acting !== null || ticket.status !== 'approved' || (ticket.ticket_type !== 'sensitive_query_access' && ticket.ticket_type !== 'query_access')}
                             onClick={() => setConfirmAction('revoke')}
-                            className="inline-flex h-9 w-auto self-start items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+                            className="inline-flex h-9 w-auto self-start items-center justify-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-medium text-danger transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
                           >
                             {acting === 'revoke' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldX className="h-4 w-4" />}
                             {ticket.ticket_type === 'query_access' ? t('tickets.detailActions.revokeQueryAccess') : t('tickets.detailActions.revokeAccess')}
@@ -2213,7 +2213,7 @@ export function TicketDetailPage() {
                         type="button"
                         onClick={() => void handleDownloadExport()}
                         disabled={downloadingExport}
-                        className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex h-9 w-auto items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {downloadingExport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                         {downloadingExport ? t('tickets.detailActions.downloading') : t('tickets.detailActions.downloadExport')}
@@ -2239,14 +2239,14 @@ export function TicketDetailPage() {
                 className="inline-flex items-center gap-1.5 text-left"
                 aria-expanded={otherDetailsOpen}
               >
-                <span className="text-[12px] font-semibold text-muted">{t('tickets.detail.otherDetails')}</span>
+                <span className="text-[12px] font-medium text-muted">{t('tickets.detail.otherDetails')}</span>
                 <ChevronDown className={`h-4 w-4 text-muted transition-transform ${otherDetailsOpen ? 'rotate-180' : ''}`} />
               </button>
               {otherDetailsOpen ? (
                 <div className="space-y-4">
                   {executionRuntimeRows.length > 0 ? (
                     <div>
-                      <p className="mt-3 text-[12px] font-semibold text-muted">{t('tickets.detail.statementRuntime')}</p>
+                      <p className="mt-3 text-[12px] font-medium text-muted">{t('tickets.detail.statementRuntime')}</p>
                       <DetailTable
                         headers={['ID', t('tickets.detail.runtime.sentToDB'), t('tickets.detail.runtime.dbProcess'), t('tickets.detail.runtime.outcome'), t('tickets.detail.runtime.reason')]}
                         rows={executionRuntimeRows.map((row) => [
@@ -2260,7 +2260,7 @@ export function TicketDetailPage() {
                     </div>
                   ) : null}
                   <div>
-                    <p className="mt-3 text-[12px] font-semibold text-muted">{t('tickets.detail.activityLog')}</p>
+                    <p className="mt-3 text-[12px] font-medium text-muted">{t('tickets.detail.activityLog')}</p>
                     <DetailTable
                       headers={[t('tickets.detail.activity.action'), t('tickets.detail.activity.actor'), t('tickets.detail.activity.timestamp'), t('tickets.detail.activity.detail')]}
                       rows={detail.activity_logs.map((log) => [
@@ -2283,7 +2283,7 @@ export function TicketDetailPage() {
                   className="inline-flex items-center gap-1.5 text-left"
                   aria-expanded={debugTraceOpen}
                 >
-                  <span className="text-[12px] font-semibold text-muted">{t('tickets.detail.debugTrace')}</span>
+                  <span className="text-[12px] font-medium text-muted">{t('tickets.detail.debugTrace')}</span>
                   <ChevronDown className={`h-4 w-4 text-muted transition-transform ${debugTraceOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {debugTraceOpen ? (
@@ -2325,7 +2325,7 @@ export function TicketDetailPage() {
                   const selected = selectedRollbackIDs.has(item.rollback.id)
                   return (
                     <div key={item.rollback.id} className="grid gap-2 rounded-lg border border-border bg-panel p-3 text-left">
-                      <label className="flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-ink">
+                      <label className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-ink">
                         <input
                           type="checkbox"
                           checked={selected}
@@ -2346,11 +2346,11 @@ export function TicketDetailPage() {
                       </label>
                       <div className="grid gap-2 lg:grid-cols-2">
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold text-muted">{t('tickets.detailActions.rollbackDialog.originalSQL')}</p>
+                          <p className="mb-1 text-[11px] font-medium text-muted">{t('tickets.detailActions.rollbackDialog.originalSQL')}</p>
                           <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{item.original_sql || '—'}</pre>
                         </div>
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold text-muted">{t('tickets.detailActions.rollbackDialog.rollbackSQL')}</p>
+                          <p className="mb-1 text-[11px] font-medium text-muted">{t('tickets.detailActions.rollbackDialog.rollbackSQL')}</p>
                           {rollbackSQLByID[item.rollback.id]?.data ? (
                             <>
                               <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{rollbackSQLByID[item.rollback.id]?.data?.rollback_sql}</pre>
@@ -2360,7 +2360,7 @@ export function TicketDetailPage() {
                             </>
                           ) : (
                             <div className="grid gap-1">
-                              <button type="button" disabled={rollbackSQLByID[item.rollback.id]?.loading} onClick={() => void loadRollbackSQL(item.rollback.id)} className="inline-flex h-8 w-fit items-center gap-1.5 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-60">
+                              <button type="button" disabled={rollbackSQLByID[item.rollback.id]?.loading} onClick={() => void loadRollbackSQL(item.rollback.id)} className="inline-flex h-8 w-fit items-center gap-1.5 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page disabled:opacity-60">
                                 {rollbackSQLByID[item.rollback.id]?.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                                 {t('tickets.detailActions.rollbackDialog.showSQL')}
                               </button>
@@ -2438,13 +2438,13 @@ export function TicketDetailPage() {
                     {ticket?.ticket_type === 'ddl' ? <DDLStatsWarmupPanel ticketNo={ticket.ticket_no} /> : null}
                     {ticket?.ticket_type === 'dml' ? (
                       <div className="space-y-2">
-                        <p className="text-[12px] font-semibold text-muted">{t('tickets.detailActions.confirm.dmlMode')}</p>
+                        <p className="text-[12px] font-medium text-muted">{t('tickets.detailActions.confirm.dmlMode')}</p>
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
                             onClick={() => setExecuteMode('per_statement')}
                             className={cn(
-                              'inline-flex h-9 items-center justify-center rounded-lg border px-3 text-[12px] font-semibold transition',
+                              'inline-flex h-9 items-center justify-center rounded-lg border px-3 text-[12px] font-medium transition',
                               executeMode === 'per_statement'
                                 ? 'border-accent bg-accent/10 text-accent'
                                 : 'border-border bg-panel text-ink hover:bg-panel-soft',
@@ -2456,7 +2456,7 @@ export function TicketDetailPage() {
                             type="button"
                             onClick={() => setExecuteMode('whole_ticket')}
                             className={cn(
-                              'inline-flex h-9 items-center justify-center rounded-lg border px-3 text-[12px] font-semibold transition',
+                              'inline-flex h-9 items-center justify-center rounded-lg border px-3 text-[12px] font-medium transition',
                               executeMode === 'whole_ticket'
                                 ? 'border-accent bg-accent/10 text-accent'
                                 : 'border-border bg-panel text-ink hover:bg-panel-soft',

@@ -68,7 +68,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
               type="button"
               aria-pressed={mode === item}
               onClick={() => setMode(item)}
-              className={`h-7 rounded-lg px-3 text-[11px] font-semibold transition ${mode === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
+              className={`h-7 rounded-lg px-3 text-[11px] font-medium transition ${mode === item ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
             >
               {t(`dashboard.trend.modes.${item}`)}
             </button>

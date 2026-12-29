@@ -277,7 +277,7 @@ export function AuditLogsPage() {
                 onClick={() => {
                   void handleExport()
                 }}
-                className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-bold text-ink transition hover:bg-page xl:ml-auto"
+                className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-page xl:ml-auto"
               >
                 <Download className="h-4 w-4" />
                 {t('auditLogsPage.export')}
@@ -374,7 +374,7 @@ export function AuditLogsPage() {
 
               <section className="rounded-xl border border-border bg-panel shadow-soft">
                 <div className="border-b border-border/80 px-4 py-3">
-                  <p className="text-[13px] font-semibold text-ink">{t('auditLogsPage.summary')}</p>
+                  <p className="text-[13px] font-medium text-ink">{t('auditLogsPage.summary')}</p>
                 </div>
                 <div className="grid gap-2 px-4 py-4 sm:grid-cols-2">
                   {buildDetailSummary(selectedLog, t).map((item) => (
@@ -385,7 +385,7 @@ export function AuditLogsPage() {
 
               <section className="rounded-xl border border-border bg-panel shadow-soft">
                 <div className="border-b border-border/80 px-4 py-3">
-                  <p className="text-[13px] font-semibold text-ink">{t('auditLogsPage.rawDetails')}</p>
+                  <p className="text-[13px] font-medium text-ink">{t('auditLogsPage.rawDetails')}</p>
                 </div>
                 <div className="px-4 py-4">
                   <pre className="overflow-x-auto rounded-lg bg-panel-soft px-3 py-3 text-[12px] text-muted">
@@ -443,7 +443,7 @@ function FilterHint({
 function InfoBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[11px] font-semibold text-muted">{label}</p>
+      <p className="text-[11px] font-medium text-muted">{label}</p>
       <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-ink">{value || '—'}</p>
     </div>
   )

@@ -1168,7 +1168,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             <button
               type="button"
               onClick={openCreateUserDrawer}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90"
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90"
             >
               <UserPlus className="h-4 w-4" />
               {t('usersPage.actions.createUser')}
@@ -1177,7 +1177,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
               <button
                 type="button"
                 onClick={() => setQueryAccessPanel({ rule: null })}
-                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90"
               >
                 <KeyRound className="h-4 w-4" />
                 {t('usersPage.queryAccess.panel.create')}
@@ -1186,7 +1186,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             <button
               type="button"
               onClick={openCreateAuthGroupDrawer}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
             >
               <Shield className="h-4 w-4" />
               {t('usersPage.access.createAuthGroup')}
@@ -1264,7 +1264,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           <button
                             type="button"
                             onClick={() => void openEditUserDrawer(user.id)}
-                            className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page"
+                            className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page"
                           >
                             {canWrite ? t('usersPage.actions.manage') : t('usersPage.actions.view')}
                           </button>
@@ -1318,7 +1318,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           <button
                             type="button"
                             onClick={() => void openEditAuthGroupDrawer(group.name as AuthGroup)}
-                            className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page"
+                            className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page"
                           >
                             {canWrite ? t('usersPage.actions.manage') : t('usersPage.actions.view')}
                           </button>
@@ -1413,7 +1413,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                   type="button"
                                   onClick={() => setQueryAccessPanel({ rule })}
                                   disabled={!active}
-                                  className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                                  className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   {t('usersPage.queryAccess.editAction')}
                                 </button>
@@ -1421,7 +1421,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 type="button"
                                 onClick={() => void handleRevokeQueryAccessRule(rule.id)}
                                 disabled={!active}
-                                className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {t('usersPage.queryAccess.revoke')}
                               </button>
@@ -1656,7 +1656,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 <CardSection title={t('usersPage.sessions.title')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                          <p className="text-[12px] font-semibold text-ink">{t('usersPage.sessions.management')}</p>
+                          <p className="text-[12px] font-medium text-ink">{t('usersPage.sessions.management')}</p>
                           <p className="mt-1 text-[11px] text-muted">{t('usersPage.sessions.help')}</p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1664,7 +1664,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             type="button"
                             onClick={() => void refreshSelectedUserSessions(drawerState.userId)}
                             disabled={!canWrite || sessionsLoading || sessionsActing !== null}
-                            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:opacity-50"
+                            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:opacity-50"
                           >
                             <RefreshCw className={`h-3.5 w-3.5 ${sessionsLoading ? 'animate-spin' : ''}`} />
                             {t('usersPage.sessions.refresh')}
@@ -1673,7 +1673,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             type="button"
                             onClick={() => void handleRevokeUserSessions()}
                             disabled={!canWrite || sessionsLoading || sessionsActing !== null || selectedUserSessions.every((session) => session.revoked_at != null)}
-                            className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
+                            className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-medium text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             {t('usersPage.sessions.revokeAll')}
@@ -1721,7 +1721,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                           type="button"
                                           onClick={() => void handleRevokeUserSession(session.id)}
                                           disabled={!canWrite || sessionsActing !== null || revoked}
-                                          className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:opacity-50"
+                                          className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:opacity-50"
                                         >
                                           <Trash2 className="h-3.5 w-3.5" />
                                           {t('usersPage.sessions.revoke')}
@@ -1752,21 +1752,21 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-3">
                           <div>
-                            <p className="text-[12px] font-semibold text-ink">{t('usersPage.controls.resetMFA')}</p>
+                            <p className="text-[12px] font-medium text-ink">{t('usersPage.controls.resetMFA')}</p>
                             <p className="mt-1 text-[11px] text-muted">{t('usersPage.controls.resetMFAHelp')}</p>
                           </div>
                           <button
                             type="button"
                             onClick={requestResetUserMFA}
                             disabled={saving || !canWrite}
-                            className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+                            className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-medium text-ink transition hover:bg-page disabled:opacity-50"
                           >
                             {t('usersPage.controls.resetMFA')}
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 dark:border-amber-800 dark:bg-amber-950/40">
                           <div>
-                            <p className="flex items-center gap-2 text-[12px] font-semibold text-amber-800 dark:text-amber-300">
+                            <p className="flex items-center gap-2 text-[12px] font-medium text-amber-800 dark:text-amber-300">
                               {t('usersPage.controls.signInStatus')}
                               <Tag label={selectedUser?.is_active ? t('usersPage.status.active') : t('usersPage.status.disabled')} tone={selectedUser?.is_active ? 'success' : 'danger'} />
                             </p>
@@ -1787,14 +1787,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         </div>
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-danger">{t('usersPage.controls.deleteUser')}</p>
+                            <p className="text-[12px] font-medium text-danger">{t('usersPage.controls.deleteUser')}</p>
                             <p className="mt-1 text-[11px] text-danger/80">{t('usersPage.controls.deleteHelp')}</p>
                           </div>
                           <button
                             type="button"
                             onClick={requestDeleteUser}
                             disabled={saving || !canWrite}
-                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-semibold text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
+                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-medium text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
                           >
                             {t('usersPage.controls.delete')}
                           </button>
@@ -1894,14 +1894,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-danger">{t('usersPage.access.deleteAuthGroup')}</p>
+                            <p className="text-[12px] font-medium text-danger">{t('usersPage.access.deleteAuthGroup')}</p>
                             <p className="mt-1 text-[11px] text-danger/80">{t('usersPage.controls.deleteHelp')}</p>
                           </div>
                           <button
                             type="button"
                             onClick={requestDeleteAuthGroup}
                             disabled={saving || !canWrite}
-                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-semibold text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
+                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-medium text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
                           >
                             {t('usersPage.controls.delete')}
                           </button>
@@ -1920,7 +1920,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                 {drawerError ? <InlineAlert className="mb-3">{drawerError}</InlineAlert> : null}
                 {canWrite ? (
                   <div className="flex items-center justify-between gap-3">
-                    <p className={`text-[12px] ${drawerChangeCount > 0 ? 'font-semibold text-warning-strong' : 'text-muted'}`} aria-live="polite">
+                    <p className={`text-[12px] ${drawerChangeCount > 0 ? 'font-medium text-warning-strong' : 'text-muted'}`} aria-live="polite">
                       {drawerIsEdit
                         ? drawerChangeCount > 0
                           ? t('usersPage.panel.unsaved', { count: drawerChangeCount })
@@ -1931,7 +1931,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       type="submit"
                       form={drawerIsUser ? 'users-drawer-user-form' : 'users-drawer-group-form'}
                       disabled={drawerSaveDisabled}
-                      className="inline-flex h-10 min-w-[180px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
+                      className="inline-flex h-10 min-w-[180px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
                     >
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                       {drawerSaveLabel}
@@ -2375,7 +2375,7 @@ function CardSection({ title, icon, children }: { title: string; icon: ReactNode
       <div className="border-b border-border/80 px-4 py-3">
         <div className="flex items-center gap-2">
           {icon}
-          <p className="text-[13px] font-semibold text-ink">{title}</p>
+          <p className="text-[13px] font-medium text-ink">{title}</p>
         </div>
       </div>
       <div className="grid gap-4 px-4 py-4">{children}</div>
@@ -2386,7 +2386,7 @@ function CardSection({ title, icon, children }: { title: string; icon: ReactNode
 function InfoBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[11px] font-semibold text-muted">{label}</p>
+      <p className="text-[11px] font-medium text-muted">{label}</p>
       <p className="mt-1 text-[13px] text-ink">{value || '—'}</p>
     </div>
   )

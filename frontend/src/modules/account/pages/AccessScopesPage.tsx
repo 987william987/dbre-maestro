@@ -118,7 +118,7 @@ export function AccessScopesPage() {
             <section className="rounded-xl border border-border bg-panel p-4 shadow-soft">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[12px] font-semibold text-muted">{t('accessScopesPage.submissionScope')}</p>
+                  <p className="text-[12px] font-medium text-muted">{t('accessScopesPage.submissionScope')}</p>
                   <p className="mt-2 text-[28px] font-semibold tracking-normal text-ink">{filteredDBScopes.length}</p>
                 </div>
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-panel-soft text-muted">
@@ -129,7 +129,7 @@ export function AccessScopesPage() {
             <section className="rounded-xl border border-border bg-panel p-4 shadow-soft">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[12px] font-semibold text-muted">{t('accessScopesPage.activeQueryAccess')}</p>
+                  <p className="text-[12px] font-medium text-muted">{t('accessScopesPage.activeQueryAccess')}</p>
                   <p className="mt-2 text-[28px] font-semibold tracking-normal text-ink">{filteredQueryScopes.length}</p>
                 </div>
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -173,7 +173,7 @@ export function AccessScopesPage() {
           <section className="rounded-xl border border-border bg-panel shadow-soft">
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
               <h2 className="text-[13px] font-semibold text-ink">{t('accessScopesPage.queryAccessScope')}</h2>
-              <Link to="/tickets/new?ticket_type=query_access" className="text-[12px] font-semibold text-muted hover:text-ink">{t('accessScopesPage.requestAccess')}</Link>
+              <Link to="/tickets/new?ticket_type=query_access" className="text-[12px] font-medium text-muted hover:text-ink">{t('accessScopesPage.requestAccess')}</Link>
             </div>
             {filteredQueryScopes.length === 0 ? (
               <div className="px-4 py-6 text-[13px] text-muted">{t('accessScopesPage.emptyQueryAccess')}</div>
@@ -208,7 +208,7 @@ export function AccessScopesPage() {
                           </DataTableCell>
                           <DataTableCell className="whitespace-nowrap text-right">
                             {isRenewableQueryScope(scope, renewableConnectionIDs) ? (
-                              <Link to={scope.renew_ticket_path} className="inline-flex h-8 items-center rounded-lg border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft">
+                              <Link to={scope.renew_ticket_path} className="inline-flex h-8 items-center rounded-lg border border-border bg-panel px-2.5 text-[12px] font-medium text-ink transition hover:bg-panel-soft">
                                 {t('accessScopesPage.renew')}
                               </Link>
                             ) : (

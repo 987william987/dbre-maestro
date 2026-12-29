@@ -63,7 +63,7 @@ export function ListFilterBar({
         <button
           type="button"
           onClick={onClear}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
         >
           <X className="h-3.5 w-3.5" />
           {t('usersPage.filters.clear')}

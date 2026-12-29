@@ -195,7 +195,7 @@ export function DropdownSelect({
           if (isOptionGroup(item)) {
             return (
               <div key={item.label} className="border-t border-border first:border-t-0">
-                <p className="px-3 pb-0.5 pt-2 text-[12px] font-semibold text-muted first:pt-1">{item.label}</p>
+                <p className="px-3 pb-0.5 pt-2 text-[12px] font-medium text-muted first:pt-1">{item.label}</p>
                 <div className="grid gap-0.5 pb-1.5">
                   {item.options.map((option) => {
                     const selected = option.value === value

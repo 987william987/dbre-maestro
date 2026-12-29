@@ -531,7 +531,7 @@ function TicketList() {
                               to={`/tickets/change-plans/${ticket.source_change_plan_id}`}
                               aria-label={t('tickets.list.openChangePlan', { planNo: ticket.source_change_plan_no })}
                               title={ticket.source_change_plan_no}
-                              className="shrink-0 font-mono text-[11px] font-semibold text-accent hover:underline"
+                              className="shrink-0 font-mono text-[11px] font-medium text-accent hover:underline"
                             >
                               {ticket.source_change_plan_no}
                             </Link>

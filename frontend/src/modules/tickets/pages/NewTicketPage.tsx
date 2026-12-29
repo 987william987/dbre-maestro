@@ -732,7 +732,7 @@ export function NewTicketPage() {
           <div className="border-b border-border/80 px-4 py-3">
             <div className="flex items-center gap-2">
               <FileText className="h-4 w-4 text-muted" />
-              <p className="text-[13px] font-semibold text-ink">{t('tickets.create.ticketInfo')}</p>
+              <p className="text-[13px] font-medium text-ink">{t('tickets.create.ticketInfo')}</p>
             </div>
           </div>
 
@@ -744,7 +744,7 @@ export function NewTicketPage() {
               : 'lg:grid-cols-3 2xl:grid-cols-[minmax(220px,1fr)_minmax(240px,1.25fr)_150px_minmax(340px,1.9fr)_minmax(220px,1fr)]'
           }`}>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-semibold text-ink">
+              <span className="text-[12px] font-medium text-ink">
                 {t('tickets.create.title')} <span className="text-danger">*</span>
               </span>
               <input
@@ -757,7 +757,7 @@ export function NewTicketPage() {
             </label>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-semibold text-ink">{t('tickets.create.description')}</span>
+              <span className="text-[12px] font-medium text-ink">{t('tickets.create.description')}</span>
               <input
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
@@ -768,7 +768,7 @@ export function NewTicketPage() {
             </label>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-semibold text-ink">{t('tickets.create.ticketType')}</span>
+              <span className="text-[12px] font-medium text-ink">{t('tickets.create.ticketType')}</span>
               <DropdownSelect
                 ariaLabel={t('tickets.create.ticketType')}
                 value={ticketType}
@@ -785,7 +785,7 @@ export function NewTicketPage() {
 
             {!isQueryAccessTicket ? (
               <label className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-semibold text-ink">
+                <span className="text-[12px] font-medium text-ink">
                   {t('tickets.create.targetInstance')} <span className="text-danger">*</span>
                 </span>
                 <DropdownSelect
@@ -803,7 +803,7 @@ export function NewTicketPage() {
 
             {requiresDatabaseSelection ? (
               <label className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-semibold text-ink">
+                <span className="text-[12px] font-medium text-ink">
                   {ticketType === 'redis_command' ? t('tickets.create.targetDatabaseIndex') : t('tickets.create.targetDatabase')} <span className="text-danger">*</span>
                 </span>
                 <DropdownSelect
@@ -834,7 +834,7 @@ export function NewTicketPage() {
           <div className="border-b border-border/80 px-4 py-3">
             <div className="flex items-center gap-2">
               <ScrollText className="h-4 w-4 text-muted" />
-              <p className="text-[13px] font-semibold text-ink">
+              <p className="text-[13px] font-medium text-ink">
                 {isQueryAccessTicket ? t('tickets.create.queryAccessScope') : ticketType === 'redis_command' ? t('tickets.create.commandContent') : t('tickets.create.sqlContent')} {isQueryAccessTicket ? null : <span className="text-danger">*</span>}
               </p>
             </div>
@@ -843,7 +843,7 @@ export function NewTicketPage() {
           {isQueryAccessTicket ? (
             <div className="grid gap-4 px-4 py-4">
               <label className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-semibold text-ink">
+                <span className="text-[12px] font-medium text-ink">
                   {t('tickets.create.accessDuration')} <span className="text-danger">*</span>
                 </span>
                 <DropdownSelect
@@ -859,14 +859,14 @@ export function NewTicketPage() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-[12px] font-semibold text-ink">{t('tickets.create.accessRules')}</p>
+                    <p className="text-[12px] font-medium text-ink">{t('tickets.create.accessRules')}</p>
                     <p className="text-[12px] text-muted">{t('tickets.create.accessRulesHelp')}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setQueryAccessRules((current) => [...current, createQueryAccessRuleDraft()])}
                     disabled={submitting}
-                    className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Plus className="h-4 w-4" />
                     {t('tickets.create.addRule')}
@@ -883,7 +883,7 @@ export function NewTicketPage() {
                       <div key={rule.id} className="rounded-xl border border-border bg-panel-soft p-3">
                         <div className="mb-3 flex items-center justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-3">
-                            <p className="shrink-0 text-[12px] font-semibold text-ink">{t('tickets.create.rule', { number: index + 1 })}</p>
+                            <p className="shrink-0 text-[12px] font-medium text-ink">{t('tickets.create.rule', { number: index + 1 })}</p>
                             {selectedRuleConnection ? (
                               <p className="truncate text-[11px] text-muted">
                                 {t('tickets.create.grantSummary', {
@@ -898,7 +898,7 @@ export function NewTicketPage() {
                             type="button"
                             onClick={() => setQueryAccessRules((current) => current.length === 1 ? current : current.filter((item) => item.id !== rule.id))}
                             disabled={submitting || queryAccessRules.length === 1}
-                            className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-panel px-2 text-[12px] font-semibold text-muted transition hover:text-danger disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-panel px-2 text-[12px] font-medium text-muted transition hover:text-danger disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             {t('tickets.create.remove')}
@@ -906,7 +906,7 @@ export function NewTicketPage() {
                         </div>
                         <div className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)]">
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold text-muted">{t('tickets.create.instance')}</span>
+                            <span className="text-[11px] font-medium text-muted">{t('tickets.create.instance')}</span>
                             <DropdownSelect
                               ariaLabel={t('tickets.create.ruleInstance', { number: index + 1 })}
                               value={rule.connectionId}
@@ -919,7 +919,7 @@ export function NewTicketPage() {
                             />
                           </label>
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold text-muted">{t('tickets.create.database')}</span>
+                            <span className="text-[11px] font-medium text-muted">{t('tickets.create.database')}</span>
                             <DropdownSelect
                               ariaLabel={t('tickets.create.ruleDatabase', { number: index + 1 })}
                               value={rule.databasePattern}
@@ -933,7 +933,7 @@ export function NewTicketPage() {
                             />
                           </label>
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold text-muted">{t('tickets.create.table')}</span>
+                            <span className="text-[11px] font-medium text-muted">{t('tickets.create.table')}</span>
                             <DropdownSelect
                               ariaLabel={t('tickets.create.ruleTable', { number: index + 1 })}
                               value={rule.tablePattern}
@@ -979,7 +979,7 @@ export function NewTicketPage() {
                     type="button"
                     onClick={handleFormatSQL}
                     disabled={submitting || reviewing || sqlContent.trim() === '' || ticketType === 'redis_command'}
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Wand2 className="h-4 w-4" />
                     {t('tickets.create.format')}
@@ -988,7 +988,7 @@ export function NewTicketPage() {
                     type="button"
                     onClick={() => void handleReviewSQL()}
                     disabled={submitting || reviewing || sqlContent.trim() === '' || dbConnectionId === '' || (requiresDatabaseSelection && databaseName.trim() === '')}
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {reviewing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                     {reviewing ? t('tickets.create.reviewing') : t('tickets.create.sqlReview')}
@@ -1010,7 +1010,7 @@ export function NewTicketPage() {
             <section className="mb-4 overflow-hidden rounded-xl border border-border bg-panel shadow-soft">
               <div className="border-b border-border/80 px-4 py-3">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-[13px] font-semibold text-ink">{t('tickets.create.review.results')}</p>
+                  <p className="text-[13px] font-medium text-ink">{t('tickets.create.review.results')}</p>
                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                     reviewPassed
                       ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
@@ -1022,7 +1022,7 @@ export function NewTicketPage() {
                 </div>
               </div>
               <div className="px-4 py-4">
-                <p className="text-[12px] font-semibold text-ink">{t('tickets.create.review.summary')}</p>
+                <p className="text-[12px] font-medium text-ink">{t('tickets.create.review.summary')}</p>
                 <div className="mt-3 overflow-x-auto rounded-xl border border-border">
                   <DataTable className={`${showReviewScanRows ? 'min-w-[1040px]' : 'min-w-[920px]'} w-full table-fixed`}>
                     <ReviewSummaryColumnGroup showScanRows={showReviewScanRows} />
@@ -1074,7 +1074,7 @@ export function NewTicketPage() {
                               <DataTableCell className="align-top tabular-nums">{formatReviewRows(result.scanRows)}</DataTableCell>
                             ) : null}
                             <DataTableCell className="align-top">
-                              <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewSummaryStatusClass(result.status)}`}>
+                              <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${reviewSummaryStatusClass(result.status)}`}>
                                 {reviewStatusLabel(result.status)}
                               </span>
                             </DataTableCell>
@@ -1091,7 +1091,7 @@ export function NewTicketPage() {
                 <button
                   type="button"
                   onClick={() => setShowDetailedReviewChecks((current) => !current)}
-                  className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] font-semibold text-primary transition hover:bg-panel-soft"
+                  className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] font-medium text-primary transition hover:bg-panel-soft"
                   aria-expanded={showDetailedReviewChecks}
                 >
                   {showDetailedReviewChecks ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
@@ -1101,7 +1101,7 @@ export function NewTicketPage() {
 
               {showDetailedReviewChecks && parserResults.length > 0 ? (
                 <div className="px-4 pt-4">
-                  <p className="text-[12px] font-semibold text-ink">{t('tickets.create.review.parserResults')}</p>
+                  <p className="text-[12px] font-medium text-ink">{t('tickets.create.review.parserResults')}</p>
                   <div className="mt-3 overflow-x-auto rounded-xl border border-border">
                     <DataTable className="min-w-[1060px] w-full table-fixed">
                       <ReviewResultColumnGroup />
@@ -1155,7 +1155,7 @@ export function NewTicketPage() {
                               <DataTableCell className="align-top">{result.object_type || '—'}</DataTableCell>
                               <DataTableCell className="align-top">—</DataTableCell>
                               <DataTableCell className="align-top">
-                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewSummaryStatusClass(result.status)}`}>
+                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${reviewSummaryStatusClass(result.status)}`}>
                                   {reviewStatusLabel(result.status)}
                                 </span>
                               </DataTableCell>
@@ -1171,7 +1171,7 @@ export function NewTicketPage() {
 
               {showDetailedReviewChecks && validationResults.length > 0 ? (
                 <div className="px-4 py-4">
-                  <p className="text-[12px] font-semibold text-ink">{t('tickets.create.review.validationResults')}</p>
+                  <p className="text-[12px] font-medium text-ink">{t('tickets.create.review.validationResults')}</p>
                   <div className="mt-3 overflow-x-auto rounded-xl border border-border">
                     <DataTable className="min-w-[1060px] w-full table-fixed">
                       <ReviewResultColumnGroup />
@@ -1225,7 +1225,7 @@ export function NewTicketPage() {
                               <DataTableCell className="align-top">{result.object_type || '—'}</DataTableCell>
                               <DataTableCell className="align-top">{result.scan_rows}</DataTableCell>
                               <DataTableCell className="align-top">
-                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${reviewSummaryStatusClass(result.status)}`}>
+                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${reviewSummaryStatusClass(result.status)}`}>
                                   {reviewStatusLabel(result.status)}
                                 </span>
                               </DataTableCell>
@@ -1244,14 +1244,14 @@ export function NewTicketPage() {
           <div className="flex flex-wrap items-center justify-end gap-2.5 px-1 py-1">
             <Link
               to="/tickets"
-              className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-panel-soft"
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-medium text-ink transition hover:bg-panel-soft"
             >
               {t('tickets.create.cancel')}
             </Link>
             <button
               type="submit"
               disabled={submitting || reviewing || !canSubmit}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-5 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-5 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {submitting ? t('tickets.create.submitting') : t('tickets.create.submitTicket')}

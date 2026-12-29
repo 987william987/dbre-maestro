@@ -44,7 +44,7 @@ function StepProgress({ current }: { current: Step }) {
       {STEP_KEYS.map((key, i) => (
         <div key={i} className="flex items-center gap-2">
           <div className={cn(
-            'flex items-center gap-1.5 text-xs font-semibold transition-colors',
+            'flex items-center gap-1.5 text-xs font-medium transition-colors',
             i < current   && 'text-success',
             i === current && 'text-ink',
             i > current   && 'text-faint',
@@ -137,7 +137,7 @@ function FieldGroup({ label, error, children }: {
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-semibold text-ink">{label}</label>
+      <label className="text-xs font-medium text-ink">{label}</label>
       {children}
       {error && <p className="text-xs text-danger">{error}</p>}
     </div>
@@ -165,7 +165,7 @@ function Button({ variant = 'primary', className, children, ...props }: {
   return (
     <button
       className={cn(
-        'inline-flex h-9 items-center justify-center gap-2 rounded-control px-4 text-sm font-bold',
+        'inline-flex h-9 items-center justify-center gap-2 rounded-control px-4 text-sm font-semibold',
         'transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
         variant === 'primary'   && 'bg-brand text-brand-fg hover:bg-brand/90',
         variant === 'secondary' && 'border border-border bg-panel text-ink hover:bg-page',
@@ -188,7 +188,7 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
   return (
     <StepShell className="items-center gap-6 py-4 text-center">
       <div className="flex h-16 w-16 items-center justify-center rounded-card bg-brand shadow-card">
-        <span className="font-display text-2xl font-black text-brand-fg">M</span>
+        <span className="font-display text-2xl font-bold text-brand-fg">M</span>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -402,7 +402,7 @@ function CompleteStep({ username }: { username: string }) {
       </div>
 
       <div className="flex w-full max-w-xs flex-col gap-2 rounded-card border border-border bg-panel-soft px-4 py-3 text-left text-xs text-muted">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-ink">{t('setupWizard.complete.nextSteps')}</p>
+        <p className="text-[11px] font-medium uppercase tracking-wide text-ink">{t('setupWizard.complete.nextSteps')}</p>
         <ul className="flex flex-col gap-1">
           {(['invite', 'databases', 'masking'] as const).map((tip) => (
             <li key={tip} className="flex items-start gap-1.5">
@@ -461,7 +461,7 @@ export function SetupWizard() {
           <h1 className="font-display text-2xl font-black tracking-tight text-ink">DBRE Maestro</h1>
         </div>
         <div className="w-full max-w-md rounded-card border border-border bg-panel px-8 py-6 shadow-card">
-          <p className="text-sm font-semibold text-ink">{t('setupWizard.checking.title')}</p>
+          <p className="text-sm font-medium text-ink">{t('setupWizard.checking.title')}</p>
           <p className="mt-1 text-xs text-muted">{t('setupWizard.checking.description')}</p>
         </div>
       </div>

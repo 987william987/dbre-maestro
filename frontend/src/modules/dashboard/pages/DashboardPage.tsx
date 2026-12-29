@@ -85,7 +85,7 @@ function KpiCard({
     <section className="min-w-0 rounded-xl border border-border bg-panel p-4 shadow-soft">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[12px] font-semibold text-muted">{title}</p>
+          <p className="text-[12px] font-medium text-muted">{title}</p>
           <p className="mt-2 text-[28px] font-semibold tracking-normal text-ink">{formatNumber(value)}</p>
           <p className="mt-1 text-[12px] text-muted">{helper}</p>
         </div>
@@ -228,7 +228,7 @@ function MetadataJobRow({ label, status, updatedAt }: { label: string; status?: 
         <p className="font-medium text-ink">{label}</p>
         <p className="truncate text-[11px] text-muted">{updatedAt ? formatDateTime(updatedAt) : t('dashboard.platform.noRun')}</p>
       </div>
-      <span className={`inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-semibold ${statusClass}`}>{t(`dashboard.platform.jobStatus.${normalizedStatus}`, { defaultValue: normalizedStatus })}</span>
+      <span className={`inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-medium ${statusClass}`}>{t(`dashboard.platform.jobStatus.${normalizedStatus}`, { defaultValue: normalizedStatus })}</span>
     </div>
   )
 }
@@ -270,7 +270,7 @@ function AccessTable({ scopes, renewableConnectionIDs }: { scopes: DashboardQuer
               </DataTableCell>
               <DataTableCell>
                 {isRenewableQueryScope(scope, renewableConnectionIDs) ? (
-                  <Link to={scope.renew_ticket_path} className="inline-flex items-center gap-1 text-[12px] font-semibold text-ink hover:text-accent">
+                  <Link to={scope.renew_ticket_path} className="inline-flex items-center gap-1 text-[12px] font-medium text-ink hover:text-accent">
                     {t('dashboard.access.renew')}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
@@ -370,7 +370,7 @@ export function DashboardPage() {
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-        <DashboardPanel title={pendingTickets.length > 0 ? t('dashboard.myPendingTickets') : t('dashboard.myRecentTickets')} action={<Link to="/tickets" className="text-[12px] font-semibold text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
+        <DashboardPanel title={pendingTickets.length > 0 ? t('dashboard.myPendingTickets') : t('dashboard.myRecentTickets')} action={<Link to="/tickets" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
           <TicketTable tickets={pendingTickets.length > 0 ? pendingTickets : data.personal.recent_tickets} empty={t('dashboard.noTicketHistory')} />
         </DashboardPanel>
 
@@ -385,7 +385,7 @@ export function DashboardPage() {
           {t('dashboard.access.description')}
         </div>
         <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
-          <DashboardPanel title={t('dashboard.access.submissionScope')} action={<Link to="/account/access-scopes" className="text-[12px] font-semibold text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
+          <DashboardPanel title={t('dashboard.access.submissionScope')} action={<Link to="/account/access-scopes" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
             {data.personal.db_scopes.length === 0 ? (
               <EmptyBlock size="compact">{t('dashboard.access.noDBScope')}</EmptyBlock>
             ) : (
@@ -394,7 +394,7 @@ export function DashboardPage() {
                   <div key={scope.id} className="flex items-center gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2">
                     <Database className="h-4 w-4 text-muted" />
                     <div className="min-w-0">
-                      <p className="truncate text-[12px] font-semibold text-ink">{scope.name}</p>
+                      <p className="truncate text-[12px] font-medium text-ink">{scope.name}</p>
                       <p className="text-[11px] uppercase text-muted">{scope.db_type}</p>
                     </div>
                   </div>
@@ -403,7 +403,7 @@ export function DashboardPage() {
             )}
           </DashboardPanel>
 
-          <DashboardPanel title={t('dashboard.access.expiring')} action={<Link to="/account/access-scopes" className="text-[12px] font-semibold text-muted hover:text-ink">{t('dashboard.access.viewAll')}</Link>}>
+          <DashboardPanel title={t('dashboard.access.expiring')} action={<Link to="/account/access-scopes" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.access.viewAll')}</Link>}>
             <AccessTable scopes={expiringAccess.length > 0 ? expiringAccess : data.personal.query_access_scopes.slice(0, 5)} renewableConnectionIDs={renewableConnectionIDs} />
           </DashboardPanel>
         </div>
@@ -506,7 +506,7 @@ export function DashboardPage() {
                     <Link key={conn.id} to="/db-connections" className="flex items-start gap-3 rounded-lg border border-rose-100 bg-rose-50/60 px-3 py-2 hover:bg-rose-50 dark:border-rose-900 dark:bg-rose-950/40 dark:hover:bg-rose-950/60">
                       <AlertTriangle className="mt-0.5 h-4 w-4 text-danger" />
                       <span className="min-w-0">
-                        <span className="block truncate text-[12px] font-semibold text-ink">{conn.name}</span>
+                        <span className="block truncate text-[12px] font-medium text-ink">{conn.name}</span>
                         <span className="block truncate text-[11px] text-muted">{conn.last_test_error || t('dashboard.platform.connectionTestFailed')}</span>
                       </span>
                     </Link>

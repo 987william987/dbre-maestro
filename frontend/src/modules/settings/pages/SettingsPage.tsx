@@ -295,17 +295,17 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             </div>
             <div className="grid gap-5 px-4 py-4 xl:grid-cols-3">
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.sameReviewExecute')}</p>
+                <p className="text-[13px] font-medium text-ink">{t('settingsPage.workflow.sameReviewExecute')}</p>
                 <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.multiStepBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassAuthGroups: ids } : current)} />
                 <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.multiStepBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, multiStepBypassUserIDs: ids } : current)} />
               </div>
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.reviewOwn')}</p>
+                <p className="text-[13px] font-medium text-ink">{t('settingsPage.workflow.reviewOwn')}</p>
                 <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfReviewBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassAuthGroups: ids } : current)} />
                 <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfReviewBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfReviewBypassUserIDs: ids } : current)} />
               </div>
               <div className="grid gap-3">
-                <p className="text-[13px] font-semibold text-ink">{t('settingsPage.workflow.executeOwn')}</p>
+                <p className="text-[13px] font-medium text-ink">{t('settingsPage.workflow.executeOwn')}</p>
                 <Checklist title={t('settingsPage.workflow.bypassGroups')} emptyMessage={t('settingsPage.workflow.noGroups')} items={authGroups.map((group) => ({ id: group.name, label: group.label }))} selectedIDs={form.selfExecuteBypassAuthGroups} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassAuthGroups: ids } : current)} />
                 <Checklist title={t('settingsPage.workflow.bypassUsers')} emptyMessage={t('settingsPage.workflow.noUsers')} items={users.map((item) => ({ id: item.id, label: item.username }))} selectedIDs={form.selfExecuteBypassUserIDs} onChange={(ids) => setForm((current) => current ? { ...current, selfExecuteBypassUserIDs: ids } : current)} />
               </div>
@@ -343,7 +343,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 {t('settingsPage.integrations.cardsEnabled')}
               </label>
               <label className="grid gap-1.5">
-                <span className="text-[12px] font-semibold text-muted">{t('settingsPage.integrations.callbackMode')}</span>
+                <span className="text-[12px] font-medium text-muted">{t('settingsPage.integrations.callbackMode')}</span>
                 <DropdownSelect
                   ariaLabel={t('settingsPage.integrations.callbackMode')}
                   value={form.larkCardCallbackMode}
@@ -378,7 +378,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 {t('settingsPage.integrations.larkOAuthEnabled')}
               </label>
               <label className="grid gap-1.5">
-                <span className="text-[12px] font-semibold text-muted">{t('settingsPage.integrations.larkSite')}</span>
+                <span className="text-[12px] font-medium text-muted">{t('settingsPage.integrations.larkSite')}</span>
                 <DropdownSelect
                   ariaLabel={t('settingsPage.integrations.larkSite')}
                   value={form.larkOAuthSite}
@@ -791,10 +791,10 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             <div className="border-t border-border/80 px-4 py-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.scans.includedConnections')}</p>
+                  <p className="text-[13px] font-medium text-ink">{t('settingsPage.scans.includedConnections')}</p>
                   <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.accountConnectionsHelp')}</p>
                 </div>
-                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-semibold text-muted">{t('settingsPage.scans.selected', { count: form.accountConnectionIDs.length })}</div>
+                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-medium text-muted">{t('settingsPage.scans.selected', { count: form.accountConnectionIDs.length })}</div>
               </div>
               <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {connections.filter((connection) => connection.db_type === 'mysql' || connection.db_type === 'postgres').map((connection) => {
@@ -805,7 +805,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                         <Switch ariaLabel={t('settingsPage.scans.accountConnectionAria', { name: connection.name })} checked={checked} onChange={() => setForm((current) => current ? { ...current, accountConnectionIDs: checked ? current.accountConnectionIDs.filter((id) => id !== connection.id) : [...current.accountConnectionIDs, connection.id].sort((left, right) => left - right) } : current)} />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[13px] font-semibold leading-6 text-ink">{connection.name}</p>
+                        <p className="text-[13px] font-medium leading-6 text-ink">{connection.name}</p>
                         <p className="text-[11px] uppercase text-muted">{formatDBType(connection.db_type)}</p>
                       </div>
                     </label>
@@ -904,10 +904,10 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             <div className="border-t border-border/80 px-4 py-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.scans.includedConnections')}</p>
+                  <p className="text-[13px] font-medium text-ink">{t('settingsPage.scans.includedConnections')}</p>
                   <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.objectConnectionsHelp')}</p>
                 </div>
-                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-semibold text-muted">
+                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-medium text-muted">
                   {t('settingsPage.scans.selected', { count: form.objectConnectionIDs.length })}
                 </div>
               </div>
@@ -947,7 +947,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                         </div>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-[13px] font-semibold leading-6 text-ink">{connection.name}</p>
+                            <p className="text-[13px] font-medium leading-6 text-ink">{connection.name}</p>
                             <span className="rounded-full border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
                               {formatDBType(connection.db_type)}
                             </span>
@@ -994,7 +994,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               <button
                 type="button"
                 onClick={addWorkflowRule}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
               >
                 <Plus className="h-4 w-4" />
                 {t('settingsPage.workflow.addRule')}
@@ -1009,7 +1009,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             <button
               type="submit"
               disabled={saving || workflowIssues.length > 0}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Save className="h-4 w-4" />
               {saving ? t('settingsPage.saving') : t('settingsPage.save')}
@@ -1063,7 +1063,7 @@ function WorkflowRuleEditor({
           value={rule.rule_name}
           onChange={(value) => onChange({ rule_name: value })}
         />
-        <label className="grid gap-2 text-[12px] font-semibold text-muted">
+        <label className="grid gap-2 text-[12px] font-medium text-muted">
           <span>{t('settingsPage.workflow.ticketType')}</span>
           <DropdownSelect
             ariaLabel={t('settingsPage.workflow.ticketTypeAria', { number: index + 1 })}
@@ -1077,7 +1077,7 @@ function WorkflowRuleEditor({
         </label>
         <div className={`grid gap-3 ${rule.ticket_type === 'sql_export' ? 'sm:grid-cols-[150px_minmax(0,1fr)]' : ''}`}>
           {rule.ticket_type === 'sql_export' ? (
-            <label className="grid gap-2 text-[12px] font-semibold text-muted">
+            <label className="grid gap-2 text-[12px] font-medium text-muted">
               <span>{t('settingsPage.workflow.exportSensitivity')}</span>
               <DropdownSelect
                 ariaLabel={t('settingsPage.workflow.exportSensitivityAria', { number: index + 1 })}
@@ -1090,7 +1090,7 @@ function WorkflowRuleEditor({
               />
             </label>
           ) : null}
-          <label className="grid gap-2 text-[12px] font-semibold text-muted">
+          <label className="grid gap-2 text-[12px] font-medium text-muted">
             <span>{t('settingsPage.workflow.dbConnection')}</span>
             <DropdownSelect
               ariaLabel={t('settingsPage.workflow.dbConnectionAria', { number: index + 1 })}
@@ -1125,7 +1125,7 @@ function WorkflowRuleEditor({
 
       <div className="grid gap-4 lg:grid-cols-[220px_minmax(260px,1fr)_minmax(260px,1fr)_120px_40px]">
         <div className="grid content-start gap-3">
-          <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+          <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
             <Switch
               ariaLabel={t('settingsPage.workflowEnabledAria', { name: rule.rule_name })}
               checked={rule.enabled}
@@ -1133,7 +1133,7 @@ function WorkflowRuleEditor({
             />
             {t('settingsPage.workflow.enabled')}
           </label>
-          <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+          <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
             <Switch
               ariaLabel={t('settingsPage.workflowApprovalAria', { name: rule.rule_name })}
               checked={approvalRequired}
@@ -1143,7 +1143,7 @@ function WorkflowRuleEditor({
             {t('settingsPage.workflow.approvalRequired')}
           </label>
           {supportsAutoExecution ? (
-            <label className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+            <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
               <Switch
                 ariaLabel={t('settingsPage.workflowAutoExecuteAria', { name: rule.rule_name })}
                 checked={autoExecution}
@@ -1172,7 +1172,7 @@ function WorkflowRuleEditor({
         ) : (
           // Without approval the platform approves the ticket itself, so there is nobody to pick.
           <div className="grid content-start gap-2">
-            <p className="text-[12px] font-semibold text-muted">{t('settingsPage.workflow.approvalGroups')}</p>
+            <p className="text-[12px] font-medium text-muted">{t('settingsPage.workflow.approvalGroups')}</p>
             <div className="min-h-[56px] rounded-lg border border-dashed border-border bg-panel-soft px-3 py-3 text-[12px] leading-5 text-muted">
               {t('settingsPage.workflow.approvalNotRequired')}
             </div>
@@ -1189,7 +1189,7 @@ function WorkflowRuleEditor({
             />
           ) : (
             <div className="grid content-start gap-2">
-              <p className="text-[12px] font-semibold text-muted">{t('settingsPage.workflow.executorGroups')}</p>
+              <p className="text-[12px] font-medium text-muted">{t('settingsPage.workflow.executorGroups')}</p>
               <div className="min-h-[56px] rounded-lg border border-dashed border-border bg-panel-soft px-3 py-3 text-[12px] leading-5 text-muted">
                 {t('settingsPage.workflow.executorNotRequired')}
               </div>
@@ -1381,7 +1381,7 @@ function Field({
   disabled?: boolean
 }) {
   return (
-    <label className="grid min-w-0 gap-2 text-[12px] font-semibold text-muted">
+    <label className="grid min-w-0 gap-2 text-[12px] font-medium text-muted">
       <span>{label}</span>
       <input
         type={type}
@@ -1410,7 +1410,7 @@ function Checklist<T extends string | number>({
 }) {
   return (
     <div className="grid gap-2">
-      <p className="text-[12px] font-semibold text-muted">{title}</p>
+      <p className="text-[12px] font-medium text-muted">{title}</p>
       {items.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border bg-panel-soft px-3 py-2 text-[12px] text-muted">{emptyMessage}</p>
       ) : (

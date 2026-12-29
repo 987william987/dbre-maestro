@@ -91,7 +91,7 @@ export function ReviewMessages({ value, issues, empty = '—' }: ReviewMessagesP
         <button
           type="button"
           onClick={() => setExpanded((current) => !current)}
-          className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-primary"
+          className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary"
           aria-expanded={expanded}
           aria-label={t(expanded ? 'reviewMessages.collapseAria' : 'reviewMessages.expandAria')}
         >

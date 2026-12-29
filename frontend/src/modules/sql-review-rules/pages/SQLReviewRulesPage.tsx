@@ -257,7 +257,7 @@ export function SQLReviewRulesPage() {
                     setSelectedCategory(category)
                     setOffset(0)
                   }}
-                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 text-[12px] font-semibold transition ${selected ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink'}`}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 text-[12px] font-medium transition ${selected ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink'}`}
                 >
                   {t(`sqlReviewRulesPage.categories.${category}`)}
                   <span className="tabular-nums text-[11px] text-muted">{count}</span>
@@ -310,7 +310,7 @@ export function SQLReviewRulesPage() {
                                   ...current,
                                   [rule.rule_name]: { ...current[rule.rule_name], severity },
                                 }))}
-                                className={`min-w-[66px] px-2 text-[11px] font-semibold capitalize transition disabled:cursor-not-allowed disabled:opacity-60 ${selected ? severity === 'error' ? 'bg-red-50 text-danger dark:bg-red-950/40' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' : 'text-muted hover:bg-panel-soft'}`}
+                                className={`min-w-[66px] px-2 text-[11px] font-medium capitalize transition disabled:cursor-not-allowed disabled:opacity-60 ${selected ? severity === 'error' ? 'bg-red-50 text-danger dark:bg-red-950/40' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' : 'text-muted hover:bg-panel-soft'}`}
                               >
                                 {t(`sqlReviewRulesPage.severity.${severity}`)}
                               </button>
@@ -371,7 +371,7 @@ export function SQLReviewRulesPage() {
                           type="button"
                           onClick={() => void handleSave(rule)}
                           disabled={!canWrite || savingRuleName === rule.rule_name}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page disabled:opacity-50"
                         >
                           {savingRuleName === rule.rule_name ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
                           {t('sqlReviewRulesPage.save')}

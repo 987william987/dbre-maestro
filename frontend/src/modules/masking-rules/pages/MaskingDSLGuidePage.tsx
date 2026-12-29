@@ -98,7 +98,7 @@ export function MaskingDSLGuidePage() {
     <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.structure.title')}</p>
+          <p className="text-[13px] font-medium text-ink">{t('maskingDSLGuide.structure.title')}</p>
           <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.structure.description')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4 md:grid-cols-2">
@@ -112,7 +112,7 @@ export function MaskingDSLGuidePage() {
           </GuideCard>
         </div>
         <div className="border-t border-border/80 px-4 py-4">
-          <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.payload.title')}</p>
+          <p className="text-[12px] font-medium text-ink">{t('maskingDSLGuide.payload.title')}</p>
           <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.payload.description')}</p>
           <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
@@ -132,12 +132,12 @@ export function MaskingDSLGuidePage() {
 
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.modesTitle')}</p>
+          <p className="text-[13px] font-medium text-ink">{t('maskingDSLGuide.modesTitle')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4 lg:grid-cols-2">
           {MODE_GUIDES.map((item) => (
             <div key={item.mode} className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-              <p className="text-[12px] font-semibold text-ink"><code>{item.mode}</code></p>
+              <p className="text-[12px] font-medium text-ink"><code>{item.mode}</code></p>
               <p className="mt-1 text-[12px] leading-6 text-muted">{t(`maskingDSLGuide.modes.${item.mode}.summary`)}</p>
               <ul className="mt-2 list-disc pl-5 text-[12px] leading-6 text-muted">
                 {Array.from({ length: item.noteCount }, (_, index) => (
@@ -154,12 +154,12 @@ export function MaskingDSLGuidePage() {
 
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.examples.title')}</p>
+          <p className="text-[13px] font-medium text-ink">{t('maskingDSLGuide.examples.title')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4">
           {RULE_EXAMPLES.map((example) => (
             <div key={example.titleKey} className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-              <p className="text-[12px] font-semibold text-ink">{t(`maskingDSLGuide.examples.${example.titleKey}`)}</p>
+              <p className="text-[12px] font-medium text-ink">{t(`maskingDSLGuide.examples.${example.titleKey}`)}</p>
               <p className="mt-1 text-[11px] leading-5 text-muted">
                 {t('maskingDSLGuide.examples.pattern')}: <code>{example.pattern}</code> / {t('maskingDSLGuide.examples.match')}: <code>{example.matchType}</code> / {t('maskingDSLGuide.examples.mode')}: <code>{example.maskMode}</code>
               </p>
@@ -173,12 +173,12 @@ export function MaskingDSLGuidePage() {
 
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.title')}</p>
+          <p className="text-[13px] font-medium text-ink">{t('maskingDSLGuide.whitelist.title')}</p>
           <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.description')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4">
           <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-            <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.step1Title')}</p>
+            <p className="text-[12px] font-medium text-ink">{t('maskingDSLGuide.whitelist.step1Title')}</p>
             <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.step1Description')}</p>
             <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
@@ -196,7 +196,7 @@ export function MaskingDSLGuidePage() {
           </div>
 
           <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-            <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.step2Title')}</p>
+            <p className="text-[12px] font-medium text-ink">{t('maskingDSLGuide.whitelist.step2Title')}</p>
             <p className="mt-1 text-[12px] leading-6 text-muted">{t('maskingDSLGuide.whitelist.step2Description')}</p>
             <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-panel px-3 py-2 font-mono text-[11px] leading-5 text-ink">
 {`{
@@ -209,7 +209,7 @@ export function MaskingDSLGuidePage() {
           </div>
 
           <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-            <p className="text-[12px] font-semibold text-ink">{t('maskingDSLGuide.whitelist.step3Title')}</p>
+            <p className="text-[12px] font-medium text-ink">{t('maskingDSLGuide.whitelist.step3Title')}</p>
             <div className="mt-2 space-y-2 text-[12px] leading-6 text-muted">
               <p>{t('maskingDSLGuide.whitelist.result1')}</p>
               <p>{t('maskingDSLGuide.whitelist.result2')}</p>
@@ -221,7 +221,7 @@ export function MaskingDSLGuidePage() {
 
       <section className="rounded-xl border border-border bg-panel shadow-soft">
         <div className="border-b border-border/80 px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">{t('maskingDSLGuide.workflow.title')}</p>
+          <p className="text-[13px] font-medium text-ink">{t('maskingDSLGuide.workflow.title')}</p>
         </div>
         <div className="grid gap-3 px-4 py-4 md:grid-cols-3">
           <GuideCard title={t('maskingDSLGuide.workflow.step1Title')}>
@@ -245,7 +245,7 @@ export function MaskingDSLGuidePage() {
 function GuideCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
-      <p className="text-[12px] font-semibold text-ink">{title}</p>
+      <p className="text-[12px] font-medium text-ink">{title}</p>
       <div className="mt-2 space-y-1 text-[12px] leading-6 text-muted">{children}</div>
     </div>
   )

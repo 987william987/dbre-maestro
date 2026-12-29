@@ -246,7 +246,7 @@ export function SlowQuerySettingsPage() {
                       {t(`settingsPage.slowQuery.${kind}Enabled`)}
                     </label>
                     <p className="text-[12px] leading-5 text-muted">{t(`settingsPage.slowQuery.${kind}Help`)}</p>
-                    <label className="grid gap-1.5 text-[12px] font-semibold text-muted">
+                    <label className="grid gap-1.5 text-[12px] font-medium text-muted">
                       <span>{t(`settingsPage.slowQuery.${kind}ChatID`)}</span>
                       <input
                         value={form[chatKey]}
@@ -262,7 +262,7 @@ export function SlowQuerySettingsPage() {
             </div>
             <div className="grid gap-4 border-t border-border/80 px-4 py-4 md:grid-cols-3">
               {(['excluded_users', 'excluded_clusters', 'grafana_datasource_uid'] as const).map((key) => (
-                <label key={key} className="grid content-start gap-1.5 text-[12px] font-semibold text-muted">
+                <label key={key} className="grid content-start gap-1.5 text-[12px] font-medium text-muted">
                   <span>{t(`settingsPage.slowQuery.fields.${key}`)}</span>
                   <input
                     aria-label={t(`settingsPage.slowQuery.fields.${key}`)}
@@ -281,7 +281,7 @@ export function SlowQuerySettingsPage() {
                   type="button"
                   onClick={() => void handleSave()}
                   disabled={saving || !dirty}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Save className="h-4 w-4" />
                   {saving ? t('settingsPage.saving') : t('settingsPage.save')}
@@ -303,7 +303,7 @@ export function SlowQuerySettingsPage() {
                       type="button"
                       onClick={() => void handlePreview(kind)}
                       disabled={busyDigest !== null}
-                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:opacity-60"
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:opacity-60"
                     >
                       <Eye className="h-4 w-4" />
                       {t(`settingsPage.slowQuery.preview.${kind}`)}
@@ -313,7 +313,7 @@ export function SlowQuerySettingsPage() {
                         type="button"
                         onClick={() => void handleSend(kind, false)}
                         disabled={busyDigest !== null}
-                        className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <Send className="h-4 w-4" />
                         {t(`settingsPage.slowQuery.send.${kind}`)}
@@ -324,7 +324,7 @@ export function SlowQuerySettingsPage() {
               </div>
               {preview ? (
                 <div className="border-t border-border/80 px-4 py-3">
-                  <p className="text-[12px] font-semibold text-ink">
+                  <p className="text-[12px] font-medium text-ink">
                     {t(`settingsPage.slowQuery.preview.${preview.kind}`)}・{t('settingsPage.slowQuery.digestResult', digestResultValues(preview.result))}
                   </p>
                   <pre className="mt-2 max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-panel-soft p-3 text-[12px] leading-5 text-ink">
@@ -333,7 +333,7 @@ export function SlowQuerySettingsPage() {
                 </div>
               ) : null}
               <div className="border-t border-border/80">
-                <p className="px-4 pt-3 text-[12px] font-semibold text-ink">{t('settingsPage.slowQuery.digestRunsTitle')}</p>
+                <p className="px-4 pt-3 text-[12px] font-medium text-ink">{t('settingsPage.slowQuery.digestRunsTitle')}</p>
                 <RunsTable runs={digestRuns} />
               </div>
             </section>
@@ -350,7 +350,7 @@ export function SlowQuerySettingsPage() {
                   <button
                     type="button"
                     onClick={() => void loadRuns()}
-                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
                   >
                     <RefreshCw className="h-4 w-4" />
                     {t('settingsPage.slowQuery.refresh')}
@@ -360,7 +360,7 @@ export function SlowQuerySettingsPage() {
                       type="button"
                       onClick={() => void handleTrigger()}
                       disabled={triggering}
-                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {t('settingsPage.slowQuery.runRollupNow')}
                     </button>
@@ -414,7 +414,7 @@ function RunsTable({ runs }: { runs: SlowQueryJobRun[] }) {
               <DataTableCell className="whitespace-nowrap text-ink">{formatDateTime(run.started_at, true)}</DataTableCell>
               <DataTableCell className="text-ink">{t(`settingsPage.slowQuery.jobs.${run.job}`, { defaultValue: run.job })}</DataTableCell>
               <DataTableCell>
-                <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${RUN_STATUS_CLASS[run.status] ?? ''}`}>
+                <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${RUN_STATUS_CLASS[run.status] ?? ''}`}>
                   {t(`settingsPage.slowQuery.status.${run.status}`, { defaultValue: run.status })}
                 </span>
               </DataTableCell>

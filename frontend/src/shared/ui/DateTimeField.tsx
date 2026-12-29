@@ -129,7 +129,7 @@ export function DateTimeField({
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <p className="text-[13px] font-semibold text-ink">{monthLabel}</p>
+            <p className="text-[13px] font-medium text-ink">{monthLabel}</p>
             <button
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, 1))}
@@ -140,7 +140,7 @@ export function DateTimeField({
             </button>
           </div>
 
-          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-muted">
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-muted">
             {weekdayNames.map((name, index) => (
               <span key={index} className="py-1">{name}</span>
             ))}
@@ -180,7 +180,7 @@ export function DateTimeField({
               <button
                 type="button"
                 onClick={clearValue}
-                className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-muted transition hover:bg-page hover:text-ink"
+                className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted transition hover:bg-page hover:text-ink"
               >
                 {t('common.date.clear')}
               </button>
@@ -196,7 +196,7 @@ export function DateTimeField({
                   onChange(preset.getValue())
                   setOpen(false)
                 }}
-                className="inline-flex h-8 items-center justify-center rounded-full border border-border bg-panel-soft px-3 text-[11px] font-semibold text-muted transition hover:bg-page hover:text-ink"
+                className="inline-flex h-8 items-center justify-center rounded-full border border-border bg-panel-soft px-3 text-[11px] font-medium text-muted transition hover:bg-page hover:text-ink"
               >
                 {t(`common.date.${preset.labelKey}`)}
               </button>

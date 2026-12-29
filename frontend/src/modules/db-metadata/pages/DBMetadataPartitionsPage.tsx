@@ -181,7 +181,7 @@ export function DBMetadataPartitionsPage() {
                                 )
                               }
                               return canManagePolicies && supported ? (
-                                <Link to={`/dba-tools/partition-policies?table=${encodeURIComponent(key)}`} className="ml-2 whitespace-nowrap font-sans text-[11px] font-semibold text-accent hover:underline">
+                                <Link to={`/dba-tools/partition-policies?table=${encodeURIComponent(key)}`} className="ml-2 whitespace-nowrap font-sans text-[11px] font-medium text-accent hover:underline">
                                   {t('dbMetadataPage.partitions.policy.create')}
                                 </Link>
                               ) : null

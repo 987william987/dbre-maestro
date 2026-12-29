@@ -386,7 +386,7 @@ export function DBConnectionsPage() {
           <button
             type="button"
             onClick={openCreateDrawer}
-            className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90"
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90"
           >
             <Plus className="h-4 w-4" />
             {t('dbConnections.list.actions.new')}
@@ -464,7 +464,7 @@ export function DBConnectionsPage() {
                                   type="button"
                                   onClick={() => void handleTest(connection.id)}
                                   disabled={connectionTestingId === connection.id}
-                                  className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+                                  className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-medium text-ink transition hover:bg-page disabled:opacity-50"
                                 >
                                   {connectionTestingId === connection.id ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
                                   {t('dbConnections.list.actions.test')}
@@ -475,7 +475,7 @@ export function DBConnectionsPage() {
                                   type="button"
                                   onClick={() => void handleTestRollback(connection.id)}
                                   disabled={rollbackTestingId === connection.id}
-                                  className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+                                  className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-medium text-ink transition hover:bg-page disabled:opacity-50"
                                 >
                                   {rollbackTestingId === connection.id ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
                                   {t('dbConnections.list.actions.testRollback')}
@@ -484,7 +484,7 @@ export function DBConnectionsPage() {
                               <button
                                 type="button"
                                 onClick={() => openEditDrawer(connection)}
-                                className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-semibold text-ink transition hover:bg-page"
+                                className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-2 text-[11px] font-medium text-ink transition hover:bg-page"
                               >
                                 {canWrite ? <Pencil className="h-3 w-3" /> : null}
                                 {canWrite ? t('dbConnections.list.actions.edit') : t('dbConnections.list.actions.view')}
@@ -494,7 +494,7 @@ export function DBConnectionsPage() {
                                   type="button"
                                   onClick={() => setPendingDeleteId(connection.id)}
                                   disabled={deletingId === connection.id}
-                                  className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-danger/20 bg-red-50 px-2 text-[11px] font-semibold text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
+                                  className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-danger/20 bg-red-50 px-2 text-[11px] font-medium text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
                                 >
                                   {deletingId === connection.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
                                   {t('dbConnections.list.actions.delete')}
@@ -758,7 +758,7 @@ export function DBConnectionsPage() {
                         <button
                           type="submit"
                           disabled={submitting || !isFormSubmittable(form, drawerState.mode === 'edit') || Boolean(endpointPasswordError)}
-                          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : drawerState.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
                           {drawerState.mode === 'create' ? t('dbConnections.list.actions.create') : t('dbConnections.list.actions.save')}
@@ -999,7 +999,7 @@ function CredentialSourceRow({
   return (
     <div className="grid gap-2">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[12px] font-semibold text-ink">{t(`dbConnections.list.form.credentialRoles.${role}`)}</span>
+        <span className="text-[12px] font-medium text-ink">{t(`dbConnections.list.form.credentialRoles.${role}`)}</span>
         <div role="radiogroup" aria-label={t('dbConnections.list.form.credentialSourceAria', { role: t(`dbConnections.list.form.credentialRoles.${role}`) })} className="inline-flex rounded-lg border border-border bg-panel-soft p-0.5 text-[11px]">
           {(['manual', 'secret'] as const).map((value) => (
             <button
@@ -1038,7 +1038,7 @@ function CredentialSourceRow({
               type="button"
               onClick={() => void handleCheck()}
               disabled={disabled || !secretRef.trim() || check.status === 'loading'}
-              className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+              className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page disabled:opacity-50"
             >
               {check.status === 'loading' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               {t('dbConnections.list.form.testSecret')}
@@ -1097,7 +1097,7 @@ function CardSection({ title, icon, children }: { title: string; icon: ReactNode
       <div className="border-b border-border/80 px-4 py-3">
         <div className="flex items-center gap-2">
           {icon}
-          <p className="text-[13px] font-semibold text-ink">{title}</p>
+          <p className="text-[13px] font-medium text-ink">{title}</p>
         </div>
       </div>
       <div className="grid gap-4 px-4 py-4">{children}</div>

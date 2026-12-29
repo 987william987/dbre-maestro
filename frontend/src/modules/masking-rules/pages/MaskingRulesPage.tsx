@@ -764,7 +764,7 @@ export function MaskingRulesPage() {
                   cells: [
                     <span key="connection" className="text-ink">{formatConnectionName(prefix.db_connection_id, connections, t)}</span>,
                     <Badge key="db">{prefix.redis_db_index === null || prefix.redis_db_index === undefined ? t('maskingRulesPage.all') : prefix.redis_db_index}</Badge>,
-                    <span key="prefix" className="font-mono text-[12px] font-semibold text-ink">{prefix.key_prefix}</span>,
+                    <span key="prefix" className="font-mono text-[12px] font-medium text-ink">{prefix.key_prefix}</span>,
                     <span key="reason" className="max-w-[320px] truncate text-muted">{prefix.reason || '-'}</span>,
                     <span key="created" className="whitespace-nowrap text-muted">{formatDateTime(prefix.created_at)}</span>,
                     <div key="enabled" className="inline-flex items-center gap-3">
@@ -855,7 +855,7 @@ export function MaskingRulesPage() {
             <button
               type="submit"
               disabled={ruleSubmitting || !ruleForm.columnName.trim()}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {ruleSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : ruleDrawer.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
               {ruleDrawer.mode === 'create' ? t('maskingRulesPage.actions.createRule') : t('maskingRulesPage.actions.saveChanges')}
@@ -904,7 +904,7 @@ export function MaskingRulesPage() {
             {whitelistForm.dbConnectionId ? (
               <div className="grid gap-3 rounded-xl border border-border bg-panel-soft/60 px-3 py-3">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-[12px] font-semibold text-ink">{t('maskingRulesPage.metadataSelection')}</p>
+                  <p className="text-[12px] font-medium text-ink">{t('maskingRulesPage.metadataSelection')}</p>
                   {targetLoading ? <Loader2 className="h-4 w-4 animate-spin text-muted" /> : null}
                 </div>
 
@@ -1027,7 +1027,7 @@ export function MaskingRulesPage() {
             <button
               type="submit"
               disabled={whitelistSubmitting || !isWhitelistFormSubmittable(whitelistForm, selectedWhitelistConnection)}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {whitelistSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : whitelistDrawer.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
               {whitelistDrawer.mode === 'create' ? t('maskingRulesPage.actions.createWhitelist') : t('maskingRulesPage.actions.saveChanges')}
@@ -1101,7 +1101,7 @@ export function MaskingRulesPage() {
             <button
               type="submit"
               disabled={redisPrefixSubmitting || !isRedisPrefixFormSubmittable(redisPrefixForm)}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {redisPrefixSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : redisPrefixDrawer.mode === 'create' ? <Plus className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
               {redisPrefixDrawer.mode === 'create' ? t('maskingRulesPage.actions.createPrefix') : t('maskingRulesPage.actions.saveChanges')}
@@ -1226,7 +1226,7 @@ function SectionCard({
           <div>
             <div className="flex items-center gap-2">
               {icon}
-              <p className="text-[13px] font-semibold text-ink">{title}</p>
+              <p className="text-[13px] font-medium text-ink">{title}</p>
             </div>
             <p className="mt-1 text-[12px] text-muted">{description}</p>
           </div>
@@ -1243,7 +1243,7 @@ function ActionButton({ onClick, children }: { onClick: () => void; children: Re
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-brand px-3 text-[12px] font-bold text-brand-fg shadow-soft transition hover:bg-brand/90"
+      className="inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90"
     >
       {children}
     </button>
@@ -1301,7 +1301,7 @@ function ActionCell({
       <button
         type="button"
         onClick={onEdit}
-        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-panel-soft px-2.5 text-[12px] font-semibold text-ink transition hover:bg-page"
+        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-panel-soft px-2.5 text-[12px] font-medium text-ink transition hover:bg-page"
       >
         <Pencil className="h-3.5 w-3.5" />
         {t('maskingRulesPage.actions.edit')}
@@ -1310,7 +1310,7 @@ function ActionCell({
         type="button"
         onClick={onDelete}
         disabled={deleting}
-        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-danger/20 bg-red-50 px-2.5 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
+        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-danger/20 bg-red-50 px-2.5 text-[12px] font-medium text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
       >
         {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
         {t('maskingRulesPage.actions.delete')}

@@ -923,7 +923,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               >
                 <Bell className="h-4 w-4" />
                 {notificationActionCount > 0 ? (
-                  <span className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  <span className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
                     {notificationActionCount > 99 ? '99+' : notificationActionCount}
                   </span>
                 ) : null}
@@ -1094,7 +1094,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
               {presetOpen ? (
                 <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-60 rounded-lg border border-border bg-panel p-1 shadow-card">
-                  <p className="px-2 py-1.5 text-[11px] font-semibold text-muted">{t('shell.colorTheme')}</p>
+                  <p className="px-2 py-1.5 text-[11px] font-medium text-muted">{t('shell.colorTheme')}</p>
                   {THEME_PRESETS.map((item) => (
                     <button
                       key={item.value}
@@ -1251,7 +1251,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     <div className="motion-pop absolute left-0 top-[calc(100%+8px)] z-30 max-h-[min(640px,calc(100vh-9rem))] w-[780px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-panel p-4 text-left shadow-card">
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="text-[13px] font-semibold text-ink">{t(pageHelp.titleKey)}</p>
+                          <p className="text-[13px] font-medium text-ink">{t(pageHelp.titleKey)}</p>
                           <p className="mt-1 text-[12px] leading-5 text-muted">{t('pageHelp.summary')}</p>
                         </div>
                       </div>
@@ -1271,7 +1271,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 <button
                   type="button"
                   onClick={() => navigate('/masking-rules')}
-                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   {t('shell.backToRules')}
