@@ -350,7 +350,91 @@ a {
   }
 }
 
+/* ---- Motion ----------------------------------------------------------------------------------------
+   Things that appear do so with a short entrance instead of popping in. Entrance only: these elements are
+   unmounted when closed, so there is no exit animation. `translate` and `scale` are used rather than
+   `transform` so the animation never fights a Tailwind transform used for positioning. */
+.motion-pop {
+  animation: motion-pop 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: top;
+}
+
+.motion-overlay {
+  animation: motion-fade 160ms ease-out;
+}
+
+/* A panel docked to the right slides in; a centred dialog scales up. */
+.motion-overlay.justify-end > * {
+  animation: motion-drawer 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.motion-overlay.justify-center > * {
+  animation: motion-dialog 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.motion-toast {
+  animation: motion-toast 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes motion-fade {
+  from { opacity: 0; }
+}
+
+@keyframes motion-pop {
+  from { opacity: 0; translate: 0 -4px; scale: 0.98; }
+}
+
+@keyframes motion-drawer {
+  from { opacity: 0; translate: 24px 0; }
+}
+
+@keyframes motion-dialog {
+  from { opacity: 0; translate: 0 8px; scale: 0.97; }
+}
+
+@keyframes motion-toast {
+  from { opacity: 0; translate: 0 -8px; }
+}
+
+@layer base {
+  /* Fields and rows change colour over 150ms instead of snapping. In the base layer, so any transition
+     utility on an element still wins. */
+  input,
+  textarea,
+  select,
+  button,
+  a,
+  tbody tr {
+    transition-property: color, background-color, border-color, box-shadow;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* Thin, quiet scrollbars in place of the platform's wide ones. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--border-strong)) transparent;
+  }
+}
+
+
 @media (prefers-reduced-motion: reduce) {
+  .motion-pop,
+  .motion-overlay,
+  .motion-overlay > *,
+  .motion-toast {
+    animation: none;
+  }
+
+  input,
+  textarea,
+  select,
+  button,
+  a,
+  tbody tr {
+    transition: none;
+  }
+
   .attention-pulse {
     animation: none;
     box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);

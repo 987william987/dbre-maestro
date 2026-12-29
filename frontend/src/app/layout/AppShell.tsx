@@ -930,7 +930,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {notificationOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-panel shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-panel shadow-card">
                   <div className="flex items-center justify-between border-b border-border px-4 py-3">
                     <p className="text-[15px] font-semibold text-ink">{t('shell.notifications')}</p>
                     <button
@@ -996,7 +996,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {languageOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-48 rounded-lg border border-border bg-panel p-1 shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-48 rounded-lg border border-border bg-panel p-1 shadow-card">
                   {SUPPORTED_LOCALES.map((item) => {
                     const labelKey = item === 'en' ? 'language.english' : item === 'zh-TW' ? 'language.traditionalChinese' : 'language.simplifiedChinese'
                     return (
@@ -1038,7 +1038,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {themeOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-40 rounded-lg border border-border bg-panel p-1 shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-40 rounded-lg border border-border bg-panel p-1 shadow-card">
                   {([
                     { value: 'light', labelKey: 'shell.light', icon: Sun },
                     { value: 'dark', labelKey: 'shell.dark', icon: Moon },
@@ -1093,7 +1093,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {presetOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-60 rounded-lg border border-border bg-panel p-1 shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-60 rounded-lg border border-border bg-panel p-1 shadow-card">
                   <p className="px-2 py-1.5 text-[11px] font-semibold text-muted">{t('shell.colorTheme')}</p>
                   {THEME_PRESETS.map((item) => (
                     <button
@@ -1139,7 +1139,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {menuOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 min-w-[200px] rounded-lg border border-border bg-panel p-1 shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 min-w-[200px] rounded-lg border border-border bg-panel p-1 shadow-card">
                   <div className="flex items-center justify-between rounded-md px-2 py-2">
                     <span className="text-[11px] font-medium text-muted">{t('shell.account')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
@@ -1248,7 +1248,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     <CircleHelp className="h-4 w-4" />
                   </button>
                   {!pageHelp.href && pageHelpOpen ? (
-                    <div className="absolute left-0 top-[calc(100%+8px)] z-30 max-h-[min(640px,calc(100vh-9rem))] w-[780px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-panel p-4 text-left shadow-card">
+                    <div className="motion-pop absolute left-0 top-[calc(100%+8px)] z-30 max-h-[min(640px,calc(100vh-9rem))] w-[780px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-panel p-4 text-left shadow-card">
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="text-[13px] font-semibold text-ink">{t(pageHelp.titleKey)}</p>

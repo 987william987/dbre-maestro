@@ -74,7 +74,7 @@ export function SearchableMultiSelect({
         </div>
       ) : null}
       {open ? (
-        <div className="absolute left-0 top-[calc(100%+8px)] z-30 w-full min-w-[260px] overflow-hidden rounded-lg border border-border bg-panel p-2 shadow-card">
+        <div className="motion-pop absolute left-0 top-[calc(100%+8px)] z-30 w-full min-w-[260px] overflow-hidden rounded-lg border border-border bg-panel p-2 shadow-card">
           <div className="relative mb-2 flex h-9 items-center rounded-lg border border-border bg-panel-soft focus-within:border-border-strong">
             <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-faint" />
             <input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t('binlogExportPage.tableSelect.searchAria', { label: ariaLabel })} placeholder={t('binlogExportPage.tableSelect.search')} className="h-full w-full bg-transparent pl-8 pr-3 text-[12px] text-ink outline-none" />

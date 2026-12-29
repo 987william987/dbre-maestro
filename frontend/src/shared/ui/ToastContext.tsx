@@ -69,7 +69,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             return (
               <div
                 key={toast.id}
-                className={`flex items-start gap-2 rounded-card border px-4 py-3 text-sm shadow-soft ${toneMap[toast.tone]}`}
+                className={`motion-toast flex items-start gap-2 rounded-card border px-4 py-3 text-sm shadow-soft ${toneMap[toast.tone]}`}
               >
                 <Icon className="mt-0.5 h-4 w-4 shrink-0" />
                 <p>{toast.message}</p>
@@ -84,7 +84,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           return (
             <div
               key={toast.id}
-              className={`flex items-start gap-2 rounded-card border px-4 py-3 text-sm shadow-soft ${toneMap[toast.tone]}`}
+              className={`motion-toast flex items-start gap-2 rounded-card border px-4 py-3 text-sm shadow-soft ${toneMap[toast.tone]}`}
             >
               <Icon className="mt-0.5 h-4 w-4 shrink-0" />
               <p>{toast.message}</p>

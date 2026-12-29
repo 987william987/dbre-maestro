@@ -205,7 +205,7 @@ export function QueryAccessPanel({ rule, users, authGroups, connectionOptions, d
   const title = rule ? t('usersPage.queryAccess.edit', { id: rule.id }) : t('usersPage.queryAccess.panel.create')
   return (
     <>
-      <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...dismiss.backdropProps}>
+      <div className="motion-overlay fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...dismiss.backdropProps}>
         <div role="dialog" aria-modal="true" aria-labelledby="query-access-panel-title" className="flex h-full w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]" {...dismiss.panelProps}>
           <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
             <div className="min-w-0">

@@ -445,7 +445,7 @@ function TicketList() {
                 <SlidersHorizontal className="h-4 w-4" />
               </button>
               {columnMenuOpen ? (
-                <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[260px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+8px)] z-30 w-[260px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
                   <div className="px-3 py-2">
                     <p className="text-[14px] font-semibold text-ink">{t('tickets.list.columnFilter')}</p>
                   </div>

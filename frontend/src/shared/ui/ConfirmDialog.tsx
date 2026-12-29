@@ -39,7 +39,7 @@ export function ConfirmDialog({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/30 px-4">
+    <div className="motion-overlay fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/30 px-4">
       <div role="alertdialog" aria-modal="true" aria-label={title} className={cn('w-full max-w-md rounded-card border border-border bg-panel p-5 shadow-card', panelClassName)}>
         <h3 className="font-display text-xl font-black tracking-tight text-ink">{title}</h3>
         <div className="mt-2 text-sm text-muted">{description}</div>

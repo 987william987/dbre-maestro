@@ -28,4 +28,12 @@ describe('DropdownSelect', () => {
     expect(onChange).toHaveBeenCalledWith('gh-ost')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
+
+  // Menus, panels and dialogs used to pop in with no transition, which is most of why the interface felt
+  // abrupt next to its reference design. Each has an entrance animation now; the class is what carries it.
+  it('opens its menu with the shared entrance animation', () => {
+    render(<DropdownSelect ariaLabel="Mode" value="native" onChange={vi.fn()} options={[{ value: 'native', label: 'Native' }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Mode' }))
+    expect(screen.getByRole('listbox').parentElement?.className).toMatch(/\bmotion-pop\b/)
+  })
 })

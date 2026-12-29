@@ -255,7 +255,7 @@ export function DBMetadataObjectsPage() {
 
             {columnMenuOpen ? (
               <div className="relative">
-                <div className="absolute right-0 top-2 z-20 w-[280px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
+                <div className="motion-pop absolute right-0 top-2 z-20 w-[280px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border bg-panel p-2 shadow-card">
                   <div className="px-3 py-2">
                     <p className="text-[14px] font-semibold text-ink">{t('dbMetadataPage.columnFilter')}</p>
                   </div>

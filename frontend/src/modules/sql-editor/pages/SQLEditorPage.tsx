@@ -3124,7 +3124,7 @@ export function SQLEditorPage() {
                 </button>
 
               {activeAssetPickerOpen ? (
-                <div className="absolute -left-3 -right-3 top-[calc(100%+8px)] z-20 rounded-lg border border-border bg-panel p-3 shadow-soft">
+                <div className="motion-pop absolute -left-3 -right-3 top-[calc(100%+8px)] z-20 rounded-lg border border-border bg-panel p-3 shadow-soft">
                   <div className="flex items-center rounded-lg border border-border bg-panel px-2 transition focus-within:border-border-strong">
                     <div className="min-w-0 flex-1">
                       <SearchInput

@@ -1448,7 +1448,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
 
       {drawerState ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...drawerPanel.backdropProps}>
+        <div className="motion-overlay fixed inset-0 z-40 flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...drawerPanel.backdropProps}>
           <div
             role="dialog"
             aria-modal="true"

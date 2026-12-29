@@ -1332,7 +1332,7 @@ function DrawerLayout({
   // Escape, a press outside the panel and the close button all ask first when something was edited.
   const panel = useDismissablePanel({ open: true, onClose })
   return (
-    <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...panel.backdropProps}>
+    <div className="motion-overlay fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...panel.backdropProps}>
       {panel.discardDialog}
       <div
         role="dialog"

@@ -169,7 +169,7 @@ export function DropdownSelect({
       ref={menuRef}
       style={menuPortal ? menuStyle : undefined}
       className={cn(
-        'overflow-hidden rounded-xl border border-border bg-panel p-2 shadow-card',
+        'motion-pop overflow-hidden rounded-xl border border-border bg-panel p-2 shadow-card',
         menuPortal ? 'fixed z-50' : cn('absolute top-[calc(100%+8px)] z-30 w-full', align === 'right' ? 'right-0' : 'left-0'),
         menuClassName,
       )}

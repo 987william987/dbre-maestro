@@ -341,7 +341,7 @@ export function AuditLogsPage() {
       <Pagination offset={offset} pageSize={PAGE_SIZE} count={logs.length} total={total} onChange={setOffset} />
 
       {selectedLog ? createPortal(
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
+        <div className="motion-overlay fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
           <div
             role="dialog"
             aria-modal="true"

@@ -238,7 +238,7 @@ export function OnlineDDLExecutionPanel(props: Props) {
         />, document.body) : null}
       {error && !modalOpen ? <span role="alert" className="max-w-[260px] text-[11px] leading-4 text-rose-700 dark:text-rose-300">{error}</span> : null}
       {modalOpen && mode !== 'native' && mode !== '' ? createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" role="presentation">
+        <div className="motion-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" role="presentation">
           <div role="dialog" aria-modal="true" aria-labelledby={`online-ddl-title-${props.execution.id}`} className="max-h-[calc(100vh-2rem)] w-full max-w-4xl overflow-y-auto rounded-card border border-border bg-panel shadow-card">
             <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-border bg-panel px-5 py-4">
               <div>
@@ -349,7 +349,7 @@ function PlanRiskDialog({ seq, plan, chosen, onCancel, onConfirm }: { seq: numbe
   const { t } = useTranslation()
   const kind = plan.reasons?.reason === 'unique_key_change' ? 'unique' : 'narrowing'
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" role="presentation">
+    <div className="motion-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" role="presentation">
       <div role="dialog" aria-modal="true" aria-labelledby={`plan-risk-title-${plan.execution_id}`} className="max-h-[calc(100vh-2rem)] w-full max-w-2xl overflow-y-auto rounded-card border border-border bg-panel shadow-card">
         <div className="border-b border-border px-5 py-4">
           <h3 id={`plan-risk-title-${plan.execution_id}`} className="text-[16px] font-semibold text-ink">{t('executionPlan.risk.title', { seq })}</h3>

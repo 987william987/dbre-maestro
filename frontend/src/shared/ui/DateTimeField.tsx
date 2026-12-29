@@ -119,7 +119,7 @@ export function DateTimeField({
         <CalendarDays className="h-4 w-4 text-muted" />
       </button>
       {open ? (
-        <div className="absolute left-0 top-[calc(100%+8px)] z-30 w-[320px] rounded-xl border border-border bg-panel p-3 shadow-card">
+        <div className="motion-pop absolute left-0 top-[calc(100%+8px)] z-30 w-[320px] rounded-xl border border-border bg-panel p-3 shadow-card">
           <div className="mb-3 flex items-center justify-between">
             <button
               type="button"
