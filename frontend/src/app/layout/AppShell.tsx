@@ -728,7 +728,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   return (
     <div className="flex h-screen text-ink">
       <aside className={cn(
-        'group/sidebar relative hidden shrink-0 flex-col border-r border-border bg-panel transition-[width] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-sidebar lg:flex',
+        'group/sidebar relative hidden shrink-0 flex-col border-r border-border bg-panel transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-sidebar lg:flex',
         sidebarCollapsed ? 'w-[72px]' : 'w-64',
       )}>
         <button
@@ -740,7 +740,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
           style={{ cursor: sidebarCollapsed ? SIDEBAR_EXPAND_CURSOR : SIDEBAR_COLLAPSE_CURSOR }}
         />
 
-        <div className={cn('flex h-16 items-center gap-3 px-4 transition-all duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'justify-center px-3')}>
+        <div className={cn('flex h-16 items-center gap-3 px-4 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'justify-center px-3')}>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-transparent">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
               <path d="M3 20 L3 4 L12 13 L21 4 L21 20" />
@@ -749,15 +749,15 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
           <div className={cn(
             'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
             sidebarCollapsed
-              ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]'
-              : 'max-w-[172px] translate-x-0 opacity-100 delay-100 duration-300',
+              ? 'max-w-0 -translate-x-1 opacity-0 duration-[120ms]'
+              : 'max-w-[172px] translate-x-0 opacity-100 delay-75 duration-200',
           )}>
             <p className="truncate text-[14px] font-semibold leading-tight text-ink">DBRE Maestro</p>
             <p className="truncate text-[12px] leading-tight text-muted">{t('shell.operationsControlPlane')}</p>
           </div>
         </div>
 
-        <div className={cn('min-h-0 flex-1 overflow-y-auto py-4 transition-[padding] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed ? 'px-2' : 'px-3')}>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto py-4 transition-[padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed ? 'px-2' : 'px-3')}>
           {NAV_GROUPS.map((group) => {
             const items = navItems.filter((item) => (item.to ? group.items.includes(item.to) : false))
             if (items.length === 0) {
@@ -765,11 +765,11 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             }
 
             return (
-              <div key={group.key} className={cn('mb-6 transition-[margin] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'mb-3')}>
+              <div key={group.key} className={cn('mb-6 transition-[margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'mb-3')}>
                 <p
                   className={cn(
                     'overflow-hidden whitespace-nowrap px-2 text-[11px] font-medium text-muted transition-[max-height,opacity,transform] ease-out',
-                    sidebarCollapsed ? 'max-h-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-h-5 translate-x-0 opacity-100 delay-100 duration-300',
+                    sidebarCollapsed ? 'max-h-0 -translate-x-1 opacity-0 duration-[120ms]' : 'max-h-5 translate-x-0 opacity-100 delay-75 duration-200',
                   )}
                 >
                   {t(`navigation.groups.${group.key}`)}
@@ -790,7 +790,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                             <>
                               <div
                                 className={cn(
-                                  'flex h-10 items-center rounded-xl text-[13px] font-medium transition-[padding,color,background-color,box-shadow] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
+                                  'flex h-10 items-center rounded-xl text-[13px] font-medium transition-[padding,color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
                                   sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3',
                                   linkActive
                                     ? 'bg-panel-soft text-ink'
@@ -800,7 +800,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                                 <Icon className="h-4 w-4 shrink-0" />
                                 <span className={cn(
                                   'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
-                                  sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[170px] translate-x-0 opacity-100 delay-100 duration-300',
+                                  sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[120ms]' : 'max-w-[170px] translate-x-0 opacity-100 delay-75 duration-200',
                                 )}>
                                   {t(item.labelKey)}
                                 </span>
@@ -829,7 +829,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                             toggleNavGroup(item.key)
                           }}
                           className={cn(
-                            'group/navitem relative flex h-10 w-full items-center rounded-xl text-left text-[13px] font-medium transition-[padding,color,background-color,box-shadow] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
+                            'group/navitem relative flex h-10 w-full items-center rounded-xl text-left text-[13px] font-medium transition-[padding,color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
                             sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3',
                             isActive
                               ? 'bg-panel-soft text-ink'
@@ -842,14 +842,14 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           <Icon className="h-4 w-4 shrink-0" />
                           <span className={cn(
                             'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
-                            sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[150px] translate-x-0 opacity-100 delay-100 duration-300',
+                            sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[120ms]' : 'max-w-[150px] translate-x-0 opacity-100 delay-75 duration-200',
                           )}>
                             {t(item.labelKey)}
                           </span>
                           <ChevronDown
                             className={cn(
                               'h-4 w-4 shrink-0 text-faint transition-[max-width,opacity,transform] ease-out',
-                              sidebarCollapsed ? 'max-w-0 opacity-0 duration-[180ms]' : 'max-w-4 opacity-100 delay-100 duration-300',
+                              sidebarCollapsed ? 'max-w-0 opacity-0 duration-[120ms]' : 'max-w-4 opacity-100 delay-75 duration-200',
                               isExpanded ? 'rotate-180' : 'rotate-0',
                             )}
                           />
