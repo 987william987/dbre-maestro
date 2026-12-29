@@ -13,11 +13,13 @@
   E2E_TARGET_PORT        目標庫 port，預設 13330
   E2E_TARGET_PASSWORD    目標庫 root 密碼，預設 e2e_root
   E2E_CONNECTION_NAME    平台上的測試連線名稱，預設 sql-review-e2e target（原連線被刪除後需換名稱）
-  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P（P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
+  E2E_GROUPS             要跑的組別，預設 A,B,C,D,F,P,U,M（M：分區策略，平台自己建立接下來的分區；U：平台用不了的連線，各入口要分出「連不上」與「帳號被拒」；P：PostgreSQL 常用 DDL／DML 的審查與實際執行；F：管理模式終止語句、DBA 群組不可刪等平台行為）
 """
 
+import datetime
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -1398,12 +1400,477 @@ def group_p():
 GROUPS = {"A": group_a, "B": group_b, "C": group_c, "D": group_d, "F": group_f, "P": group_p}
 
 
+def group_u():
+    """平台用不了的連線：連不上（424 target_unreachable）與帳號被拒（422 target_account_rejected）要分得出來。
+
+    兩者都不是平台故障，所以不能回 5xx（502／503／504 還會讓前端跳出「服務暫時無法使用」）；也不是使用者的
+    SQL 有問題，所以不能只回一句 query failed。訊息要寫出連線名稱與下一步，不能帶出撥接的位址。
+    """
+    host = os.environ.get("E2E_TARGET_HOST", "host.docker.internal")
+    port = int(os.environ.get("E2E_TARGET_PORT", "13330"))
+    closed = int(os.environ.get("E2E_CLOSED_PORT", "13999"))
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    stamp = int(time.time())
+
+    def mysql_connection(port, password):
+        return {"db_type": "mysql", "host": host, "port": port, "username": "root", "password": password, "readwrite_username": "root", "readwrite_password": password,
+                "ops_username": "root", "ops_password": password, "rollback_username": "root", "rollback_password": password}
+    cases = [
+        ("U1 MySQL 連不上", mysql_connection(closed, password), 424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "full"),
+        ("U2 MySQL 密碼錯", mysql_connection(port, "not-the-password"), 422, "target_account_rejected", "rejected the platform's", "the database rejected this account", "full"),
+        ("U3 PostgreSQL 連不上", {"db_type": "postgres", "host": host, "port": closed, "username": "postgres", "password": "x", "ssl_mode": "disable", "database_name": "e2e_app"},
+         424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "sql"),
+        ("U4 PostgreSQL 密碼錯", {"db_type": "postgres", "host": host, "port": int(os.environ.get("E2E_PG_PORT", "15440")), "username": "postgres", "password": "not-the-password", "ssl_mode": "disable", "database_name": "e2e_app"},
+         422, "target_account_rejected", "rejected the platform's", "the database rejected this account", "sql"),
+        ("U5 Redis 連不上", {"db_type": "redis", "host": host, "port": closed, "password": "x"}, 424, "target_unreachable", "Cannot reach the database", "cannot reach the database", "redis"),
+    ]
+    for label, payload, want_status, want_code, want_text, want_test_text, scope in cases:
+        s, b = call("POST", "/db-connections", {"name": f"{TITLE} {label} {stamp}", **payload})
+        if s >= 300:
+            check(f"{label}：各入口的回應", [f"create connection HTTP {s} {json.dumps(b, ensure_ascii=False)[:200]}"])
+            continue
+        cid = b["id"]
+        problems = []
+        try:
+            probes = [("SQL editor query", "POST", "/query/", {"db_connection_id": cid, "sql": "PING" if scope == "redis" else "SELECT 1"})]
+            if scope != "redis":
+                probes += [("asset tree", "GET", f"/db-connections/{cid}/metadata", None), ("search index", "GET", f"/db-connections/{cid}/metadata/search-index", None)]
+            if scope == "full":
+                probes += [
+                    ("admin mode", "POST", "/query/admin/execute", {"db_connection_id": cid, "sql": "SELECT 1"}),
+                    ("sessions", "POST", "/dba-tools/session-management/sessions", {"connection_id": cid, "mode": "manual", "host": host, "port": payload["port"]}),
+                    ("table schemas", "GET", f"/dba-tools/table-schemas/connections/{cid}/databases", None),
+                    ("data archive", "GET", f"/dba-tools/data-archive/connections/{cid}/databases", None),
+                    ("binlog export", "GET", f"/binlog-exports/connections/{cid}/binlogs", None),
+                ]
+            for name, method, path, body in probes:
+                s, b = call(method, path, body)
+                text = json.dumps(b, ensure_ascii=False)
+                if s != want_status or b.get("code") != want_code or want_text not in text:
+                    problems.append(f"{name}: HTTP {s} code={b.get('code')} {text[:160]}")
+                if "dial tcp" in text or re.search(r"\b\d+\.\d+\.\d+\.\d+:\d+", text):
+                    problems.append(f"{name}: message carries the dialled address: {text[:160]}")
+            if scope == "full":
+                # 送審時的審查結果與送單被拒的訊息，也要說是連線的問題，不是 SQL 的問題。
+                s, b = call("POST", "/tickets/review", {"sql_content": "UPDATE t_order SET a = 1 WHERE id = 1", "ticket_type": "dml", "db_connection_id": cid, "database_name": DB})
+                messages = " | ".join(r.get("message") or "" for r in b.get("results", []))
+                if s != 200 or want_text not in messages or "dial tcp" in messages:
+                    problems.append(f"review: HTTP {s} {messages[:200]}")
+            # 連線測試本來就是回報結果（200），但每個帳號要寫出失敗原因。
+            s, b = call("POST", f"/db-connections/{cid}/test", {})
+            reasons = " | ".join(str(r.get("error") or "") for r in b.get("results", []))
+            if s != 200 or b.get("ok") is not False or want_test_text not in reasons or "dial tcp" in reasons:
+                problems.append(f"connection test: HTTP {s} ok={b.get('ok')} {reasons[:200]}")
+        finally:
+            call("DELETE", f"/db-connections/{cid}")
+        check(f"{label}：各入口回 {want_status} {want_code}，訊息說明原因與下一步", problems)
+
+
+GROUPS["U"] = group_u
+
+
+def target_sql(sql):
+    """直接在 e2e 目標庫執行 SQL（不經過平台），回傳輸出文字。"""
+    container = os.environ.get("E2E_TARGET_CONTAINER", "maestro-sql-review-e2e-target")
+    password = os.environ.get("E2E_TARGET_PASSWORD", "e2e_root")
+    out = subprocess.run(["docker", "exec", container, "mysql", "-uroot", f"-p{password}", "-N", "-e", sql], capture_output=True, text=True, timeout=60)
+    return out.stdout.strip()
+
+
+def target_partitions(table):
+    return target_sql(f"SELECT GROUP_CONCAT(PARTITION_NAME ORDER BY PARTITION_ORDINAL_POSITION SEPARATOR ' ') FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME = '{table}'")
+
+
+def group_m():
+    """分區策略：平台讀取資料表目前的分區，需要時自己執行 ALTER TABLE 建立接下來的分區（不經過工單）。
+
+    建表用的日期都相對於今天，所以每一張表在跑測試時都剛好「快用完」。
+    """
+    today = datetime.date.today()
+
+    def month_start(offset):
+        index = today.year * 12 + today.month - 1 + offset
+        return datetime.date(index // 12, index % 12 + 1, 1)
+
+    def day(offset):
+        return today + datetime.timedelta(days=offset)
+    monthly = ", ".join(f"PARTITION p{month_start(o - 1):%Y%m} VALUES LESS THAN ('{month_start(o)}')" for o in (-1, 0, 1))
+    daily = ", ".join(f"PARTITION p{day(o - 1):%Y%m%d} VALUES LESS THAN (TO_DAYS('{day(o)}'))" for o in (-1, 0, 1))
+    target_sql(f"""USE {DB};
+        DROP TABLE IF EXISTS pp_monthly, pp_max, pp_maxrows, pp_id, pp_list;
+        CREATE TABLE pp_monthly (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'id', d DATE NOT NULL COMMENT 'd', PRIMARY KEY (id, d)) COMMENT 'm' PARTITION BY RANGE COLUMNS (d) ({monthly});
+        INSERT INTO pp_monthly (d) VALUES ('{month_start(-1)}'), ('{month_start(0)}');
+        CREATE TABLE pp_max (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'id', d DATE NOT NULL COMMENT 'd', PRIMARY KEY (id, d)) COMMENT 'x' PARTITION BY RANGE (TO_DAYS(d)) ({daily}, PARTITION pmax VALUES LESS THAN MAXVALUE);
+        INSERT INTO pp_max (d) VALUES ('{day(-1)}'), ('{day(0)}');
+        CREATE TABLE pp_maxrows LIKE pp_max;
+        INSERT INTO pp_maxrows (d) VALUES ('{day(0)}'), ('{day(200)}');
+        CREATE TABLE pp_id (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'id', v INT NOT NULL DEFAULT 0 COMMENT 'v', PRIMARY KEY (id)) COMMENT 'i' AUTO_INCREMENT = 2600
+            PARTITION BY RANGE (id) (PARTITION p1000 VALUES LESS THAN (1000), PARTITION p2000 VALUES LESS THAN (2000), PARTITION p3000 VALUES LESS THAN (3000));
+        CREATE TABLE pp_list (id INT NOT NULL COMMENT 'id', r INT NOT NULL COMMENT 'r', PRIMARY KEY (id, r)) COMMENT 'l' PARTITION BY LIST (r) (PARTITION a VALUES IN (1), PARTITION b VALUES IN (2));""")
+    base = "/dba-tools/partition-policies"
+    for item in must(*call("GET", f"{base}/"), "list partition policies").get("items", []):
+        if item["db_connection_id"] == connection_id and item["table_name"].startswith("pp_"):
+            call("DELETE", f"{base}/{item['id']}")
+    target = {"db_connection_id": connection_id, "database_name": DB}
+
+    def policy(table, lead, count):
+        return {**target, "table_name": table, "lead_value": lead, "create_count": count, "run_hour": 3, "enabled": True}
+
+    def run_case(label, table, lead, count, want_names, want_statement, rows):
+        problems = []
+        s, preview = call("POST", f"{base}/preview", policy(table, lead, count))
+        decision = (preview or {}).get("decision") or {}
+        names = [p["name"] for p in decision.get("partitions") or []]
+        if s != 200 or decision.get("action") != "create" or names != want_names or decision.get("statement") != want_statement or not decision.get("name_inferred"):
+            problems.append(f"preview HTTP {s} action={decision.get('action')} statement={decision.get('statement')} names={names} inferred={decision.get('name_inferred')}")
+        s, created = call("POST", f"{base}/", policy(table, lead, count))
+        if s != 201:
+            check(label, problems + [f"create HTTP {s} {json.dumps(created, ensure_ascii=False)[:200]}"])
+            return None
+        before = target_partitions(table)
+        s, run = call("POST", f"{base}/{created['id']}/run")
+        after = target_partitions(table)
+        if s != 200 or run.get("outcome") != "executed" or run.get("sql_text") != decision.get("sql"):
+            problems.append(f"run HTTP {s} outcome={run.get('outcome')} reason={run.get('reason_code')} message={run.get('message')}")
+        expected = before.split()
+        expected = expected[:-1] + want_names + expected[-1:] if want_statement == "reorganize" else expected + want_names
+        if after.split() != expected:
+            problems.append(f"target partitions {after!r}, want {' '.join(expected)!r}")
+        if target_sql(f"SELECT COUNT(*) FROM {DB}.{table}") != str(rows):
+            problems.append("row count changed")
+        check(label, problems)
+        return created["id"]
+
+    monthly_names = [f"p{month_start(o):%Y%m}" for o in (1, 2, 3)]
+    monthly_id = run_case("M1 月分區表：預覽與實際執行一致，以 ADD PARTITION 延續既有的寬度與命名", "pp_monthly", 45, 3, monthly_names, "add", 2)
+    if monthly_id:
+        # 剛建完三個月的分區，最後上界遠在提前量之外：再檢查一次什麼都不該做。
+        s, run = call("POST", f"{base}/{monthly_id}/run")
+        runs = call("GET", f"{base}/{monthly_id}/runs")[1].get("items") or []
+        check("M2 分區足夠時不執行任何語句，兩次檢查都留下紀錄",
+              [] if s == 200 and run.get("outcome") == "no_action" and not run.get("sql_text") and [r["outcome"] for r in runs] == ["no_action", "executed"] else [f"HTTP {s} run={run} runs={[r['outcome'] for r in runs]}"])
+    run_case("M3 有空的 MAXVALUE 分區：切開它新增分區，MAXVALUE 仍在最後", "pp_max", 30, 2, [f"p{day(o):%Y%m%d}" for o in (1, 2)], "reorganize", 2)
+    run_case("M4 自增主鍵分區表：ID 快用完時新增分區", "pp_id", 1, 2, ["p4000", "p5000"], "add", 0)
+
+    # MAXVALUE 已經有資料：切開會搬動資料，平台不可以自己執行。
+    s, created = call("POST", f"{base}/", policy("pp_maxrows", 30, 2))
+    before = target_partitions("pp_maxrows")
+    rs, run = call("POST", f"{base}/{created.get('id')}/run") if s == 201 else (0, {})
+    check("M5 MAXVALUE 分區已有資料：停下並說明原因，不執行任何語句",
+          [] if s == 201 and rs == 200 and run.get("outcome") == "blocked" and run.get("reason_code") == "maxvalue_has_rows" and not run.get("sql_text") and target_partitions("pp_maxrows") == before
+          else [f"create HTTP {s}; run HTTP {rs} {run}; partitions {target_partitions('pp_maxrows')!r}"])
+
+    # 存檔不會觸發檢查：檢查時間（00:00 起）已經過了的新策略，第一次檢查是隔天，不是一分鐘後。
+    target_sql(f"USE {DB}; DROP TABLE IF EXISTS pp_wait; CREATE TABLE pp_wait LIKE pp_id; ALTER TABLE pp_wait AUTO_INCREMENT = 2600")
+    waiting = policy("pp_wait", 1, 2)
+    waiting["run_hour"] = 0
+    s, created = call("POST", f"{base}/", waiting)
+    before = target_partitions("pp_wait")
+    time.sleep(75)  # 排程每分鐘檢查一次到期的策略
+    listed = next((item for item in call("GET", f"{base}/")[1].get("items", []) if item["id"] == created.get("id")), {})
+    local_today = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d")
+    check("M8 存檔不觸發檢查：檢查時間已過的新策略等到隔天，要馬上執行用「立刻檢查」",
+          [] if s == 201 and listed.get("last_checked_on") == local_today and not listed.get("last_run") and target_partitions("pp_wait") == before
+          else [f"create HTTP {s}; last_checked_on={listed.get('last_checked_on')} want {local_today}; last_run={listed.get('last_run')}; partitions {target_partitions('pp_wait')!r}"])
+
+    s1, b1 = call("POST", f"{base}/", policy("pp_list", 30, 2))
+    s2, b2 = call("POST", f"{base}/", policy("pp_monthly", 30, 2))
+    s3, b3 = call("POST", f"{base}/", policy("t_order", 30, 2))
+    check("M6 平台無法維護的表不能建立策略，並說明原因；同一張表不能有兩條策略",
+          [] if (s1, b1.get("code")) == (422, "not_range") and "RANGE" in b1.get("error", "") and (s2, b2.get("code")) == (409, "policy_exists") and (s3, b3.get("code")) == (422, "table_missing")
+          else [f"LIST: {s1} {b1}; duplicate: {s2} {b2}; not partitioned: {s3} {b3}"])
+
+    # ---- 保留：刪除超過保留期限的分區。刪除就是刪資料，預設要 DBA 確認，而且只能刪 DBA 看到的那一份清單。
+    offsets = list(range(-5, 3))  # 每月一個分區：五個月前到兩個月後
+    keep_parts = ", ".join(f"PARTITION p{month_start(o - 1):%Y%m} VALUES LESS THAN ('{month_start(o)}')" for o in offsets)
+    all_names = [f"p{month_start(o - 1):%Y%m}" for o in offsets]
+    cutoff = datetime.datetime.utcnow() - datetime.timedelta(days=90)
+    by_age = [f"p{month_start(o - 1):%Y%m}" for o in offsets if datetime.datetime.combine(month_start(o), datetime.time()) <= cutoff]
+    closed = [f"p{month_start(o - 1):%Y%m}" for o in offsets if o <= 0]
+    target_sql(f"""USE {DB}; DROP TABLE IF EXISTS pp_keep, pp_keepauto;
+        CREATE TABLE pp_keep (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'id', d DATE NOT NULL COMMENT 'd', PRIMARY KEY (id, d)) COMMENT 'k' PARTITION BY RANGE COLUMNS (d) ({keep_parts});
+        INSERT INTO pp_keep (d) VALUES ('{month_start(-6)}'), ('{month_start(-5)}'), ('{today}');
+        CREATE TABLE pp_keepauto LIKE pp_keep;
+        INSERT INTO pp_keepauto (d) VALUES ('{month_start(-6)}'), ('{today}');""")
+
+    def keeping(table, value, unit, auto):
+        return {**policy(table, 30, 1), "retention_mode": "drop", "retention_value": value, "retention_unit": unit, "retention_auto": auto}
+
+    problems = []
+    s, preview = call("POST", f"{base}/preview", keeping("pp_keep", 90, "days", False))
+    shown = [p["name"] for p in ((preview or {}).get("retention") or {}).get("partitions") or []]
+    if s != 200 or shown != by_age or len(by_age) < 2:
+        problems.append(f"preview HTTP {s} retention={shown}, want {by_age}")
+    s, created = call("POST", f"{base}/", keeping("pp_keep", 90, "days", False))
+    keep_id = created.get("id")
+    s, run = call("POST", f"{base}/{keep_id}/run")
+    drop_run = (run or {}).get("drop_run") or {}
+    if drop_run.get("outcome") != "awaiting_confirmation" or target_partitions("pp_keep").split() != all_names:
+        problems.append(f"daily check without retention_auto must only report: drop_run={drop_run} partitions={target_partitions('pp_keep')!r}")
+    listed = next((item for item in call("GET", f"{base}/")[1].get("items", []) if item["id"] == keep_id), {})
+    if (listed.get("last_drop_run") or {}).get("outcome") != "awaiting_confirmation":
+        problems.append(f"list last_drop_run={listed.get('last_drop_run')}")
+    check("M9 保留預設需要確認：每日檢查只列出過期的分區，不刪除", problems)
+
+    # 確認的清單和資料表目前會被刪的不一樣（少一個）：拒絕，什麼都不刪。
+    s, b = call("POST", f"{base}/{keep_id}/drop-expired", {"partitions": by_age[:-1]})
+    refused = (s, b.get("code")) == (409, "expired_set_changed") and target_partitions("pp_keep").split() == all_names
+    s2, run = call("POST", f"{base}/{keep_id}/drop-expired", {"partitions": by_age})
+    left = target_partitions("pp_keep").split()
+    rows = target_sql(f"SELECT COUNT(*) FROM {DB}.pp_keep")
+    check("M10 確認刪除：清單不符時拒絕；相符時只刪那幾個分區，其餘資料不動",
+          [] if refused and s2 == 200 and run.get("outcome") == "executed" and left == all_names[len(by_age):] and rows == "1"
+          else [f"mismatch: HTTP {s} {b} | confirm: HTTP {s2} {run} | left={left} want {all_names[len(by_age):]} rows={rows}"])
+
+    # 開了自動刪除的策略：檢查時直接刪；正在寫入的分區與之後的分區一定留著。
+    s, created = call("POST", f"{base}/", keeping("pp_keepauto", 2, "partitions", True))
+    s2, run = call("POST", f"{base}/{created.get('id')}/run")
+    drop_run = (run or {}).get("drop_run") or {}
+    left = target_partitions("pp_keepauto").split()
+    check("M11 自動刪除：只留最近 2 個已結束的分區，正在寫入與之後的分區不受影響",
+          [] if s == 201 and s2 == 200 and drop_run.get("outcome") == "executed" and left == all_names[len(closed) - 2:] and target_sql(f"SELECT COUNT(*) FROM {DB}.pp_keepauto") == "1"
+          else [f"create HTTP {s} {created}; run HTTP {s2} drop_run={drop_run}; left={left} want {all_names[len(closed) - 2:]}"])
+
+    # 依自增主鍵分區的表，ID 沒有時間含義：不能用天數設定保留。
+    s, b = call("POST", f"{base}/preview", keeping("pp_id", 30, "days", False))
+    pid = next((item["id"] for item in call("GET", f"{base}/")[1].get("items", []) if item["table_name"] == "pp_id" and item["db_connection_id"] == connection_id), 0)
+    s2, b2 = call("PUT", f"{base}/{pid}", {"enabled": True, "lead_value": 1, "create_count": 2, "run_hour": 3, "retention_mode": "drop", "retention_value": 30, "retention_unit": "days", "retention_auto": False})
+    check("M12 自增主鍵分區表不能以天數設定保留，並說明改用分區數",
+          [] if s == 200 and (b.get("retention") or {}).get("reason_code") == "retention_days_needs_time_key" and (s2, b2.get("code")) == (422, "retention_days_needs_time_key")
+          else [f"preview HTTP {s} retention={b.get('retention')}; update HTTP {s2} {b2}"])
+
+    # ---- 換出：過期的分區換成獨立的資料表（資料保留），再移除分區。
+    target_sql(f"""DROP DATABASE IF EXISTS e2e_arch; CREATE DATABASE e2e_arch; USE {DB}; DROP TABLE IF EXISTS pp_ex, pp_exauto, pp_exbusy, pp_exbusy_{all_names[0]};
+        CREATE TABLE pp_ex LIKE pp_keepauto; INSERT INTO pp_ex (d) VALUES ('{month_start(-6)}'), ('{month_start(-6)}'), ('{month_start(-5)}'), ('{today}');
+        ALTER TABLE pp_ex REMOVE PARTITIONING; ALTER TABLE pp_ex PARTITION BY RANGE COLUMNS (d) ({keep_parts});
+        CREATE TABLE pp_exauto LIKE pp_ex; INSERT INTO pp_exauto (d) VALUES ('{month_start(-6)}'), ('{today}');
+        CREATE TABLE pp_exbusy LIKE pp_ex; INSERT INTO pp_exbusy (d) VALUES ('{month_start(-6)}');
+        CREATE TABLE pp_exbusy_{all_names[0]} (id INT PRIMARY KEY COMMENT 'someone else');""")
+
+    def exchanging(table, archive, auto):
+        return {**keeping(table, 90, "days", auto), "retention_mode": "exchange", "archive_database": archive}
+
+    problems = []
+    s, preview = call("POST", f"{base}/preview", exchanging("pp_ex", "", False))
+    retention = (preview or {}).get("retention") or {}
+    if s != 200 or [p.get("archive_table") for p in retention.get("partitions") or []] != [f"pp_ex_{name}" for name in by_age] or "EXCHANGE PARTITION" not in (retention.get("sql") or ""):
+        problems.append(f"preview HTTP {s} retention={retention}")
+    s, created = call("POST", f"{base}/", exchanging("pp_ex", "", False))
+    s2, run = call("POST", f"{base}/{created.get('id')}/drop-expired", {"partitions": by_age})
+    archived = target_sql(f"SELECT (SELECT COUNT(*) FROM {DB}.pp_ex_{by_age[0]}), (SELECT COUNT(*) FROM {DB}.pp_ex_{by_age[1]}), (SELECT COUNT(*) FROM {DB}.pp_ex)")
+    plain = target_sql(f"SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME = 'pp_ex_{by_age[0]}' AND PARTITION_NAME IS NOT NULL")
+    if s != 201 or s2 != 200 or run.get("outcome") != "executed" or run.get("reason_code") != "exchange" or target_partitions("pp_ex").split() != all_names[len(by_age):] or archived.split() != ["2", "1", "1"] or plain != "0":
+        problems.append(f"create HTTP {s}; confirm HTTP {s2} {run}; left={target_partitions('pp_ex')!r}; rows(archive1, archive2, source)={archived}; archive still partitioned={plain}")
+    check("M13 換出：確認後每個過期的分區變成一張獨立的資料表，資料一筆不少，分區從原表移除", problems)
+
+    problems = []
+    s, b = call("POST", f"{base}/preview", exchanging("pp_exauto", "e2e_no_such_db", False))
+    if s != 200 or (b.get("retention") or {}).get("reason_code") != "archive_database_missing":
+        problems.append(f"missing archive database: HTTP {s} {b.get('retention')}")
+    s, created = call("POST", f"{base}/", exchanging("pp_exauto", "e2e_arch", True))
+    s2, run = call("POST", f"{base}/{created.get('id')}/run")
+    drop_run = (run or {}).get("drop_run") or {}
+    moved = target_sql(f"SELECT (SELECT COUNT(*) FROM e2e_arch.pp_exauto_{by_age[0]}), (SELECT COUNT(*) FROM {DB}.pp_exauto)")
+    if s != 201 or s2 != 200 or drop_run.get("outcome") != "executed" or target_partitions("pp_exauto").split() != all_names[len(by_age):] or moved.split() != ["1", "1"]:
+        problems.append(f"create HTTP {s} {created}; run HTTP {s2} drop_run={drop_run}; left={target_partitions('pp_exauto')!r}; rows(archive, source)={moved}")
+    check("M14 自動換出到指定的歸檔資料庫；歸檔資料庫不存在時說明原因", problems)
+
+    # 歸檔用的名稱已經有一張別人的表，而分區裡還有資料：平台不能覆蓋也不能沿用，什麼都不做。
+    s, created = call("POST", f"{base}/", exchanging("pp_exbusy", "", True))
+    before = target_partitions("pp_exbusy")
+    s2, run = call("POST", f"{base}/{created.get('id')}/run")
+    drop_run = (run or {}).get("drop_run") or {}
+    check("M15 歸檔資料表名稱已被使用：停下並說明，原表與那張表都不動",
+          [] if s == 201 and drop_run.get("outcome") == "blocked" and drop_run.get("reason_code") == "archive_table_exists" and target_partitions("pp_exbusy") == before
+          and target_sql(f"SELECT COUNT(*) FROM {DB}.pp_exbusy") == "1" and target_sql(f"SELECT COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME = 'pp_exbusy_{all_names[0]}'") == "someone else"
+          else [f"create HTTP {s}; run HTTP {s2} drop_run={drop_run}; partitions {target_partitions('pp_exbusy')!r}"])
+    # MySQL 8.0：做過 INSTANT 欄位變更的表在整張表重建之前不能 EXCHANGE（錯誤 1731）。平台要事先說明，
+    # 不可以建了歸檔表才失敗；重建（OPTIMIZE）之後同一條策略要能直接換出。
+    target_sql(f"""USE {DB}; DROP TABLE IF EXISTS pp_exinstant; CREATE TABLE pp_exinstant LIKE pp_ex; INSERT INTO pp_exinstant (d) VALUES ('{month_start(-6)}'), ('{today}');
+        ALTER TABLE pp_exinstant REMOVE PARTITIONING; ALTER TABLE pp_exinstant PARTITION BY RANGE COLUMNS (d) ({keep_parts});
+        ALTER TABLE pp_exinstant ADD COLUMN note VARCHAR(20) NULL COMMENT 'n', ALGORITHM=INSTANT;""")
+    s, created = call("POST", f"{base}/", exchanging("pp_exinstant", "", True))
+    s2, run = call("POST", f"{base}/{created.get('id')}/run")
+    blocked = (run or {}).get("drop_run") or {}
+    leftovers = target_sql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{DB}' AND TABLE_NAME LIKE 'pp\\_exinstant\\_%'")
+    untouched = target_partitions("pp_exinstant").split() == all_names
+    target_sql(f"OPTIMIZE TABLE {DB}.pp_exinstant")
+    s3, run = call("POST", f"{base}/{created.get('id')}/run")
+    after = (run or {}).get("drop_run") or {}
+    check("M16 做過 INSTANT 欄位變更的表：換出前先說明要重建整張表，不留下歸檔表；重建後可以換出",
+          [] if s == 201 and blocked.get("outcome") == "blocked" and blocked.get("reason_code") == "instant_ddl_blocks_exchange" and leftovers == "0" and untouched
+          and after.get("outcome") == "executed" and target_partitions("pp_exinstant").split() == all_names[len(by_age):] and target_sql(f"SELECT COUNT(*) FROM {DB}.pp_exinstant_{by_age[0]}") == "1"
+          else [f"create HTTP {s}; first run HTTP {s2} drop_run={blocked}; leftover tables={leftovers}; untouched={untouched}; after OPTIMIZE HTTP {s3} drop_run={after}; left={target_partitions('pp_exinstant')!r}"])
+    target_sql("DROP DATABASE IF EXISTS e2e_arch")
+
+    # 人工提工單做同一件事時，執行計畫也要選原生：只切開空的 MAXVALUE 分區不搬動資料，交給 gh-ost 會白抄整張表。
+    sql = f"ALTER TABLE pp_max REORGANIZE PARTITION pmax INTO (PARTITION p{day(3):%Y%m%d} VALUES LESS THAN (TO_DAYS('{day(4)}')), PARTITION pmax VALUES LESS THAN MAXVALUE)"
+    s, b = create_ticket("M7 empty maxvalue split", "ddl", sql)
+    if s >= 300:
+        check("M7 工單：只切開空的 MAXVALUE 分區時，執行計畫選原生", [f"create HTTP {s} {b}"])
+    else:
+        no = b["ticket_no"]
+        if ticket_status(no) == "pending_review":
+            call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+        items = call("GET", f"/tickets/{no}/execution-plan")[1].get("items") or []
+        got = [(i.get("mode"), i.get("status"), (i.get("reasons") or {}).get("reason")) for i in items]
+        check("M7 工單：只切開空的 MAXVALUE 分區時，執行計畫選原生", [] if got == [("native", "confirmed", "partition_split_empty_maxvalue")] else [f"items={got}"])
+        if ticket_status(no) in ("pending_review", "pending_execution"):
+            call("POST", f"/tickets/{no}/reject", {"comment": "e2e cleanup"})
+    for item in call("GET", f"{base}/")[1].get("items", []):
+        if item["db_connection_id"] == connection_id and item["table_name"].startswith("pp_"):
+            call("DELETE", f"{base}/{item['id']}")
+
+
+GROUPS["M"] = group_m
+
+
+def group_t():
+    """工單詳情與執行進度。生產曾因為讀取工單詳情時把每一句的整份回滾語句都讀進記憶體而兩度當機：
+    詳情頁只需要回滾的狀態與大小；執行中的頁面只需要「進度」，不需要每次重抓所有 SQL。"""
+    # 每一句都要真的改到資料：沒有變動的語句不會進 binlog，也就沒有回滾語句可以產生。
+    stamp = int(time.time()) % 100000
+    sql = ";\n".join(f"UPDATE t_small SET v = {stamp + n} WHERE id = {n}" for n in (1, 2, 3))
+    s, b = create_ticket("T1 progress", "dml", sql)
+    if s >= 300:
+        check("T1 執行進度只回傳會變動的部分", [f"create HTTP {s} {b}"])
+        return
+    no = b["ticket_no"]
+    if ticket_status(no) == "pending_review":
+        call("POST", f"/tickets/{no}/approve", {"comment": "e2e"})
+    if ticket_status(no) == "pending_execution":
+        call("POST", f"/tickets/{no}/execute", {"comment": "e2e"})
+    wait_for(lambda: ticket_status(no) in ("completed", "failed"), 60)
+    ds, detail = call("GET", f"/tickets/{no}")
+    ps, progress = call("GET", f"/tickets/{no}/progress")
+    problems = []
+    executions = progress.get("executions") or []
+    if ps != 200 or progress.get("status") != detail["ticket"]["status"] or [e["id"] for e in executions] != [e["id"] for e in detail["executions"]]:
+        problems.append(f"progress HTTP {ps} status={progress.get('status')} executions={len(executions)}")
+    if any(e.get("sql_stmt") for e in executions) or [e["status"] for e in executions] != [e["status"] for e in detail["executions"]]:
+        problems.append("progress must carry each statement's status and no SQL text")
+    extra = set(progress) - {"status", "updated_at", "executions", "execution_rollbacks"}
+    if extra or len(json.dumps(progress)) >= len(json.dumps(detail)) / 2:
+        problems.append(f"progress is not the small answer it should be: extra keys {sorted(extra)}, {len(json.dumps(progress))} vs detail {len(json.dumps(detail))} bytes")
+    check("T1 執行進度只回傳會變動的部分（狀態、每句結果、回滾狀態），不含 SQL 本文", problems)
+
+    # 回滾語句仍然照常產生，也仍然拿得到：只是不再隨著詳情整批讀出。
+    wait_for(lambda: all(r.get("status") not in ("pending", "generating") for r in call("GET", f"/tickets/{no}/progress")[1].get("execution_rollbacks") or [{}]), 60)
+    rollbacks = call("GET", f"/tickets/{no}")[1].get("execution_rollbacks") or []
+    generated = [r for r in rollbacks if r.get("status") == "generated"]
+    ps, preview = call("GET", f"/tickets/{no}/rollbacks/preview")
+    items = (preview or {}).get("items") or []
+    first = items[0]["rollback"]["id"] if items else 0
+    ss, one = call("GET", f"/tickets/{no}/rollbacks/{first}/sql")
+    check("T2 回滾語句照常產生：清單只帶狀態與大小，逐句讀取時才拿到內容",
+          [] if len(generated) == 3 and all(r.get("rollback_sql_bytes") for r in generated) and ps == 200 and len(items) == 3 and not any("rollback_sql" in i for i in items)
+          and preview.get("max_ticket_sql_bytes", 0) > 0 and ss == 200 and "t_small" in (one.get("rollback_sql") or "") and one.get("truncated") is False and one.get("total_bytes") == items[0]["rollback"]["rollback_sql_bytes"]
+          else [f"rollbacks={[(r.get('status'), r.get('rollback_sql_bytes'), r.get('failure_message')) for r in rollbacks]}; preview HTTP {ps} items={len(items)} keys={sorted(items[0]) if items else None}; one HTTP {ss} {str(one)[:200]}"])
+    # 選取的語句仍然可以建立回滾工單（只讀選到的那一句）。
+    cs, created = call("POST", f"/tickets/{no}/rollbacks/create-ticket", {"rollback_ids": [first]})
+    new_no = (created.get("ticket") or created).get("ticket_no") if isinstance(created, dict) else None
+    new_sql = call("GET", f"/tickets/{new_no}")[1].get("ticket", {}).get("sql_content", "") if new_no else ""
+    check("T3 以選取的語句建立回滾工單：內容就是那一句的回滾語句", [] if cs in (200, 201) and "t_small" in new_sql else [f"HTTP {cs} {str(created)[:300]}"])
+    if new_no and ticket_status(new_no) in ("pending_review", "pending_execution"):
+        call("POST", f"/tickets/{new_no}/withdraw", {"reason": "e2e cleanup"})
+
+    # 沒有改到任何資料的語句：不是「回滾產生失敗」，而是沒有東西需要回滾。
+    current = target_sql(f"SELECT v FROM {DB}.t_small WHERE id = 1")
+    s, b = create_ticket("T4 no change", "dml", f"UPDATE t_small SET v = {current} WHERE id = 1")
+    no2 = b.get("ticket_no")
+    if s < 300:
+        if ticket_status(no2) == "pending_review":
+            call("POST", f"/tickets/{no2}/approve", {"comment": "e2e"})
+        if ticket_status(no2) == "pending_execution":
+            call("POST", f"/tickets/{no2}/execute", {"comment": "e2e"})
+        wait_for(lambda: ticket_status(no2) in ("completed", "failed"), 60)
+        wait_for(lambda: all(r.get("status") != "generating" for r in call("GET", f"/tickets/{no2}/progress")[1].get("execution_rollbacks") or [{"status": "generating"}]), 30)
+    states = [(r.get("status"), r.get("failure_message")) for r in (call("GET", f"/tickets/{no2}")[1].get("execution_rollbacks") or [])] if s < 300 else []
+    check("T4 沒有資料變動的語句：回滾狀態是「沒有資料變動」，不是原因空白的失敗", [] if states == [("no_changes", None)] else [f"create HTTP {s}; rollback states={states}"])
+
+
+GROUPS["T"] = group_t
+
+
+def group_q():
+    """後台手動授予查詢權限：一次替多個對象、多個範圍建立規則。全部成功或全部不建立；
+    對象已經有的規則跳過並回報，不重複授予。"""
+    base = "/users/query-access-rules"
+    me = next((u["id"] for u in call("GET", "/users")[1].get("users", []) if u["username"] == os.environ.get("MAESTRO_E2E_USER", "")), 0)
+    tag = f"e2e_q_{int(time.time())}"
+    tables = [f"{tag}_a", f"{tag}_b", f"{tag}_c"]
+
+    def batch(subjects, names):
+        return call("POST", f"{base}/batch", {"subject_type": "user", "subject_ids": subjects, "effect": "allow", "duration_minutes": 1440,
+                                              "scopes": [{"connection_id": connection_id, "database_pattern": DB, "table_patterns": names}]})
+
+    def mine():
+        return [r for r in call("GET", base)[1].get("rules", []) if r["table_pattern"].startswith(tag) and not r.get("revoked_at")]
+
+    s, b = batch([me], tables[:2])
+    check("Q1 一次建立多條規則：一個對象、兩張表建立兩條", [] if s == 201 and len(b.get("created") or []) == 2 and not b.get("skipped") and len(mine()) == 2
+          else [f"HTTP {s} {str(b)[:300]} listed={len(mine())}"])
+    s, b = batch([me], tables)
+    check("Q2 對象已經有的規則跳過並回報，只建立新的那一條",
+          [] if s == 201 and [r["table_pattern"] for r in b.get("created") or []] == tables[2:] and sorted(r["table_pattern"] for r in b.get("skipped") or []) == tables[:2] and len(mine()) == 3
+          else [f"HTTP {s} created={[r['table_pattern'] for r in b.get('created') or []]} skipped={[r['table_pattern'] for r in b.get('skipped') or []]} listed={len(mine())}"])
+    # 其中一個對象不存在：整批都不建立，並指出是哪一個。
+    s, b = batch([me, 99999999], [f"{tag}_x"])
+    s2, b2 = batch([me], [f"{tag}_n{i}" for i in range(201)])
+    check("Q3 任何一條不合法就整批不建立並說明原因；超過 200 條時說明上限",
+          [] if (s, b.get("code")) == (422, "invalid_rule") and "Nothing was created" in b.get("error", "") and (s2, b2.get("code")) == (422, "too_many_rules") and "200" in b2.get("error", "") and len(mine()) == 3
+          else [f"invalid: {s} {b}; too many: {s2} {str(b2)[:200]}; listed={len(mine())}"])
+    for rule in mine():
+        call("POST", f"{base}/{rule['id']}/revoke")
+
+
+GROUPS["Q"] = group_q
+
+
+def group_l():
+    """Cloudflare 登入改在平台設定頁設定（與 Authentik 相同）：開啟時欄位不齊要擋下並說明；
+    設定好之後登入頁出現 Cloudflare；關閉後消失。結束時把設定還原。"""
+    s, original = call("GET", "/settings/")
+    if s != 200:
+        check("L1 Cloudflare 登入可在設定頁開啟與關閉", [f"GET /settings HTTP {s}"])
+        return
+
+    def providers():
+        return [p.get("key") for p in call("GET", "/auth/sso/providers")[1].get("providers") or []]
+
+    def put(**fields):
+        body = {k: v for k, v in original.items() if not k.endswith("_secret")}
+        body.update(fields)
+        return call("PATCH", "/settings/", body)
+
+    problems = []
+    try:
+        s, b = put(sso_cloudflare_enabled=True, sso_cloudflare_issuer_url="", sso_cloudflare_client_id="e2e", sso_cloudflare_redirect_url="https://dbre.example.com/api/auth/sso/callback")
+        if s != 422 or "sso_cloudflare_issuer_url" not in (b.get("error") or ""):
+            problems.append(f"enabling without an issuer: HTTP {s} {b}")
+        s, b = put(sso_cloudflare_enabled=True, sso_cloudflare_display_name="E2E Cloudflare", sso_cloudflare_issuer_url="https://e2e.cloudflareaccess.com/cdn-cgi/access/sso/oidc/e2e",
+                   sso_cloudflare_client_id="e2e-client", sso_cloudflare_client_secret="e2e-secret", sso_cloudflare_redirect_url="https://dbre.example.com/api/auth/sso/callback")
+        listed = call("GET", "/auth/sso/providers")[1].get("providers") or []
+        cloudflare = next((p for p in listed if p.get("key") == "cloudflare"), {})
+        if s != 200 or b.get("sso_cloudflare_client_secret") or not b.get("sso_cloudflare_client_secret_configured") or cloudflare.get("display_name") != "E2E Cloudflare":
+            problems.append(f"enable: HTTP {s} secret_returned={bool(b.get('sso_cloudflare_client_secret'))} configured={b.get('sso_cloudflare_client_secret_configured')} providers={listed}")
+        s, b = put(sso_cloudflare_enabled=False)
+        if s != 200 or "cloudflare" in providers():
+            problems.append(f"disable: HTTP {s} providers={providers()}")
+    finally:
+        put(**{k: original.get(k) for k in original if k.startswith("sso_cloudflare_") and not k.endswith("_secret")})
+    check("L1 Cloudflare 登入在設定頁開啟與關閉；欄位不齊時擋下並說明；密鑰不會回傳", problems)
+
+
+GROUPS["L"] = group_l
+
+
 def main():
     login()
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U,M,T,Q,L").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

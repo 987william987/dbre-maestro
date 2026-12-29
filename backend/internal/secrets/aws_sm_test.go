@@ -37,13 +37,17 @@ func TestResolveApplicationSecretsAppliesRequiredValues(t *testing.T) {
 		"DB_DSN": "maestro_app:secret@tcp(db.example.com:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
 		"MIGRATION_DSN": "root:secret@tcp(db.example.com:3306)/maestro?parseTime=true&charset=utf8mb4&loc=UTC",
 		"DBRE_ENCRYPTION_KEY": "` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `",
-		"JWT_SECRET": "jwt-secret"
+		"JWT_SECRET": "jwt-secret",
+		"SSO_CLOUDFLARE_CLIENT_SECRET": "cloudflare-secret"
 	}`
 
 	if err := ResolveApplicationSecrets(context.Background(), cfg, fakeSecretGetter{secret: secret}); err != nil {
 		t.Fatalf("ResolveApplicationSecrets() error = %v", err)
 	}
 
+	if cfg.CloudflareSSO.ClientSecret != "cloudflare-secret" {
+		t.Fatal("cloudflare client secret was not applied")
+	}
 	if cfg.DBDSN == "" {
 		t.Fatal("DBDSN was not applied")
 	}

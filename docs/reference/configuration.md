@@ -52,8 +52,11 @@ Docker Compose 已將 `MFA_ENFORCEMENT` 映射到 app container；部署環境�
 | `LARK_OAUTH_SCOPES` | Lark OAuth 授權 URL 顯式要求的 scopes，逗號分隔 | `directory:employee.base.enterprise_email:read` |
 | `LARK_OAUTH_REQUIRE_ENTERPRISE_EMAIL` | Lark OAuth 是否要求企業信箱 | `true` |
 | `LARK_OAUTH_ENTERPRISE_EMAIL_DOMAINS` | 允許登入的企業信箱 domain，逗號分隔 | `example.com` |
+| `SSO_OIDC_ENABLED`、`SSO_OIDC_ISSUER_URL`、`SSO_OIDC_CLIENT_ID`、`SSO_OIDC_CLIENT_SECRET`、`SSO_OIDC_REDIRECT_URL`、`SSO_OIDC_DISPLAY_NAME`、`SSO_OIDC_SCOPES`、`SSO_OIDC_TRUST_MFA` | OIDC SSO（Authentik）瀏覽器登入。逐欄位優先於 Settings 頁：有設定的欄位在設定頁唯讀，其餘由設定頁管理。規則見 `auth-and-sessions.md`「登入設定：環境變數優先於設定頁」 | 無，未設定即由設定頁管理 |
 | `SSO_OIDC_BEARER_ISSUER_URL` | 接受 IdP 簽發的 OIDC token 作為 Bearer（CLI 用途）的 issuer，須與 discovery `issuer` 完全相同；細節見 `auth-and-sessions.md` | 無，未設定即關閉 |
 | `SSO_OIDC_BEARER_AUDIENCES` | 上述 token 允許的 client id，逗號分隔；與 issuer 必須同時設定 | 無 |
+| `SSO_CLOUDFLARE_ENABLED`、`SSO_CLOUDFLARE_ISSUER_URL`、`SSO_CLOUDFLARE_CLIENT_ID`、`SSO_CLOUDFLARE_CLIENT_SECRET`、`SSO_CLOUDFLARE_REDIRECT_URL` | 與既有 SSO 並存的 Cloudflare 瀏覽器登入。逐欄位優先於 Settings 頁：有設定的欄位在設定頁唯讀，其餘由設定頁管理。規則見 `auth-and-sessions.md`「登入設定：環境變數優先於設定頁」 | 無，未設定即關閉 |
+| `SSO_CLOUDFLARE_BEARER_ISSUER_URL`、`SSO_CLOUDFLARE_BEARER_AUDIENCES` | 接受 Cloudflare 簽發的 CLI token；兩者必須同時設定 | 無，未設定即關閉 |
 | `REFRESH_COOKIE_SECURE` | 非 production 環境強制 refresh cookie Secure | production 永遠強制 Secure |
 | `DB_CONNECTION_HOST_POLICY_ENFORCEMENT` | DB Connection host policy 模式 | `off`；可設 `warn` 或 `enforce` |
 | `DB_CONNECTION_HOST_ALLOWLIST` | 允許的 DB/Redis host pattern，逗號分隔 | 無；例如 `*.rds.amazonaws.com,*.cache.amazonaws.com` |
@@ -85,7 +88,7 @@ Secret JSON 至少需要：
 }
 ```
 
-`SLOW_QUERY_DSN` 選填，啟用慢查詢治理時才需要（測試環境 database 改為 `testnet_dbms`）。它和其他 secret 一樣先讀環境變數；`AWS_SM_ENABLE=true` 時，payload 中非空的 `SLOW_QUERY_DSN` 會覆蓋環境變數，省略或空字串則保留環境變數的值。`MIGRATION_DSN` 可省略；省略時會 fallback 到 `DB_DSN`。正式環境建議提供獨立 migration DSN。
+`SLOW_QUERY_DSN` 選填，啟用慢查詢治理時才需要（測試環境 database 改為 `testnet_dbms`）。它和其他 secret 一樣先讀環境變數；`AWS_SM_ENABLE=true` 時，payload 中非空的 `SLOW_QUERY_DSN` 會覆蓋環境變數，省略或空字串則保留環境變數的值。`SSO_CLOUDFLARE_CLIENT_SECRET` 選填，規則相同，啟用 Cloudflare 登入時才需要。`MIGRATION_DSN` 可省略；省略時會 fallback 到 `DB_DSN`。正式環境建議提供獨立 migration DSN。
 
 DB pool 參數不是 secret，仍由 env / ConfigMap / values 管理。
 

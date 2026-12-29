@@ -292,6 +292,21 @@ func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*model.User, e
 	return &u, err
 }
 
+// FindByExactEmail is GetByEmail without the looseness of the column collation,
+// which treats accented and plain letters as equal. Logins that trust nothing
+// but the address use it. Letter case is still ignored.
+func (r *UserRepo) FindByExactEmail(ctx context.Context, email string) (*model.User, error) {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return nil, nil
+	}
+	user, err := r.GetByEmail(ctx, email)
+	if err != nil || user == nil || !strings.EqualFold(strings.TrimSpace(user.Email), email) {
+		return nil, err
+	}
+	return user, nil
+}
+
 func (r *UserRepo) ListByIDs(ctx context.Context, ids []uint64) ([]model.User, error) {
 	if len(ids) == 0 {
 		return []model.User{}, nil

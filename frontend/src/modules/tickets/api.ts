@@ -213,11 +213,13 @@ export type ChangePlanContinuation = {
   sql_blocks: NonNullable<ChangePlanPayload['sql_blocks']>
 }
 
+/** One statement's rollback in the dialog: what it is and how big. Its SQL is fetched with getRollbackSQL. */
 export type RollbackPreviewItem = {
   rollback: TicketExecutionRollback
   original_sql: string
-  rollback_sql: string
 }
+
+export type RollbackSQLPreview = { rollback_sql: string; truncated: boolean; total_bytes: number }
 
 type ListTicketsParams = {
   status?: TicketStatus
@@ -459,10 +461,35 @@ export function tuneOnlineDDL(ticketRef: string | number, executionID: number, v
   return apiClient.patch<OnlineDDLRun>(`/tickets/${ticketRef}/executions/${executionID}/online-ddl/runtime-parameters`, { version, parameters })
 }
 
+export type TicketProgress = {
+  status: TicketDetail['ticket']['status']
+  updated_at: string
+  /** Execution rows without their SQL text (sql_stmt is empty). */
+  executions: TicketDetail['executions']
+  execution_rollbacks: TicketDetail['execution_rollbacks']
+}
+
+/** What changes while a ticket executes. Far smaller than the full detail, which repeats every statement's SQL. */
+export async function getTicketProgress(ticketRef: string | number): Promise<TicketProgress> {
+  const response = await apiClient.get<TicketProgress>(`/tickets/${ticketRef}/progress`)
+  return {
+    ...response,
+    executions: Array.isArray(response.executions) ? response.executions : [],
+    execution_rollbacks: Array.isArray(response.execution_rollbacks) ? response.execution_rollbacks : [],
+  }
+}
+
 export async function previewRollbackTicket(ticketRef: string | number) {
-  return apiClient.get<{ items: RollbackPreviewItem[] }>(`/tickets/${ticketRef}/rollbacks/preview`).then((response) => ({
+  return apiClient.get<{ items: RollbackPreviewItem[]; max_ticket_sql_bytes?: number }>(`/tickets/${ticketRef}/rollbacks/preview`).then((response) => ({
     items: Array.isArray(response.items) ? response.items : [],
+    // How much rollback SQL one ticket can hold; 0 when the server does not say.
+    max_ticket_sql_bytes: typeof response.max_ticket_sql_bytes === 'number' ? response.max_ticket_sql_bytes : 0,
   }))
+}
+
+/** The rollback SQL of one statement; long SQL comes back cut (truncated) with its full size. */
+export function getRollbackSQL(ticketRef: string | number, rollbackID: number) {
+  return apiClient.get<RollbackSQLPreview>(`/tickets/${ticketRef}/rollbacks/${rollbackID}/sql`)
 }
 
 export async function createRollbackTicket(ticketRef: string | number, rollbackIDs: number[]) {

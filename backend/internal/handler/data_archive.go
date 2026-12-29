@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -114,7 +115,12 @@ func writeDataArchiveFailure(w http.ResponseWriter, err error, message string) {
 		dataArchiveError(w, status, "metadata_query_failed", refusal)
 		return
 	}
-	dataArchiveError(w, http.StatusBadGateway, "metadata_query_failed", message)
+	if status, code, refusal, ok := connectFailure(nil, model.DBCredentialRoleReadonly, err); ok {
+		dataArchiveError(w, status, code, refusal)
+		return
+	}
+	slog.Warn("data archive target query failed", "err", err)
+	dataArchiveError(w, http.StatusInternalServerError, "metadata_query_failed", message)
 }
 
 // GET /dba-tools/data-archive/readiness
@@ -204,7 +210,16 @@ func (h *DataArchiveHandler) openScoped(w http.ResponseWriter, r *http.Request, 
 	}
 	db, err := h.openReadonly(r.Context(), h.resolver, connection)
 	if err != nil {
-		dataArchiveError(w, http.StatusUnprocessableEntity, "connection_unavailable", side+" readonly connection is unavailable")
+		if status, code, message, ok := connectFailure(connection, model.DBCredentialRoleReadonly, err); ok {
+			dataArchiveError(w, status, code, message)
+			return nil, false
+		}
+		if status, message, ok := targetRefusal(err); ok {
+			dataArchiveError(w, status, "connection_unavailable", message)
+			return nil, false
+		}
+		slog.Warn("open data archive connection failed", "connection_id", connection.ID, "side", side, "err", err)
+		dataArchiveError(w, http.StatusUnprocessableEntity, "connection_unavailable", side+` readonly connection is unavailable: the read-only account of connection "`+connection.Name+`" could not be used. Ask a DBA to check it on the Database Connections page.`)
 		return nil, false
 	}
 	return &scopedArchiveConnection{connection: connection, db: db}, true

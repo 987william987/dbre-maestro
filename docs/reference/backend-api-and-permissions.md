@@ -86,13 +86,18 @@
 
 ### 錯誤回覆的狀態碼
 
-`5xx` 只用在平台自己出問題，或平台解釋不了的失敗（中繼資料庫錯誤、目標資料庫連不上）。呼叫端可以自行處理的情況回 `4xx`，並在 `error` 說明原因與下一步：
+`5xx` 只用在平台自己出問題，或平台解釋不了的失敗（例如中繼資料庫錯誤）。呼叫端可以自行處理的情況回 `4xx`，並在 `error` 說明原因與下一步：
 
 - **目標資料庫說物件不存在或沒有權限**：SQL Editor Metadata（表清單、欄位、表定義）與遮罩白名單的 metadata 讀取，資料庫／schema／表不存在（MySQL 1049／1051／1146，PostgreSQL `3D000`／`3F000`／`42P01`）回 `404`；平台的唯讀帳號沒有權限（MySQL 1044／1142／1143，PostgreSQL `42501`）回 `403`；逾時或請求被取消回 `408`；Redis 連線查表定義回 `422`。
 - **名稱重複**：建立或修改遮罩規則、遮罩白名單、Redis 敏感 key 前綴、DB 連線、權限群組，以及修改使用者的 username／email，與既有資料衝突時回 `409`。DB 連線的名稱只在未刪除的連線之間不可重複，已刪除的連線不佔用名稱。
 - **匯出下載**：見 [tickets](tickets.md) 的 Export Download。
 - **資料歸檔的表清單**：資料庫名稱不合法回 `400`。
-- **DBA 工具對目標庫的操作**（資料表結構匯出與同步預覽、DDL 統計預熱、資料歸檔預覽、Binlog 匯出、連線階段的取消／終止）：目標庫回報資料庫或表不存在回 `404`、帳號沒有權限回 `403`，訊息帶出目標庫的原文；資料歸檔的 WHERE 在目標庫執行時被拒回 `422`（`statement_rejected`）；目標庫沒開 binlog 回 `422`；要終止的連線已經結束回 `409`。目標庫連不上仍是 `502`。
+- **平台用不了的連線**（SQL 編輯器查詢與管理員模式、資產樹與物件搜尋、送審的 SQL 審查、資料表結構、資料歸檔、Binlog 匯出、連線階段、DDL 統計預熱）一律分成兩種，回應帶 `code`，訊息寫出連線名稱與下一步，不帶撥接的位址（完整錯誤寫在 log）：
+  - `424 target_unreachable`：連不上目標庫（連線被拒、沒有回應、主機名解析不到、連線中斷）。平台本身正常，所以不是 `5xx`；`502`／`503`／`504` 保留給 ingress 在平台本身無法服務時使用，前端看到這三個代碼會提示「服務暫時無法使用」。
+  - `422 target_account_rejected`：目標庫拒絕平台的帳號或 TLS 設定（密碼錯、來源主機不被允許、帳號鎖定或密碼過期）。重試不會好，要 DBA 到資料庫連線頁修正。
+  - SQL 審查與連線測試本來就是回報結果（`200`），原因寫在各自的結果裡；連線測試逐個帳號說明是連不上還是被拒。
+  - 這些入口解釋不了的失敗回 `500` 並記錄原因，不再回 `502`。
+- **DBA 工具對目標庫的操作**（資料表結構匯出與同步預覽、DDL 統計預熱、資料歸檔預覽、Binlog 匯出、連線階段的取消／終止）：目標庫回報資料庫或表不存在回 `404`、帳號沒有權限回 `403`，訊息帶出目標庫的原文；資料歸檔的 WHERE 在目標庫執行時被拒回 `422`（`statement_rejected`）；目標庫沒開 binlog 回 `422`；要終止的連線已經結束回 `409`。
 - **PostgreSQL 的 Metadata 搜尋索引**：唯讀帳號連不進去的資料庫會被略過並列在 `skipped_databases`，其餘資料庫照常回傳；全部都讀不到時才回錯誤。
 - **用戶端自行中斷的請求**：瀏覽器取消仍在進行的請求（例如自動重新整理的頁面取消上一次請求）時，handler 可能已經寫出 `5xx`；request log 把這種請求記為 `499`，不算伺服器錯誤。
 
@@ -116,6 +121,7 @@
 | `GET /api/tickets` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；篩選參數 `status`、`type`、`ticket_no`、`title`、`submitter`、`db_connection`（連線名稱模糊比對）、`database`（資料庫名稱模糊比對）、`from`、`to` |
 | `GET /api/tickets/workflow-dashboard-summary` | `requireTicketsRead` | 回傳目前使用者可見的 workflow dashboard 聚合資料 |
 | `GET /api/tickets/{id}` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；DDL detail 同時回傳 `online_ddl_runs`、不含 secret 的 mode enablement，以及 `online_ddl_eligible_execution_ids`（可用 gh-ost／pt-osc 的語句，僅單句 `ALTER TABLE`，與 dry run／執行共用 parser） |
+| `GET /api/tickets/{id}/progress` | `tickets.read` + 與詳情相同的可見性檢查。只回傳執行期間會變動的部分：`status`、`updated_at`、`executions`（不含 `sql_stmt`）、`execution_rollbacks`（狀態、筆數、大小，不含回滾語句）。執行中的 DML 工單詳情頁以它更新畫面 |
 | `GET /api/tickets/connections` | `requireTicketsApply` | DB 清單再受 DB Scope 過濾 |
 | `GET /api/tickets/connections/{id}/databases` | `requireTicketsApply` | 目標 DB 或 Redis DB index 選單 |
 | `POST /api/tickets/review` | `requireTicketsApply` | SQL / Redis review、parser、policy、validation。MySQL DDL 的影子表驗證結果會保留 5 分鐘（最多 200 筆，存在單一 app 行程的記憶體中）：審查後直接送單、或重複審查相同內容時重用，不再重建影子表（分區多的表建影子表需數秒）。只有連線、資料庫、語句、審查規則、metadata 快照中的表統計，以及目標資料庫各表的定義時間（`information_schema.TABLES.CREATE_TIME`）都相同時才重用；含錯誤的結果、跨資料庫的語句、讀不到目標庫時不重用。重用時 log `mysql ddl shadow validation reused` |
@@ -148,7 +154,8 @@
 | `POST /api/tickets/{id}/executions/{executionID}/online-ddl/resume` | `requireTicketsExecute` | handler 重驗 `can_execute`、DB Scope與 execution owner |
 | `POST /api/tickets/{id}/executions/{executionID}/online-ddl/cancel` | `requireTicketsExecute` | handler 仍會重驗 `can_stop` 與 DB Scope |
 | `PATCH /api/tickets/{id}/executions/{executionID}/online-ddl/runtime-parameters` | `requireTicketsExecute` | handler 重驗 `can_execute`、DB Scope與 execution owner；只接受 typed patch + OCC version |
-| `GET /api/tickets/{id}/rollbacks/preview` | `requireTicketsApply` | 預覽已產生的 MySQL DML rollback SQL |
+| `GET /api/tickets/{id}/rollbacks/preview` | `requireTicketsApply` | 列出已產生 MySQL DML rollback 的語句（狀態、語句數、大小、原始 SQL），**不含 rollback SQL 本文**；另回傳 `max_ticket_sql_bytes`（一張回滾工單可容納的上限） |
+| `GET /api/tickets/{id}/rollbacks/{rollbackID}/sql` | `requireTicketsApply` | 單一語句的 rollback SQL：`rollback_sql`（最多約 256 KB，於換行處截斷）、`truncated`、`total_bytes` |
 | `POST /api/tickets/{id}/rollbacks/create-ticket` | `requireTicketsApply` | 用選定 rollback SQL 建立新的 DML ticket |
 | `POST /api/tickets/{id}/rollbacks/{rollbackID}/create-ticket` | `requireTicketsApply` | legacy 單筆 rollback ticket 建立 API |
 | `POST /api/tickets/{id}/retry-workflow-resolution` | `requireSettingsWrite` | 重試單一需要管理員處理的 workflow resolution |
@@ -279,6 +286,7 @@ Table Schema Management 已啟用 readonly metadata、Schema Export、Sync Previ
 
 | API | Gate |
 |---|---|
+| `/api/dba-tools/partition-policies/*` | `partition_policies.read`（清單、執行紀錄）／`partition_policies.manage`（預覽、建立、修改、刪除、立刻檢查、確認刪除過期分區）+ 該連線的 DB Scope。平台以讀寫帳號直接執行 `ALTER TABLE`，不經過工單。見 [分區策略](partition-policies.md) |
 | `GET /api/dba-tools/data-archive/readiness` | `data_archive.read`；回傳 `enabled`（`data_archive_enabled` 旗標）與 `tool`（pt-archiver 是否可用與版本）；不回傳 binary path 或 raw output；pt-archiver 版本同樣取自 image build 時寫入的 `PERCONA_TOOLKIT_VERSION`，不在請求中啟動工具 |
 | `GET /api/dba-tools/data-archive/connections`、`/connections/{connectionID}/databases`、`/connections/{connectionID}/tables?database=`、`/connections/{connectionID}/indexes?database=&table=` | `data_archive.read` + DB Scope；任務表單用的 MySQL metadata（不需 Table Schema 權限）；indexes 回傳各 index 是否 unique 與欄位 |
 | `POST /api/dba-tools/data-archive/preview` | `data_archive.execute` + source（跨實例時含 dest）DB Scope；功能旗標關閉或 pt-archiver 不可用回 409。以 readonly credential 檢查 MySQL 8.0、PK、WHERE 標準化與 dest 相容性，以 readwrite credential 執行 `pt-archiver --dry-run`，回傳標準化條件、dry-run 語句、第一批 SELECT 的 EXPLAIN、整體預估列數與 10 分鐘一次性 token；驗證失敗回 422 與 stable code。帶 `task_id` 時為修改既有任務：dest 未變更不要求為空；dest 已被其他任務佔用回 `dest_owned` |
@@ -396,12 +404,20 @@ Lark 卡片 overflow 選單（value `{"action":"slow_query_status","pattern_hash
 | `GET /api/users/db-connections` | `requireUsersRead` |
 | `GET /api/users/query-access-rules` | `requireUsersRead` |
 | `POST /api/users/query-access-rules` | `requireUsersWrite` |
+| `POST /api/users/query-access-rules/batch` | `requireUsersWrite`。一次替多個對象、多個範圍建立手動規則，見下方說明 |
 | `PUT /api/users/query-access-rules/{id}` | `requireUsersWrite` |
 | `POST /api/users/query-access-rules/{id}/revoke` | `requireUsersWrite` |
 | `POST /api/users` | `requireUsersWrite` |
 | `GET /api/users/{id}` | `requireUsersRead` |
 | `PATCH /api/users/{id}` | `requireUsersWrite` |
 | `DELETE /api/users/{id}` | `requireUsersWrite` |
+
+`POST /api/users/query-access-rules/batch`：body 為 `subject_type`、`subject_ids`、`effect`、`duration_minutes`、`scopes`（每筆 `connection_id`、`database_pattern`、`table_patterns`；沒有列出資料表代表全部）。每個「對象 × 範圍 × 資料表」建立一條規則。
+
+- 全部成功或全部不建立：任何一個對象不存在或沒有該連線的 DB Scope 時回 `422 invalid_rule`，訊息指出是哪個對象與連線。
+- 一次最多 200 條，超過回 `422 too_many_rules`。
+- 對象已經持有的規則（同連線、資料庫、資料表、效果，未撤銷且未過期）不重複建立，列在回應的 `skipped`；新建立的在 `created`。
+- 每條建立的規則各寫一筆 `query_access_rule_create` 稽核紀錄。
 | `POST /api/users/{id}/memberships` | `requireUsersWrite` |
 | `DELETE /api/users/{id}/memberships/{group}` | `requireUsersWrite` |
 | `POST /api/users/{id}/permissions` | `requireUsersWrite` |

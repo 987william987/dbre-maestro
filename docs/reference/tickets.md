@@ -276,8 +276,10 @@ DML ticket execution 成功後，平台可依 Settings 嘗試產生 MySQL rollba
 - 只支援 MySQL DML
 - DDL、Redis、PostgreSQL 目前不產生 rollback SQL
 - rollback generation 失敗不會阻塞原 ticket execution
-- Ticket Detail 右上角 `Rollback` 會載入所有已產生的 rollback SQL
-- 使用者可以選全部或部分 rollback SQL 建立新的 DML ticket
+- 沒有改到任何資料的語句（影響 0 列）不產生 rollback SQL，狀態為 `no_changes`（畫面顯示「沒有資料變動」），不是失敗
+- Ticket Detail 與 `/progress` 只帶每句 rollback 的狀態、語句數與大小，不讀取 rollback SQL 本文（單句可達數 MB，整張工單可達數 GB）
+- Ticket Detail 右上角 `Rollback` 列出已產生 rollback 的語句與大小；按「顯示回滾 SQL」才讀取那一句（`GET /tickets/{id}/rollbacks/{rollbackID}/sql`），超過 256 KB 只顯示開頭並標示完整大小
+- 使用者可以選全部或部分語句建立新的 DML ticket；所選 rollback SQL 合計超過 15 MB（`tickets.sql_content` 為 MEDIUMTEXT）時回 `422 rollback_ticket_too_large`，需分成多張回滾工單。合計超過上限時畫面預設不勾選任何語句
 - 新 rollback ticket 仍會重新走 Workflow Rules、通知與 audit log
 
 Rollback records 會出現在 Ticket Detail 的 Statement Results。可見狀態包含 `Unavailable`、`Generating`、`Generated`、`Generation Failed`、`Ticket Created`。

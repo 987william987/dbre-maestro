@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -95,7 +96,7 @@ func (h *TableSchemaHandler) Databases(w http.ResponseWriter, r *http.Request) {
 	defer db.Close()
 	items, err := tableschema.ListDatabases(r.Context(), db)
 	if err != nil {
-		tableSchemaError(w, http.StatusBadGateway, tableschema.ErrorMetadataQueryFailed, "read MySQL databases failed")
+		writeTableSchemaMetadataError(w, err, "read MySQL databases failed")
 		return
 	}
 	jsonOK(w, map[string]any{"items": items})
@@ -159,7 +160,7 @@ func (h *TableSchemaHandler) openScopedMySQLID(w http.ResponseWriter, r *http.Re
 	}
 	db, err := h.open(r.Context(), h.connections, connection)
 	if err != nil {
-		tableSchemaError(w, http.StatusUnprocessableEntity, tableschema.ErrorConnectionUnavailable, "readonly connection is unavailable")
+		writeTableSchemaOpenError(w, connection, model.DBCredentialRoleReadonly, err, "readonly connection is unavailable")
 		return nil, false
 	}
 	return db, true
@@ -174,7 +175,26 @@ func writeTableSchemaMetadataError(w http.ResponseWriter, err error, message str
 		tableSchemaError(w, status, tableschema.ErrorMetadataQueryFailed, refusal)
 		return
 	}
-	tableSchemaError(w, http.StatusBadGateway, tableschema.ErrorMetadataQueryFailed, message)
+	if status, code, refusal, ok := connectFailure(nil, model.DBCredentialRoleReadonly, err); ok {
+		tableSchemaError(w, status, tableschema.ErrorCode(code), refusal)
+		return
+	}
+	slog.Warn("table schema metadata query failed", "err", err)
+	tableSchemaError(w, http.StatusInternalServerError, tableschema.ErrorMetadataQueryFailed, message)
+}
+
+// writeTableSchemaOpenError answers a connection that could not be opened: why, and who can fix it.
+func writeTableSchemaOpenError(w http.ResponseWriter, connection *model.DBConnection, role string, err error, fallback string) {
+	if status, code, message, ok := connectFailure(connection, role, err); ok {
+		tableSchemaError(w, status, tableschema.ErrorCode(code), message)
+		return
+	}
+	if status, message, ok := targetRefusal(err); ok {
+		tableSchemaError(w, status, tableschema.ErrorConnectionUnavailable, message)
+		return
+	}
+	slog.Warn("open table schema connection failed", "connection_id", connection.ID, "role", role, "err", err)
+	tableSchemaError(w, http.StatusUnprocessableEntity, tableschema.ErrorConnectionUnavailable, fallback+`: the `+credentialRoleLabel(role)+` account of connection "`+connection.Name+`" could not be used. Ask a DBA to check it on the Database Connections page.`)
 }
 
 func (h *TableSchemaHandler) ExportPreview(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +274,12 @@ func writeTableSchemaExportError(w http.ResponseWriter, err error, code tablesch
 		tableSchemaError(w, status, code, refusal)
 		return
 	}
-	tableSchemaError(w, http.StatusBadGateway, code, "read or transform table schema failed")
+	if status, connectCode, refusal, ok := connectFailure(nil, model.DBCredentialRoleReadonly, err); ok {
+		tableSchemaError(w, status, tableschema.ErrorCode(connectCode), refusal)
+		return
+	}
+	slog.Warn("table schema export failed", "err", err)
+	tableSchemaError(w, http.StatusInternalServerError, code, "read or transform table schema failed")
 }
 
 func tableSchemaExportErrorCode(err error) tableschema.ErrorCode {
@@ -392,7 +417,7 @@ func (h *TableSchemaHandler) openScopedTargetMySQL(w http.ResponseWriter, r *htt
 	}
 	db, err := h.openRW(r.Context(), h.connections, connection)
 	if err != nil {
-		tableSchemaError(w, http.StatusUnprocessableEntity, tableschema.ErrorConnectionUnavailable, "target readwrite connection is unavailable")
+		writeTableSchemaOpenError(w, connection, model.DBCredentialRoleReadwrite, err, "target readwrite connection is unavailable")
 		return nil, false
 	}
 	return db, true

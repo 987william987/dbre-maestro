@@ -81,8 +81,7 @@ func (h *SessionManagementHandler) Sessions(w http.ResponseWriter, r *http.Reque
 	result, err := sessionmanagement.ListSessions(r.Context(), resolved, password)
 	if err != nil {
 		// The response stays generic; the cause (network, auth, privilege) is only visible here.
-		slog.Warn("read database sessions failed", "connection_id", conn.ID, "host", resolved.Host, "port", resolved.Port, "err", err)
-		jsonErr(w, http.StatusBadGateway, "read database sessions failed")
+		writeSessionTargetError(w, conn, err, "read database sessions failed")
 		return
 	}
 	jsonOK(w, result)
@@ -174,7 +173,7 @@ func (h *SessionManagementHandler) signalSession(w http.ResponseWriter, r *http.
 	sessionRevalidate = time.Since(sessionStartedAt)
 	if err != nil {
 		audit(nil, "failed", "revalidation failed")
-		jsonErr(w, http.StatusBadGateway, "revalidate database session failed")
+		writeSessionTargetError(w, conn, err, "revalidate database session failed")
 		return
 	}
 	current := findSession(result.Items, sessionID)
@@ -208,9 +207,8 @@ func (h *SessionManagementHandler) signalSession(w http.ResponseWriter, r *http.
 			jsonErr(w, status, message)
 			return
 		}
-		slog.Warn("session signal failed", "connection_id", conn.ID, "session_id", sessionID, "action", action, "err", err)
 		audit(current, "failed", "database signal failed")
-		jsonErr(w, http.StatusBadGateway, "database session action failed")
+		writeSessionTargetError(w, conn, err, "database session action failed")
 		return
 	}
 	audit(current, "succeeded", "")
@@ -373,4 +371,18 @@ func (h *SessionManagementHandler) loadScopedConnection(w http.ResponseWriter, r
 		return nil, false
 	}
 	return conn, true
+}
+
+// writeSessionTargetError answers a failure reading or signalling sessions on the target: the connection
+// problem when that is the cause, what the database refused, otherwise a server error with the cause logged.
+func writeSessionTargetError(w http.ResponseWriter, conn *model.DBConnection, err error, fallback string) {
+	if writeConnectFailure(w, conn, model.DBCredentialRoleOperations, err) {
+		return
+	}
+	if status, message, ok := targetRefusal(err); ok {
+		jsonErr(w, status, message)
+		return
+	}
+	slog.Warn(fallback, "connection_id", conn.ID, "err", err)
+	jsonErr(w, http.StatusInternalServerError, fallback)
 }

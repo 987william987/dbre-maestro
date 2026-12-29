@@ -25,10 +25,14 @@ func (r *MFAChallengeRepo) Create(ctx context.Context, challenge model.MFAChalle
 	if challenge.CreatedIP != nil && *challenge.CreatedIP != "" {
 		createdIP = challenge.CreatedIP
 	}
+	authMethod := challenge.AuthMethod
+	if authMethod == "" {
+		authMethod = "password"
+	}
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO mfa_challenges (token_id, user_id, setup, expires_at, created_ip, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		challenge.TokenID, challenge.UserID, challenge.Setup, challenge.ExpiresAt.UTC(), createdIP, timeutil.NowUTC(),
+		`INSERT INTO mfa_challenges (token_id, user_id, setup, auth_method, auth_provider, expires_at, created_ip, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		challenge.TokenID, challenge.UserID, challenge.Setup, authMethod, challenge.AuthProvider, challenge.ExpiresAt.UTC(), createdIP, timeutil.NowUTC(),
 	)
 	if err != nil {
 		return fmt.Errorf("create mfa challenge: %w", err)

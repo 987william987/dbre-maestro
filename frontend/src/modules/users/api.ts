@@ -67,7 +67,7 @@ type QueryAccessRulesResponse = {
   rules: QueryAccessRule[]
 }
 
-type CreateQueryAccessRulePayload = {
+export type CreateQueryAccessRulePayload = {
   subject_type: 'user' | 'auth_group'
   subject_id: number
   effect: QueryAccessEffect
@@ -139,6 +139,23 @@ export function listQueryAccessRules() {
 
 export function createQueryAccessRule(payload: CreateQueryAccessRulePayload) {
   return apiClient.post<QueryAccessRule>('/users/query-access-rules', payload)
+}
+
+export type QueryAccessBatchPayload = {
+  subject_type: 'user' | 'auth_group'
+  subject_ids: number[]
+  effect: QueryAccessEffect
+  duration_minutes: number
+  /** One scope is a connection and database with the tables granted in it; no tables means all of them. */
+  scopes: Array<{ connection_id: number; database_pattern: string; table_patterns: string[] }>
+}
+
+/** The same grant for several subjects and scopes at once: all rules or none. Rules already held are skipped. */
+export function createQueryAccessRulesBatch(payload: QueryAccessBatchPayload) {
+  return apiClient.post<{ created: QueryAccessRule[]; skipped: QueryAccessRule[] }>('/users/query-access-rules/batch', payload).then((response) => ({
+    created: Array.isArray(response.created) ? response.created : [],
+    skipped: Array.isArray(response.skipped) ? response.skipped : [],
+  }))
 }
 
 export function updateQueryAccessRule(id: number, payload: CreateQueryAccessRulePayload) {

@@ -520,3 +520,53 @@ func TestLoadReadsLegacyShadowValidationPoolVariables(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadCloudflareLoginDefaultsOff(t *testing.T) {
+	setRequiredEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.CloudflareSSO.Configured() || cfg.CloudflareBearer.Configured() {
+		t.Fatal("cloudflare login is on with no env, want off")
+	}
+}
+
+func TestLoadCloudflareLogin(t *testing.T) {
+	setRequiredEnv(t)
+	issuer := "https://team.example.com/cdn-cgi/access/sso/oidc/app"
+	t.Setenv("SSO_CLOUDFLARE_ENABLED", "true")
+	t.Setenv("SSO_CLOUDFLARE_ISSUER_URL", issuer)
+	t.Setenv("SSO_CLOUDFLARE_CLIENT_ID", "app")
+	t.Setenv("SSO_CLOUDFLARE_REDIRECT_URL", "https://dbre.example.com/api/auth/sso/callback")
+	t.Setenv("SSO_CLOUDFLARE_BEARER_ISSUER_URL", issuer)
+	t.Setenv("SSO_CLOUDFLARE_BEARER_AUDIENCES", "app")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.CloudflareSSO.Configured() {
+		t.Fatal("cloudflare login is on without a client secret")
+	}
+	cfg.CloudflareSSO.ClientSecret = "secret"
+	if !cfg.CloudflareSSO.Configured() || cfg.CloudflareSSO.TrustMFA || !cfg.CloudflareBearer.Configured() {
+		t.Fatalf("CloudflareSSO = %#v, CloudflareBearer = %#v", cfg.CloudflareSSO, cfg.CloudflareBearer)
+	}
+	if cfg.OIDCSSO.Configured() || cfg.OIDCBearer.Configured() {
+		t.Fatal("cloudflare settings leaked into the OIDC provider")
+	}
+}
+
+func TestLoadIgnoresInvalidCloudflareBearer(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("SSO_CLOUDFLARE_BEARER_ISSUER_URL", "http://team.example.com/app")
+	t.Setenv("SSO_CLOUDFLARE_BEARER_AUDIENCES", "app")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v, want the server to start without it", err)
+	}
+	if cfg.CloudflareBearer.Configured() {
+		t.Fatal("CloudflareBearer accepted an http issuer")
+	}
+}

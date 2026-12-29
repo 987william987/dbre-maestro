@@ -18,15 +18,34 @@ type BearerAuthenticator interface {
 	Authenticate(ctx context.Context, rawToken string) (*model.User, error)
 }
 
+// BearerAuthenticators tries each IdP in turn. Only a token of another issuer
+// moves on to the next one; any other failure is final.
+type BearerAuthenticators []BearerAuthenticator
+
+func (list BearerAuthenticators) Authenticate(ctx context.Context, rawToken string) (*model.User, error) {
+	for _, a := range list {
+		user, err := a.Authenticate(ctx, rawToken)
+		if !errors.Is(err, oidcbearer.ErrForeignIssuer) {
+			return user, err
+		}
+	}
+	return nil, oidcbearer.ErrForeignIssuer
+}
+
 // OIDCBearerAuth maps a verified IdP token to the user already bound to its
 // subject by a browser SSO login. Find-only, by bound identity only: a token
 // never creates or binds an account, and email is not consulted (the browser
 // flow refuses to auto-bind protected users on email; this path has no
-// interactive step to make such a match safe).
+// interactive step to make such a match safe). MatchEmail is the exception for
+// an IdP that has no bound subjects.
 type OIDCBearerAuth struct {
 	Verifier oidcbearer.Verifier
 	Users    *repository.UserRepo
 	Provider string // external_identity_source written by the SSO login
+	// MatchEmail looks the user up by the token's email instead of the subject.
+	// Set it only for an IdP whose emails are proven to belong to the person
+	// signing in, as Cloudflare Access does with its emailed code.
+	MatchEmail bool
 	// RequiresMFA and TrustsMFA reproduce the browser SSO rule at request time:
 	// a user under the MFA policy passes only while the IdP is trusted for MFA.
 	RequiresMFA func(ctx context.Context, user *model.User) (bool, error)
@@ -52,7 +71,7 @@ func (a OIDCBearerAuth) Authenticate(ctx context.Context, rawToken string) (*mod
 	if err != nil {
 		return nil, err
 	}
-	user, err := a.Users.GetByExternalIdentity(ctx, a.Provider, identity.Subject)
+	user, err := a.findUser(ctx, identity)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBearerBackend, err)
 	}
@@ -79,6 +98,13 @@ func (a OIDCBearerAuth) Authenticate(ctx context.Context, rawToken string) (*mod
 		}
 	}
 	return user, nil
+}
+
+func (a OIDCBearerAuth) findUser(ctx context.Context, identity oidcbearer.Identity) (*model.User, error) {
+	if !a.MatchEmail {
+		return a.Users.GetByExternalIdentity(ctx, a.Provider, identity.Subject)
+	}
+	return a.Users.FindByExactEmail(ctx, identity.Email)
 }
 
 func emailDomain(email string) string {

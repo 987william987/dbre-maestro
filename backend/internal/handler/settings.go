@@ -143,6 +143,12 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 func (h *SettingsHandler) writeSettingsResponse(w http.ResponseWriter, ctx context.Context, settings *model.PlatformSettings) {
 	settings.AppEnv = h.appEnv
+	// A secret is never sent back, only whether one is stored. A save request carries the secrets just typed;
+	// they must not come back in its answer either.
+	settings.LarkAppSecret = ""
+	settings.LarkCardVerificationToken = ""
+	settings.SSOOIDCClientSecret = ""
+	settings.SSOCloudflareClientSecret = ""
 	readiness := h.toolReadiness(ctx)
 	jsonOK(w, settingsResponse{
 		PlatformSettings: settings,
@@ -459,6 +465,9 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "load settings failed")
 		return
 	}
+	// Fields an environment variable sets are read-only on the page: take them as the environment has them
+	// (for validation), whatever the request carried. The repository does not store them.
+	keepEnvLockedSettings(&req, currentSettings)
 
 	for _, userID := range append([]uint64{}, req.SensitiveExportReviewerUserIDs...) {
 		if err := h.validateUserExists(r, userID); err != nil {
@@ -515,6 +524,34 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	if req.LarkOAuthEnabled && req.LarkOAuthRedirectURL == "" {
 		jsonErr(w, http.StatusUnprocessableEntity, "lark_oauth_redirect_url is required when lark oauth login is enabled")
 		return
+	}
+	cloudflareSecretConfigured, cloudflareSecretRequired := resolveSecretState(req.SSOCloudflareClientID, req.SSOCloudflareClientSecret, req.SSOCloudflareClientSecretConfigured, currentSettings.SSOCloudflareClientSecretConfigured)
+	req.SSOCloudflareClientSecretConfigured = cloudflareSecretConfigured
+	req.SSOCloudflareDisplayName = strings.TrimSpace(req.SSOCloudflareDisplayName)
+	if req.SSOCloudflareDisplayName == "" {
+		req.SSOCloudflareDisplayName = "Cloudflare"
+	}
+	req.SSOCloudflareIssuerURL = strings.TrimRight(strings.TrimSpace(req.SSOCloudflareIssuerURL), "/")
+	req.SSOCloudflareClientID = strings.TrimSpace(req.SSOCloudflareClientID)
+	req.SSOCloudflareRedirectURL = strings.TrimSpace(req.SSOCloudflareRedirectURL)
+	if req.SSOCloudflareEnabled {
+		switch {
+		case req.SSOCloudflareIssuerURL == "":
+			jsonErr(w, http.StatusUnprocessableEntity, "sso_cloudflare_issuer_url is required when cloudflare login is enabled")
+			return
+		case !strings.HasPrefix(req.SSOCloudflareIssuerURL, "https://"):
+			jsonErr(w, http.StatusUnprocessableEntity, "sso_cloudflare_issuer_url must be an https URL")
+			return
+		case req.SSOCloudflareClientID == "":
+			jsonErr(w, http.StatusUnprocessableEntity, "sso_cloudflare_client_id is required when cloudflare login is enabled")
+			return
+		case cloudflareSecretRequired || !req.SSOCloudflareClientSecretConfigured:
+			jsonErr(w, http.StatusUnprocessableEntity, "sso_cloudflare_client_secret is required when cloudflare login is enabled")
+			return
+		case req.SSOCloudflareRedirectURL == "":
+			jsonErr(w, http.StatusUnprocessableEntity, "sso_cloudflare_redirect_url is required when cloudflare login is enabled")
+			return
+		}
 	}
 	ssoSecretConfigured, ssoSecretRequired := resolveSecretState(req.SSOOIDCClientID, req.SSOOIDCClientSecret, req.SSOOIDCClientSecretConfigured, currentSettings.SSOOIDCClientSecretConfigured)
 	req.SSOOIDCClientSecretConfigured = ssoSecretConfigured
@@ -751,6 +788,12 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"sso_oidc_redirect_url_configured":            req.SSOOIDCRedirectURL != "",
 			"sso_oidc_scopes":                             req.SSOOIDCScopes,
 			"sso_oidc_trust_mfa":                          req.SSOOIDCTrustMFA,
+			"sso_cloudflare_enabled":                      req.SSOCloudflareEnabled,
+			"sso_cloudflare_display_name":                 req.SSOCloudflareDisplayName,
+			"sso_cloudflare_issuer_url_configured":        req.SSOCloudflareIssuerURL != "",
+			"sso_cloudflare_client_id_configured":         req.SSOCloudflareClientID != "",
+			"sso_cloudflare_client_secret_configured":     req.SSOCloudflareClientSecretConfigured || req.SSOCloudflareClientSecret != "",
+			"sso_cloudflare_redirect_url_configured":      req.SSOCloudflareRedirectURL != "",
 			"sql_editor_app_timeout_seconds":              req.SQLEditorAppTimeoutSeconds,
 			"sql_editor_admin_app_timeout_seconds":        req.SQLEditorAdminAppTimeoutSeconds,
 			"sql_editor_mysql_max_execution_time_ms":      req.SQLEditorMySQLMaxExecutionTimeMs,
@@ -1197,4 +1240,50 @@ func (h *SettingsHandler) validateAuthGroupExistsContext(ctx context.Context, au
 		return fmt.Errorf("auth group %s does not exist", authGroup)
 	}
 	return nil
+}
+
+// keepEnvLockedSettings replaces, in a save request, every field the environment sets with the value in
+// effect, and drops any secret typed into such a field.
+func keepEnvLockedSettings(req *model.PlatformSettings, current *model.PlatformSettings) {
+	req.EnvLockedFields = current.EnvLockedFields
+	for _, key := range current.EnvLockedFields {
+		switch key {
+		case "sso_oidc_enabled":
+			req.SSOOIDCEnabled = current.SSOOIDCEnabled
+		case "sso_oidc_display_name":
+			req.SSOOIDCDisplayName = current.SSOOIDCDisplayName
+		case "sso_oidc_issuer_url":
+			req.SSOOIDCIssuerURL = current.SSOOIDCIssuerURL
+		case "sso_oidc_client_id":
+			req.SSOOIDCClientID = current.SSOOIDCClientID
+		case "sso_oidc_client_secret":
+			req.SSOOIDCClientSecret, req.SSOOIDCClientSecretConfigured = "", true
+		case "sso_oidc_redirect_url":
+			req.SSOOIDCRedirectURL = current.SSOOIDCRedirectURL
+		case "sso_oidc_scopes":
+			req.SSOOIDCScopes = current.SSOOIDCScopes
+		case "sso_oidc_trust_mfa":
+			req.SSOOIDCTrustMFA = current.SSOOIDCTrustMFA
+		case "sso_cloudflare_enabled":
+			req.SSOCloudflareEnabled = current.SSOCloudflareEnabled
+		case "sso_cloudflare_issuer_url":
+			req.SSOCloudflareIssuerURL = current.SSOCloudflareIssuerURL
+		case "sso_cloudflare_client_id":
+			req.SSOCloudflareClientID = current.SSOCloudflareClientID
+		case "sso_cloudflare_client_secret":
+			req.SSOCloudflareClientSecret, req.SSOCloudflareClientSecretConfigured = "", true
+		case "sso_cloudflare_redirect_url":
+			req.SSOCloudflareRedirectURL = current.SSOCloudflareRedirectURL
+		case "lark_oauth_enabled":
+			req.LarkOAuthEnabled = current.LarkOAuthEnabled
+		case "lark_oauth_site":
+			req.LarkOAuthSite = current.LarkOAuthSite
+		case "lark_app_id":
+			req.LarkAppID = current.LarkAppID
+		case "lark_app_secret":
+			req.LarkAppSecret, req.LarkAppSecretConfigured = "", true
+		case "lark_oauth_redirect_url":
+			req.LarkOAuthRedirectURL = current.LarkOAuthRedirectURL
+		}
+	}
 }

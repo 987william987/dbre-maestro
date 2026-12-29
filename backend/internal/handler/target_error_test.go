@@ -34,8 +34,10 @@ func TestMetadataQueryErrorAnswersWithWhatTheDatabaseSaid(t *testing.T) {
 		{"postgres insufficient privilege", &pgconn.PgError{Code: "42501"}, http.StatusForbidden, "no access"},
 		{"deadline", context.DeadlineExceeded, http.StatusRequestTimeout, "Try again"},
 		{"redis has no table definition", errMetadataNotSupported, http.StatusUnprocessableEntity, "no table definitions"},
-		// Anything the platform cannot explain is still a server error: an unreachable database, a bug.
-		{"connection refused", errors.New("dial tcp 10.0.0.1:3306: connect: connection refused"), http.StatusInternalServerError, metadataTemporaryErrorMessage},
+		// A database that cannot be reached is not a platform fault: its own status, naming the connection.
+		{"connection refused", errors.New("dial tcp 10.0.0.1:3306: connect: connection refused"), statusTargetUnreachable, "Cannot reach the database of connection"},
+		{"wrong password", &mysql.MySQLError{Number: 1045, Message: "Access denied for user 'ro'@'10.0.0.9' (using password: YES)"}, http.StatusUnprocessableEntity, "rejected the platform's read-only account"},
+		// Anything the platform cannot explain is still a server error.
 		{"mysql server gone", &mysql.MySQLError{Number: 2006, Message: "server has gone away"}, http.StatusInternalServerError, metadataTemporaryErrorMessage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

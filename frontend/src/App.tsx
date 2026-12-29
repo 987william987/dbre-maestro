@@ -27,6 +27,7 @@ const BinlogExportPage = lazy(() => pageLoaders.binlogExport().then((module) => 
 const SessionManagementPage = lazy(() => pageLoaders.sessionManagement().then((module) => ({ default: module.SessionManagementPage })))
 const TableSchemasPage = lazy(() => pageLoaders.tableSchemas().then((module) => ({ default: module.TableSchemasPage })))
 const DataArchivePage = lazy(() => pageLoaders.dataArchive().then((module) => ({ default: module.DataArchivePage })))
+const PartitionPoliciesPage = lazy(() => pageLoaders.partitionPolicies().then((module) => ({ default: module.PartitionPoliciesPage })))
 const SlowQueriesPage = lazy(() => pageLoaders.slowQueries().then((module) => ({ default: module.SlowQueriesPage })))
 const SQLEditorPage = lazy(() => pageLoaders.sqlEditor().then((module) => ({ default: module.SQLEditorPage })))
 const SQLReviewRulesPage = lazy(() => pageLoaders.sqlReviewRules().then((module) => ({ default: module.SQLReviewRulesPage })))
@@ -91,6 +92,9 @@ export default function App() {
             </Route>
             <Route element={<RoleRoute allowedPermissions={['data_archive.read']} />}>
               <Route path="/dba-tools/data-archive" element={<DataArchivePage />} />
+            </Route>
+            <Route element={<RoleRoute allowedPermissions={['partition_policies.read']} />}>
+              <Route path="/dba-tools/partition-policies" element={<PartitionPoliciesPage />} />
             </Route>
             <Route element={<RoleRoute allowedPermissions={['slow_query.read']} />}>
               <Route path="/dba-tools/slow-queries" element={<SlowQueriesPage />} />

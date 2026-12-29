@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image/png"
 	"log/slog"
@@ -43,6 +44,7 @@ type AuthHandler struct {
 	larkOAuth              config.LarkOAuthConfig
 	larkOAuthClient        larkoauth.Client
 	oidcSSO                config.OIDCSSOConfig
+	cloudflareSSO          config.CloudflareSSOConfig
 	oidcClient             oidcsso.Client
 	refreshCookieSecure    bool
 	loginRateLimiter       requestRateLimiter
@@ -71,6 +73,7 @@ const (
 	ssoLoginStateTTL        = 10 * time.Minute
 	ssoLoginTicketTTL       = 2 * time.Minute
 	OIDCProviderKey         = "oidc"
+	CloudflareProviderKey   = "cloudflare"
 )
 
 func NewAuthHandler(users *repository.UserRepo, sessions *repository.SessionRepo, audit *repository.AuditRepo, jwtSecret []byte, options ...any) *AuthHandler {
@@ -86,6 +89,7 @@ func NewAuthHandler(users *repository.UserRepo, sessions *repository.SessionRepo
 	var larkOAuth config.LarkOAuthConfig
 	var larkOAuthClient larkoauth.Client
 	var oidcSSO config.OIDCSSOConfig
+	var cloudflareSSO config.CloudflareSSOConfig
 	var oidcClient oidcsso.Client
 	for _, option := range options {
 		switch value := option.(type) {
@@ -115,6 +119,8 @@ func NewAuthHandler(users *repository.UserRepo, sessions *repository.SessionRepo
 			larkOAuthClient = value
 		case config.OIDCSSOConfig:
 			oidcSSO = value
+		case config.CloudflareSSOConfig:
+			cloudflareSSO = value
 		case oidcsso.Client:
 			oidcClient = value
 		}
@@ -132,6 +138,7 @@ func NewAuthHandler(users *repository.UserRepo, sessions *repository.SessionRepo
 		larkOAuth:           larkOAuth,
 		larkOAuthClient:     larkOAuthClient,
 		oidcSSO:             oidcSSO,
+		cloudflareSSO:       cloudflareSSO,
 		oidcClient:          oidcClient,
 		refreshCookieSecure: secure,
 		loginRateLimiter:    newRequestRateLimiter(5, time.Minute),
@@ -332,10 +339,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	if requiresMFA {
 		if !user.MFAEnabled || len(user.MFASecret) == 0 {
-			h.startMFASetup(w, r, user)
+			h.startMFASetup(w, r, user, "password", "")
 			return
 		}
-		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false)
+		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false, "password", "")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "token error")
 			return
@@ -517,10 +524,10 @@ func (h *AuthHandler) ConsumeLarkLoginResult(w http.ResponseWriter, r *http.Requ
 	}
 	if requiresMFA {
 		if !user.MFAEnabled || len(user.MFASecret) == 0 {
-			h.startMFASetup(w, r, user)
+			h.startMFASetup(w, r, user, "lark", "lark")
 			return
 		}
-		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false)
+		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false, "lark", "lark")
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "token error")
 			return
@@ -550,6 +557,18 @@ func (h *AuthHandler) ListSSOProviders(w http.ResponseWriter, r *http.Request) {
 			"start_url":    "/api/auth/sso/start",
 		})
 	}
+	cloudflare, err := h.resolveCloudflareSSOConfig(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "sso config error")
+		return
+	}
+	if cloudflare.Configured() && h.ssoLogins != nil {
+		providers = append(providers, map[string]any{
+			"key":          CloudflareProviderKey,
+			"display_name": cloudflare.DisplayName,
+			"start_url":    "/api/auth/sso/start?provider=" + CloudflareProviderKey,
+		})
+	}
 	jsonOK(w, map[string]any{"providers": providers})
 }
 
@@ -558,7 +577,16 @@ func (h *AuthHandler) StartSSOLogin(w http.ResponseWriter, r *http.Request) {
 	if !h.requireSetupCompleted(w, r) {
 		return
 	}
-	cfg, err := h.resolveOIDCSSOConfig(r.Context())
+	provider := OIDCProviderKey
+	switch r.URL.Query().Get("provider") {
+	case "", OIDCProviderKey:
+	case CloudflareProviderKey:
+		provider = CloudflareProviderKey
+	default:
+		jsonErr(w, http.StatusBadRequest, "unknown sso provider")
+		return
+	}
+	cfg, err := h.ssoConfig(r.Context(), provider)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "sso config error")
 		return
@@ -575,17 +603,15 @@ func (h *AuthHandler) StartSSOLogin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "token error")
 		return
 	}
+	if provider == CloudflareProviderKey {
+		state = cloudflareStatePrefix + state
+	}
 	returnTo := sanitizeReturnTo(r.URL.Query().Get("returnTo"))
 	if err := h.ssoLogins.Create(r.Context(), state, returnTo, time.Now().Add(ssoLoginStateTTL)); err != nil {
 		jsonErr(w, http.StatusInternalServerError, "sso login state error")
 		return
 	}
-	client := h.oidcClient
-	if client == nil {
-		defaultClient := oidcsso.NewHTTPClient()
-		client = defaultClient
-	}
-	redirectURL, err := client.AuthorizeURL(r.Context(), cfg, state)
+	redirectURL, err := h.ssoClient(provider).AuthorizeURL(r.Context(), cfg, state)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "sso authorize error")
 		return
@@ -600,8 +626,7 @@ func (h *AuthHandler) CompleteSSOLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, ssoLoginRedirect("", "setup_required"), http.StatusFound)
 		return
 	}
-	cfg, err := h.resolveOIDCSSOConfig(r.Context())
-	if err != nil || !cfg.Configured() || h.ssoLogins == nil {
+	if h.ssoLogins == nil {
 		http.Redirect(w, r, ssoLoginRedirect("", "login_failed"), http.StatusFound)
 		return
 	}
@@ -612,6 +637,13 @@ func (h *AuthHandler) CompleteSSOLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok || state == nil {
+		http.Redirect(w, r, ssoLoginRedirect("", "login_failed"), http.StatusFound)
+		return
+	}
+	provider := ssoProviderOf(state)
+	cfg, err := h.ssoConfig(r.Context(), provider)
+	if err != nil || !cfg.Configured() {
+		_ = h.ssoLogins.MarkFailed(r.Context(), state.ID, "login_failed")
 		http.Redirect(w, r, ssoLoginRedirect("", "login_failed"), http.StatusFound)
 		return
 	}
@@ -627,16 +659,12 @@ func (h *AuthHandler) CompleteSSOLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, ssoLoginRedirect("", "login_failed"), http.StatusFound)
 		return
 	}
-	client := h.oidcClient
-	if client == nil {
-		defaultClient := oidcsso.NewHTTPClient()
-		client = defaultClient
-	}
-	identity, err := client.ExchangeCode(r.Context(), cfg, code)
+	identity, err := h.ssoClient(provider).ExchangeCode(r.Context(), cfg, code)
 	if err != nil || strings.TrimSpace(identity.Subject) == "" {
 		_ = h.ssoLogins.MarkFailed(r.Context(), state.ID, "invalid_sso_identity")
 		slog.Warn("sso oidc login failed",
 			"stage", "exchange_code",
+			"provider", provider,
 			"err", err,
 			"subject_present", strings.TrimSpace(identity.Subject) != "",
 			"email_domain", emailDomainForLog(identity.Email),
@@ -646,18 +674,28 @@ func (h *AuthHandler) CompleteSSOLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, ssoLoginRedirect("", "login_failed"), http.StatusFound)
 		return
 	}
-	user, err := h.findOrCreateSSOUser(r.Context(), identity)
+	var user *model.User
+	if provider == CloudflareProviderKey {
+		user, err = h.findCloudflareUser(r.Context(), identity)
+	} else {
+		user, err = h.findOrCreateSSOUser(r.Context(), identity)
+	}
 	if err != nil {
 		_ = h.ssoLogins.MarkFailed(r.Context(), state.ID, "resolve_user_failed")
 		slog.Warn("sso oidc login failed",
 			"stage", "resolve_user",
+			"provider", provider,
 			"err", err,
 			"subject_present", strings.TrimSpace(identity.Subject) != "",
 			"email_domain", emailDomainForLog(identity.Email),
 			"lark_open_id_present", strings.TrimSpace(identity.LarkOpenID) != "",
 		)
 		h.logLoginFailed(r, nil, firstNonEmptyString(identity.Email, identity.Subject), "sso_user_resolve_failed")
-		http.Redirect(w, r, ssoLoginRedirect("", "login_failed"), http.StatusFound)
+		errCode := "login_failed"
+		if errors.Is(err, errSSOAccountNotFound) {
+			errCode = "account_not_found"
+		}
+		http.Redirect(w, r, ssoLoginRedirect("", errCode), http.StatusFound)
 		return
 	}
 	if !user.IsActive {
@@ -665,7 +703,9 @@ func (h *AuthHandler) CompleteSSOLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, ssoLoginRedirect("", "user_disabled"), http.StatusFound)
 		return
 	}
-	h.handleSSOLarkRecipient(r.Context(), user, identity)
+	if provider != CloudflareProviderKey {
+		h.handleSSOLarkRecipient(r.Context(), user, identity)
+	}
 	ticket, err := auth.NewTokenID()
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "token error")
@@ -712,7 +752,8 @@ func (h *AuthHandler) ConsumeSSOLoginResult(w http.ResponseWriter, r *http.Reque
 		jsonErr(w, http.StatusForbidden, "user is disabled")
 		return
 	}
-	cfg, err := h.resolveOIDCSSOConfig(r.Context())
+	provider := ssoProviderOf(state)
+	cfg, err := h.ssoConfig(r.Context(), provider)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "sso config error")
 		return
@@ -724,10 +765,10 @@ func (h *AuthHandler) ConsumeSSOLoginResult(w http.ResponseWriter, r *http.Reque
 	}
 	if requiresMFA && !cfg.TrustMFA {
 		if !user.MFAEnabled || len(user.MFASecret) == 0 {
-			h.startMFASetup(w, r, user)
+			h.startMFASetup(w, r, user, "sso", provider)
 			return
 		}
-		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false)
+		mfaToken, err := h.newMFAChallenge(r.Context(), r, user, false, "sso", provider)
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "token error")
 			return
@@ -735,7 +776,7 @@ func (h *AuthHandler) ConsumeSSOLoginResult(w http.ResponseWriter, r *http.Reque
 		jsonOK(w, map[string]any{"mfa_required": true, "mfa_token": mfaToken})
 		return
 	}
-	options := repository.SessionCreateOptions{AuthMethod: "sso", AuthProvider: OIDCProviderKey}
+	options := repository.SessionCreateOptions{AuthMethod: "sso", AuthProvider: provider}
 	if requiresMFA && cfg.TrustMFA {
 		options.MFASatisfied = true
 		options.MFASource = "trusted_oidc_provider"
@@ -870,6 +911,90 @@ func (h *AuthHandler) findOrCreateSSOUser(ctx context.Context, identity oidcsso.
 	}
 	input.PasswordHash = string(passwordHash)
 	return h.users.CreateSSODeveloper(ctx, h.uniqueSSOUsername(ctx, identity), input)
+}
+
+// cloudflareStatePrefix marks a login state as started with Cloudflare, so the
+// shared callback and ticket endpoints know which provider it belongs to. The
+// server writes it into the stored state, and only the stored value is read.
+const cloudflareStatePrefix = "cf-"
+
+var errSSOAccountNotFound = errors.New("no account with this email")
+
+func ssoProviderOf(state *model.SSOLoginState) string {
+	if strings.HasPrefix(state.State, cloudflareStatePrefix) {
+		return CloudflareProviderKey
+	}
+	return OIDCProviderKey
+}
+
+func (h *AuthHandler) ssoConfig(ctx context.Context, provider string) (config.OIDCSSOConfig, error) {
+	if provider == CloudflareProviderKey {
+		return h.resolveCloudflareSSOConfig(ctx)
+	}
+	return h.resolveOIDCSSOConfig(ctx)
+}
+
+// resolveCloudflareSSOConfig works like resolveOIDCSSOConfig: each field from the environment when it sets
+// it, otherwise from the settings page. Scopes are fixed and the provider's MFA is never trusted.
+func (h *AuthHandler) resolveCloudflareSSOConfig(ctx context.Context) (config.OIDCSSOConfig, error) {
+	cfg := config.OIDCSSOConfig(h.cloudflareSSO)
+	cfg.Scopes = []string{"openid", "email", "profile"}
+	cfg.TrustMFA = false
+	if strings.TrimSpace(cfg.DisplayName) == "" {
+		cfg.DisplayName = "Cloudflare"
+	}
+	if h.settings == nil {
+		return cfg, nil
+	}
+	settings, err := h.settings.Get(ctx)
+	if err != nil {
+		return config.OIDCSSOConfig{}, err
+	}
+	secret, err := h.settings.GetSSOCloudflareClientSecret(ctx)
+	if err != nil {
+		return config.OIDCSSOConfig{}, err
+	}
+	return config.OIDCSSOConfig{
+		Enabled:      settings.SSOCloudflareEnabled,
+		DisplayName:  firstNonEmptyString(strings.TrimSpace(settings.SSOCloudflareDisplayName), "Cloudflare"),
+		IssuerURL:    strings.TrimRight(strings.TrimSpace(settings.SSOCloudflareIssuerURL), "/"),
+		ClientID:     strings.TrimSpace(settings.SSOCloudflareClientID),
+		ClientSecret: strings.TrimSpace(secret),
+		RedirectURL:  strings.TrimSpace(settings.SSOCloudflareRedirectURL),
+		Scopes:       cfg.Scopes,
+	}, nil
+}
+
+func (h *AuthHandler) ssoClient(provider string) oidcsso.Client {
+	if h.oidcClient != nil {
+		return h.oidcClient
+	}
+	client := oidcsso.NewHTTPClient()
+	if provider == CloudflareProviderKey {
+		// Cloudflare answers a refused code with a redirect to the callback.
+		client.Client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return client
+}
+
+// findCloudflareUser signs in to an existing account by email. A user has one
+// external identity and the Authentik login and CLI tokens rely on it, so this
+// never binds, creates or updates an account.
+func (h *AuthHandler) findCloudflareUser(ctx context.Context, identity oidcsso.Identity) (*model.User, error) {
+	if identity.EmailVerifiedClaimPresent && !identity.EmailVerified {
+		return nil, fmt.Errorf("cloudflare identity email is not verified")
+	}
+	user, err := h.users.FindByExactEmail(ctx, identity.Email)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, errSSOAccountNotFound
+	}
+	if user.IsProtected {
+		return nil, fmt.Errorf("protected user cannot sign in with cloudflare")
+	}
+	return user, nil
 }
 
 func (h *AuthHandler) handleSSOLarkRecipient(ctx context.Context, user *model.User, identity oidcsso.Identity) {
@@ -1009,26 +1134,23 @@ func (h *AuthHandler) resolveLarkOAuthConfig(ctx context.Context) (config.LarkOA
 	if err != nil {
 		return config.LarkOAuthConfig{}, err
 	}
+	// The repository has put each field the environment sets over the page's value; the scopes and the
+	// enterprise-email policy are not on the page and stay as the environment has them.
 	cfg.Enabled = settings.LarkOAuthEnabled
-	if strings.TrimSpace(settings.LarkOAuthSite) != "" {
-		cfg.Site = strings.TrimSpace(settings.LarkOAuthSite)
+	cfg.Site = firstNonEmptyString(strings.TrimSpace(settings.LarkOAuthSite), cfg.Site, "lark")
+	cfg.RedirectURL = strings.TrimSpace(settings.LarkOAuthRedirectURL)
+	cfg.AppID = strings.TrimSpace(settings.LarkAppID)
+	secret, err := h.settings.GetLarkAppSecret(ctx)
+	if err != nil {
+		return config.LarkOAuthConfig{}, err
 	}
-	if strings.TrimSpace(settings.LarkOAuthRedirectURL) != "" {
-		cfg.RedirectURL = strings.TrimSpace(settings.LarkOAuthRedirectURL)
-	}
-	if strings.TrimSpace(cfg.AppID) == "" {
-		cfg.AppID = strings.TrimSpace(settings.LarkAppID)
-	}
-	if strings.TrimSpace(cfg.AppSecret) == "" {
-		secret, err := h.settings.GetLarkAppSecret(ctx)
-		if err != nil {
-			return config.LarkOAuthConfig{}, err
-		}
-		cfg.AppSecret = strings.TrimSpace(secret)
-	}
+	cfg.AppSecret = strings.TrimSpace(secret)
 	return cfg, nil
 }
 
+// resolveOIDCSSOConfig gives the OIDC (Authentik) login. The settings repository already puts every field
+// the environment sets over the page's value (env first, field by field); without a repository (tests) the
+// environment alone is used. The enterprise-email policy is not on the page and comes from the environment.
 func (h *AuthHandler) resolveOIDCSSOConfig(ctx context.Context) (config.OIDCSSOConfig, error) {
 	cfg := h.oidcSSO
 	if len(cfg.Scopes) == 0 {
@@ -1044,39 +1166,26 @@ func (h *AuthHandler) resolveOIDCSSOConfig(ctx context.Context) (config.OIDCSSOC
 	if err != nil {
 		return config.OIDCSSOConfig{}, err
 	}
-	settingsConfigured := settings.SSOOIDCEnabled ||
-		strings.TrimSpace(settings.SSOOIDCIssuerURL) != "" ||
-		strings.TrimSpace(settings.SSOOIDCClientID) != "" ||
-		strings.TrimSpace(settings.SSOOIDCRedirectURL) != "" ||
-		settings.SSOOIDCClientSecretConfigured
-	if !settingsConfigured {
-		return cfg, nil
+	secret, err := h.settings.GetSSOOIDCClientSecret(ctx)
+	if err != nil {
+		return config.OIDCSSOConfig{}, err
 	}
-	cfg.Enabled = settings.SSOOIDCEnabled
-	if strings.TrimSpace(settings.SSOOIDCDisplayName) != "" {
-		cfg.DisplayName = strings.TrimSpace(settings.SSOOIDCDisplayName)
-	}
-	if strings.TrimSpace(settings.SSOOIDCIssuerURL) != "" {
-		cfg.IssuerURL = strings.TrimRight(strings.TrimSpace(settings.SSOOIDCIssuerURL), "/")
-	}
-	if strings.TrimSpace(settings.SSOOIDCClientID) != "" {
-		cfg.ClientID = strings.TrimSpace(settings.SSOOIDCClientID)
-	}
-	if strings.TrimSpace(cfg.ClientSecret) == "" {
-		secret, err := h.settings.GetSSOOIDCClientSecret(ctx)
-		if err != nil {
-			return config.OIDCSSOConfig{}, err
-		}
-		cfg.ClientSecret = strings.TrimSpace(secret)
-	}
-	if strings.TrimSpace(settings.SSOOIDCRedirectURL) != "" {
-		cfg.RedirectURL = strings.TrimSpace(settings.SSOOIDCRedirectURL)
+	fromPage := config.OIDCSSOConfig{
+		Enabled:                settings.SSOOIDCEnabled,
+		DisplayName:            firstNonEmptyString(strings.TrimSpace(settings.SSOOIDCDisplayName), "Authentik"),
+		IssuerURL:              strings.TrimRight(strings.TrimSpace(settings.SSOOIDCIssuerURL), "/"),
+		ClientID:               strings.TrimSpace(settings.SSOOIDCClientID),
+		ClientSecret:           strings.TrimSpace(secret),
+		RedirectURL:            strings.TrimSpace(settings.SSOOIDCRedirectURL),
+		Scopes:                 cfg.Scopes,
+		TrustMFA:               settings.SSOOIDCTrustMFA,
+		RequireEnterpriseEmail: cfg.RequireEnterpriseEmail,
+		EnterpriseEmailDomains: cfg.EnterpriseEmailDomains,
 	}
 	if len(settings.SSOOIDCScopes) > 0 {
-		cfg.Scopes = settings.SSOOIDCScopes
+		fromPage.Scopes = settings.SSOOIDCScopes
 	}
-	cfg.TrustMFA = settings.SSOOIDCTrustMFA
-	return cfg, nil
+	return fromPage, nil
 }
 
 func (h *AuthHandler) uniqueLarkUsername(ctx context.Context, identity larkoauth.Identity) string {
@@ -1227,7 +1336,7 @@ func (h *AuthHandler) completeLoginWithPayloadAndSession(w http.ResponseWriter, 
 	jsonOK(w, payload)
 }
 
-func (h *AuthHandler) startMFASetup(w http.ResponseWriter, r *http.Request, user *model.User) {
+func (h *AuthHandler) startMFASetup(w http.ResponseWriter, r *http.Request, user *model.User, authMethod, authProvider string) {
 	key, err := totp.Generate(totp.GenerateOpts{
 		Issuer:      "DBRE Maestro",
 		AccountName: user.Username,
@@ -1240,7 +1349,7 @@ func (h *AuthHandler) startMFASetup(w http.ResponseWriter, r *http.Request, user
 		jsonErr(w, http.StatusInternalServerError, "mfa setup failed")
 		return
 	}
-	mfaToken, err := h.newMFAChallenge(r.Context(), r, user, true)
+	mfaToken, err := h.newMFAChallenge(r.Context(), r, user, true, authMethod, authProvider)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "token error")
 		return
@@ -1259,7 +1368,9 @@ func (h *AuthHandler) startMFASetup(w http.ResponseWriter, r *http.Request, user
 	})
 }
 
-func (h *AuthHandler) newMFAChallenge(ctx context.Context, r *http.Request, user *model.User, setup bool) (string, error) {
+// newMFAChallenge records that user must enter a TOTP code to finish a sign-in that started with authMethod
+// (and authProvider for SSO), so the session created afterwards says how the user really signed in.
+func (h *AuthHandler) newMFAChallenge(ctx context.Context, r *http.Request, user *model.User, setup bool, authMethod, authProvider string) (string, error) {
 	if h.mfaChallenges == nil {
 		return "", fmt.Errorf("mfa challenge repository is not configured")
 	}
@@ -1270,11 +1381,13 @@ func (h *AuthHandler) newMFAChallenge(ctx context.Context, r *http.Request, user
 	createdIP := clientIP(r)
 	expiresAt := time.Now().Add(auth.MFAChallengeTTL)
 	if err := h.mfaChallenges.Create(ctx, model.MFAChallenge{
-		TokenID:   tokenID,
-		UserID:    user.ID,
-		Setup:     setup,
-		ExpiresAt: expiresAt,
-		CreatedIP: &createdIP,
+		TokenID:      tokenID,
+		UserID:       user.ID,
+		Setup:        setup,
+		AuthMethod:   authMethod,
+		AuthProvider: authProvider,
+		ExpiresAt:    expiresAt,
+		CreatedIP:    &createdIP,
 	}); err != nil {
 		return "", err
 	}
@@ -1370,8 +1483,15 @@ func (h *AuthHandler) VerifyMFA(w http.ResponseWriter, r *http.Request) {
 			ResourceType: "auth",
 		})
 	}
+	// The session records how the sign-in started, not that a code was typed: a Cloudflare, Authentik or Lark
+	// sign-in that needed a code is still that sign-in. Challenges from before the columns existed say password.
+	authMethod := strings.TrimSpace(challenge.AuthMethod)
+	if authMethod == "" {
+		authMethod = "password"
+	}
 	h.completeLoginWithPayloadAndSession(w, r, user, nil, repository.SessionCreateOptions{
-		AuthMethod:   "password",
+		AuthMethod:   authMethod,
+		AuthProvider: strings.TrimSpace(challenge.AuthProvider),
 		MFASatisfied: true,
 		MFASource:    "platform_totp",
 	})

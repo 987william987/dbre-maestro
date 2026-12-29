@@ -1,3 +1,4 @@
+import { useDismissablePanel } from '@/shared/ui/useDismissablePanel'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -799,7 +800,6 @@ export function MaskingRulesPage() {
 
       {ruleDrawer ? createPortal(
         <DrawerLayout
-          eyebrow={t('maskingRulesPage.rules.singular')}
           title={ruleDrawer.mode === 'create' ? t('maskingRulesPage.actions.newRule') : t('maskingRulesPage.actions.editItem', { name: ruleDrawer.rule.column_name })}
           onClose={closeRuleDrawer}
         >
@@ -867,7 +867,6 @@ export function MaskingRulesPage() {
 
       {whitelistDrawer ? createPortal(
         <DrawerLayout
-          eyebrow={t('maskingRulesPage.whitelist.title')}
           title={
             whitelistDrawer.mode === 'create'
               ? t('maskingRulesPage.actions.newWhitelist')
@@ -1040,7 +1039,6 @@ export function MaskingRulesPage() {
 
       {redisPrefixDrawer ? createPortal(
         <DrawerLayout
-          eyebrow={t('maskingRulesPage.redis.singular')}
           title={redisPrefixDrawer.mode === 'create' ? t('maskingRulesPage.actions.newRedisPrefix') : t('maskingRulesPage.actions.editItem', { name: redisPrefixDrawer.prefix.key_prefix })}
           onClose={closeRedisPrefixDrawer}
         >
@@ -1322,32 +1320,33 @@ function ActionCell({
 }
 
 function DrawerLayout({
-  eyebrow,
   title,
   onClose,
   children,
 }: {
-  eyebrow: string
   title: string
   onClose: () => void
   children: ReactNode
 }) {
   const { t } = useTranslation()
+  // Escape, a press outside the panel and the close button all ask first when something was edited.
+  const panel = useDismissablePanel({ open: true, onClose })
   return (
-    <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
+    <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...panel.backdropProps}>
+      {panel.discardDialog}
       <div
         role="dialog"
         aria-modal="true"
         className="flex h-full w-full max-w-[620px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]"
+        {...panel.panelProps}
       >
         <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">{eyebrow}</p>
-            <h3 className="mt-1 text-[22px] font-bold tracking-[-0.03em] text-ink">{title}</h3>
+            <h3 className="text-[22px] font-bold tracking-[-0.03em] text-ink">{title}</h3>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={panel.requestClose}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
             aria-label={t('maskingRulesPage.actions.close')}
           >

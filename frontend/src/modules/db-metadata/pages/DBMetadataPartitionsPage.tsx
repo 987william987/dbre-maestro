@@ -1,8 +1,11 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { DBMetadataSectionTabs } from '@/modules/db-metadata/components/DBMetadataSectionTabs'
 import { listDBPartitionSnapshots } from '@/modules/db-metadata/api'
+import { listPartitionPolicies } from '@/modules/partition-policies/api'
+import { useAuth } from '@/shared/auth/AuthContext'
 import { cn } from '@/lib/utils'
 import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import { ApiError } from '@/shared/api/client'
@@ -43,6 +46,20 @@ export function DBMetadataPartitionsPage() {
     ? (snapshotsQuery.error instanceof ApiError ? snapshotsQuery.error.message : i18n.t('dbMetadataPage.partitions.errors.load'))
     : ''
   const alertDays = snapshotsQuery.data?.alert_days ?? 30
+
+  // Which tables already have a partition policy, for those who may see policies.
+  const { user } = useAuth()
+  const canReadPolicies = user?.permissions.includes('partition_policies.read') ?? false
+  const canManagePolicies = user?.permissions.includes('partition_policies.manage') ?? false
+  const [policyTables, setPolicyTables] = useState<Map<string, boolean>>(new Map())
+  useEffect(() => {
+    if (!canReadPolicies) return
+    let cancelled = false
+    listPartitionPolicies()
+      .then((policies) => !cancelled && setPolicyTables(new Map(policies.map((policy) => [`${policy.db_connection_id}|${policy.database_name}|${policy.table_name}`, policy.enabled]))))
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [canReadPolicies])
 
   // The API already sorts tables that need action first; filtering keeps that order.
   const filteredItems = useMemo(() => {
@@ -151,7 +168,25 @@ export function DBMetadataPartitionsPage() {
                             </span>
                           </DataTableCell>
                           <DataTableCell>{item.connection_name}</DataTableCell>
-                          <DataTableCell className="font-mono">{item.database_name}.{item.table_name}</DataTableCell>
+                          <DataTableCell className="font-mono">
+                            {item.database_name}.{item.table_name}
+                            {(() => {
+                              const key = `${item.db_connection_id}|${item.database_name}|${item.table_name}`
+                              const supported = item.assessment.kind === 'time' || item.assessment.kind === 'auto_increment'
+                              if (policyTables.has(key)) {
+                                return (
+                                  <Link to={`/dba-tools/partition-policies?table=${encodeURIComponent(key)}`} className="ml-2 inline-flex whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-sans text-[10px] font-semibold text-emerald-700 hover:underline dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+                                    {t(policyTables.get(key) ? 'dbMetadataPage.partitions.policy.managed' : 'dbMetadataPage.partitions.policy.paused')}
+                                  </Link>
+                                )
+                              }
+                              return canManagePolicies && supported ? (
+                                <Link to={`/dba-tools/partition-policies?table=${encodeURIComponent(key)}`} className="ml-2 whitespace-nowrap font-sans text-[11px] font-semibold text-accent hover:underline">
+                                  {t('dbMetadataPage.partitions.policy.create')}
+                                </Link>
+                              ) : null
+                            })()}
+                          </DataTableCell>
                           <DataTableCell className="font-mono">
                             {item.partition_method}({item.partition_expression})
                             {item.subpartition_method ? <span className="text-muted"> / {item.subpartition_method}</span> : null}

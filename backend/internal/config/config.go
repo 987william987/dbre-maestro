@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/dbre-maestro/maestro/internal/model"
 	"log/slog"
 	"net/url"
 	"os"
@@ -39,6 +40,8 @@ type Config struct {
 	LarkOAuth                    LarkOAuthConfig
 	OIDCSSO                      OIDCSSOConfig
 	OIDCBearer                   OIDCBearerConfig
+	CloudflareSSO                CloudflareSSOConfig
+	CloudflareBearer             OIDCBearerConfig
 	PoolProfiles                 map[pool.Profile]pool.ProfileConfig
 	ShadowReadonlyPoolEnabled    bool
 	DBConnectionHostPolicy       netguard.Config
@@ -79,6 +82,15 @@ func (c OIDCSSOConfig) Configured() bool {
 	return c.Enabled && c.IssuerURL != "" && c.ClientID != "" && c.ClientSecret != "" && c.RedirectURL != ""
 }
 
+// CloudflareSSOConfig is the Cloudflare Access login offered next to OIDCSSO. It
+// uses the same flow, but signs in to existing users by email only and never
+// satisfies the platform MFA policy (TrustMFA stays false).
+type CloudflareSSOConfig OIDCSSOConfig
+
+func (c CloudflareSSOConfig) Configured() bool {
+	return OIDCSSOConfig(c).Configured()
+}
+
 // OIDCBearerConfig accepts IdP-issued tokens as `Authorization: Bearer`, for
 // CLI use without a browser session. IssuerURL must equal the issuer in the
 // provider's discovery document verbatim (Authentik's ends with a slash);
@@ -90,6 +102,18 @@ type OIDCBearerConfig struct {
 
 func (c OIDCBearerConfig) Configured() bool {
 	return c.IssuerURL != "" && len(c.Audiences) > 0
+}
+
+func validateBearer(prefix string, c OIDCBearerConfig) error {
+	if (c.IssuerURL == "") != (len(c.Audiences) == 0) {
+		return fmt.Errorf("%s_ISSUER_URL and %s_AUDIENCES must be set together", prefix, prefix)
+	}
+	if c.IssuerURL != "" {
+		if u, err := url.Parse(c.IssuerURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("%s_ISSUER_URL must be an https URL", prefix)
+		}
+	}
+	return nil
 }
 
 func (c OIDCSSOConfig) ScopesOrDefault() []string {
@@ -187,13 +211,26 @@ func Load() (*Config, error) {
 		IssuerURL: strings.TrimSpace(os.Getenv("SSO_OIDC_BEARER_ISSUER_URL")),
 		Audiences: splitCSV(getEnv("SSO_OIDC_BEARER_AUDIENCES", "")),
 	}
-	if (c.OIDCBearer.IssuerURL == "") != (len(c.OIDCBearer.Audiences) == 0) {
-		return nil, errors.New("SSO_OIDC_BEARER_ISSUER_URL and SSO_OIDC_BEARER_AUDIENCES must be set together")
+	if err := validateBearer("SSO_OIDC_BEARER", c.OIDCBearer); err != nil {
+		return nil, err
 	}
-	if c.OIDCBearer.IssuerURL != "" {
-		if u, err := url.Parse(c.OIDCBearer.IssuerURL); err != nil || u.Scheme != "https" || u.Host == "" {
-			return nil, errors.New("SSO_OIDC_BEARER_ISSUER_URL must be an https URL")
-		}
+	c.CloudflareSSO = CloudflareSSOConfig{
+		Enabled:      truthyEnv(os.Getenv("SSO_CLOUDFLARE_ENABLED")),
+		DisplayName:  "Cloudflare",
+		IssuerURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_ISSUER_URL")), "/"),
+		ClientID:     strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_CLIENT_ID")),
+		ClientSecret: strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_CLIENT_SECRET")),
+		RedirectURL:  strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_REDIRECT_URL")),
+		Scopes:       []string{"openid", "email", "profile"},
+	}
+	c.CloudflareBearer = OIDCBearerConfig{
+		IssuerURL: strings.TrimSpace(os.Getenv("SSO_CLOUDFLARE_BEARER_ISSUER_URL")),
+		Audiences: splitCSV(getEnv("SSO_CLOUDFLARE_BEARER_AUDIENCES", "")),
+	}
+	if err := validateBearer("SSO_CLOUDFLARE_BEARER", c.CloudflareBearer); err != nil {
+		// An additional login must not keep the server from starting.
+		slog.Warn("cloudflare bearer auth stays off", "err", err)
+		c.CloudflareBearer = OIDCBearerConfig{}
 	}
 	if err := c.SetSlowQueryDSN(os.Getenv("SLOW_QUERY_DSN")); err != nil {
 		return nil, err
@@ -475,4 +512,54 @@ func getEnvDuration(key string, fallback time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a valid duration: %w", key, err)
 	}
 	return parsed, nil
+}
+
+// SettingsEnvOverrides lists the settings-page fields that the environment (or the Secrets Manager payload)
+// sets. Each wins over the page, field by field. A switch counts only when it is on, and a value equal to the
+// built-in default does not count, so deployments that only carry defaults leave those fields to the page.
+func (c *Config) SettingsEnvOverrides() model.SettingsEnvOverrides {
+	o := model.SettingsEnvOverrides{Bools: map[string]bool{}, Strings: map[string]string{}, Lists: map[string][]string{}, Secrets: map[string]string{}}
+	setString := func(key, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			o.Strings[key] = value
+		}
+	}
+	setSecret := func(key, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			o.Secrets[key] = value
+		}
+	}
+	if c.OIDCSSO.Enabled {
+		o.Bools["sso_oidc_enabled"] = true
+	}
+	if name := strings.TrimSpace(c.OIDCSSO.DisplayName); name != "" && name != "Authentik" {
+		o.Strings["sso_oidc_display_name"] = name
+	}
+	setString("sso_oidc_issuer_url", strings.TrimRight(strings.TrimSpace(c.OIDCSSO.IssuerURL), "/"))
+	setString("sso_oidc_client_id", c.OIDCSSO.ClientID)
+	setSecret("sso_oidc_client_secret", c.OIDCSSO.ClientSecret)
+	setString("sso_oidc_redirect_url", c.OIDCSSO.RedirectURL)
+	if len(c.OIDCSSO.Scopes) > 0 && strings.Join(c.OIDCSSO.Scopes, ",") != "openid,profile,email,dbre" {
+		o.Lists["sso_oidc_scopes"] = c.OIDCSSO.Scopes
+	}
+	if c.OIDCSSO.TrustMFA {
+		o.Bools["sso_oidc_trust_mfa"] = true
+	}
+	if c.CloudflareSSO.Enabled {
+		o.Bools["sso_cloudflare_enabled"] = true
+	}
+	setString("sso_cloudflare_issuer_url", strings.TrimRight(strings.TrimSpace(c.CloudflareSSO.IssuerURL), "/"))
+	setString("sso_cloudflare_client_id", c.CloudflareSSO.ClientID)
+	setSecret("sso_cloudflare_client_secret", c.CloudflareSSO.ClientSecret)
+	setString("sso_cloudflare_redirect_url", c.CloudflareSSO.RedirectURL)
+	if c.LarkOAuth.Enabled {
+		o.Bools["lark_oauth_enabled"] = true
+	}
+	if site := strings.TrimSpace(c.LarkOAuth.Site); site != "" && site != "lark" {
+		o.Strings["lark_oauth_site"] = site
+	}
+	setString("lark_app_id", c.LarkOAuth.AppID)
+	setSecret("lark_app_secret", c.LarkOAuth.AppSecret)
+	setString("lark_oauth_redirect_url", c.LarkOAuth.RedirectURL)
+	return o
 }

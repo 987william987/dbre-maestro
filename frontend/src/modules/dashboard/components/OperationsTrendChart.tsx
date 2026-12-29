@@ -79,7 +79,7 @@ export function OperationsTrendChart({ trend }: { trend: DashboardOperationTrend
       <div className="grid gap-5 p-4 lg:grid-cols-[180px_minmax(0,1fr)]">
         <div className="flex flex-col justify-between gap-5">
           <div>
-            <p className="text-[11px] font-medium uppercase text-muted">{t('dashboard.trend.total30d')}</p>
+            <p className="text-[11px] font-medium text-muted">{t('dashboard.trend.total30d')}</p>
             <p className="mt-1 text-[30px] font-semibold tracking-normal text-ink">{formatNumber(total)}</p>
             <p className="mt-1 text-[11px] text-muted">{formatRangeDate(trend.start_date)} – {formatRangeDate(trend.end_date)}</p>
           </div>

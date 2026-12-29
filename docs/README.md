@@ -53,6 +53,7 @@
 - [Users / RBAC](reference/users-and-rbac.md)
 - [Masking 與 DSL](reference/masking-and-dsl.md)
 - [DB Metadata](reference/db-metadata.md)
+- [分區策略](reference/partition-policies.md)
 - [平台 Settings](reference/settings.md)
 - [時間欄位與時區規範](reference/time-handling.md)
 - [Workflow Dashboard Data Dictionary](reference/workflow-dashboard-data-dictionary.md)

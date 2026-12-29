@@ -251,6 +251,65 @@ describe('LoginPage', () => {
     })
   })
 
+  it('多個 SSO provider 各自顯示按鈕並導向自己的 start URL', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const body = String(input) === '/api/auth/sso/providers'
+        ? { providers: [
+            { display_name: 'Authentik', start_url: '/api/auth/sso/start' },
+            { display_name: 'Cloudflare', start_url: '/api/auth/sso/start?provider=cloudflare' },
+          ] }
+        : { setup_completed: true }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const originalLocation = window.location
+    const assign = vi.fn()
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...originalLocation, assign } })
+    mockedUseAuth.mockReturnValue({
+      status: 'anonymous',
+      isAuthenticated: false,
+      user: null,
+      accessToken: null,
+      login: vi.fn(),
+      consumeSSOLogin: vi.fn(),
+      verifyMFA: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <LoginPage />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Cloudflare' }))
+    expect(assign).toHaveBeenCalledWith('/api/auth/sso/start?provider=cloudflare&returnTo=%2F')
+    expect(screen.getByRole('button', { name: 'Sign in with Authentik' })).toBeDisabled()
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+  })
+
+  it('Cloudflare 登入找不到帳號時顯示對應訊息', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'anonymous',
+      isAuthenticated: false,
+      user: null,
+      accessToken: null,
+      login: vi.fn(),
+      consumeSSOLogin: vi.fn(),
+      verifyMFA: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/login?sso_error=account_not_found']}>
+        <LoginPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/No Maestro account has this email/)).toBeInTheDocument()
+  })
+
   it('OIDC SSO callback ticket consume 成功後導向回傳路由', async () => {
     const consumeSSOLogin = vi.fn().mockResolvedValue({ status: 'authenticated', returnTo: '/tickets' })
 

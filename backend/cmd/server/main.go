@@ -291,6 +291,7 @@ func main() {
 	sessionLoopJobRepo := repository.NewSessionLoopJobRepo(metaDB, cfg.EncryptionKey)
 	tableSchemaSyncRepo := repository.NewTableSchemaSyncRepo(metaDB)
 	dataArchiveRepo := repository.NewDataArchiveRepo(metaDB)
+	partitionPolicyRepo := repository.NewPartitionPolicyRepo(metaDB)
 	auditRepo := repository.NewAuditRepo(metaDB)
 	var slowQueryDB *sqlx.DB
 	if cfg.SlowQueryDSN != "" {
@@ -362,6 +363,16 @@ func main() {
 	redisSensitivePrefixRepo := repository.NewRedisSensitiveKeyPrefixRepo(metaDB)
 	authGroupRepo := repository.NewAuthGroupRepo(metaDB)
 	settingsRepo := repository.NewSettingsRepo(metaDB, cfg.EncryptionKey)
+	settingsRepo.SetEnvOverrides(cfg.SettingsEnvOverrides())
+	if overridden := cfg.SettingsEnvOverrides().Keys(); len(overridden) > 0 {
+		differ, err := settingsRepo.EnvOverrideDifferences(context.Background())
+		if err != nil {
+			slog.Warn("compare settings overridden by environment failed", "err", err)
+		}
+		// Environment variables win over the settings page field by field. A page value that differs is
+		// ignored from now on; naming it here makes that visible.
+		slog.Info("settings overridden by environment", "fields", overridden, "page_value_differs", differ)
+	}
 	dbMetadataRepo := repository.NewDBMetadataRepo(metaDB)
 	scheduledReportRepo := repository.NewScheduledSQLReportRepo(metaDB)
 	onlineDDLRepo := repository.NewOnlineDDLRepo(metaDB)
@@ -383,17 +394,30 @@ func main() {
 	}
 
 	healthH := handler.NewHealthHandler(metaDB)
-	authH := handler.NewAuthHandler(userRepo, sessionRepo, auditRepo, cfg.JWTSecret, cfg.RefreshCookieSecure, cfg.MFAEnforcement, mfaChallengeRepo, larkLoginRepo, ssoLoginRepo, cfg.LarkOAuth, cfg.OIDCSSO, settingsRepo, notifRepo, eventBroker, larkDispatcher)
-	var bearerAuth middleware.BearerAuthenticator
+	authH := handler.NewAuthHandler(userRepo, sessionRepo, auditRepo, cfg.JWTSecret, cfg.RefreshCookieSecure, cfg.MFAEnforcement, mfaChallengeRepo, larkLoginRepo, ssoLoginRepo, cfg.LarkOAuth, cfg.OIDCSSO, cfg.CloudflareSSO, settingsRepo, notifRepo, eventBroker, larkDispatcher)
+	var bearerAuth middleware.BearerAuthenticators
 	if cfg.OIDCBearer.Configured() {
-		bearerAuth = middleware.OIDCBearerAuth{
+		bearerAuth = append(bearerAuth, middleware.OIDCBearerAuth{
 			Verifier:    oidcbearer.New(cfg.OIDCBearer.IssuerURL, cfg.OIDCBearer.Audiences),
 			Users:       userRepo,
 			Provider:    handler.OIDCProviderKey,
 			RequiresMFA: authH.RequiresMFA,
 			TrustsMFA:   authH.OIDCTrustsMFA,
-		}
+		})
 		slog.Info("oidc bearer auth enabled", "issuer", cfg.OIDCBearer.IssuerURL, "audiences", cfg.OIDCBearer.Audiences)
+	}
+	if cfg.CloudflareBearer.Configured() {
+		bearerAuth = append(bearerAuth, middleware.OIDCBearerAuth{
+			Verifier:    oidcbearer.New(cfg.CloudflareBearer.IssuerURL, cfg.CloudflareBearer.Audiences),
+			Users:       userRepo,
+			MatchEmail:  true,
+			RequiresMFA: authH.RequiresMFA,
+			TrustsMFA:   func(context.Context) (bool, error) { return false, nil },
+		})
+		slog.Info("cloudflare bearer auth enabled", "issuer", cfg.CloudflareBearer.IssuerURL, "audiences", cfg.CloudflareBearer.Audiences)
+	}
+	if cfg.CloudflareSSO.Enabled && !cfg.CloudflareSSO.Configured() {
+		slog.Warn("cloudflare login is enabled but incomplete, so it stays off")
 	}
 	requireAuth := middleware.RequireAuth(cfg.JWTSecret, bearerAuth)
 
@@ -445,6 +469,7 @@ func main() {
 		handler.WithSettingsHandlerBundledToolVersions(cfg.BundledGhostVersion, cfg.BundledPerconaToolkitVersion),
 	)
 	dataArchiveH := handler.NewDataArchiveHandler(settingsRepo, dbConnRepo, userRepo, dataArchiveRepo, auditRepo, eventBroker, dataarchive.BinaryPath)
+	partitionPolicyH := handler.NewPartitionPolicyHandler(partitionPolicyRepo, dbConnRepo, userRepo, settingsRepo, auditRepo)
 	// One shared answer for the page, the pre-run check and the runner.
 	ptArchiverReadiness := dataarchive.KnownReadiness(cfg.BundledPerconaToolkitVersion)
 	dataArchiveH.UseToolReadiness(ptArchiverReadiness)
@@ -485,6 +510,7 @@ func main() {
 	}()
 	go handler.RunDataArchiveScheduler(dataArchiveCtx, dataArchiveH)
 	go changePlanCoordinator.Start(context.Background())
+	go partitionPolicyH.Start(context.Background())
 
 	r := chi.NewRouter()
 	r.Use(middleware.SecurityHeaders(cfg.AppEnv == "production"))
@@ -618,6 +644,20 @@ func main() {
 			r.With(middleware.RequirePermission("table_schemas.sync")).Post("/sync/jobs/{id}/retry", tableSchemaH.RetrySyncJob)
 		})
 
+		r.Route("/dba-tools/partition-policies", func(r chi.Router) {
+			r.Use(requireAuth)
+			r.Use(middleware.RequireActiveUser(userRepo))
+			r.Use(middleware.InjectPermissions(userRepo))
+			r.With(middleware.RequirePermission("partition_policies.read")).Get("/", partitionPolicyH.List)
+			r.With(middleware.RequirePermission("partition_policies.read")).Get("/{id}/runs", partitionPolicyH.Runs)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/preview", partitionPolicyH.Preview)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/", partitionPolicyH.Create)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Put("/{id}", partitionPolicyH.Update)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Delete("/{id}", partitionPolicyH.Delete)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/{id}/run", partitionPolicyH.Run)
+			r.With(middleware.RequirePermission("partition_policies.manage")).Post("/{id}/drop-expired", partitionPolicyH.DropExpired)
+		})
+
 		r.Route("/dba-tools/data-archive", func(r chi.Router) {
 			r.Use(requireAuth)
 			r.Use(middleware.RequireActiveUser(userRepo))
@@ -695,6 +735,7 @@ func main() {
 			r.With(requireUsersRead).Get("/db-connections", userH.ListDBConnections)
 			r.With(requireUsersRead).Get("/query-access-rules", queryAccessAdminH.List)
 			r.With(requireUsersWrite).Post("/query-access-rules", queryAccessAdminH.Create)
+			r.With(requireUsersWrite).Post("/query-access-rules/batch", queryAccessAdminH.CreateBatch)
 			r.With(requireUsersWrite).Put("/query-access-rules/{id}", queryAccessAdminH.Update)
 			r.With(requireUsersWrite).Post("/query-access-rules/{id}/revoke", queryAccessAdminH.Revoke)
 			r.With(requireUsersWrite).Post("/", userH.Create)
@@ -845,6 +886,7 @@ func main() {
 
 			r.Route("/{id}", func(r chi.Router) {
 				r.With(requireTicketsRead).Get("/", ticketH.Get)
+				r.With(requireTicketsRead).Get("/progress", ticketH.Progress)
 				r.With(requireTicketsExecute).Post("/online-ddl/dry-run", ticketH.OnlineDDLDryRun)
 				r.With(requireTicketsExecute).Get("/online-ddl/readiness", ticketH.OnlineDDLReadiness)
 				r.With(requireTicketsRead).Get("/execution-plan", ticketH.GetExecutionPlan)
@@ -872,6 +914,7 @@ func main() {
 				r.With(requireTicketsApply).Get("/rollbacks/preview", ticketH.PreviewRollbackTicket)
 				r.With(requireTicketsApply).Post("/rollbacks/create-ticket", ticketH.CreateRollbackTicketFromSelection)
 				r.With(requireTicketsApply).Post("/rollbacks/{rollbackID}/create-ticket", ticketH.CreateRollbackTicket)
+				r.With(requireTicketsApply).Get("/rollbacks/{rollbackID}/sql", ticketH.RollbackSQL)
 				r.With(requireSettingsWrite).Post("/retry-workflow-resolution", ticketH.RetryWorkflowResolution)
 			})
 		})
