@@ -140,7 +140,7 @@ export function DateTimeField({
             </button>
           </div>
 
-          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-faint">
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-muted">
             {weekdayNames.map((name, index) => (
               <span key={index} className="py-1">{name}</span>
             ))}

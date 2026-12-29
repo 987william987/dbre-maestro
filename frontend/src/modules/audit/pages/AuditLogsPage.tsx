@@ -443,7 +443,7 @@ function FilterHint({
 function InfoBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[11px] font-semibold text-faint">{label}</p>
+      <p className="text-[11px] font-semibold text-muted">{label}</p>
       <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-ink">{value || '—'}</p>
     </div>
   )

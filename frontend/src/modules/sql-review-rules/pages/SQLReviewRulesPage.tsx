@@ -260,7 +260,7 @@ export function SQLReviewRulesPage() {
                   className={`inline-flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 text-[12px] font-semibold transition ${selected ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink'}`}
                 >
                   {t(`sqlReviewRulesPage.categories.${category}`)}
-                  <span className="tabular-nums text-[11px] text-faint">{count}</span>
+                  <span className="tabular-nums text-[11px] text-muted">{count}</span>
                 </button>
               )
             })}

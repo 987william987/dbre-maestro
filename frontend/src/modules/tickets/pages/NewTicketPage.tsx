@@ -906,7 +906,7 @@ export function NewTicketPage() {
                         </div>
                         <div className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)]">
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold text-faint">{t('tickets.create.instance')}</span>
+                            <span className="text-[11px] font-semibold text-muted">{t('tickets.create.instance')}</span>
                             <DropdownSelect
                               ariaLabel={t('tickets.create.ruleInstance', { number: index + 1 })}
                               value={rule.connectionId}
@@ -919,7 +919,7 @@ export function NewTicketPage() {
                             />
                           </label>
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold text-faint">{t('tickets.create.database')}</span>
+                            <span className="text-[11px] font-semibold text-muted">{t('tickets.create.database')}</span>
                             <DropdownSelect
                               ariaLabel={t('tickets.create.ruleDatabase', { number: index + 1 })}
                               value={rule.databasePattern}
@@ -933,7 +933,7 @@ export function NewTicketPage() {
                             />
                           </label>
                           <label className="flex flex-col gap-1.5">
-                            <span className="text-[11px] font-semibold text-faint">{t('tickets.create.table')}</span>
+                            <span className="text-[11px] font-semibold text-muted">{t('tickets.create.table')}</span>
                             <DropdownSelect
                               ariaLabel={t('tickets.create.ruleTable', { number: index + 1 })}
                               value={rule.tablePattern}

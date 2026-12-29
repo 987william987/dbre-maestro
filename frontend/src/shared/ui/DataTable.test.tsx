@@ -32,3 +32,26 @@ describe('SortableDataTableHeaderCell', () => {
     expect(onSort).toHaveBeenCalledWith('versions')
   })
 })
+
+// Column headings are text people read to understand a table. They were 11px in the faintest gray (2.6:1 on
+// white, 3.7:1 in dark), the least readable text on almost every page. They use the muted colour now, which
+// passes 4.5:1 on the table head's gray surface in both modes, and an idle sortable heading inherits it.
+describe('DataTableHead', () => {
+  it('writes headings in the readable muted colour, never the faint one', () => {
+    const { container } = render(
+      <DataTable>
+        <DataTableHead>
+          <tr>
+            <DataTableHeaderCell>Table</DataTableHeaderCell>
+            <SortableDataTableHeaderCell label="Rows" sortKey="rows" sortState={{ key: 'size', direction: 'desc' }} onSort={vi.fn()} />
+          </tr>
+        </DataTableHead>
+      </DataTable>,
+    )
+    const head = container.querySelector('thead') as HTMLElement
+    expect(head.className).toMatch(/text-muted/)
+    expect(head.className).toMatch(/text-\[12px\]/)
+    expect(head.className).not.toMatch(/text-faint|text-\[1[01]px\]/)
+    expect(screen.getByRole('button', { name: 'Rows' }).className).not.toMatch(/text-faint/)
+  })
+})

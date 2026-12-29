@@ -83,7 +83,7 @@ function StageError({ message, errorCode }: { message: string; errorCode?: strin
 function PlanOverview({ plan }: { plan: ChangePlan }) {
   const relatedPlans = plan.related_plans?.length ? plan.related_plans : [{ id: plan.id, plan_no: plan.plan_no, title: plan.title, status: plan.status, source_change_plan_id: plan.source_change_plan_id, depth: 0 }]
   return <section className="overflow-hidden rounded-lg border border-border bg-panel">
-    <div className="border-b border-border px-4 py-3 text-[12px] font-semibold text-faint">{i18n.t('tickets.changePlanDetail.overview')}</div>
+    <div className="border-b border-border px-4 py-3 text-[12px] font-semibold text-muted">{i18n.t('tickets.changePlanDetail.overview')}</div>
     <div className="grid grid-cols-[140px_minmax(0,1fr)] text-[12px]">
       <div className="border-b border-border bg-panel-soft px-4 py-3 font-semibold text-muted">{i18n.t('tickets.changePlanDetail.description')}</div>
       <div className="border-b border-border px-4 py-3 text-ink">{plan.description || '—'}</div>

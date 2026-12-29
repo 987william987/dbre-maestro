@@ -923,7 +923,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               >
                 <Bell className="h-4 w-4" />
                 {notificationActionCount > 0 ? (
-                  <span className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  <span className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                     {notificationActionCount > 99 ? '99+' : notificationActionCount}
                   </span>
                 ) : null}

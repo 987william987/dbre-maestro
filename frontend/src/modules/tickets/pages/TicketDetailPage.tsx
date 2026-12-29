@@ -1749,7 +1749,7 @@ export function TicketDetailPage() {
           />
           <section className="rounded-xl border border-border bg-panel shadow-soft">
             <div className="px-4 py-4">
-              <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.overview')}</p>
+              <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.overview')}</p>
               <DetailTable
                 headers={[
                   t('tickets.detail.fields.ticketType'), t('tickets.detail.fields.dbConnection'), t('tickets.detail.fields.databaseSchema'),
@@ -1771,7 +1771,7 @@ export function TicketDetailPage() {
 
             {ticket.ticket_type === 'query_access' ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.queryAccessDetails')}</p>
+                <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.queryAccessDetails')}</p>
                 <DetailTable
                   headers={[t('tickets.detail.queryAccess.ruleCount'), t('tickets.detail.queryAccess.accessDuration'), t('tickets.detail.queryAccess.approvedUntil'), t('tickets.detail.queryAccess.revokedAt'), t('tickets.detail.queryAccess.revokedBy')]}
                   rows={[[
@@ -1822,7 +1822,7 @@ export function TicketDetailPage() {
 
             {ticket.ticket_type === 'query_access' ? null : statementResults.length === 0 ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.sqlContent')}</p>
+                <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.sqlContent')}</p>
                 <pre className="mt-2 overflow-x-auto rounded-xl border border-border bg-panel-soft p-4 font-mono text-[13px] leading-7 text-ink">
                   <code>{displaySQLContent}</code>
                 </pre>
@@ -1830,7 +1830,7 @@ export function TicketDetailPage() {
             ) : (
               <div className="px-4 pb-4">
                 <div>
-                  <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.statementResults')}</p>
+                  <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.statementResults')}</p>
                   {showWholeTicketRollbackNotice ? (
                     <div className="mt-2">
                       <InlineAlert tone="warning" className="text-[12px]">
@@ -2060,7 +2060,7 @@ export function TicketDetailPage() {
 
             {detail.scopes.length > 0 ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-faint">{t('tickets.detail.scopes')}</p>
+                <p className="text-[12px] font-semibold text-muted">{t('tickets.detail.scopes')}</p>
                 <div className="mt-3 space-y-2">
                   {detail.scopes.map((scope) => (
                     <ScopeRow key={scope.id} scope={scope} ticket={ticket} />
@@ -2071,7 +2071,7 @@ export function TicketDetailPage() {
 
             {shouldShowActionPanel ? (
               <div className="px-4 pb-4">
-                <p className="text-[12px] font-semibold text-faint">{t('tickets.detailActions.actions')}</p>
+                <p className="text-[12px] font-semibold text-muted">{t('tickets.detailActions.actions')}</p>
                 <div className="mt-3 space-y-4">
                   {(canReview || canWithdraw) && ticket.status === 'pending_review' ? (
                     <div className="p-0">
@@ -2239,14 +2239,14 @@ export function TicketDetailPage() {
                 className="inline-flex items-center gap-1.5 text-left"
                 aria-expanded={otherDetailsOpen}
               >
-                <span className="text-[12px] font-semibold text-faint">{t('tickets.detail.otherDetails')}</span>
+                <span className="text-[12px] font-semibold text-muted">{t('tickets.detail.otherDetails')}</span>
                 <ChevronDown className={`h-4 w-4 text-muted transition-transform ${otherDetailsOpen ? 'rotate-180' : ''}`} />
               </button>
               {otherDetailsOpen ? (
                 <div className="space-y-4">
                   {executionRuntimeRows.length > 0 ? (
                     <div>
-                      <p className="mt-3 text-[12px] font-semibold text-faint">{t('tickets.detail.statementRuntime')}</p>
+                      <p className="mt-3 text-[12px] font-semibold text-muted">{t('tickets.detail.statementRuntime')}</p>
                       <DetailTable
                         headers={['ID', t('tickets.detail.runtime.sentToDB'), t('tickets.detail.runtime.dbProcess'), t('tickets.detail.runtime.outcome'), t('tickets.detail.runtime.reason')]}
                         rows={executionRuntimeRows.map((row) => [
@@ -2260,7 +2260,7 @@ export function TicketDetailPage() {
                     </div>
                   ) : null}
                   <div>
-                    <p className="mt-3 text-[12px] font-semibold text-faint">{t('tickets.detail.activityLog')}</p>
+                    <p className="mt-3 text-[12px] font-semibold text-muted">{t('tickets.detail.activityLog')}</p>
                     <DetailTable
                       headers={[t('tickets.detail.activity.action'), t('tickets.detail.activity.actor'), t('tickets.detail.activity.timestamp'), t('tickets.detail.activity.detail')]}
                       rows={detail.activity_logs.map((log) => [
@@ -2283,7 +2283,7 @@ export function TicketDetailPage() {
                   className="inline-flex items-center gap-1.5 text-left"
                   aria-expanded={debugTraceOpen}
                 >
-                  <span className="text-[12px] font-semibold text-faint">{t('tickets.detail.debugTrace')}</span>
+                  <span className="text-[12px] font-semibold text-muted">{t('tickets.detail.debugTrace')}</span>
                   <ChevronDown className={`h-4 w-4 text-muted transition-transform ${debugTraceOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {debugTraceOpen ? (
@@ -2346,11 +2346,11 @@ export function TicketDetailPage() {
                       </label>
                       <div className="grid gap-2 lg:grid-cols-2">
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold text-faint">{t('tickets.detailActions.rollbackDialog.originalSQL')}</p>
+                          <p className="mb-1 text-[11px] font-semibold text-muted">{t('tickets.detailActions.rollbackDialog.originalSQL')}</p>
                           <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{item.original_sql || '—'}</pre>
                         </div>
                         <div>
-                          <p className="mb-1 text-[11px] font-semibold text-faint">{t('tickets.detailActions.rollbackDialog.rollbackSQL')}</p>
+                          <p className="mb-1 text-[11px] font-semibold text-muted">{t('tickets.detailActions.rollbackDialog.rollbackSQL')}</p>
                           {rollbackSQLByID[item.rollback.id]?.data ? (
                             <>
                               <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-panel-soft p-2 font-mono text-[11px] leading-5 text-ink">{rollbackSQLByID[item.rollback.id]?.data?.rollback_sql}</pre>
@@ -2438,7 +2438,7 @@ export function TicketDetailPage() {
                     {ticket?.ticket_type === 'ddl' ? <DDLStatsWarmupPanel ticketNo={ticket.ticket_no} /> : null}
                     {ticket?.ticket_type === 'dml' ? (
                       <div className="space-y-2">
-                        <p className="text-[12px] font-semibold text-faint">{t('tickets.detailActions.confirm.dmlMode')}</p>
+                        <p className="text-[12px] font-semibold text-muted">{t('tickets.detailActions.confirm.dmlMode')}</p>
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
@@ -2533,7 +2533,7 @@ function ScopeRow({ scope, ticket }: { scope: TicketScope; ticket: Ticket }) {
       <div className="flex flex-wrap items-center gap-2.5">
         {scopeParts.map((part) => (
           <span key={part.label} className="inline-flex items-center gap-1.5">
-            <span className="text-[10px] font-semibold text-faint">{part.label}</span>
+            <span className="text-[10px] font-semibold text-muted">{part.label}</span>
             <span className="font-mono text-[12px] text-ink">{part.value}</span>
           </span>
         ))}

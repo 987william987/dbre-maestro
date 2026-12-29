@@ -350,7 +350,7 @@ export function LoginPage() {
               ) : null}
               {mfaChallenge.setupRequired && mfaChallenge.mfaSecret ? (
                 <div className="rounded-lg border border-border bg-panel px-3 py-2">
-                  <p className="text-[11px] font-semibold text-faint">{t('login.mfa.setupKey')}</p>
+                  <p className="text-[11px] font-semibold text-muted">{t('login.mfa.setupKey')}</p>
                   <p className="mt-1 break-all font-mono text-[12px] text-ink">{mfaChallenge.mfaSecret}</p>
                 </div>
               ) : null}

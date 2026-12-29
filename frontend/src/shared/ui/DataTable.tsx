@@ -28,7 +28,7 @@ export function DataTable({ className, ...props }: TableHTMLAttributes<HTMLTable
 export function DataTableHead({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
   return (
     <thead
-      className={cn('bg-editor-toolbar text-left text-[11px] font-semibold text-faint', className)}
+      className={cn('bg-editor-toolbar text-left text-[12px] font-medium text-muted', className)}
       {...props}
     />
   )
@@ -61,7 +61,7 @@ export function SortableDataTableHeaderCell<TSortKey extends string>({
         // Same type as a column that cannot be sorted: only the arrow and the darker colour mark the sort.
         // Upper-casing with wide tracking here made sortable columns look like a different kind of heading
         // and wider than their content.
-        className={cn('inline-flex items-center gap-1 text-left transition hover:text-ink', active ? 'text-ink' : 'text-faint')}
+        className={cn('inline-flex items-center gap-1 text-left transition hover:text-ink', active && 'text-ink')}
       >
         {label}
         {active ? sortState.direction === 'desc' ? <ArrowDown className="h-3 w-3" aria-hidden="true" /> : <ArrowUp className="h-3 w-3" aria-hidden="true" /> : null}
