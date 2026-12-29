@@ -39,6 +39,13 @@ type SettingsForm = {
   ssoOIDCRedirectURL: string
   ssoOIDCScopes: string
   ssoOIDCTrustMFA: boolean
+  cloudflareEnabled: boolean
+  cloudflareDisplayName: string
+  cloudflareIssuerURL: string
+  cloudflareClientID: string
+  cloudflareClientSecret: string
+  cloudflareClientSecretConfigured: boolean
+  cloudflareRedirectURL: string
   sqlEditorAppTimeoutSeconds: string
   sqlEditorAdminAppTimeoutSeconds: string
   sqlEditorMySQLMaxExecutionTimeMs: string
@@ -111,6 +118,8 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
   const { pushToast } = useToast()
   const canWrite = user?.permissions.includes('settings.write') ?? false
   const [settings, setSettings] = useState<PlatformSettings | null>(null)
+  // Fields an environment variable sets: shown with the environment's value and read-only here.
+  const locked = (key: string) => settings?.env_locked_fields?.includes(key) ?? false
   const [form, setForm] = useState<SettingsForm | null>(null)
   const [connections, setConnections] = useState<Array<Pick<DBConnection, 'id' | 'name' | 'db_type' | 'host' | 'port'>>>([])
   const [authGroups, setAuthGroups] = useState<AuthGroupSummary[]>([])
@@ -307,17 +316,20 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             <div className="border-b border-border/80 px-4 py-3">
               <p className="text-[14px] font-semibold text-ink">{t('settingsPage.integrations.larkTitle')}</p>
               <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.integrations.larkHelp')}</p>
+              <EnvLockedNotice keys={['lark_app_id', 'lark_app_secret', 'lark_oauth_enabled', 'lark_oauth_site', 'lark_oauth_redirect_url']} locked={locked} />
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <Field
                 label={t('settingsPage.integrations.larkAppID')}
                 value={form.larkAppID}
+                disabled={locked('lark_app_id')}
                 onChange={(value) => setForm((current) => current ? { ...current, larkAppID: value } : current)}
                 placeholder="cli_xxxxxxxxxxxxx"
               />
               <Field
                 label={t('settingsPage.integrations.secretLabel', { label: 'Lark App Secret', configured: form.larkAppSecretConfigured ? t('settingsPage.integrations.configured') : '' })}
                 value={form.larkAppSecret}
+                disabled={locked('lark_app_secret')}
                 onChange={(value) => setForm((current) => current ? { ...current, larkAppSecret: value } : current)}
                 placeholder={form.larkAppSecretConfigured ? t('settingsPage.integrations.keepSecret') : t('settingsPage.integrations.enterAppSecret')}
                 type="password"
@@ -360,6 +372,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 <Switch
                   ariaLabel={t('settingsPage.integrations.larkOAuthEnabled')}
                   checked={form.larkOAuthEnabled}
+                  disabled={locked('lark_oauth_enabled')}
                   onChange={(checked) => setForm((current) => current ? { ...current, larkOAuthEnabled: checked } : current)}
                 />
                 {t('settingsPage.integrations.larkOAuthEnabled')}
@@ -369,6 +382,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 <DropdownSelect
                   ariaLabel={t('settingsPage.integrations.larkSite')}
                   value={form.larkOAuthSite}
+                  disabled={locked('lark_oauth_site')}
                   onChange={(value) => setForm((current) => current ? { ...current, larkOAuthSite: value === 'feishu' ? 'feishu' : 'lark' } : current)}
                   options={[
                     { value: 'lark', label: 'Lark' },
@@ -380,6 +394,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 <Field
                   label={t('settingsPage.integrations.oauthRedirectURL')}
                   value={form.larkOAuthRedirectURL}
+                  disabled={locked('lark_oauth_redirect_url')}
                   onChange={(value) => setForm((current) => current ? { ...current, larkOAuthRedirectURL: value } : current)}
                   placeholder="https://maestro.example.com/api/auth/lark/login/callback"
                 />
@@ -391,12 +406,14 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             <div className="border-b border-border/80 px-4 py-3">
               <p className="text-[14px] font-semibold text-ink">{t('settingsPage.integrations.oidcTitle')}</p>
               <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.integrations.oidcHelp')}</p>
+              <EnvLockedNotice keys={['sso_oidc_enabled', 'sso_oidc_trust_mfa', 'sso_oidc_display_name', 'sso_oidc_client_id', 'sso_oidc_client_secret', 'sso_oidc_scopes', 'sso_oidc_issuer_url', 'sso_oidc_redirect_url']} locked={locked} />
             </div>
             <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
               <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                 <Switch
                   ariaLabel={t('settingsPage.integrations.oidcEnabled')}
                   checked={form.ssoOIDCEnabled}
+                  disabled={locked('sso_oidc_enabled')}
                   onChange={(checked) => setForm((current) => current ? { ...current, ssoOIDCEnabled: checked } : current)}
                 />
                 {t('settingsPage.integrations.oidcEnabled')}
@@ -405,6 +422,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 <Switch
                   ariaLabel={t('settingsPage.integrations.trustMFA')}
                   checked={form.ssoOIDCTrustMFA}
+                  disabled={locked('sso_oidc_trust_mfa')}
                   onChange={(checked) => setForm((current) => current ? { ...current, ssoOIDCTrustMFA: checked } : current)}
                 />
                 {t('settingsPage.integrations.trustMFA')}
@@ -412,17 +430,20 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               <Field
                 label={t('settingsPage.integrations.displayName')}
                 value={form.ssoOIDCDisplayName}
+                disabled={locked('sso_oidc_display_name')}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCDisplayName: value } : current)}
                 placeholder="Authentik"
               />
               <Field
                 label={t('settingsPage.integrations.clientID')}
                 value={form.ssoOIDCClientID}
+                disabled={locked('sso_oidc_client_id')}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCClientID: value } : current)}
               />
               <Field
                 label={t('settingsPage.integrations.secretLabel', { label: t('settingsPage.integrations.clientSecret'), configured: form.ssoOIDCClientSecretConfigured ? t('settingsPage.integrations.configured') : '' })}
                 value={form.ssoOIDCClientSecret}
+                disabled={locked('sso_oidc_client_secret')}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCClientSecret: value } : current)}
                 placeholder={form.ssoOIDCClientSecretConfigured ? t('settingsPage.integrations.keepSecret') : t('settingsPage.integrations.enterClientSecret')}
                 type="password"
@@ -430,6 +451,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
               <Field
                 label={t('settingsPage.integrations.scopes')}
                 value={form.ssoOIDCScopes}
+                disabled={locked('sso_oidc_scopes')}
                 onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCScopes: value } : current)}
                 placeholder="openid, profile, email, dbre"
               />
@@ -437,6 +459,7 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 <Field
                   label={t('settingsPage.integrations.issuerURL')}
                   value={form.ssoOIDCIssuerURL}
+                  disabled={locked('sso_oidc_issuer_url')}
                   onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCIssuerURL: value } : current)}
                   placeholder="https://auth.example.com/application/o/dbre-maestro"
                 />
@@ -445,7 +468,67 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                 <Field
                   label={t('settingsPage.integrations.redirectURL')}
                   value={form.ssoOIDCRedirectURL}
+                  disabled={locked('sso_oidc_redirect_url')}
                   onChange={(value) => setForm((current) => current ? { ...current, ssoOIDCRedirectURL: value } : current)}
+                  placeholder="https://dbre.example.com/api/auth/sso/callback"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className={`${section === 'integrations' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
+            <div className="border-b border-border/80 px-4 py-3">
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.integrations.cloudflareTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.integrations.cloudflareHelp')}</p>
+              <EnvLockedNotice keys={['sso_cloudflare_enabled', 'sso_cloudflare_client_id', 'sso_cloudflare_client_secret', 'sso_cloudflare_issuer_url', 'sso_cloudflare_redirect_url']} locked={locked} />
+            </div>
+            <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
+              <label className="flex items-center gap-2 text-[13px] font-medium text-ink md:col-span-2">
+                <Switch
+                  ariaLabel={t('settingsPage.integrations.cloudflareEnabled')}
+                  checked={form.cloudflareEnabled}
+                  disabled={locked('sso_cloudflare_enabled')}
+                  onChange={(checked) => setForm((current) => current ? { ...current, cloudflareEnabled: checked } : current)}
+                />
+                {t('settingsPage.integrations.cloudflareEnabled')}
+              </label>
+              <Field
+                label={`Cloudflare ${t('settingsPage.integrations.displayName')}`}
+                value={form.cloudflareDisplayName}
+                onChange={(value) => setForm((current) => current ? { ...current, cloudflareDisplayName: value } : current)}
+                placeholder="Cloudflare"
+              />
+              <Field
+                label={`Cloudflare ${t('settingsPage.integrations.clientID')}`}
+                value={form.cloudflareClientID}
+                disabled={locked('sso_cloudflare_client_id')}
+                onChange={(value) => setForm((current) => current ? { ...current, cloudflareClientID: value } : current)}
+              />
+              <div className="md:col-span-2">
+                <Field
+                  label={t('settingsPage.integrations.secretLabel', { label: `Cloudflare ${t('settingsPage.integrations.clientSecret')}`, configured: form.cloudflareClientSecretConfigured ? t('settingsPage.integrations.configured') : '' })}
+                  value={form.cloudflareClientSecret}
+                  disabled={locked('sso_cloudflare_client_secret')}
+                  onChange={(value) => setForm((current) => current ? { ...current, cloudflareClientSecret: value } : current)}
+                  placeholder={form.cloudflareClientSecretConfigured ? t('settingsPage.integrations.keepSecret') : t('settingsPage.integrations.enterClientSecret')}
+                  type="password"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <Field
+                  label={`Cloudflare ${t('settingsPage.integrations.issuerURL')}`}
+                  value={form.cloudflareIssuerURL}
+                  disabled={locked('sso_cloudflare_issuer_url')}
+                  onChange={(value) => setForm((current) => current ? { ...current, cloudflareIssuerURL: value } : current)}
+                  placeholder="https://<team>.cloudflareaccess.com/cdn-cgi/access/sso/oidc/<client-id>"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <Field
+                  label={`Cloudflare ${t('settingsPage.integrations.redirectURL')}`}
+                  value={form.cloudflareRedirectURL}
+                  disabled={locked('sso_cloudflare_redirect_url')}
+                  onChange={(value) => setForm((current) => current ? { ...current, cloudflareRedirectURL: value } : current)}
                   placeholder="https://dbre.example.com/api/auth/sso/callback"
                 />
               </div>
@@ -1267,18 +1350,35 @@ function normalizeWorkflowRulePatch(rule: WorkflowRule): WorkflowRule {
   return nextRule
 }
 
+// The environment variable behind each settings-page field that one can set.
+const ENV_VAR_BY_SETTING: Record<string, string> = { lark_oauth_enabled: 'LARK_OAUTH_ENABLE', lark_oauth_site: 'LARK_SITE' }
+
+function envVarFor(key: string) {
+  return ENV_VAR_BY_SETTING[key] ?? key.toUpperCase()
+}
+
+/** Says which fields of a section an environment variable sets: those win over the page and are locked. */
+function EnvLockedNotice({ keys, locked }: { keys: string[]; locked: (key: string) => boolean }) {
+  const { t } = useTranslation()
+  const names = keys.filter(locked).map(envVarFor)
+  if (names.length === 0) return null
+  return <InlineAlert tone="info" className="mt-3">{t('settingsPage.integrations.envLockedNotice', { names: names.join(', ') })}</InlineAlert>
+}
+
 function Field({
   label,
   value,
   onChange,
   placeholder,
   type = 'text',
+  disabled = false,
 }: {
   label: string
   value: string
   onChange: (value: string) => void
   placeholder?: string
   type?: string
+  disabled?: boolean
 }) {
   return (
     <label className="grid min-w-0 gap-2 text-[12px] font-semibold text-muted">
@@ -1288,7 +1388,8 @@ function Field({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="h-10 min-w-0 w-full rounded-lg border border-border bg-panel px-3 text-[13px] text-ink outline-none transition focus:border-border-strong"
+        disabled={disabled}
+        className="h-10 min-w-0 w-full rounded-lg border border-border bg-panel px-3 text-[13px] text-ink outline-none transition focus:border-border-strong disabled:cursor-not-allowed disabled:bg-panel-soft disabled:text-muted"
       />
     </label>
   )
@@ -1360,6 +1461,13 @@ function toForm(settings: PlatformSettings): SettingsForm {
     ssoOIDCRedirectURL: settings.sso_oidc_redirect_url,
     ssoOIDCScopes: settings.sso_oidc_scopes.join(', '),
     ssoOIDCTrustMFA: settings.sso_oidc_trust_mfa,
+    cloudflareEnabled: settings.sso_cloudflare_enabled,
+    cloudflareDisplayName: settings.sso_cloudflare_display_name,
+    cloudflareIssuerURL: settings.sso_cloudflare_issuer_url,
+    cloudflareClientID: settings.sso_cloudflare_client_id,
+    cloudflareClientSecret: '',
+    cloudflareClientSecretConfigured: settings.sso_cloudflare_client_secret_configured,
+    cloudflareRedirectURL: settings.sso_cloudflare_redirect_url,
     sqlEditorAppTimeoutSeconds: String(settings.sql_editor_app_timeout_seconds),
     sqlEditorAdminAppTimeoutSeconds: String(settings.sql_editor_admin_app_timeout_seconds),
     sqlEditorMySQLMaxExecutionTimeMs: String(settings.sql_editor_mysql_max_execution_time_ms),
@@ -1439,6 +1547,13 @@ function toPayload(
     sso_oidc_redirect_url: form.ssoOIDCRedirectURL.trim(),
     sso_oidc_scopes: splitCSV(form.ssoOIDCScopes),
     sso_oidc_trust_mfa: form.ssoOIDCTrustMFA,
+    sso_cloudflare_enabled: form.cloudflareEnabled,
+    sso_cloudflare_display_name: form.cloudflareDisplayName.trim(),
+    sso_cloudflare_issuer_url: form.cloudflareIssuerURL.trim(),
+    sso_cloudflare_client_id: form.cloudflareClientID.trim(),
+    sso_cloudflare_client_secret: form.cloudflareClientSecret,
+    sso_cloudflare_client_secret_configured: form.cloudflareClientSecretConfigured,
+    sso_cloudflare_redirect_url: form.cloudflareRedirectURL.trim(),
     sql_editor_app_timeout_seconds: parsePositiveInt(form.sqlEditorAppTimeoutSeconds, 30),
     sql_editor_admin_app_timeout_seconds: parsePositiveInt(form.sqlEditorAdminAppTimeoutSeconds, 300),
     sql_editor_mysql_max_execution_time_ms: parsePositiveInt(form.sqlEditorMySQLMaxExecutionTimeMs, 25000),

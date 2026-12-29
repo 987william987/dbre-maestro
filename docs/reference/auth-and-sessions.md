@@ -159,7 +159,7 @@ Protected admin 不允許透過 Lark email 自動綁定。這是 bootstrap admin
 - 驗證項目：簽章（只接受 RS256，金鑰來自 issuer discovery 的 JWKS，金鑰輪換時最多每 30 秒重新拉取一次，偽造簽章不會讓伺服器反覆打 IdP）、`iss` 必須與設定完全相同、`exp`、`aud` 必須包含允許清單中的 client id。超過 16 KiB 的 token、issuer 不符、`aud` 不符、過期或沒有 `exp` 的 token 在驗簽前就被拒絕，不產生網路請求。`aud` 檢查不能省：Authentik 所有 provider 共用同一把簽章金鑰，沒有 `aud` 限制時任何 app 的 token 都能登入。
 - 對應使用者：只用 `external_identity_source='oidc'` 加 token `sub` 找瀏覽器 SSO 登入時綁定的使用者。不比對 email、不建立、不綁定：新使用者仍須先用瀏覽器 SSO 登入一次。因此簽發 CLI token 的 Authentik provider 必須與 Maestro 的 provider 使用相同的 Subject mode（預設「Based on the User's hashed ID」），否則 `sub` 對不上，bearer 登入一律失敗（fail closed）。
 - Protected 使用者（bootstrap admin）不能用 bearer token，與瀏覽器 SSO 不自動綁定 protected 使用者的規則一致。
-- MFA：bearer 流程沒有 TOTP 步驟。落在 MFA policy 內的使用者（`MFA_ENFORCEMENT=required_for_admins` 下的 admin）只有在 SSO「信任 IdP MFA」設定生效時才能通過，判斷時機是每次請求，來源與瀏覽器 SSO 相同（環境變數 `SSO_OIDC_TRUST_MFA`，Settings 有設定時以 Settings 為準）。設定關閉時這些使用者的 bearer 請求回 401，一般使用者不受影響。
+- MFA：bearer 流程沒有 TOTP 步驟。落在 MFA policy 內的使用者（`MFA_ENFORCEMENT=required_for_admins` 下的 admin）只有在 SSO「信任 IdP MFA」設定生效時才能通過，判斷時機是每次請求，來源與瀏覽器 SSO 相同（見下方「登入設定：環境變數優先於設定頁」）。設定關閉時這些使用者的 bearer 請求回 401，一般使用者不受影響。
 - 之後的檢查與一般登入相同：active user、RBAC、DB scope 都照常套用。
 - 沒有 session row：`/api/auth/me` 的 `auth_method` 為空，logout 與 session 撤銷對這種 token 無效。驗證是離線的（不向 Authentik 查詢），已簽發的 token 到期前一直有效；要提前切斷存取只能停用 Maestro 使用者（或在 Authentik 更換簽章金鑰，那會影響所有 app）。
 - Audit：目前沒有逐請求的 audit，bearer 請求只會在後續動作（工單、查詢）留下一般 audit 紀錄。拒絕的 token 記在 log（discovery 失敗為 warn，其餘 debug；有效 token 但無綁定使用者為 info）。
@@ -170,16 +170,31 @@ Protected admin 不允許透過 Lark email 自動綁定。這是 bootstrap admin
 | `SSO_OIDC_BEARER_ISSUER_URL` | 無 | 簽發 token 的 Authentik provider issuer，https，須與 discovery document 的 `issuer` 完全相同（含結尾 `/`） |
 | `SSO_OIDC_BEARER_AUDIENCES` | 無 | 允許的 client id 清單，逗號分隔 |
 
+## 登入設定：環境變數優先於設定頁
+
+Lark（登入與通知共用的 App ID／Secret）、OIDC SSO（Authentik）與 Cloudflare 登入的欄位，可以用環境變數設定，也可以在 Settings › 整合 設定。規則是**逐欄位、環境變數優先**：
+
+- 某個欄位的環境變數有值，就用環境變數；設定頁上這一欄顯示環境變數的值並鎖住，區塊上方列出是哪些環境變數。`GET /settings` 的 `env_locked_fields` 列出這些欄位。
+- 環境變數沒有值的欄位，用設定頁，可以編輯。所以只設定一部分環境變數也不會讓登入缺欄位：例如測試環境的 OIDC Client ID／Secret 來自環境變數，Issuer 等仍在設定頁。
+- 開關類（`SSO_OIDC_ENABLED`、`SSO_OIDC_TRUST_MFA`、`SSO_CLOUDFLARE_ENABLED`、`LARK_OAUTH_ENABLE`）只有設為 true 才算有設定；顯示名稱、Scopes、Lark 站點等於程式預設值（`Authentik`、`openid,profile,email,dbre`、`lark`）時不算。
+- Secrets Manager payload 中的 `LARK_APP_ID`、`LARK_APP_SECRET`、`SSO_CLOUDFLARE_CLIENT_SECRET` 視同環境變數。
+- 儲存設定時，被鎖住欄位送來的值一律忽略，資料庫中原本存的值保持不變（環境變數移除後會恢復使用那個值）。服務啟動時 log `settings overridden by environment` 列出被覆寫的欄位，`page_value_differs` 列出設定頁存的值與環境變數不同的欄位（不含值本身）。
+- Lark 的 App ID／Secret 由登入、通知、互動卡片共用同一份生效值；過去登入優先用環境變數、通知只讀設定頁，兩者可能不一致。
+- 不在設定頁、只能用環境變數的：信箱網域政策（`SSO_OIDC_REQUIRE_ENTERPRISE_EMAIL`、`SSO_OIDC_ENTERPRISE_EMAIL_DOMAINS`、`LARK_OAUTH_REQUIRE_ENTERPRISE_EMAIL`、`LARK_OAUTH_ENTERPRISE_EMAIL_DOMAINS`）、`LARK_OAUTH_SCOPES`、CLI token（`SSO_OIDC_BEARER_*`、`SSO_CLOUDFLARE_BEARER_*`）。
+- 設定的回應（讀取與儲存）都不含任何密鑰原文，只有是否已設定：Lark App Secret、Lark 卡片驗證 Token、OIDC 與 Cloudflare 的 Client Secret。
+
 ## Cloudflare 登入（與既有 SSO 並存）
 
-Cloudflare Access 是額外的登入來源，預設關閉。它不取代 OIDC SSO（Authentik）與 Lark：既有登入、綁定與 Settings 都不變。
+Cloudflare Access 是額外的登入來源，預設關閉。它不取代 OIDC SSO（Authentik）與 Lark：既有登入與綁定都不變。
+
+瀏覽器登入可以用下表的環境變數設定，或在 **Settings › 整合 › Cloudflare 登入** 設定，規則見上一節（逐欄位、環境變數優先）。`SSO_CLOUDFLARE_CLIENT_SECRET` 可放在 `AWS_SM_SECRET_ID` 指向的既有 Secrets Manager payload 中（不需要另一個 secret）；用設定頁時 Client Secret 加密存在 `platform_settings`。Scopes 固定為 `openid email profile`，也沒有「信任外部 MFA」選項。
 
 - 流程與 OIDC SSO 共用 `/api/auth/sso/start?provider=cloudflare`、`/api/auth/sso/callback` 與 login result consume。`sso_login_states.state` 以 `cf-` 開頭表示由 Cloudflare 發起，不需要 migration。
 - 對應使用者：只用 token 的 email 比對 `users.email`（忽略大小寫，其餘字元必須相同）。不建立帳號、不綁定 external identity、不更新 Lark 欄位。每個 user 只能綁一個 external identity，而 Authentik 的 CLI token 依賴它，所以不能把 Cloudflare 填進 Settings 的 OIDC SSO。
 - 找不到帳號時登入頁顯示提示，使用者須先用其他方式登入一次。Protected 使用者與停用的使用者一律拒絕。
 - MFA：Cloudflare 永遠不視為已完成 MFA，`SSO_OIDC_TRUST_MFA` 對它無效。落在 MFA policy 內的使用者在瀏覽器登入後仍須輸入平台 TOTP；CLI token 沒有 TOTP 步驟，因此這些使用者的 Cloudflare token 一律回 401，繼續使用 Authentik token。
 - CLI token 使用 id_token，驗證規則與上一節相同，只差在以 email 對應使用者。
-- 設定不完整或無效時只關閉 Cloudflare 登入，服務照常啟動。關閉方式：移除下列變數後重啟。
+- 設定不完整或無效時只關閉 Cloudflare 登入，服務照常啟動。在設定頁啟用時，Issuer（https）、Client ID、Client Secret、Redirect URL 缺任何一項都會被拒絕儲存（`422`）。關閉方式：啟用開關未由環境變數設定時在設定頁關閉；`SSO_CLOUDFLARE_ENABLED=true` 時移除該變數後重啟。
 
 | 變數 | 預設 | 說明 |
 |---|---|---|

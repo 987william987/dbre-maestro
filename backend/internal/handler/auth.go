@@ -557,10 +557,15 @@ func (h *AuthHandler) ListSSOProviders(w http.ResponseWriter, r *http.Request) {
 			"start_url":    "/api/auth/sso/start",
 		})
 	}
-	if h.cloudflareSSO.Configured() && h.ssoLogins != nil {
+	cloudflare, err := h.resolveCloudflareSSOConfig(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "sso config error")
+		return
+	}
+	if cloudflare.Configured() && h.ssoLogins != nil {
 		providers = append(providers, map[string]any{
 			"key":          CloudflareProviderKey,
-			"display_name": h.cloudflareSSO.DisplayName,
+			"display_name": cloudflare.DisplayName,
 			"start_url":    "/api/auth/sso/start?provider=" + CloudflareProviderKey,
 		})
 	}
@@ -924,11 +929,40 @@ func ssoProviderOf(state *model.SSOLoginState) string {
 
 func (h *AuthHandler) ssoConfig(ctx context.Context, provider string) (config.OIDCSSOConfig, error) {
 	if provider == CloudflareProviderKey {
-		cfg := config.OIDCSSOConfig(h.cloudflareSSO)
-		cfg.TrustMFA = false
-		return cfg, nil
+		return h.resolveCloudflareSSOConfig(ctx)
 	}
 	return h.resolveOIDCSSOConfig(ctx)
+}
+
+// resolveCloudflareSSOConfig works like resolveOIDCSSOConfig: each field from the environment when it sets
+// it, otherwise from the settings page. Scopes are fixed and the provider's MFA is never trusted.
+func (h *AuthHandler) resolveCloudflareSSOConfig(ctx context.Context) (config.OIDCSSOConfig, error) {
+	cfg := config.OIDCSSOConfig(h.cloudflareSSO)
+	cfg.Scopes = []string{"openid", "email", "profile"}
+	cfg.TrustMFA = false
+	if strings.TrimSpace(cfg.DisplayName) == "" {
+		cfg.DisplayName = "Cloudflare"
+	}
+	if h.settings == nil {
+		return cfg, nil
+	}
+	settings, err := h.settings.Get(ctx)
+	if err != nil {
+		return config.OIDCSSOConfig{}, err
+	}
+	secret, err := h.settings.GetSSOCloudflareClientSecret(ctx)
+	if err != nil {
+		return config.OIDCSSOConfig{}, err
+	}
+	return config.OIDCSSOConfig{
+		Enabled:      settings.SSOCloudflareEnabled,
+		DisplayName:  firstNonEmptyString(strings.TrimSpace(settings.SSOCloudflareDisplayName), "Cloudflare"),
+		IssuerURL:    strings.TrimRight(strings.TrimSpace(settings.SSOCloudflareIssuerURL), "/"),
+		ClientID:     strings.TrimSpace(settings.SSOCloudflareClientID),
+		ClientSecret: strings.TrimSpace(secret),
+		RedirectURL:  strings.TrimSpace(settings.SSOCloudflareRedirectURL),
+		Scopes:       cfg.Scopes,
+	}, nil
 }
 
 func (h *AuthHandler) ssoClient(provider string) oidcsso.Client {
@@ -1100,26 +1134,23 @@ func (h *AuthHandler) resolveLarkOAuthConfig(ctx context.Context) (config.LarkOA
 	if err != nil {
 		return config.LarkOAuthConfig{}, err
 	}
+	// The repository has put each field the environment sets over the page's value; the scopes and the
+	// enterprise-email policy are not on the page and stay as the environment has them.
 	cfg.Enabled = settings.LarkOAuthEnabled
-	if strings.TrimSpace(settings.LarkOAuthSite) != "" {
-		cfg.Site = strings.TrimSpace(settings.LarkOAuthSite)
+	cfg.Site = firstNonEmptyString(strings.TrimSpace(settings.LarkOAuthSite), cfg.Site, "lark")
+	cfg.RedirectURL = strings.TrimSpace(settings.LarkOAuthRedirectURL)
+	cfg.AppID = strings.TrimSpace(settings.LarkAppID)
+	secret, err := h.settings.GetLarkAppSecret(ctx)
+	if err != nil {
+		return config.LarkOAuthConfig{}, err
 	}
-	if strings.TrimSpace(settings.LarkOAuthRedirectURL) != "" {
-		cfg.RedirectURL = strings.TrimSpace(settings.LarkOAuthRedirectURL)
-	}
-	if strings.TrimSpace(cfg.AppID) == "" {
-		cfg.AppID = strings.TrimSpace(settings.LarkAppID)
-	}
-	if strings.TrimSpace(cfg.AppSecret) == "" {
-		secret, err := h.settings.GetLarkAppSecret(ctx)
-		if err != nil {
-			return config.LarkOAuthConfig{}, err
-		}
-		cfg.AppSecret = strings.TrimSpace(secret)
-	}
+	cfg.AppSecret = strings.TrimSpace(secret)
 	return cfg, nil
 }
 
+// resolveOIDCSSOConfig gives the OIDC (Authentik) login. The settings repository already puts every field
+// the environment sets over the page's value (env first, field by field); without a repository (tests) the
+// environment alone is used. The enterprise-email policy is not on the page and comes from the environment.
 func (h *AuthHandler) resolveOIDCSSOConfig(ctx context.Context) (config.OIDCSSOConfig, error) {
 	cfg := h.oidcSSO
 	if len(cfg.Scopes) == 0 {
@@ -1135,39 +1166,26 @@ func (h *AuthHandler) resolveOIDCSSOConfig(ctx context.Context) (config.OIDCSSOC
 	if err != nil {
 		return config.OIDCSSOConfig{}, err
 	}
-	settingsConfigured := settings.SSOOIDCEnabled ||
-		strings.TrimSpace(settings.SSOOIDCIssuerURL) != "" ||
-		strings.TrimSpace(settings.SSOOIDCClientID) != "" ||
-		strings.TrimSpace(settings.SSOOIDCRedirectURL) != "" ||
-		settings.SSOOIDCClientSecretConfigured
-	if !settingsConfigured {
-		return cfg, nil
+	secret, err := h.settings.GetSSOOIDCClientSecret(ctx)
+	if err != nil {
+		return config.OIDCSSOConfig{}, err
 	}
-	cfg.Enabled = settings.SSOOIDCEnabled
-	if strings.TrimSpace(settings.SSOOIDCDisplayName) != "" {
-		cfg.DisplayName = strings.TrimSpace(settings.SSOOIDCDisplayName)
-	}
-	if strings.TrimSpace(settings.SSOOIDCIssuerURL) != "" {
-		cfg.IssuerURL = strings.TrimRight(strings.TrimSpace(settings.SSOOIDCIssuerURL), "/")
-	}
-	if strings.TrimSpace(settings.SSOOIDCClientID) != "" {
-		cfg.ClientID = strings.TrimSpace(settings.SSOOIDCClientID)
-	}
-	if strings.TrimSpace(cfg.ClientSecret) == "" {
-		secret, err := h.settings.GetSSOOIDCClientSecret(ctx)
-		if err != nil {
-			return config.OIDCSSOConfig{}, err
-		}
-		cfg.ClientSecret = strings.TrimSpace(secret)
-	}
-	if strings.TrimSpace(settings.SSOOIDCRedirectURL) != "" {
-		cfg.RedirectURL = strings.TrimSpace(settings.SSOOIDCRedirectURL)
+	fromPage := config.OIDCSSOConfig{
+		Enabled:                settings.SSOOIDCEnabled,
+		DisplayName:            firstNonEmptyString(strings.TrimSpace(settings.SSOOIDCDisplayName), "Authentik"),
+		IssuerURL:              strings.TrimRight(strings.TrimSpace(settings.SSOOIDCIssuerURL), "/"),
+		ClientID:               strings.TrimSpace(settings.SSOOIDCClientID),
+		ClientSecret:           strings.TrimSpace(secret),
+		RedirectURL:            strings.TrimSpace(settings.SSOOIDCRedirectURL),
+		Scopes:                 cfg.Scopes,
+		TrustMFA:               settings.SSOOIDCTrustMFA,
+		RequireEnterpriseEmail: cfg.RequireEnterpriseEmail,
+		EnterpriseEmailDomains: cfg.EnterpriseEmailDomains,
 	}
 	if len(settings.SSOOIDCScopes) > 0 {
-		cfg.Scopes = settings.SSOOIDCScopes
+		fromPage.Scopes = settings.SSOOIDCScopes
 	}
-	cfg.TrustMFA = settings.SSOOIDCTrustMFA
-	return cfg, nil
+	return fromPage, nil
 }
 
 func (h *AuthHandler) uniqueLarkUsername(ctx context.Context, identity larkoauth.Identity) string {

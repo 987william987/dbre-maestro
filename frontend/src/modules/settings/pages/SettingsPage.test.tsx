@@ -57,6 +57,13 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     sso_oidc_redirect_url: '',
     sso_oidc_scopes: ['openid', 'profile', 'email', 'dbre'],
     sso_oidc_trust_mfa: false,
+    sso_cloudflare_enabled: false,
+    sso_cloudflare_display_name: 'Cloudflare',
+    sso_cloudflare_issuer_url: '',
+    sso_cloudflare_client_id: '',
+    sso_cloudflare_client_secret: '',
+    sso_cloudflare_client_secret_configured: false,
+    sso_cloudflare_redirect_url: '',
     sensitive_export_reviewer_user_ids: [],
     sensitive_query_access_reviewer_user_ids: [],
     require_non_sensitive_export_review: true,
@@ -356,6 +363,66 @@ describe('SettingsPage', () => {
       sso_oidc_redirect_url: 'https://dbre.example.com/api/auth/sso/callback',
       sso_oidc_scopes: ['openid', 'profile', 'email', 'dbre'],
     })))
+  })
+
+  // The Cloudflare login used to be set only by environment variables, so nobody could see on the platform
+  // whether it was on. It is set up here like the Authentik login, and its secret is never sent back.
+  it('sets up the Cloudflare login on the integrations page like the OIDC SSO, keeping a stored secret', async () => {
+    const settings = makeSettings({
+      sso_cloudflare_issuer_url: 'https://team.cloudflareaccess.com/cdn-cgi/access/sso/oidc/abc',
+      sso_cloudflare_client_id: 'cf-client',
+      sso_cloudflare_client_secret_configured: true,
+      sso_cloudflare_redirect_url: 'https://dbre.example.com/api/auth/sso/callback',
+    })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue({ ...settings, sso_cloudflare_enabled: true })
+    mockSettingsDependencies()
+    renderSettingsPageSection('integrations')
+
+    expect(await screen.findByText('Cloudflare Login')).toBeInTheDocument()
+    expect(screen.getByText(/Cloudflare MFA is never trusted/)).toBeInTheDocument()
+    expect(screen.getByText('Cloudflare Client Secret (Configured)')).toBeInTheDocument()
+    // Cloudflare has no trust-MFA switch: the provider's MFA is never trusted.
+    expect(screen.getAllByRole('switch', { name: /Trust provider MFA/ })).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Cloudflare login' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      sso_cloudflare_enabled: true,
+      sso_cloudflare_display_name: 'Cloudflare',
+      sso_cloudflare_issuer_url: 'https://team.cloudflareaccess.com/cdn-cgi/access/sso/oidc/abc',
+      sso_cloudflare_client_id: 'cf-client',
+      sso_cloudflare_client_secret: '',
+      sso_cloudflare_client_secret_configured: true,
+      sso_cloudflare_redirect_url: 'https://dbre.example.com/api/auth/sso/callback',
+    })))
+  })
+
+  // Environment variables win over the page field by field (the test environment today: the OIDC client id
+  // and secret come from a Kubernetes secret, the rest is on the page). A field the environment sets is shown
+  // locked with its variable named; every other field stays editable, so a partial environment never leaves
+  // a login that nobody can complete.
+  it('locks only the fields that environment variables set, and names those variables', async () => {
+    mockedGetSettings.mockResolvedValue(makeSettings({
+      env_locked_fields: ['lark_app_id', 'sso_oidc_client_id', 'sso_oidc_client_secret'],
+      lark_app_id: 'cli_env',
+      sso_oidc_client_id: 'env-client',
+      sso_oidc_client_secret_configured: true,
+      sso_oidc_issuer_url: 'https://auth.example.com/o/page',
+    }))
+    mockSettingsDependencies()
+    renderSettingsPageSection('integrations')
+
+    expect(await screen.findByText(/SSO_OIDC_CLIENT_ID, SSO_OIDC_CLIENT_SECRET\. These fields are read-only here/)).toBeInTheDocument()
+    expect(screen.getByText(/environment variables, which take precedence over this page: LARK_APP_ID\./)).toBeInTheDocument()
+    expect(screen.getByDisplayValue('env-client')).toBeDisabled()
+    expect(screen.getByDisplayValue('cli_env')).toBeDisabled()
+    // Fields the environment does not set stay editable.
+    expect(screen.getByDisplayValue('https://auth.example.com/o/page')).toBeEnabled()
+    expect(screen.getByRole('switch', { name: 'Enable OIDC SSO login' })).toBeEnabled()
+    expect(screen.getByRole('switch', { name: 'Enable Cloudflare login' })).toBeEnabled()
+    // The Cloudflare section has no locked field, so no note.
+    expect(screen.queryByText(/SSO_CLOUDFLARE_/)).not.toBeInTheDocument()
   })
 
   it('loads the settings page without depending on the users API', async () => {

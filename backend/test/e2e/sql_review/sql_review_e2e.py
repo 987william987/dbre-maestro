@@ -1827,12 +1827,50 @@ def group_q():
 GROUPS["Q"] = group_q
 
 
+def group_l():
+    """Cloudflare 登入改在平台設定頁設定（與 Authentik 相同）：開啟時欄位不齊要擋下並說明；
+    設定好之後登入頁出現 Cloudflare；關閉後消失。結束時把設定還原。"""
+    s, original = call("GET", "/settings/")
+    if s != 200:
+        check("L1 Cloudflare 登入可在設定頁開啟與關閉", [f"GET /settings HTTP {s}"])
+        return
+
+    def providers():
+        return [p.get("key") for p in call("GET", "/auth/sso/providers")[1].get("providers") or []]
+
+    def put(**fields):
+        body = {k: v for k, v in original.items() if not k.endswith("_secret")}
+        body.update(fields)
+        return call("PATCH", "/settings/", body)
+
+    problems = []
+    try:
+        s, b = put(sso_cloudflare_enabled=True, sso_cloudflare_issuer_url="", sso_cloudflare_client_id="e2e", sso_cloudflare_redirect_url="https://dbre.example.com/api/auth/sso/callback")
+        if s != 422 or "sso_cloudflare_issuer_url" not in (b.get("error") or ""):
+            problems.append(f"enabling without an issuer: HTTP {s} {b}")
+        s, b = put(sso_cloudflare_enabled=True, sso_cloudflare_display_name="E2E Cloudflare", sso_cloudflare_issuer_url="https://e2e.cloudflareaccess.com/cdn-cgi/access/sso/oidc/e2e",
+                   sso_cloudflare_client_id="e2e-client", sso_cloudflare_client_secret="e2e-secret", sso_cloudflare_redirect_url="https://dbre.example.com/api/auth/sso/callback")
+        listed = call("GET", "/auth/sso/providers")[1].get("providers") or []
+        cloudflare = next((p for p in listed if p.get("key") == "cloudflare"), {})
+        if s != 200 or b.get("sso_cloudflare_client_secret") or not b.get("sso_cloudflare_client_secret_configured") or cloudflare.get("display_name") != "E2E Cloudflare":
+            problems.append(f"enable: HTTP {s} secret_returned={bool(b.get('sso_cloudflare_client_secret'))} configured={b.get('sso_cloudflare_client_secret_configured')} providers={listed}")
+        s, b = put(sso_cloudflare_enabled=False)
+        if s != 200 or "cloudflare" in providers():
+            problems.append(f"disable: HTTP {s} providers={providers()}")
+    finally:
+        put(**{k: original.get(k) for k in original if k.startswith("sso_cloudflare_") and not k.endswith("_secret")})
+    check("L1 Cloudflare 登入在設定頁開啟與關閉；欄位不齊時擋下並說明；密鑰不會回傳", problems)
+
+
+GROUPS["L"] = group_l
+
+
 def main():
     login()
     ensure_connection()
     original = pin_rules()
     try:
-        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U,M,T,Q").split(","):
+        for group in os.environ.get("E2E_GROUPS", "A,B,C,D,F,P,U,M,T,Q,L").split(","):
             GROUPS[group.strip()]()
         check_issue_codes()
     finally:

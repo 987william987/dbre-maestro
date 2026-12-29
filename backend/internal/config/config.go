@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/dbre-maestro/maestro/internal/model"
 	"log/slog"
 	"net/url"
 	"os"
@@ -511,4 +512,54 @@ func getEnvDuration(key string, fallback time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a valid duration: %w", key, err)
 	}
 	return parsed, nil
+}
+
+// SettingsEnvOverrides lists the settings-page fields that the environment (or the Secrets Manager payload)
+// sets. Each wins over the page, field by field. A switch counts only when it is on, and a value equal to the
+// built-in default does not count, so deployments that only carry defaults leave those fields to the page.
+func (c *Config) SettingsEnvOverrides() model.SettingsEnvOverrides {
+	o := model.SettingsEnvOverrides{Bools: map[string]bool{}, Strings: map[string]string{}, Lists: map[string][]string{}, Secrets: map[string]string{}}
+	setString := func(key, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			o.Strings[key] = value
+		}
+	}
+	setSecret := func(key, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			o.Secrets[key] = value
+		}
+	}
+	if c.OIDCSSO.Enabled {
+		o.Bools["sso_oidc_enabled"] = true
+	}
+	if name := strings.TrimSpace(c.OIDCSSO.DisplayName); name != "" && name != "Authentik" {
+		o.Strings["sso_oidc_display_name"] = name
+	}
+	setString("sso_oidc_issuer_url", strings.TrimRight(strings.TrimSpace(c.OIDCSSO.IssuerURL), "/"))
+	setString("sso_oidc_client_id", c.OIDCSSO.ClientID)
+	setSecret("sso_oidc_client_secret", c.OIDCSSO.ClientSecret)
+	setString("sso_oidc_redirect_url", c.OIDCSSO.RedirectURL)
+	if len(c.OIDCSSO.Scopes) > 0 && strings.Join(c.OIDCSSO.Scopes, ",") != "openid,profile,email,dbre" {
+		o.Lists["sso_oidc_scopes"] = c.OIDCSSO.Scopes
+	}
+	if c.OIDCSSO.TrustMFA {
+		o.Bools["sso_oidc_trust_mfa"] = true
+	}
+	if c.CloudflareSSO.Enabled {
+		o.Bools["sso_cloudflare_enabled"] = true
+	}
+	setString("sso_cloudflare_issuer_url", strings.TrimRight(strings.TrimSpace(c.CloudflareSSO.IssuerURL), "/"))
+	setString("sso_cloudflare_client_id", c.CloudflareSSO.ClientID)
+	setSecret("sso_cloudflare_client_secret", c.CloudflareSSO.ClientSecret)
+	setString("sso_cloudflare_redirect_url", c.CloudflareSSO.RedirectURL)
+	if c.LarkOAuth.Enabled {
+		o.Bools["lark_oauth_enabled"] = true
+	}
+	if site := strings.TrimSpace(c.LarkOAuth.Site); site != "" && site != "lark" {
+		o.Strings["lark_oauth_site"] = site
+	}
+	setString("lark_app_id", c.LarkOAuth.AppID)
+	setSecret("lark_app_secret", c.LarkOAuth.AppSecret)
+	setString("lark_oauth_redirect_url", c.LarkOAuth.RedirectURL)
+	return o
 }

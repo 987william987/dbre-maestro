@@ -30,6 +30,15 @@ export type PlatformSettings = {
   sso_oidc_redirect_url: string
   sso_oidc_scopes: string[]
   sso_oidc_trust_mfa: boolean
+  sso_cloudflare_enabled: boolean
+  sso_cloudflare_display_name: string
+  sso_cloudflare_issuer_url: string
+  sso_cloudflare_client_id: string
+  sso_cloudflare_client_secret?: string
+  sso_cloudflare_client_secret_configured: boolean
+  sso_cloudflare_redirect_url: string
+  /** Set by the server: the settings an environment variable sets. They win over the page and are read-only here. */
+  env_locked_fields?: string[]
   sql_editor_app_timeout_seconds: number
   sql_editor_admin_app_timeout_seconds: number
   sql_editor_mysql_max_execution_time_ms: number

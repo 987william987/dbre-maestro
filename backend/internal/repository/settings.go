@@ -42,6 +42,12 @@ const (
 	settingSSOOIDCRedirectURL              = "sso_oidc_redirect_url"
 	settingSSOOIDCScopes                   = "sso_oidc_scopes"
 	settingSSOOIDCTrustMFA                 = "sso_oidc_trust_mfa"
+	settingSSOCloudflareEnabled            = "sso_cloudflare_enabled"
+	settingSSOCloudflareDisplayName        = "sso_cloudflare_display_name"
+	settingSSOCloudflareIssuerURL          = "sso_cloudflare_issuer_url"
+	settingSSOCloudflareClientID           = "sso_cloudflare_client_id"
+	settingSSOCloudflareClientSecret       = "sso_cloudflare_client_secret"
+	settingSSOCloudflareRedirectURL        = "sso_cloudflare_redirect_url"
 	settingSQLEditorAppTimeoutSeconds      = "sql_editor_app_timeout_seconds"
 	settingSQLEditorAdminAppTimeoutSeconds = "sql_editor_admin_app_timeout_seconds"
 	settingSQLEditorMySQLMaxExecTimeMs     = "sql_editor_mysql_max_execution_time_ms"
@@ -84,6 +90,8 @@ const (
 )
 
 type SettingsRepo struct {
+	// env holds the settings the environment sets; they win over the stored values, field by field.
+	env    model.SettingsEnvOverrides
 	db     *sqlx.DB
 	encKey []byte
 }
@@ -144,6 +152,11 @@ func (r *SettingsRepo) readSetting(ctx context.Context, raw *string, key string)
 	return r.db.GetContext(ctx, raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
 }
 
+// SetEnvOverrides makes the given environment values win over the stored ones from now on.
+func (r *SettingsRepo) SetEnvOverrides(overrides model.SettingsEnvOverrides) {
+	r.env = overrides
+}
+
 func NewSettingsRepo(db *sqlx.DB, encKey []byte) *SettingsRepo {
 	return &SettingsRepo{db: db, encKey: encKey}
 }
@@ -194,6 +207,7 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 		LarkCardCallbackMode:                  "http",
 		SSOOIDCDisplayName:                    "Authentik",
 		SSOOIDCScopes:                         []string{"openid", "profile", "email", "dbre"},
+		SSOCloudflareDisplayName:              "Cloudflare",
 	}
 	exportReviewerIDs, err := r.getUint64List(ctx, settingSensitiveExportReviewers)
 	if err != nil {
@@ -353,6 +367,9 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	}
 	if ssoOIDCTrustMFA != nil {
 		settings.SSOOIDCTrustMFA = *ssoOIDCTrustMFA
+	}
+	if err := r.loadCloudflareSSO(ctx, settings); err != nil {
+		return nil, err
 	}
 	sqlEditorAppTimeoutSeconds, err := r.getInt(ctx, settingSQLEditorAppTimeoutSeconds)
 	if err != nil {
@@ -630,6 +647,7 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	if changePlanCreationEnabled != nil {
 		settings.ChangePlanCreationEnabled = *changePlanCreationEnabled
 	}
+	r.applyEnvOverrides(settings)
 	return settings, nil
 }
 
@@ -671,11 +689,11 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 	if err := upsertStringList(ctx, tx, settingWorkflowSelfExecuteBypassGroups, authGroupsToStringList(settings.WorkflowSelfExecuteBypassAuthGroups)); err != nil {
 		return err
 	}
-	if err := upsertString(ctx, tx, settingLarkAppID, settings.LarkAppID); err != nil {
+	if err := r.unlessEnv(settingLarkAppID, func() error { return upsertString(ctx, tx, settingLarkAppID, settings.LarkAppID) }); err != nil {
 		return err
 	}
 	if settings.LarkAppSecret != "" {
-		if err := r.upsertEncryptedString(ctx, tx, settingLarkAppSecret, settings.LarkAppSecret); err != nil {
+		if err := r.unlessEnv(settingLarkAppSecret, func() error { return r.upsertEncryptedString(ctx, tx, settingLarkAppSecret, settings.LarkAppSecret) }); err != nil {
 			return err
 		}
 	}
@@ -690,39 +708,83 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 			return err
 		}
 	}
-	if err := upsertBool(ctx, tx, settingLarkOAuthEnabled, settings.LarkOAuthEnabled); err != nil {
+	if err := r.unlessEnv(settingLarkOAuthEnabled, func() error { return upsertBool(ctx, tx, settingLarkOAuthEnabled, settings.LarkOAuthEnabled) }); err != nil {
 		return err
 	}
-	if err := upsertString(ctx, tx, settingLarkOAuthSite, normalizeLarkOAuthSite(settings.LarkOAuthSite)); err != nil {
+	if err := r.unlessEnv(settingLarkOAuthSite, func() error {
+		return upsertString(ctx, tx, settingLarkOAuthSite, normalizeLarkOAuthSite(settings.LarkOAuthSite))
+	}); err != nil {
 		return err
 	}
-	if err := upsertString(ctx, tx, settingLarkOAuthRedirectURL, strings.TrimSpace(settings.LarkOAuthRedirectURL)); err != nil {
+	if err := r.unlessEnv(settingLarkOAuthRedirectURL, func() error {
+		return upsertString(ctx, tx, settingLarkOAuthRedirectURL, strings.TrimSpace(settings.LarkOAuthRedirectURL))
+	}); err != nil {
 		return err
 	}
-	if err := upsertBool(ctx, tx, settingSSOOIDCEnabled, settings.SSOOIDCEnabled); err != nil {
+	if err := r.unlessEnv(settingSSOOIDCEnabled, func() error { return upsertBool(ctx, tx, settingSSOOIDCEnabled, settings.SSOOIDCEnabled) }); err != nil {
 		return err
 	}
-	if err := upsertString(ctx, tx, settingSSOOIDCDisplayName, strings.TrimSpace(settings.SSOOIDCDisplayName)); err != nil {
+	if err := r.unlessEnv(settingSSOOIDCDisplayName, func() error {
+		return upsertString(ctx, tx, settingSSOOIDCDisplayName, strings.TrimSpace(settings.SSOOIDCDisplayName))
+	}); err != nil {
 		return err
 	}
-	if err := upsertString(ctx, tx, settingSSOOIDCIssuerURL, strings.TrimRight(strings.TrimSpace(settings.SSOOIDCIssuerURL), "/")); err != nil {
+	if err := r.unlessEnv(settingSSOOIDCIssuerURL, func() error {
+		return upsertString(ctx, tx, settingSSOOIDCIssuerURL, strings.TrimRight(strings.TrimSpace(settings.SSOOIDCIssuerURL), "/"))
+	}); err != nil {
 		return err
 	}
-	if err := upsertString(ctx, tx, settingSSOOIDCClientID, strings.TrimSpace(settings.SSOOIDCClientID)); err != nil {
+	if err := r.unlessEnv(settingSSOOIDCClientID, func() error {
+		return upsertString(ctx, tx, settingSSOOIDCClientID, strings.TrimSpace(settings.SSOOIDCClientID))
+	}); err != nil {
 		return err
 	}
 	if settings.SSOOIDCClientSecret != "" {
-		if err := r.upsertEncryptedString(ctx, tx, settingSSOOIDCClientSecret, settings.SSOOIDCClientSecret); err != nil {
+		if err := r.unlessEnv(settingSSOOIDCClientSecret, func() error {
+			return r.upsertEncryptedString(ctx, tx, settingSSOOIDCClientSecret, settings.SSOOIDCClientSecret)
+		}); err != nil {
 			return err
 		}
 	}
-	if err := upsertString(ctx, tx, settingSSOOIDCRedirectURL, strings.TrimSpace(settings.SSOOIDCRedirectURL)); err != nil {
+	if err := r.unlessEnv(settingSSOOIDCRedirectURL, func() error {
+		return upsertString(ctx, tx, settingSSOOIDCRedirectURL, strings.TrimSpace(settings.SSOOIDCRedirectURL))
+	}); err != nil {
 		return err
 	}
-	if err := upsertStringList(ctx, tx, settingSSOOIDCScopes, defaultOIDCScopes(settings.SSOOIDCScopes)); err != nil {
+	if err := r.unlessEnv(settingSSOOIDCScopes, func() error {
+		return upsertStringList(ctx, tx, settingSSOOIDCScopes, defaultOIDCScopes(settings.SSOOIDCScopes))
+	}); err != nil {
 		return err
 	}
-	if err := upsertBool(ctx, tx, settingSSOOIDCTrustMFA, settings.SSOOIDCTrustMFA); err != nil {
+	if err := r.unlessEnv(settingSSOOIDCTrustMFA, func() error { return upsertBool(ctx, tx, settingSSOOIDCTrustMFA, settings.SSOOIDCTrustMFA) }); err != nil {
+		return err
+	}
+	if err := r.unlessEnv(settingSSOCloudflareEnabled, func() error { return upsertBool(ctx, tx, settingSSOCloudflareEnabled, settings.SSOCloudflareEnabled) }); err != nil {
+		return err
+	}
+	if err := upsertString(ctx, tx, settingSSOCloudflareDisplayName, strings.TrimSpace(settings.SSOCloudflareDisplayName)); err != nil {
+		return err
+	}
+	if err := r.unlessEnv(settingSSOCloudflareIssuerURL, func() error {
+		return upsertString(ctx, tx, settingSSOCloudflareIssuerURL, strings.TrimRight(strings.TrimSpace(settings.SSOCloudflareIssuerURL), "/"))
+	}); err != nil {
+		return err
+	}
+	if err := r.unlessEnv(settingSSOCloudflareClientID, func() error {
+		return upsertString(ctx, tx, settingSSOCloudflareClientID, strings.TrimSpace(settings.SSOCloudflareClientID))
+	}); err != nil {
+		return err
+	}
+	if settings.SSOCloudflareClientSecret != "" {
+		if err := r.unlessEnv(settingSSOCloudflareClientSecret, func() error {
+			return r.upsertEncryptedString(ctx, tx, settingSSOCloudflareClientSecret, settings.SSOCloudflareClientSecret)
+		}); err != nil {
+			return err
+		}
+	}
+	if err := r.unlessEnv(settingSSOCloudflareRedirectURL, func() error {
+		return upsertString(ctx, tx, settingSSOCloudflareRedirectURL, strings.TrimSpace(settings.SSOCloudflareRedirectURL))
+	}); err != nil {
 		return err
 	}
 	if err := upsertInt(ctx, tx, settingSQLEditorAppTimeoutSeconds, settings.SQLEditorAppTimeoutSeconds); err != nil {
@@ -866,6 +928,9 @@ func (r *SettingsRepo) RequireNonSensitiveExportReview(ctx context.Context) (boo
 }
 
 func (r *SettingsRepo) GetLarkAppSecret(ctx context.Context) (string, error) {
+	if secret, ok := r.env.Secrets[settingLarkAppSecret]; ok {
+		return secret, nil
+	}
 	return r.getEncryptedString(ctx, settingLarkAppSecret)
 }
 
@@ -874,7 +939,66 @@ func (r *SettingsRepo) GetLarkCardVerificationToken(ctx context.Context) (string
 }
 
 func (r *SettingsRepo) GetSSOOIDCClientSecret(ctx context.Context) (string, error) {
+	if secret, ok := r.env.Secrets[settingSSOOIDCClientSecret]; ok {
+		return secret, nil
+	}
 	return r.getEncryptedString(ctx, settingSSOOIDCClientSecret)
+}
+
+func (r *SettingsRepo) GetSSOCloudflareClientSecret(ctx context.Context) (string, error) {
+	if secret, ok := r.env.Secrets[settingSSOCloudflareClientSecret]; ok {
+		return secret, nil
+	}
+	return r.getEncryptedString(ctx, settingSSOCloudflareClientSecret)
+}
+
+// loadCloudflareSSO reads the Cloudflare login settings. The client secret is never returned, only whether
+// one is stored.
+func (r *SettingsRepo) loadCloudflareSSO(ctx context.Context, settings *model.PlatformSettings) error {
+	enabled, err := r.getBool(ctx, settingSSOCloudflareEnabled)
+	if err != nil {
+		return err
+	}
+	if enabled != nil {
+		settings.SSOCloudflareEnabled = *enabled
+	}
+	displayName, err := r.getString(ctx, settingSSOCloudflareDisplayName)
+	if err != nil {
+		return err
+	}
+	if displayName != nil && strings.TrimSpace(*displayName) != "" {
+		settings.SSOCloudflareDisplayName = strings.TrimSpace(*displayName)
+	}
+	if settings.SSOCloudflareDisplayName == "" {
+		settings.SSOCloudflareDisplayName = "Cloudflare"
+	}
+	issuerURL, err := r.getString(ctx, settingSSOCloudflareIssuerURL)
+	if err != nil {
+		return err
+	}
+	if issuerURL != nil {
+		settings.SSOCloudflareIssuerURL = strings.TrimRight(strings.TrimSpace(*issuerURL), "/")
+	}
+	clientID, err := r.getString(ctx, settingSSOCloudflareClientID)
+	if err != nil {
+		return err
+	}
+	if clientID != nil {
+		settings.SSOCloudflareClientID = strings.TrimSpace(*clientID)
+	}
+	secretConfigured, err := r.hasValue(ctx, settingSSOCloudflareClientSecret)
+	if err != nil {
+		return err
+	}
+	settings.SSOCloudflareClientSecretConfigured = secretConfigured
+	redirectURL, err := r.getString(ctx, settingSSOCloudflareRedirectURL)
+	if err != nil {
+		return err
+	}
+	if redirectURL != nil {
+		settings.SSOCloudflareRedirectURL = strings.TrimSpace(*redirectURL)
+	}
+	return nil
 }
 
 func defaultOIDCScopes(scopes []string) []string {
@@ -1320,4 +1444,76 @@ func upsertInt(ctx context.Context, tx *sqlx.Tx, key string, value int) error {
 		return fmt.Errorf("upsert setting %s: %w", key, err)
 	}
 	return nil
+}
+
+// unlessEnv writes a setting only when the environment does not set it: a value the environment sets is
+// shown read-only on the page, and what is stored under it stays as it was.
+func (r *SettingsRepo) unlessEnv(key string, write func() error) error {
+	if r.env.Has(key) {
+		return nil
+	}
+	return write()
+}
+
+// applyEnvOverrides puts the environment's values over the stored ones and records which fields they are.
+func (r *SettingsRepo) applyEnvOverrides(settings *model.PlatformSettings) {
+	bools := map[string]*bool{
+		settingSSOOIDCEnabled: &settings.SSOOIDCEnabled, settingSSOOIDCTrustMFA: &settings.SSOOIDCTrustMFA,
+		settingSSOCloudflareEnabled: &settings.SSOCloudflareEnabled, settingLarkOAuthEnabled: &settings.LarkOAuthEnabled,
+	}
+	stringsByKey := map[string]*string{
+		settingSSOOIDCDisplayName: &settings.SSOOIDCDisplayName, settingSSOOIDCIssuerURL: &settings.SSOOIDCIssuerURL, settingSSOOIDCClientID: &settings.SSOOIDCClientID,
+		settingSSOOIDCRedirectURL: &settings.SSOOIDCRedirectURL, settingSSOCloudflareIssuerURL: &settings.SSOCloudflareIssuerURL,
+		settingSSOCloudflareClientID: &settings.SSOCloudflareClientID, settingSSOCloudflareRedirectURL: &settings.SSOCloudflareRedirectURL,
+		settingLarkAppID: &settings.LarkAppID, settingLarkOAuthSite: &settings.LarkOAuthSite, settingLarkOAuthRedirectURL: &settings.LarkOAuthRedirectURL,
+	}
+	secretConfigured := map[string]*bool{
+		settingSSOOIDCClientSecret: &settings.SSOOIDCClientSecretConfigured, settingSSOCloudflareClientSecret: &settings.SSOCloudflareClientSecretConfigured,
+		settingLarkAppSecret: &settings.LarkAppSecretConfigured,
+	}
+	for key, value := range r.env.Bools {
+		if target, ok := bools[key]; ok {
+			*target = value
+		}
+	}
+	for key, value := range r.env.Strings {
+		if target, ok := stringsByKey[key]; ok {
+			*target = value
+		}
+	}
+	if scopes, ok := r.env.Lists[settingSSOOIDCScopes]; ok {
+		settings.SSOOIDCScopes = scopes
+	}
+	for key := range r.env.Secrets {
+		if target, ok := secretConfigured[key]; ok {
+			*target = true
+		}
+	}
+	settings.EnvLockedFields = r.env.Keys()
+}
+
+// EnvOverrideDifferences names the settings the environment sets whose value stored on the page is
+// different, so a deployment can tell when the page held something else. Values are never returned.
+func (r *SettingsRepo) EnvOverrideDifferences(ctx context.Context) ([]string, error) {
+	differ := []string{}
+	for key, value := range r.env.Strings {
+		stored, err := r.getString(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		if stored != nil && strings.TrimSpace(*stored) != "" && strings.TrimRight(strings.TrimSpace(*stored), "/") != strings.TrimRight(value, "/") {
+			differ = append(differ, key)
+		}
+	}
+	for key, value := range r.env.Secrets {
+		stored, err := r.getEncryptedString(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(stored) != "" && strings.TrimSpace(stored) != value {
+			differ = append(differ, key)
+		}
+	}
+	sort.Strings(differ)
+	return differ, nil
 }

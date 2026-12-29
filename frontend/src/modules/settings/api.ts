@@ -50,6 +50,14 @@ function normalizeSettings(settings: PlatformSettings): PlatformSettings {
     sso_oidc_redirect_url: typeof settings.sso_oidc_redirect_url === 'string' ? settings.sso_oidc_redirect_url : '',
     sso_oidc_scopes: Array.isArray(settings.sso_oidc_scopes) ? settings.sso_oidc_scopes : ['openid', 'profile', 'email', 'dbre'],
     sso_oidc_trust_mfa: typeof settings.sso_oidc_trust_mfa === 'boolean' ? settings.sso_oidc_trust_mfa : false,
+    sso_cloudflare_enabled: typeof settings.sso_cloudflare_enabled === 'boolean' ? settings.sso_cloudflare_enabled : false,
+    sso_cloudflare_display_name: typeof settings.sso_cloudflare_display_name === 'string' ? settings.sso_cloudflare_display_name : 'Cloudflare',
+    sso_cloudflare_issuer_url: typeof settings.sso_cloudflare_issuer_url === 'string' ? settings.sso_cloudflare_issuer_url : '',
+    sso_cloudflare_client_id: typeof settings.sso_cloudflare_client_id === 'string' ? settings.sso_cloudflare_client_id : '',
+    sso_cloudflare_client_secret: typeof settings.sso_cloudflare_client_secret === 'string' ? settings.sso_cloudflare_client_secret : '',
+    sso_cloudflare_client_secret_configured: typeof settings.sso_cloudflare_client_secret_configured === 'boolean' ? settings.sso_cloudflare_client_secret_configured : false,
+    sso_cloudflare_redirect_url: typeof settings.sso_cloudflare_redirect_url === 'string' ? settings.sso_cloudflare_redirect_url : '',
+    env_locked_fields: Array.isArray(settings.env_locked_fields) ? settings.env_locked_fields : [],
     sql_editor_app_timeout_seconds:
       typeof settings.sql_editor_app_timeout_seconds === 'number' ? settings.sql_editor_app_timeout_seconds : 30,
     sql_editor_admin_app_timeout_seconds:

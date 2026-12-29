@@ -363,6 +363,16 @@ func main() {
 	redisSensitivePrefixRepo := repository.NewRedisSensitiveKeyPrefixRepo(metaDB)
 	authGroupRepo := repository.NewAuthGroupRepo(metaDB)
 	settingsRepo := repository.NewSettingsRepo(metaDB, cfg.EncryptionKey)
+	settingsRepo.SetEnvOverrides(cfg.SettingsEnvOverrides())
+	if overridden := cfg.SettingsEnvOverrides().Keys(); len(overridden) > 0 {
+		differ, err := settingsRepo.EnvOverrideDifferences(context.Background())
+		if err != nil {
+			slog.Warn("compare settings overridden by environment failed", "err", err)
+		}
+		// Environment variables win over the settings page field by field. A page value that differs is
+		// ignored from now on; naming it here makes that visible.
+		slog.Info("settings overridden by environment", "fields", overridden, "page_value_differs", differ)
+	}
 	dbMetadataRepo := repository.NewDBMetadataRepo(metaDB)
 	scheduledReportRepo := repository.NewScheduledSQLReportRepo(metaDB)
 	onlineDDLRepo := repository.NewOnlineDDLRepo(metaDB)
