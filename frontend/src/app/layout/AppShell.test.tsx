@@ -1,5 +1,5 @@
 import { lazy } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from '@/app/layout/AppShell'
@@ -177,6 +177,20 @@ describe('AppShell notifications', () => {
 
     expect(await screen.findByText('tickets page')).toBeInTheDocument()
     await waitFor(() => expect(mockedListNotifications).toHaveBeenCalled())
+  })
+
+  // The account lives in one place, the menu at the top right (username, sign-in method, groups, sessions,
+  // sign out). The sidebar used to repeat the username, groups and a sign-out button at its bottom.
+  it('側邊欄不重複顯示帳號與登出，登出在右上角的帳號選單', async () => {
+    const { container } = renderShell()
+    await waitFor(() => expect(mockedListNotifications).toHaveBeenCalled())
+
+    const sidebar = container.querySelector('aside') as HTMLElement
+    expect(sidebar).not.toBeNull()
+    expect(within(sidebar).queryByTitle('Sign out')).not.toBeInTheDocument()
+    expect(within(sidebar).queryByRole('button', { name: /sign out/i })).not.toBeInTheDocument()
+    // The mobile header keeps its own button; the desktop one is inside the account menu.
+    expect(screen.getAllByRole('button', { name: /sign out/i }).length).toBeGreaterThan(0)
   })
 
   it('會顯示鈴鐺待辦總數並可展開通知下拉', async () => {

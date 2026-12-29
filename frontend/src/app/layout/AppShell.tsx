@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AlertTriangle, Archive, ArrowLeft, CalendarRange, Bell, BriefcaseBusiness, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
+import { Activity, AlertTriangle, Archive, ArrowLeft, CalendarRange, Bell, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -415,16 +415,6 @@ function findNavGroupTitle(pathname: string, items: NavItem[]) {
   return 'brand'
 }
 
-function groupIcon(key: string) {
-  switch (key) {
-    case 'workbench':
-      return BriefcaseBusiness
-    case 'governance':
-      return ShieldEllipsis
-    default:
-      return BriefcaseBusiness
-  }
-}
 
 function findActiveNavChild(pathname: string, item: NavItem) {
   if (!item.children) {
@@ -654,7 +644,6 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     [location.pathname, navItems],
   )
   const currentSectionTitle = currentSectionKey === 'brand' ? 'DBRE Maestro' : t(`navigation.groups.${currentSectionKey}`)
-  const CurrentSectionIcon = groupIcon(currentSectionKey)
   const pageHelp = useMemo(
     () => PAGE_HELP.find((help) => help.match(location.pathname)) ?? null,
     [location.pathname],
@@ -905,30 +894,6 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
           })}
         </div>
 
-        <div className={cn('border-t border-border py-3 transition-[padding] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed ? 'px-2' : 'px-4')}>
-          <div className={cn('flex items-center gap-2.5 transition-all duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'flex-col gap-2')}>
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-panel-soft text-[12px] font-semibold uppercase text-ink">
-              {user.username.slice(0, 2)}
-            </div>
-            <div className={cn(
-              'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
-              sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[150px] translate-x-0 opacity-100 delay-100 duration-300',
-            )}>
-              <p className="truncate text-[13px] font-semibold leading-tight text-ink">{user.username}</p>
-              <p className="truncate text-[11px] leading-tight text-muted">
-                {user.authGroups.length > 0 ? user.authGroups.join(', ') : t('shell.noGroup')}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title={t('shell.signOut')}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-panel-soft hover:text-ink"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -936,9 +901,6 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
           <div className="flex h-16 items-center gap-3 border-b border-border px-4 sm:px-6">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2.5">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-panel-soft text-ink">
-                  <CurrentSectionIcon className="h-4 w-4" />
-                </span>
                 <p className="truncate text-[15px] font-medium text-ink">{currentSectionTitle}</p>
               </div>
             </div>
