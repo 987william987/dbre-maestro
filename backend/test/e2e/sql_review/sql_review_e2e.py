@@ -1030,6 +1030,22 @@ def group_f():
         ts_, tb_ = call_as(reviewer_token, "GET", "/tickets?limit=1") if reviewer_token else (0, "login failed")
         check(f"F5 只屬於 {group} 群組的審批人可以打開工單列表", [] if ts_ == 200 else [f"login HTTP {ls_}; GET /tickets HTTP {ts_} {str(tb_)[:160]}"])
 
+    # G1：帳號可以標成 agent，並設定「提問者沒有權限時」只標記（observe）或拒絕（enforce）。agent 是替提問的人
+    # 回答問題的帳號，平台要先認得哪些帳號是 agent，後續才能依提問者的權限檢查它的查詢。
+    agent_name = "e2e_agent"
+    agent_id = listed.get(agent_name) or (call("POST", "/users", {"username": agent_name, "email": f"{agent_name}@example.com", "password": reviewer_password})[1] or {}).get("id")
+    bs, bb = call("PATCH", f"/users/{agent_id}", {"account_type": "robot"})
+    ps, pb = call("PATCH", f"/users/{agent_id}", {"account_type": "agent", "agent_requester_mode": "enforce"})
+    in_list = next((u for u in (call("GET", "/users")[1] or {}).get("users", []) if u.get("id") == agent_id), {})
+    detail = call("GET", f"/users/{agent_id}")[1] or {}
+    rs, _ = call("PATCH", f"/users/{agent_id}", {"account_type": "agent", "agent_requester_mode": "observe"})
+    back = call("GET", f"/users/{agent_id}")[1] or {}
+    ok = (bs == 422 and ps == 200 and in_list.get("account_type") == "agent" and in_list.get("agent_requester_mode") == "enforce"
+          and detail.get("account_type") == "agent" and detail.get("agent_requester_mode") == "enforce"
+          and rs == 200 and back.get("agent_requester_mode") == "observe")
+    check("G1 帳號可標成 agent 並設定檢查模式，不認得的值會被拒絕",
+          [] if ok else [f"bad value HTTP {bs} {bb}; set HTTP {ps} {pb}; list={in_list.get('account_type')}/{in_list.get('agent_requester_mode')}; detail={detail.get('account_type')}/{detail.get('agent_requester_mode')}; back HTTP {rs} {back.get('agent_requester_mode')}"])
+
     # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
     # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。
     settings = call("GET", "/settings")[1] or {}

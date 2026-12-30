@@ -34,6 +34,8 @@ type PatchUserPayload = {
   lark_union_id?: string
   password?: string
   is_active?: boolean
+  account_type?: 'user' | 'agent'
+  agent_requester_mode?: 'observe' | 'enforce'
   auth_groups?: string[]
   direct_permissions?: string[]
   direct_db_connection_ids?: number[]

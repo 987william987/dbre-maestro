@@ -13,6 +13,8 @@ export type UserSummary = {
   db_connection_ids?: number[]
   protected: boolean
   is_active: boolean
+  account_type?: AccountType
+  agent_requester_mode?: AgentRequesterMode
   online?: boolean
   last_login_at?: string | null
   created_at: string
@@ -37,6 +39,8 @@ export type UserDetail = {
   lark_union_id?: string
   protected: boolean
   is_active: boolean
+  account_type?: AccountType
+  agent_requester_mode?: AgentRequesterMode
   created_at: string
   updated_at: string
   memberships: UserMembership[]
@@ -45,3 +49,8 @@ export type UserDetail = {
   direct_permissions?: string[]
   direct_db_connection_ids?: number[]
 }
+
+// An agent answers questions for other people; what it may read also depends on who asked.
+export type AccountType = 'user' | 'agent'
+// What an agent account does when the asker lacks access: report it next to the data, or refuse.
+export type AgentRequesterMode = 'observe' | 'enforce'

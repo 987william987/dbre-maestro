@@ -780,6 +780,15 @@ func normalizeLarkRecipientType(value string) string {
 	return "open_id"
 }
 
+// UpdateAgentSettings sets whether the account is an agent and how it treats an asker without access.
+func (r *UserRepo) UpdateAgentSettings(ctx context.Context, id uint64, accountType, requesterMode string) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE users SET account_type=?, agent_requester_mode=?, updated_at=? WHERE id=?`,
+		accountType, requesterMode, timeutil.NowUTC(), id,
+	)
+	return err
+}
+
 func (r *UserRepo) UpdateActive(ctx context.Context, id uint64, isActive bool) error {
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE users SET is_active=?, updated_at=? WHERE id=?`,

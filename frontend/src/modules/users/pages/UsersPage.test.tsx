@@ -481,6 +481,43 @@ describe('UsersPage', () => {
     })
   })
 
+  // An agent answers for other people, so its queries are also checked against whoever asked. Marking an
+  // account as an agent, and choosing whether an asker without access is reported or refused, is an
+  // administrator's decision made here; it is saved with the rest of the profile and shown in the list.
+  it('可以把帳號設為 agent 並選擇檢查模式，列表會標示 agent', async () => {
+    mockedPatchUser.mockClear()
+    const summary = { id: 3, username: 'andy-the-bot', email: 'andy@example.com', lark_recipient: '', auth_groups: ['reviewer'], db_connection_ids: [], protected: false, is_active: true, created_at: '2026-06-10T00:00:00Z', updated_at: '2026-06-10T00:00:00Z' }
+    mockedListUsers.mockResolvedValue({ users: [summary, { ...summary, id: 4, username: 'report-bot', email: 'report@example.com', account_type: 'agent', agent_requester_mode: 'enforce' }] })
+    mockedGetUser.mockResolvedValue({
+      ...summary,
+      memberships: [{ id: 1, user_id: 3, auth_group: 'reviewer', granted_by: 1, expires_at: null, created_at: '2026-06-10T00:00:00Z' }],
+      permissions: [], direct_permissions: [], direct_db_connection_ids: [],
+    })
+
+    renderPage()
+
+    // The account that is already an agent is marked in the list; the ordinary one is not.
+    const agentRow = (await screen.findByText('report-bot')).closest('tr') as HTMLElement
+    expect(within(agentRow).getByText('Agent')).toBeInTheDocument()
+    const userRow = screen.getByText('andy-the-bot').closest('tr') as HTMLElement
+    expect(within(userRow).queryByText('Agent')).not.toBeInTheDocument()
+
+    fireEvent.click(within(userRow).getByRole('button', { name: 'Manage' }))
+    // The mode only matters for an agent, so it appears once the type is chosen.
+    expect(screen.queryByRole('button', { name: 'When the asker lacks access' })).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Account type' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'When the asker lacks access' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Refuse (enforce)' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Save Changes' }))[1])
+
+    await waitFor(() => {
+      expect(mockedPatchUser).toHaveBeenCalledWith(3, expect.objectContaining({ account_type: 'agent', agent_requester_mode: 'enforce' }))
+    })
+  })
+
   it('使用者編輯只在儲存時才送出 patch', async () => {
     mockedPatchUser.mockClear()
     mockedListUsers.mockResolvedValue({
