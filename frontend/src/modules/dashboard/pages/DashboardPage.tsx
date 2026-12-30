@@ -119,10 +119,13 @@ function MetricGrid({ items }: { items: Array<{ label: string; value: string | n
 function DashboardPanel({
   title,
   action,
+  flush = false,
   children,
 }: {
   title: string
   action?: ReactNode
+  /** The body is a table that uses the card's own frame: no padding around it and no second border. */
+  flush?: boolean
   children: ReactNode
 }) {
   return (
@@ -131,10 +134,14 @@ function DashboardPanel({
         <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
         {action}
       </div>
-      <div className="p-4">{children}</div>
+      <div className={flush ? 'overflow-hidden rounded-b-xl' : 'p-4'}>{children}</div>
     </section>
   )
 }
+
+// A table inside a card runs edge to edge and its first and last columns line up with the card's title: the
+// card is the frame. A bordered, rounded table inside the padded card drew a box within a box.
+const CARD_TABLE_CLASS = 'overflow-x-auto [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4'
 
 function DistributionBar({ item, total }: { item: DashboardCount; total: number }) {
   const { t } = useTranslation()
@@ -185,10 +192,10 @@ function UserCountList({ items, empty }: { items: DashboardUserCount[]; empty?: 
 function TicketTable({ tickets, empty }: { tickets: Ticket[]; empty: string }) {
   const { t } = useTranslation()
   if (tickets.length === 0) {
-    return <EmptyBlock size="compact">{empty}</EmptyBlock>
+    return <div className="p-4"><EmptyBlock size="compact">{empty}</EmptyBlock></div>
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className={CARD_TABLE_CLASS}>
       <DataTable>
         <DataTableHead>
           <tr>
@@ -240,10 +247,10 @@ function isRenewableQueryScope(scope: DashboardQueryAccessScope, renewableConnec
 function AccessTable({ scopes, renewableConnectionIDs }: { scopes: DashboardQueryAccessScope[]; renewableConnectionIDs: Set<number> }) {
   const { t } = useTranslation()
   if (scopes.length === 0) {
-    return <EmptyBlock size="compact">{t('dashboard.access.empty')}</EmptyBlock>
+    return <div className="p-4"><EmptyBlock size="compact">{t('dashboard.access.empty')}</EmptyBlock></div>
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className={CARD_TABLE_CLASS}>
       <DataTable>
         <DataTableHead>
           <tr>
@@ -370,7 +377,7 @@ export function DashboardPage() {
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-        <DashboardPanel title={pendingTickets.length > 0 ? t('dashboard.myPendingTickets') : t('dashboard.myRecentTickets')} action={<Link to="/tickets" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
+        <DashboardPanel title={pendingTickets.length > 0 ? t('dashboard.myPendingTickets') : t('dashboard.myRecentTickets')} flush action={<Link to="/tickets" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
           <TicketTable tickets={pendingTickets.length > 0 ? pendingTickets : data.personal.recent_tickets} empty={t('dashboard.noTicketHistory')} />
         </DashboardPanel>
 
@@ -403,7 +410,7 @@ export function DashboardPage() {
             )}
           </DashboardPanel>
 
-          <DashboardPanel title={t('dashboard.access.expiring')} action={<Link to="/account/access-scopes" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.access.viewAll')}</Link>}>
+          <DashboardPanel title={t('dashboard.access.expiring')} flush action={<Link to="/account/access-scopes" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.access.viewAll')}</Link>}>
             <AccessTable scopes={expiringAccess.length > 0 ? expiringAccess : data.personal.query_access_scopes.slice(0, 5)} renewableConnectionIDs={renewableConnectionIDs} />
           </DashboardPanel>
         </div>
@@ -454,10 +461,10 @@ export function DashboardPage() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-            <DashboardPanel title={t('dashboard.platform.recentAttention')}>
+            <DashboardPanel flush title={t('dashboard.platform.recentAttention')}>
               <TicketTable tickets={platform.recent_attention} empty={t('dashboard.platform.noAttention')} />
             </DashboardPanel>
-            <DashboardPanel title={t('dashboard.platform.longPendingTickets')}>
+            <DashboardPanel flush title={t('dashboard.platform.longPendingTickets')}>
               <TicketTable tickets={platform.long_pending_tickets} empty={t('dashboard.platform.noLongPending')} />
             </DashboardPanel>
           </div>
@@ -478,7 +485,7 @@ export function DashboardPage() {
                 <CountList items={platform.execution_risk.by_outcome} empty={t('dashboard.platform.risk.empty')} />
               </div>
             </DashboardPanel>
-            <DashboardPanel title={t('dashboard.platform.recentFailedTickets')}>
+            <DashboardPanel flush title={t('dashboard.platform.recentFailedTickets')}>
               <TicketTable tickets={platform.recent_failed_tickets} empty={t('dashboard.platform.noRecentFailed')} />
             </DashboardPanel>
           </div>
