@@ -96,6 +96,8 @@ agent 以自己的帳號呼叫 `POST /api/query`（SQL 與 Redis 相同），另
 
 ## 稽核
 
+稽核頁的操作人欄會在 agent 名稱後面顯示「代某人」；用提問者的名字搜尋操作人，也會找出 agent 替他做的查詢。匯出的 CSV 以 `agent 名稱 (for 提問者)` 表示。
+
 `query_execute` 與 `query_blocked` 的 details 多一個 `agent`：檢查模式、提問者的使用者編號與名稱、是否有帶提問者、對話類型、聊天室與訊息編號、提問者自己是否有權限（`requester_access`）、缺少的物件，以及被遮罩的敏感欄位數。
 
 ## agent 帳號不能使用的功能

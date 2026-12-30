@@ -71,6 +71,62 @@ describe('AuditLogsPage', () => {
     })
   })
 
+  // An agent's query is recorded under the agent account. Without the asker next to it, the log would say
+  // the bot read the data and hide the person it was read for.
+  it('shows who an agent account acted for, in the row and in the details', async () => {
+    mockedListAuditLogs.mockResolvedValue({
+      logs: [
+        {
+          id: 7,
+          actor_name: 'andy-the-bot',
+          actor_id: 50,
+          action_type: 'query_execute',
+          resource_type: 'db_connection',
+          resource_id: 4,
+          ip_address: null,
+          details: {
+            sql: 'SELECT id FROM orders',
+            agent: { mode: 'observe', requester_given: true, requester_id: 7, requester_name: 'ben', chat_type: 'group', chat_id: 'oc_1', message_id: 'om_1', requester_access: false, requester_missing: ['shop.orders'], masked_sensitive_columns: 2 },
+          },
+          created_at: '2026-06-13T00:17:55Z',
+        },
+        {
+          id: 8,
+          actor_name: 'andy-the-bot',
+          actor_id: 50,
+          action_type: 'query_execute',
+          resource_type: 'db_connection',
+          resource_id: 4,
+          ip_address: null,
+          details: { sql: 'SELECT 1', agent: { mode: 'enforce', requester_given: false, requester_id: 0, requester_name: '' } },
+          created_at: '2026-06-13T00:18:55Z',
+        },
+      ],
+      total: 2,
+      limit: 20,
+      offset: 0,
+    })
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <AuditLogsPage />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('for ben')).toBeInTheDocument()
+    expect(screen.getByText('asker not given')).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[0])
+    await waitFor(() => expect(screen.getByText('Agent Request')).toBeInTheDocument())
+    const summary = screen.getByText(/Asker: ben/)
+    expect(summary).toHaveTextContent('Chat: group · oc_1 · om_1')
+    expect(summary).toHaveTextContent('Asker has own access: no')
+    expect(summary).toHaveTextContent('Asker lacks: shop.orders')
+    expect(summary).toHaveTextContent('Masked sensitive columns: 2')
+  })
+
   it('maps visible resource labels to resource_type filters', async () => {
     mockedListAuditLogs.mockResolvedValue({
       logs: [],

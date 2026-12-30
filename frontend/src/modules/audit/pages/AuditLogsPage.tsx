@@ -313,7 +313,10 @@ export function AuditLogsPage() {
                 {logs.map((log) => (
                   <DataTableRow key={log.id}>
                     <DataTableCell className="whitespace-nowrap">{formatAuditDateTime(log.created_at, true)}</DataTableCell>
-                    <DataTableCell className="whitespace-nowrap">{formatActor(log, t)}</DataTableCell>
+                    <DataTableCell className="whitespace-nowrap">
+                      {formatActor(log, t)}
+                      {formatOnBehalfOf(log, t) ? <span className="ml-1.5 text-muted">{formatOnBehalfOf(log, t)}</span> : null}
+                    </DataTableCell>
                     <DataTableCell className="whitespace-nowrap">{formatActionType(log.action_type, t)}</DataTableCell>
                     <DataTableCell className="max-w-[360px]">
                       <div className="truncate" title={formatResource(log, t)}>
@@ -447,6 +450,41 @@ function InfoBox({ label, value }: { label: string; value: string }) {
       <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-ink">{value || '—'}</p>
     </div>
   )
+}
+
+// An agent account acts for whoever asked it. The entry is recorded under the agent; details.agent says for whom.
+function auditAgentDetails(log: AuditLog) {
+  const agent = parseAuditDetails(log.details)?.agent
+  return isRecord(agent) ? agent : null
+}
+
+function formatOnBehalfOf(log: AuditLog, t: TFunction) {
+  const agent = auditAgentDetails(log)
+  if (!agent) {
+    return ''
+  }
+  const name = typeof agent.requester_name === 'string' ? agent.requester_name.trim() : ''
+  return name ? t('auditLogsPage.onBehalfOf', { name }) : t('auditLogsPage.noRequester')
+}
+
+function formatAgentRequest(details: Record<string, unknown>) {
+  const agent = details.agent
+  if (!isRecord(agent)) {
+    return ''
+  }
+  const text = (key: string) => (typeof agent[key] === 'string' ? (agent[key] as string).trim() : '')
+  const asker = text('requester_name') || (agent.requester_given ? 'not matched to a platform user' : 'not given')
+  const chat = [text('chat_type'), text('chat_id'), text('message_id')].filter(Boolean).join(' · ')
+  const access = agent.requester_access === true ? 'yes' : agent.requester_access === false ? 'no' : '—'
+  const missing = Array.isArray(agent.requester_missing) ? agent.requester_missing.map(String).join(', ') : ''
+  return [
+    `Asker: ${asker}`,
+    chat ? `Chat: ${chat}` : '',
+    `Asker has own access: ${access}`,
+    missing ? `Asker lacks: ${missing}` : '',
+    typeof agent.masked_sensitive_columns === 'number' ? `Masked sensitive columns: ${agent.masked_sensitive_columns}` : '',
+    text('mode') ? `Mode: ${text('mode')}` : '',
+  ].filter(Boolean).join('\n')
 }
 
 function formatActor(log: AuditLog, t: TFunction) {
@@ -596,6 +634,7 @@ function buildStandardDetailSummary(details: Record<string, unknown>, usedKeys: 
     { label: 'Actor ID', keys: ['actor_id'] },
     { label: 'Submitter', keys: ['submitter_name', 'submitter_id'] },
     { label: 'Requester', keys: ['requester_name', 'requester_id'] },
+    { label: 'Agent Request', keys: ['agent'], format: formatAgentRequest },
     { label: 'Approver', keys: ['approver_name', 'approver_id'] },
     { label: 'Reviewer', keys: ['reviewer_name', 'reviewer_id'] },
     { label: 'Executor', keys: ['executor_name', 'executor_id'] },

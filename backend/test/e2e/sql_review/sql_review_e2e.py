@@ -1125,15 +1125,16 @@ def group_f():
           [] if ok else [f"rule HTTP {ms}; asker direct HTTP {ds_} value={value(db_)}; private HTTP {p_s} value={value(p_b)} codes={codes(p_b)}; group HTTP {g_s} value={value(g_b)} codes={codes(g_b)}"])
 
     # 稽核要能回答「哪個 agent、替誰、在哪個對話、提問者自己有沒有權限」。
-    logs = (call("GET", "/audit-logs?action_type=query_execute&limit=20")[1] or {})
-    entries = logs.get("logs") or logs.get("items") or logs.get("audit_logs") or []
+    # 用提問者的名字搜尋操作人，要找得到 agent 替他做的查詢：紀錄是記在 agent 名下的。
+    logs = (call("GET", f"/audit-logs?action_type=query_execute&actor_name={asker_name}&limit=20")[1] or {})
+    entries = logs.get("logs") or []
     found = next((e for e in entries if e.get("actor_name") == agent_name and "t_small" in json.dumps(e.get("details", ""))), None)
     details = found.get("details") if found else None
     if isinstance(details, str):
         try: details = json.loads(details)
         except ValueError: details = {}
     agent_audit = (details or {}).get("agent") or {}
-    check("G8 稽核記下替誰查、對話類型、訊息編號與提問者是否有權限",
+    check("G8 稽核記下替誰查、對話類型、訊息編號與提問者是否有權限，並可用提問者的名字找到",
           [] if agent_audit.get("requester_name") == asker_name and agent_audit.get("chat_type") == "group" and agent_audit.get("message_id") == "om_e2e" and agent_audit.get("requester_access") is True
           else [f"entries={len(entries)} found={bool(found)} agent={agent_audit}"])
 

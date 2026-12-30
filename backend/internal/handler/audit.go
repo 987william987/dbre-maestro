@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dbre-maestro/maestro/internal/middleware"
@@ -170,8 +171,24 @@ func parseAuditFilters(r *http.Request) (repository.AuditListFilter, int, int) {
 	return f, limit, offset
 }
 
+// auditOnBehalfOf is the person an agent account acted for, when the entry records one.
+func auditOnBehalfOf(details json.RawMessage) string {
+	var parsed struct {
+		Agent struct {
+			RequesterName string `json:"requester_name"`
+		} `json:"agent"`
+	}
+	if len(details) == 0 || json.Unmarshal(details, &parsed) != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Agent.RequesterName)
+}
+
 func formatAuditActor(log model.AuditLog) string {
 	if log.ActorName != "" {
+		if asker := auditOnBehalfOf(log.Details); asker != "" {
+			return log.ActorName + " (for " + asker + ")"
+		}
 		return log.ActorName
 	}
 	if log.ActorID != nil {
