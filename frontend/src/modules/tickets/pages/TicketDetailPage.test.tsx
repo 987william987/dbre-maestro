@@ -1189,6 +1189,45 @@ describe('TicketDetailPage role visibility', () => {
     }
   })
 
+  // A DML statement cut off by a platform restart was reported as "Online DDL failed ... Tool error": the
+  // platform marks the outcome unknown for every interruption, and that wording belongs to gh-ost and pt-osc.
+  it.each([
+    {
+      name: '服務重啟中斷的 DML 語句說明是服務重啟，不提 Online DDL',
+      reason: 'service_restart',
+      error: 'service restarted during execution; database outcome unknown; last known mysql_thread_id=20549934',
+      expected: /Service restarted during execution\. DB outcome may require verification: service restarted during execution/,
+    },
+    {
+      name: '執行期間連線中斷的 DML 語句說明是連線中斷，不提 Online DDL',
+      reason: 'connection_interrupted',
+      error: 'invalid connection',
+      expected: /The connection to the database was lost during execution.*Error: invalid connection/,
+    },
+  ])('$name', async ({ reason, error, expected }) => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, ticket_type: 'dml', status: 'failed' }, {
+      executions: [{
+        id: 21, ticket_id: 12, seq: 1, sql_stmt: 'UPDATE users SET flagged = 1 WHERE id < 10', status: 'failed', rows_affected: null,
+        error_msg: error, interruption_reason: reason, outcome_confidence: 'outcome_unknown',
+      }],
+    }))
+
+    renderPage()
+
+    expect(await screen.findByText(expected)).toBeInTheDocument()
+    expect(screen.queryByText(/Online DDL/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Tool error/)).not.toBeInTheDocument()
+  })
+
   // A tool's error output can run to a dozen lines in a 220px column and stretched the statement row; it is one
   // line until the DBA opens it.
   it('過長的錯誤訊息預設一行，可展開看完整內容', async () => {

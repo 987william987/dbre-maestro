@@ -1022,19 +1022,9 @@ function formatExecutionOutcomeMessage(outcome?: string | null, reason?: string 
       ? i18n.t('tickets.detailOutcome.notSentError', { error: errorMessage })
       : i18n.t('tickets.detailOutcome.notSent')
   }
-  if (outcome === 'outcome_unknown') {
-    return errorMessage
-      ? i18n.t('tickets.detailOutcome.unknownError', { error: errorMessage })
-      : i18n.t('tickets.detailOutcome.unknown')
-  }
-  if (outcome === 'manually_stopped' || reason === 'manually_stopped') {
-    return i18n.t('tickets.detailOutcome.stopped')
-  }
-  if (outcome === 'service_shutdown' || reason === 'service_shutdown') {
-    return errorMessage
-      ? i18n.t('tickets.detailOutcome.shutdownError', { error: errorMessage })
-      : i18n.t('tickets.detailOutcome.shutdown')
-  }
+  // What interrupted the statement comes before the outcome. The platform sets these reasons for every ticket
+  // type and also marks the outcome unknown, and the "outcome unknown" wording below is about an online DDL
+  // tool: a DML statement cut off by a restart was reported as "Online DDL failed".
   if (reason === 'service_restart') {
     return errorMessage
       ? i18n.t('tickets.detailOutcome.restartError', { error: errorMessage })
@@ -1044,6 +1034,25 @@ function formatExecutionOutcomeMessage(outcome?: string | null, reason?: string 
     return errorMessage
       ? i18n.t('tickets.detailOutcome.panicError', { error: errorMessage })
       : i18n.t('tickets.detailOutcome.panic')
+  }
+  if (reason === 'connection_interrupted') {
+    return errorMessage
+      ? i18n.t('tickets.detailOutcome.connectionLostError', { error: errorMessage })
+      : i18n.t('tickets.detailOutcome.connectionLost')
+  }
+  if (outcome === 'service_shutdown' || reason === 'service_shutdown') {
+    return errorMessage
+      ? i18n.t('tickets.detailOutcome.shutdownError', { error: errorMessage })
+      : i18n.t('tickets.detailOutcome.shutdown')
+  }
+  // Left for the online DDL tools (gh-ost, pt-osc), which report their own reason codes.
+  if (outcome === 'outcome_unknown') {
+    return errorMessage
+      ? i18n.t('tickets.detailOutcome.unknownError', { error: errorMessage })
+      : i18n.t('tickets.detailOutcome.unknown')
+  }
+  if (outcome === 'manually_stopped' || reason === 'manually_stopped') {
+    return i18n.t('tickets.detailOutcome.stopped')
   }
   return errorMessage ?? null
 }
