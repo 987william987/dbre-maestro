@@ -15,7 +15,7 @@ import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
 import { reviewIssuesOf, type ReviewIssue } from '@/shared/review/reviewIssues'
 import { createChangePlan, getChangePlanContinuation, listConnections, listTicketDatabases, previewChangePlan, submitChangePlan } from '@/modules/tickets/api'
-import { groupConnectionOptions } from '@/modules/tickets/connectionOptions'
+import { groupConnectionOptions } from '@/shared/lib/connectionOptions'
 import type { ChangePlanPreview, ChangePlanStatement } from '@/modules/tickets/api'
 import type { DBConnection } from '@/shared/types/dbConnection'
 

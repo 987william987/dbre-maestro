@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Search } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 
@@ -41,6 +41,9 @@ function filterDropdownOptions(options: ReadonlyArray<DropdownSelectItem>, query
     return nextOptions.length > 0 ? [{ ...item, options: nextOptions }] : []
   })
 }
+
+// More options than this in a grouped list and its groups open folded, except the one holding the selection.
+const GROUP_COLLAPSE_THRESHOLD = 30
 
 function countDropdownOptions(options: ReadonlyArray<DropdownSelectItem>) {
   return options.reduce((total, item) => total + (isOptionGroup(item) ? item.options.length : 1), 0)
@@ -106,6 +109,11 @@ export function DropdownSelect({
   const optionCount = useMemo(() => countDropdownOptions(options), [options])
   const showSearch = searchable ?? optionCount > 8
   const filteredOptions = useMemo(() => filterDropdownOptions(options, query), [options, query])
+  // Groups the person folded or unfolded by hand. Otherwise: a long list opens as its headings (with the
+  // selected option's group open, so the selection is in view), and a search unfolds everything it matches.
+  const [groupToggles, setGroupToggles] = useState<Record<string, boolean>>({})
+  const isGroupCollapsed = (group: DropdownOptionGroup) =>
+    groupToggles[group.label] ?? (optionCount > GROUP_COLLAPSE_THRESHOLD && query.trim() === '' && !group.options.some((option) => option.value === value))
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -195,7 +203,17 @@ export function DropdownSelect({
           if (isOptionGroup(item)) {
             return (
               <div key={item.label} className="border-t border-border first:border-t-0">
-                <p className="px-3 pb-0.5 pt-2 text-[12px] font-medium text-muted first:pt-1">{item.label}</p>
+                <button
+                  type="button"
+                  aria-expanded={!isGroupCollapsed(item)}
+                  onClick={() => setGroupToggles((current) => ({ ...current, [item.label]: !isGroupCollapsed(item) }))}
+                  className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-muted hover:bg-panel-soft/70 hover:text-ink"
+                >
+                  {isGroupCollapsed(item) ? <ChevronRight className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  <span className="tabular-nums text-faint">{item.options.length}</span>
+                </button>
+                {isGroupCollapsed(item) ? null : (
                 <div className="grid gap-0.5 pb-1.5">
                   {item.options.map((option) => {
                     const selected = option.value === value
@@ -224,6 +242,7 @@ export function DropdownSelect({
                     )
                   })}
                 </div>
+                )}
               </div>
             )
           }

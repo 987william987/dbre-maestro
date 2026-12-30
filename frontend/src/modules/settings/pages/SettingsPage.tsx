@@ -13,6 +13,7 @@ import { i18n } from '@/shared/i18n/i18n'
 import type { AuthGroupSummary } from '@/shared/types/authGroup'
 import type { DBConnection } from '@/shared/types/dbConnection'
 import type { ApprovalPolicy, PlatformSettings, WorkflowRule, WorkflowRulePreview } from '@/shared/types/settings'
+import { groupConnectionOptions } from '@/shared/lib/connectionOptions'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { PickList } from '@/shared/ui/PickList'
@@ -1083,7 +1084,7 @@ function WorkflowRuleEditor({
               onChange={(value) => onChange({ db_connection_id: value === '' ? null : Number(value) })}
               options={[
                 { value: '', label: t('settingsPage.workflow.allConnections') },
-                ...compatibleConnections.map((connection) => ({ value: String(connection.id), label: connection.name })),
+                ...groupConnectionOptions(compatibleConnections),
               ]}
               menuClassName="max-h-[360px] overflow-y-auto"
             />

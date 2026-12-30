@@ -20,7 +20,7 @@ import type { MetadataResponse } from '@/shared/types/sqlEditor'
 import type { TicketReviewResult, TicketType } from '@/shared/types/ticket'
 import { listMetadata } from '@/modules/sql-editor/api'
 import { createTicket, listConnections, listTicketDatabases, reviewTicketSQL } from '@/modules/tickets/api'
-import { groupConnectionOptions } from '@/modules/tickets/connectionOptions'
+import { groupConnectionOptions } from '@/shared/lib/connectionOptions'
 
 const MYSQL_TICKET_EDITOR_EXTENSIONS = [sql({ dialect: MySQL })]
 const POSTGRES_TICKET_EDITOR_EXTENSIONS = [sql({ dialect: PostgreSQL })]

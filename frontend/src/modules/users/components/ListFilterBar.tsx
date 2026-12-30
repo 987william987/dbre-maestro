@@ -1,13 +1,14 @@
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
+import type { DropdownOptionGroup } from '@/shared/ui/DropdownSelect'
 import { SearchInput } from '@/shared/ui/SearchInput'
 
 export type ListFilterSelect = {
   key: string
   /** What the filter is about, e.g. "Status": used in its accessible name and in its "any" option. */
   label: string
-  options: Array<{ value: string; label: string }>
+  options: Array<{ value: string; label: string } | DropdownOptionGroup>
   searchable?: boolean
 }
 

@@ -617,11 +617,12 @@ function formatConnectionGroupLabel(dbType: string) {
 
 function getConnectionGroupOrder(dbType: string) {
   switch (dbType) {
+    // The same order as every other connection picker (shared/lib/connectionOptions).
     case 'mysql':
       return 1
-    case 'redis':
-      return 2
     case 'postgres':
+      return 2
+    case 'redis':
       return 3
     default:
       return 99
@@ -1619,14 +1620,14 @@ export function SQLEditorPage() {
                               type="button"
                               aria-expanded={!isConnectionGroupCollapsed(group.dbType)}
                               onClick={() => setConnectionGroupToggles((current) => ({ ...current, [group.dbType]: !isConnectionGroupCollapsed(group.dbType) }))}
-                              className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-2 text-left text-[12px] font-medium text-muted hover:bg-panel-soft hover:text-ink"
+                              className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-muted hover:bg-panel-soft/70 hover:text-ink"
                             >
                               {isConnectionGroupCollapsed(group.dbType) ? <ChevronRight className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
                               <span className="min-w-0 flex-1 truncate">{group.label}</span>
                               <span className="tabular-nums text-faint">{group.connections.length}</span>
                             </button>
                             {isConnectionGroupCollapsed(group.dbType) ? null : (
-                            <div className="grid gap-1 pb-2">
+                            <div className="grid gap-0.5 pb-1.5">
                               {group.connections.map((connection) => {
                                 const selected = activeConnection?.id === connection.id
                                 return (
@@ -1643,13 +1644,13 @@ export function SQLEditorPage() {
                                       })
                                       handleSelectConnection(connection)
                                     }}
-                                    className={`flex w-full items-center rounded-md px-2.5 py-2 text-left text-[12px] ${
+                                    className={`flex w-full items-center rounded-lg px-3 py-1.5 text-left text-[12px] ${
                                       selected
                                         ? 'bg-panel-soft text-ink ring-1 ring-border'
                                         : 'text-ink hover:bg-panel-soft'
                                     }`}
                                   >
-                                    <span className="min-w-0 flex-1 break-words font-medium leading-5" title={connection.name}>{connection.name}</span>
+                                    <span className="min-w-0 flex-1 break-words font-medium" title={connection.name}>{connection.name}</span>
                                   </button>
                                 )
                               })}

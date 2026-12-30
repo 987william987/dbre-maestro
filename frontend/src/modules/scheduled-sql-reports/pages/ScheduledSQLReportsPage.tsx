@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { formatDateTime } from '@/shared/lib/format'
+import { groupConnectionOptions } from '@/shared/lib/connectionOptions'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -82,7 +83,7 @@ export function ScheduledSQLReportsPage() {
   const connectionOptions = useMemo(
     () => [
       { value: '', label: t('scheduledReportsPage.select.connection') },
-      ...connections.map((connection) => ({ value: String(connection.id), label: `${connection.name} (${connection.db_type})` })),
+      ...groupConnectionOptions(connections),
     ],
     [connections, t],
   )

@@ -1026,7 +1026,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   }
 
   const connectionFilterOptions = useMemo(
-    () => [...connections].sort((left, right) => left.name.localeCompare(right.name)).map((connection) => ({ value: String(connection.id), label: connection.name })),
+    () => groupConnectionOptions(connections),
     [connections],
   )
   const listFilterBar: { searchLabel: string; searchPlaceholder: string; values: Record<string, string>; selects: ListFilterSelect[] } = viewMode === 'users'
