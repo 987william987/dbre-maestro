@@ -69,6 +69,31 @@ agent 以自己的帳號呼叫 `POST /api/query`（SQL 與 Redis 相同），另
 
 查詢被拒時回 `403`，`code` 為 `agent_query_access_missing`。`error` 是一句可以直接轉達的說明（誰缺哪張表、申請連結，或需要先做什麼），`missing` 列出不能讀的物件，並附同樣的 `agent_request`。
 
+## 事先查詢能查什麼
+
+`GET /api/query/agent/access`（只有 agent 帳號可用，帶同樣的提問者標頭）回傳替這位提問者可以查的範圍，讓 agent 在回答前就能告訴對方哪些查得到、哪些要先申請。加上 `?db_connection_id=N` 只看一條連線。
+
+```json
+{
+  "agent_request": { "mode": "enforce", "chat_type": "p2p", "requester": { "given": true, "resolved": true, "username": "ben" }, "notices": [] },
+  "connections": [
+    {
+      "id": 4, "name": "shop", "db_type": "mysql",
+      "public_all": false,
+      "public": [{ "database": "shop", "table": "stores", "effect": "allow", "expires_at": null }],
+      "requester_in_scope": true,
+      "requester": [{ "database": "shop", "table": "orders", "effect": "allow", "expires_at": "2027-01-15T00:00:00Z" }]
+    }
+  ]
+}
+```
+
+- 只列出 agent 自己資料庫範圍內的連線；不在清單裡的連線透過 agent 一律查不到。
+- `public` 是 agent 自己的規則（公共範圍，任何人問都能查）；`public_all` 為 `true` 表示 agent 帳號本身可以讀這條連線的全部內容（只會出現在 `observe` 模式且 agent 擁有全部權限時）。
+- `requester` 是提問者的規則；`requester_in_scope` 為 `false` 時提問者沒有這條連線的資料庫範圍，他的規則不算數，清單為空。
+- `database`、`table` 是樣式，`*` 代表全部；Redis 連線的 `database` 是 DB 編號、`table` 是 key 樣式。`effect` 為 `deny` 的規則優先於 allow。
+- 這裡只描述規則；每次查詢執行時仍會實際檢查。一般使用者呼叫會得到 `403 agent_only`，自己的範圍請用 `GET /api/account/access-scopes`。
+
 ## 稽核
 
 `query_execute` 與 `query_blocked` 的 details 多一個 `agent`：檢查模式、提問者的使用者編號與名稱、是否有帶提問者、對話類型、聊天室與訊息編號、提問者自己是否有權限（`requester_access`）、缺少的物件，以及被遮罩的敏感欄位數。
@@ -89,4 +114,5 @@ agent 以自己的帳號呼叫 `POST /api/query`（SQL 與 Redis 相同），另
 - agent 帳號仍可提交一般工單（DDL、DML、查詢權限）。查詢權限工單核准後規則會授予 agent 帳號本身，等於擴大它的公共範圍，審批時請留意。
 - 查詢頻率上限仍以 agent 帳號計算。
 - 表名與欄位名的瀏覽只看 agent 的連線範圍。
-- 沒有「提問者能查什麼」的查詢 API，也還不能代提問者申請權限。
+- 還不能代提問者申請權限。
+- 「事先查詢能查什麼」不包含提問者是否有生效中的敏感資料存取核准。

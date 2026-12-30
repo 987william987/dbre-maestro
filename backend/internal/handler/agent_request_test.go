@@ -156,3 +156,34 @@ func TestAgentRefusalMessageNamesTheNextStep(t *testing.T) {
 		t.Fatalf("unknown asker: %s", message)
 	}
 }
+
+// What an agent is told it can query: only connections in its own DB scope are listed, the asker's rules count
+// only where the asker also has the connection in scope, and deny rules are shown so the agent does not
+// promise something a query would then refuse.
+func TestAgentConnectionAccessLaysOutBothAccounts(t *testing.T) {
+	connections := []model.DBConnection{{ID: 1, Name: "shop", DBType: "mysql"}, {ID: 2, Name: "crm", DBType: "postgres"}}
+	agentRules := []model.QueryAccessRule{
+		{ConnectionID: 1, DatabasePattern: "shop", TablePattern: "stores", Effect: model.QueryAccessEffectAllow},
+		{ConnectionID: 9, DatabasePattern: "other", TablePattern: "*", Effect: model.QueryAccessEffectAllow},
+	}
+	requesterRules := []model.QueryAccessRule{
+		{ConnectionID: 1, DatabasePattern: "shop", TablePattern: "orders", Effect: model.QueryAccessEffectAllow},
+		{ConnectionID: 1, DatabasePattern: "shop", TablePattern: "cards", Effect: model.QueryAccessEffectDeny},
+		{ConnectionID: 2, DatabasePattern: "crm", TablePattern: "*", Effect: model.QueryAccessEffectAllow},
+	}
+
+	got := agentConnectionAccessFrom(connections, agentRules, false, map[uint64]bool{1: true}, requesterRules)
+	if len(got) != 2 {
+		t.Fatalf("connections = %d, want the 2 in the agent's scope (a rule on connection 9 must not add one)", len(got))
+	}
+	shop, crm := got[0], got[1]
+	if len(shop.Public) != 1 || shop.Public[0].Table != "stores" || !shop.RequesterInScope {
+		t.Fatalf("shop = %+v", shop)
+	}
+	if len(shop.Requester) != 2 || shop.Requester[0].Table != "cards" || shop.Requester[0].Effect != "deny" || shop.Requester[1].Table != "orders" {
+		t.Fatalf("shop requester rules = %+v, want cards(deny) then orders(allow)", shop.Requester)
+	}
+	if crm.RequesterInScope || len(crm.Requester) != 0 || crm.Public == nil || len(crm.Public) != 0 {
+		t.Fatalf("crm = %+v, want the asker's rule left out: the connection is not in their DB scope", crm)
+	}
+}

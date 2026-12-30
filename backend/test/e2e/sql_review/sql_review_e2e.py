@@ -1149,6 +1149,23 @@ def group_f():
              if not (st == 403 and isinstance(body, dict) and body.get("code") == "agent_not_allowed" and "Agent accounts cannot" in body.get("error", ""))]
     check("G10 agent 帳號不能匯出、用管理員模式、申請敏感資料存取或建立排程報表，並說明原因", wrong)
 
+    # G11：agent 在回答前可以先問「替這個人能查什麼」，才能事先告訴對方哪些查得到、哪些要先申請，而不是查了才被拒。
+    # 這時 agent 帳號直接被授予 t_part（公共範圍），提問者被授予 t_small。
+    def access_of(headers=None, as_token=None):
+        st, body = call_as(as_token or agent_token, "GET", f"/query/agent/access?db_connection_id={connection_id}", headers=headers)
+        entry = ((body or {}).get("connections") or [{}])[0] if isinstance(body, dict) else {}
+        tables = lambda key: sorted(rule.get("table") for rule in entry.get(key, []) if rule.get("effect") == "allow")
+        return st, body, entry, tables
+    a_s, a_b, a_e, a_t = access_of(as_asker)
+    n_s, n_b, n_e, n_t = access_of()
+    u_s, u_b = call("GET", f"/query/agent/access?db_connection_id={connection_id}", headers=as_asker)
+    ok = (a_s == 200 and a_e.get("id") == connection_id and a_t("public") == ["t_part"] and a_t("requester") == ["t_small"] and a_e.get("requester_in_scope") is True
+          and agent_part(a_b).get("requester", {}).get("username") == asker_name
+          and n_s == 200 and n_t("public") == ["t_part"] and n_t("requester") == [] and "requester_not_given" in codes(n_b)
+          and u_s == 403 and isinstance(u_b, dict) and u_b.get("code") == "agent_only")
+    check("G11 agent 可查詢替提問者能查什麼：列出公共範圍與提問者的權限；沒帶提問者只有公共範圍；一般使用者不能用",
+          [] if ok else [f"asker HTTP {a_s} {str(a_b)[:260]}; none HTTP {n_s} public={n_t('public')} requester={n_t('requester')} codes={codes(n_b)}; user HTTP {u_s} {str(u_b)[:120]}"])
+
     # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
     # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。
     settings = call("GET", "/settings")[1] or {}

@@ -171,6 +171,29 @@ func (s *Service) rulesFor(ctx context.Context, subject Subject, conn *model.DBC
 	return rules, false, err
 }
 
+// AllRules returns every active rule that applies to subject, on any connection. allowAll means the subject
+// has all permissions and that privilege is not being ignored: it needs no rules.
+func (s *Service) AllRules(ctx context.Context, subject Subject) (rules []model.QueryAccessRule, allowAll bool, err error) {
+	if s.users != nil && !subject.IgnoreAllPermissions {
+		hasAllPermissions, err := s.users.HasAllPermissions(ctx, subject.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+		if hasAllPermissions {
+			return nil, true, nil
+		}
+	}
+	authGroupIDs := []uint64{}
+	if s.users != nil && !subject.DirectRulesOnly {
+		authGroupIDs, err = s.users.GetEffectiveAuthGroupIDs(ctx, subject.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	rules, err = s.repo.ListAllActiveRulesForSubjects(ctx, subject.UserID, authGroupIDs)
+	return rules, false, err
+}
+
 // DecideSQL returns the tables a statement reads and, for each, what the subject's rules say.
 func (s *Service) DecideSQL(ctx context.Context, subject Subject, conn *model.DBConnection, sqlText string, checkCtx CheckContext) ([]ObjectRef, []Decision, error) {
 	if s == nil || s.repo == nil || conn == nil {

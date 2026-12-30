@@ -848,6 +848,7 @@ func main() {
 			r.With(requireSQLEditorRead).Get("/constraints", queryH.Constraints)
 			r.With(requireSQLEditorQuery).Post("/", queryH.Execute)
 			r.With(requireSQLEditorQuery).Post("/cancel", queryH.Cancel)
+			r.With(requireSQLEditorQuery).Get("/agent/access", queryH.AgentAccess)
 			r.With(noAgentAdminMode, requireSQLEditorAdmin).Post("/admin/activate", queryH.ActivateAdminMode)
 			r.With(noAgentAdminMode, requireSQLEditorAdmin).Post("/admin/execute", queryH.ExecuteAdmin)
 			r.With(noAgentSensitiveAccess, requireSQLEditorSensitiveApply).Post("/sensitive-access", queryH.CreateSensitiveAccessTicket)
