@@ -69,6 +69,15 @@ func (m *maskingRuntime) applyResult(ctx context.Context, conn *model.DBConnecti
 	return m.applyAnalyzedResult(ctx, conn, userID, result, decisions, sensitiveIndexes)
 }
 
+// maskingSubject is whose right to see unmasked data is consulted for a result.
+type maskingSubject struct {
+	UserID uint64
+	// StandingPermission: the global.sensitive permission lifts every mask.
+	StandingPermission bool
+	// Approvals: the user's active sensitive-access approvals lift the masks of the columns they cover.
+	Approvals bool
+}
+
 func (m *maskingRuntime) applyAnalyzedResult(
 	ctx context.Context,
 	conn *model.DBConnection,
@@ -77,24 +86,43 @@ func (m *maskingRuntime) applyAnalyzedResult(
 	decisions []sensitiveColumnDecision,
 	sensitiveIndexes []int,
 ) (bool, []int, error) {
+	override, indexes, _, err := m.applyAnalyzedResultAs(ctx, conn, maskingSubject{UserID: userID, StandingPermission: true, Approvals: true}, result, decisions, sensitiveIndexes)
+	return override, indexes, err
+}
+
+// applyAnalyzedResultAs masks the sensitive columns the subject may not see and reports how many it masked.
+func (m *maskingRuntime) applyAnalyzedResultAs(
+	ctx context.Context,
+	conn *model.DBConnection,
+	subject maskingSubject,
+	result *masking.QueryResult,
+	decisions []sensitiveColumnDecision,
+	sensitiveIndexes []int,
+) (bool, []int, int, error) {
 	if len(decisions) == 0 {
-		return false, nil, nil
+		return false, nil, 0, nil
 	}
 	if m.engine == nil {
-		return false, nil, fmt.Errorf("masking engine is not configured")
+		return false, nil, 0, fmt.Errorf("masking engine is not configured")
 	}
 
-	override, err := m.hasSensitiveOverride(ctx, userID)
-	if err != nil {
-		return false, nil, err
-	}
-	if override {
-		return true, sensitiveIndexes, nil
+	if subject.StandingPermission {
+		override, err := m.hasSensitiveOverride(ctx, subject.UserID)
+		if err != nil {
+			return false, nil, 0, err
+		}
+		if override {
+			return true, sensitiveIndexes, 0, nil
+		}
 	}
 
-	grantedIndexes, err := m.activeSensitiveAccessIndexes(ctx, conn, userID, decisions)
-	if err != nil {
-		return false, nil, err
+	grantedIndexes := map[int]bool{}
+	if subject.Approvals && subject.UserID != 0 {
+		var err error
+		grantedIndexes, err = m.activeSensitiveAccessIndexes(ctx, conn, subject.UserID, decisions)
+		if err != nil {
+			return false, nil, 0, err
+		}
 	}
 	filteredRules := make(map[int]masking.Rule, len(decisions))
 	for _, decision := range decisions {
@@ -104,12 +132,12 @@ func (m *maskingRuntime) applyAnalyzedResult(
 		filteredRules[decision.ColumnIndex] = decision.Rule
 	}
 	if len(filteredRules) == 0 {
-		return false, sensitiveIndexes, nil
+		return false, sensitiveIndexes, 0, nil
 	}
 	if err := m.engine.MaskColumns(result, filteredRules); err != nil {
-		return false, nil, err
+		return false, nil, 0, err
 	}
-	return false, sensitiveIndexes, nil
+	return false, sensitiveIndexes, len(filteredRules), nil
 }
 
 func (m *maskingRuntime) analyzeSensitiveColumns(ctx context.Context, conn *model.DBConnection, result *masking.QueryResult) ([]sensitiveColumnDecision, []int, error) {

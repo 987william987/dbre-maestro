@@ -295,3 +295,25 @@ func redisConnection(id uint64) *model.DBConnection {
 		DBType: "redis",
 	}
 }
+
+// A deny rule wins over any allow rule; no matching rule is "no decision", which the caller may still satisfy
+// from another account (an agent's public scope, or the person it is asking for).
+func TestDecideByRulesDistinguishesDenyFromNoRule(t *testing.T) {
+	ref := ObjectRef{ConnectionID: 1, DatabaseName: "shop", TableName: "orders"}
+	allow := model.QueryAccessRule{ConnectionID: 1, DatabasePattern: "shop", TablePattern: "*", Effect: model.QueryAccessEffectAllow}
+	deny := model.QueryAccessRule{ConnectionID: 1, DatabasePattern: "shop", TablePattern: "orders", Effect: model.QueryAccessEffectDeny}
+	other := model.QueryAccessRule{ConnectionID: 1, DatabasePattern: "crm", TablePattern: "*", Effect: model.QueryAccessEffectAllow}
+
+	if got := decideByRules(ref, nil); got != DecisionNone {
+		t.Fatalf("no rules = %v, want DecisionNone", got)
+	}
+	if got := decideByRules(ref, []model.QueryAccessRule{other}); got != DecisionNone {
+		t.Fatalf("unrelated rule = %v, want DecisionNone", got)
+	}
+	if got := decideByRules(ref, []model.QueryAccessRule{allow}); got != DecisionAllow {
+		t.Fatalf("allow = %v, want DecisionAllow", got)
+	}
+	if got := decideByRules(ref, []model.QueryAccessRule{allow, deny}); got != DecisionDeny {
+		t.Fatalf("allow+deny = %v, want DecisionDeny", got)
+	}
+}

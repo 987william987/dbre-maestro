@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/auth"
+	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/oidcbearer"
 	"github.com/dbre-maestro/maestro/internal/repository"
 )
@@ -128,6 +129,19 @@ func UsernameFromCtx(ctx context.Context) string {
 func SessionIDFromCtx(ctx context.Context) uint64 {
 	v, _ := ctx.Value(CtxSessionID).(uint64)
 	return v
+}
+
+// ActiveUserFromCtx returns the account RequireActiveUser loaded for this request, or nil when the request
+// did not pass through it.
+func ActiveUserFromCtx(ctx context.Context) *model.User {
+	user, _ := ctx.Value(ctxActiveUser).(*model.User)
+	return user
+}
+
+// WithActiveUser returns a context that carries user the way RequireActiveUser does. For tests of handlers that
+// read the account of the request.
+func WithActiveUser(ctx context.Context, user *model.User) context.Context {
+	return context.WithValue(ctx, ctxActiveUser, user)
 }
 
 type allPermissionsAnswer struct {

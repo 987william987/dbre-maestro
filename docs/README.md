@@ -51,6 +51,7 @@
 - [MySQL Binlog Export](reference/mysql-binlog-export.md)
 - [Workflow Rules](reference/workflow-rules.md)
 - [Users / RBAC](reference/users-and-rbac.md)
+- [Agent 存取資料的權限](reference/agent-access.md)
 - [Masking 與 DSL](reference/masking-and-dsl.md)
 - [DB Metadata](reference/db-metadata.md)
 - [分區策略](reference/partition-policies.md)
