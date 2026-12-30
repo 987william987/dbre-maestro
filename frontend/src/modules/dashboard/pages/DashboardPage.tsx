@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, KeyRound, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/shared/i18n/i18n'
@@ -138,6 +138,9 @@ function DashboardPanel({
     </section>
   )
 }
+
+// Every ticket list on the dashboard shows the same number of rows; the full list is one click away.
+const DASHBOARD_TICKET_ROWS = 5
 
 // A table inside a card runs edge to edge and its first and last columns line up with the card's title: the
 // card is the frame. A bordered, rounded table inside the padded card drew a box within a box.
@@ -376,7 +379,7 @@ export function DashboardPage() {
         <KpiCard title={t('dashboard.kpi.failed')} value={personal.failed} helper={t('dashboard.kpi.failedHelp')} icon={XCircle} tone="danger" />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
+      <div className="grid gap-4 xl:grid-cols-2">
         <DashboardPanel title={pendingTickets.length > 0 ? t('dashboard.myPendingTickets') : t('dashboard.myRecentTickets')} flush action={<Link to="/tickets" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
           <TicketTable tickets={pendingTickets.length > 0 ? pendingTickets : data.personal.recent_tickets} empty={t('dashboard.noTicketHistory')} />
         </DashboardPanel>
@@ -387,11 +390,7 @@ export function DashboardPage() {
       </div>
 
       <div className="grid gap-2">
-        <div className="flex items-center gap-2 px-1 text-[12px] text-muted">
-          <KeyRound className="h-4 w-4" />
-          {t('dashboard.access.description')}
-        </div>
-        <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
+        <div className="grid gap-4 xl:grid-cols-2">
           <DashboardPanel title={t('dashboard.access.submissionScope')} action={<Link to="/account/access-scopes" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
             {data.personal.db_scopes.length === 0 ? (
               <EmptyBlock size="compact">{t('dashboard.access.noDBScope')}</EmptyBlock>
@@ -430,7 +429,7 @@ export function DashboardPage() {
             <KpiCard title={t('dashboard.platform.dbHealthIssues')} value={platform.db_connection_failures.length} helper={t('dashboard.platform.dbHealthIssuesHelp')} icon={Database} tone={platform.db_connection_failures.length > 0 ? 'danger' : 'success'} />
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel title={t('dashboard.platform.queue.title')}>
               <MetricGrid
                 items={[
@@ -460,16 +459,16 @@ export function DashboardPage() {
             </DashboardPanel>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel flush title={t('dashboard.platform.recentAttention')}>
-              <TicketTable tickets={platform.recent_attention} empty={t('dashboard.platform.noAttention')} />
+              <TicketTable tickets={platform.recent_attention.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noAttention')} />
             </DashboardPanel>
             <DashboardPanel flush title={t('dashboard.platform.longPendingTickets')}>
-              <TicketTable tickets={platform.long_pending_tickets} empty={t('dashboard.platform.noLongPending')} />
+              <TicketTable tickets={platform.long_pending_tickets.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noLongPending')} />
             </DashboardPanel>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel title={t('dashboard.platform.risk.title')}>
               <div className="grid gap-4">
                 <MetricGrid
@@ -486,11 +485,11 @@ export function DashboardPage() {
               </div>
             </DashboardPanel>
             <DashboardPanel flush title={t('dashboard.platform.recentFailedTickets')}>
-              <TicketTable tickets={platform.recent_failed_tickets} empty={t('dashboard.platform.noRecentFailed')} />
+              <TicketTable tickets={platform.recent_failed_tickets.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noRecentFailed')} />
             </DashboardPanel>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel title={t('dashboard.platform.governance.title')}>
               <MetricGrid
                 items={[
@@ -523,7 +522,7 @@ export function DashboardPage() {
             </DashboardPanel>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel title={t('dashboard.platform.metadata.title')}>
               <div className="grid gap-4">
                 <MetricGrid

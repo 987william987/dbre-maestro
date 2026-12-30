@@ -276,7 +276,7 @@ export const zhTW = {
     ticketTypes: { ddl: 'DDL', dml: 'DML', redis: 'Redis', queryAccess: '查詢權限', sqlExport: 'SQL 匯出', sensitiveAccess: '敏感資料存取' },
     table: { ticket: '工單', type: '類型', status: '狀態', updated: '更新時間' },
     kpi: { myTickets: '我的工單', myTicketsHelp: '你所提交的全部工單', active: '進行中', activeHelp: '等待審批、等待執行或執行中', completed: '已完成', completedHelp: '已成功完成', failed: '失敗／已拒絕', failedHelp: '需要檢查或重新提交' },
-    access: { description: '存取範圍包含個人授權與群組授權。', submissionScope: '提單資料庫範圍', noDBScope: '尚未指派資料庫連線範圍。', expiring: '即將到期的查詢權限', viewAll: '查看所有權限', empty: '目前沒有有效的查詢權限範圍。', connection: '連線', scope: '範圍', effect: '效果', expires: '到期', action: '操作', never: '永不到期', today: '今天', days: '{{count}} 天', renew: '續期', denyRule: '拒絕規則', adminManaged: '管理員管理' },
+    access: { submissionScope: '提單資料庫範圍', noDBScope: '尚未指派資料庫連線範圍。', expiring: '即將到期的查詢權限', viewAll: '查看所有權限', empty: '目前沒有有效的查詢權限範圍。', connection: '連線', scope: '範圍', effect: '效果', expires: '到期', action: '操作', never: '永不到期', today: '今天', days: '{{count}} 天', renew: '續期', denyRule: '拒絕規則', adminManaged: '管理員管理' },
     platform: {
       title: '平台營運', tickets: '平台工單', ticketsHelp: '所有可見的工作流程工單', active: '平台進行中', activeHelp: '佇列與執行中的工作負載', failed: '平台失敗工單', failedHelp: '失敗、停止或拒絕的工單', dbHealthIssues: '資料庫健康問題', dbHealthIssuesHelp: '連線測試失敗的資料庫', recentAttention: '近期需關注項目', noAttention: '目前沒有需要平台關注的項目。', longPendingTickets: '長時間等待工單', noLongPending: '沒有等待超過 1 小時的工單。', recentFailedTickets: '近期失敗工單', noRecentFailed: '近期沒有執行失敗的工單。', connectionHealth: '資料庫連線健康', noConnectionFailures: '沒有連線檢查失敗。', connectionTestFailed: '連線測試失敗', noRun: '尚無執行紀錄',
       jobStatus: { idle: '閒置', success: '成功', failed: '失敗', running: '執行中' },
@@ -318,7 +318,7 @@ export const zhTW = {
     maskingRules: '遮罩規則', sqlReview: 'SQL 審查', mysql: 'MySQL', postgresql: 'PostgreSQL', redis: 'Redis', auditLogs: '稽核日誌', settings: '設定', workflow: '工作流程', scans: '掃描', queryExecution: '查詢與執行', integrations: '整合', slowQuerySettings: '慢查詢設定',
   },
   pageHelp: {
-    dashboard: { title: "儀表板說明", items: ["掌握工單負載、存取邊界與平台營運狀態。", "上方數字統計你提交的工單，下方清單列出你最近與進行中的工單。", "「平台營運」區塊只有可檢視全平台資料的帳號才會看到。"] },
+    dashboard: { title: "儀表板說明", items: ["掌握工單負載、存取邊界與平台營運狀態。", "上方數字統計你提交的工單，下方清單列出你最近與進行中的工單。", "「平台營運」區塊只有可檢視全平台資料的帳號才會看到。", "存取範圍包含個人授權與群組授權。"] },
     slowQueries: { title: "慢查詢治理說明", items: ["從 Aurora 收集的慢查詢 pattern。", "分類新出現的 pattern、追蹤最佳化進度，並靜音已知可忽略的項目。", "用「時間範圍」切換統計區間；「重新整理」會重新載入目前區間。"] },
     tableSchemas: { title: "資料表結構說明", items: ["匯出：選擇來源連線、資料庫與資料表，預覽後下載建表 SQL。", "同步：把選定的資料表建立到目標資料庫。以背景工作執行，可在同步工作清單查看進度、取消或重試。", "同步會在目標執行 DDL；已完成的 MySQL DDL 不會自動回滾，排入前請先看預覽。"] },
     dbConnectionDetail: { title: "連線詳情說明", items: ["「概覽」顯示 Endpoint、SSL 模式、已設定的憑證角色與最近一次連線測試。", "「資料庫」與「帳號」來自最近一次 Metadata 快照，不是即時查詢；資料旁會顯示快照時間。", "每個分頁各需要對應權限，沒有權限的分頁不會顯示。"] },

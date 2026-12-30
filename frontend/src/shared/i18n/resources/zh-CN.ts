@@ -276,7 +276,7 @@ export const zhCN = {
     ticketTypes: { ddl: 'DDL', dml: 'DML', redis: 'Redis', queryAccess: '查询权限', sqlExport: 'SQL 导出', sensitiveAccess: '敏感数据访问' },
     table: { ticket: '工单', type: '类型', status: '状态', updated: '更新时间' },
     kpi: { myTickets: '我的工单', myTicketsHelp: '你提交的全部工单', active: '进行中', activeHelp: '等待审批、等待执行或执行中', completed: '已完成', completedHelp: '已成功完成', failed: '失败／已拒绝', failedHelp: '需要检查或重新提交' },
-    access: { description: '访问范围包含个人授权和权限组授权。', submissionScope: '提单数据库范围', noDBScope: '尚未分配数据库连接范围。', expiring: '即将到期的查询权限', viewAll: '查看所有权限', empty: '暂无有效的查询权限范围。', connection: '连接', scope: '范围', effect: '效果', expires: '到期', action: '操作', never: '永不过期', today: '今天', days: '{{count}} 天', renew: '续期', denyRule: '拒绝规则', adminManaged: '管理员管理' },
+    access: { submissionScope: '提单数据库范围', noDBScope: '尚未分配数据库连接范围。', expiring: '即将到期的查询权限', viewAll: '查看所有权限', empty: '暂无有效的查询权限范围。', connection: '连接', scope: '范围', effect: '效果', expires: '到期', action: '操作', never: '永不过期', today: '今天', days: '{{count}} 天', renew: '续期', denyRule: '拒绝规则', adminManaged: '管理员管理' },
     platform: {
       title: '平台运行', tickets: '平台工单', ticketsHelp: '所有可见的工作流工单', active: '平台进行中', activeHelp: '队列和执行中的工作负载', failed: '平台失败工单', failedHelp: '失败、停止或拒绝的工单', dbHealthIssues: '数据库健康问题', dbHealthIssuesHelp: '连接测试失败的数据库', recentAttention: '近期需关注项目', noAttention: '暂无需要平台关注的项目。', longPendingTickets: '长时间等待工单', noLongPending: '没有等待超过 1 小时的工单。', recentFailedTickets: '近期失败工单', noRecentFailed: '近期没有执行失败的工单。', connectionHealth: '数据库连接健康', noConnectionFailures: '没有连接检查失败。', connectionTestFailed: '连接测试失败', noRun: '暂无运行记录',
       jobStatus: { idle: '空闲', success: '成功', failed: '失败', running: '运行中' },
@@ -318,7 +318,7 @@ export const zhCN = {
     maskingRules: '脱敏规则', sqlReview: 'SQL 审核', mysql: 'MySQL', postgresql: 'PostgreSQL', redis: 'Redis', auditLogs: '审计日志', settings: '设置', workflow: '工作流', scans: '扫描', queryExecution: '查询与执行', integrations: '集成', slowQuerySettings: '慢查询设置',
   },
   pageHelp: {
-    dashboard: { title: "仪表盘说明", items: ["掌握工单负载、访问边界与平台运行状态。", "上方数字统计你提交的工单，下方列表列出你最近与进行中的工单。", "“平台运行”区块只有可查看全平台数据的账号才会看到。"] },
+    dashboard: { title: "仪表盘说明", items: ["掌握工单负载、访问边界与平台运行状态。", "上方数字统计你提交的工单，下方列表列出你最近与进行中的工单。", "“平台运行”区块只有可查看全平台数据的账号才会看到。", "访问范围包含个人授权和权限组授权。"] },
     slowQueries: { title: "慢查询治理说明", items: ["从 Aurora 收集的慢查询 pattern。", "分类新出现的 pattern、跟踪优化进度，并静音已知可忽略的项目。", "用“时间范围”切换统计区间；“刷新”会重新加载当前区间。"] },
     tableSchemas: { title: "表结构说明", items: ["导出：选择来源连接、数据库与表，预览后下载建表 SQL。", "同步：把选定的表创建到目标数据库。以后台任务执行，可在同步任务列表查看进度、取消或重试。", "同步会在目标执行 DDL；已完成的 MySQL DDL 不会自动回滚，排入前请先看预览。"] },
     dbConnectionDetail: { title: "连接详情说明", items: ["“概览”显示 Endpoint、SSL 模式、已设置的凭证角色与最近一次连接测试。", "“数据库”与“账号”来自最近一次 Metadata 快照，不是实时查询；数据旁会显示快照时间。", "每个标签页各需要对应权限，没有权限的标签页不会显示。"] },
