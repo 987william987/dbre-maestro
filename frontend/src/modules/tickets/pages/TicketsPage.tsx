@@ -19,7 +19,7 @@ import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { Pagination } from '@/shared/ui/Pagination'
 import { SearchInput } from '@/shared/ui/SearchInput'
-import { StatusBadge } from '@/shared/ui/StatusBadge'
+import { StatusBadge, changePlanStatusClass } from '@/shared/ui/StatusBadge'
 import { connectionLabel, connectionLabelTitle } from '@/shared/lib/connectionLabel'
 import {
   DataTable,
@@ -582,13 +582,6 @@ function TicketList() {
   )
 }
 
-function planStatusClass(status: string) {
-  if (status === 'completed') return 'border-success/30 bg-success/10 text-success'
-  if (status === 'failed' || status === 'rejected' || status === 'stopped' || status === 'interrupted') return 'border-danger/30 bg-danger/10 text-danger'
-  if (status === 'needs_admin_attention') return 'border-warning/30 bg-warning/10 text-warning'
-  if (status === 'active') return 'border-accent/30 bg-accent/10 text-accent'
-  return 'border-border bg-panel-soft text-muted'
-}
 
 function changePlanStatusLabel(status: string) {
   const translated = i18n.t(`tickets.changePlans.statuses.${status}`, { defaultValue: '' })
@@ -647,7 +640,7 @@ function ChangePlanList() {
             <DataTableCell><p className="truncate text-[12px] text-ink" title={plan.title}>{plan.title}</p></DataTableCell>
             <DataTableCell><p className="truncate text-[12px] text-ink" title={plan.description || undefined}>{plan.description || '-'}</p></DataTableCell>
             <DataTableCell><p className="truncate">{plan.submitter_name || plan.submitter_id}</p></DataTableCell>
-            <DataTableCell><span className={cn('inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize', planStatusClass(plan.status))}>{changePlanStatusLabel(plan.status)}</span></DataTableCell>
+            <DataTableCell><span className={cn('inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize', changePlanStatusClass(plan.status))}>{changePlanStatusLabel(plan.status)}</span></DataTableCell>
             <DataTableCell>{plan.current_stage_position ? t('tickets.changePlanList.stage', { number: plan.current_stage_position }) : '-'}</DataTableCell>
             <DataTableCell className="whitespace-nowrap">{formatDateTime(plan.created_at)}</DataTableCell>
           </DataTableRow>{expanded === plan.id ? <tr><td colSpan={8} className="border-b border-border bg-panel-soft/50 px-3 py-1">{details[plan.id] ? <div>{details[plan.id].stages.map((stage) => {
@@ -655,7 +648,7 @@ function ChangePlanList() {
             const status = item?.child_ticket_status ?? stage.status
             return <div key={stage.id} aria-label={t('tickets.changePlanList.childSummary', { number: stage.position })} className="grid min-h-10 grid-cols-[minmax(260px,320px)_160px_minmax(220px,300px)_minmax(140px,220px)] items-center gap-4 border-b border-border/70 py-1.5 text-[12px] last:border-b-0">
               <span className="truncate">{item?.ticket_id && item.child_ticket_no ? <Link className="text-accent hover:underline" to={`/tickets/${item.child_ticket_no}`}>{item.child_ticket_no}</Link> : <span className="text-muted">{t('tickets.changePlanList.notCreated')}</span>}</span>
-              <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 font-medium text-ink">{t('tickets.changePlanList.stage', { number: stage.position })}</span><span className={cn('inline-flex min-w-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold', planStatusClass(status))}>{changePlanStatusLabel(status)}</span></div>
+              <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 font-medium text-ink">{t('tickets.changePlanList.stage', { number: stage.position })}</span><span className={cn('inline-flex min-w-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold', changePlanStatusClass(status))}>{changePlanStatusLabel(status)}</span></div>
               <span className="truncate text-muted" title={connectionLabelTitle(item?.db_connection_name, item?.db_connection_deleted_at)}>{connectionLabel(item?.db_connection_name, item?.db_connection_deleted_at) || '-'}</span>
               <span className="truncate text-muted" title={item?.database_name}>{item?.database_name || '-'}</span>
             </div>

@@ -659,6 +659,13 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     if (activeNavChild?.labelKey && activeNavChild.labelKey !== activeNavItem?.labelKey) {
       items.push(t(activeNavChild.labelKey))
     }
+    // A ticket or change plan opened from its list has no navigation item of its own: the closest one is the
+    // list, so the trail ended at "All Tickets" on a page that shows one ticket, and every such browser tab
+    // had the same title. Its number is the last step of the trail.
+    const detailNumber = activeNavChild ? detailRecordNumber(location.pathname, activeNavChild.to) : ''
+    if (detailNumber) {
+      items.push(detailNumber)
+    }
     // Account pages are opened from the user menu, not the sidebar, so they
     // have no navigation item to take their name from.
     const accountPageLabelKey = ACCOUNT_PAGE_LABEL_KEYS[location.pathname]
@@ -1384,6 +1391,22 @@ function formatNotificationType(notification: NotificationItem, t: TFunction) {
       return t('shell.notificationType.exportRejected')
     default:
       return notification.type.replace(/_/g, ' ')
+  }
+}
+
+// The lists whose detail pages are /<list>/<number>.
+const DETAIL_LIST_PATHS = ['/tickets', '/tickets/change-plans']
+
+/** The record number in a detail page's path, or '' when the path is the list itself or not a detail page. */
+function detailRecordNumber(pathname: string, listPath: string) {
+  if (!DETAIL_LIST_PATHS.includes(listPath) || !pathname.startsWith(`${listPath}/`)) {
+    return ''
+  }
+  const segment = pathname.slice(listPath.length + 1).split('/')[0]
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
   }
 }
 

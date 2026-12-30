@@ -10,16 +10,10 @@ import type { ChangePlan } from '@/modules/tickets/api'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { ExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
+import { changePlanStatusClass } from '@/shared/ui/StatusBadge'
 import { connectionLabel } from '@/shared/lib/connectionLabel'
 
 
-function statusClass(status: string) {
-  if (status === 'completed') return 'border-success/30 bg-success/10 text-success'
-  if (status === 'failed') return 'border-danger/30 bg-danger/10 text-danger'
-  if (status === 'needs_admin_attention') return 'border-warning/30 bg-warning/10 text-warning'
-  if (status === 'active') return 'border-accent/30 bg-accent/10 text-accent'
-  return 'border-border bg-panel-soft text-muted'
-}
 
 function statusLabel(status: string) {
   const translated = i18n.t(`tickets.changePlans.statuses.${status}`, { defaultValue: '' })
@@ -27,7 +21,7 @@ function statusLabel(status: string) {
 }
 
 function ChangePlanStatusBadge({ status }: { status: string }) {
-  return <span className={`inline-flex w-fit justify-self-start rounded-full border px-2.5 py-1 text-[10px] font-semibold leading-4 ${statusClass(status)}`}>{statusLabel(status)}</span>
+  return <span className={`inline-flex w-fit justify-self-start rounded-full border px-2.5 py-1 text-[10px] font-semibold leading-4 ${changePlanStatusClass(status)}`}>{statusLabel(status)}</span>
 }
 
 function failurePhase(plan: ChangePlan) {
