@@ -467,23 +467,28 @@ function formatOnBehalfOf(log: AuditLog, t: TFunction) {
   return name ? t('auditLogsPage.onBehalfOf', { name }) : t('auditLogsPage.noRequester')
 }
 
-function formatAgentRequest(details: Record<string, unknown>) {
+function formatAgentRequest(details: Record<string, unknown>, t: TFunction) {
   const agent = details.agent
   if (!isRecord(agent)) {
     return ''
   }
   const text = (key: string) => (typeof agent[key] === 'string' ? (agent[key] as string).trim() : '')
-  const asker = text('requester_name') || (agent.requester_given ? 'not matched to a platform user' : 'not given')
-  const chat = [text('chat_type'), text('chat_id'), text('message_id')].filter(Boolean).join(' · ')
-  const access = agent.requester_access === true ? 'yes' : agent.requester_access === false ? 'no' : '—'
-  const missing = Array.isArray(agent.requester_missing) ? agent.requester_missing.map(String).join(', ') : ''
+  const line = (key: string, value: string) => t(`auditLogsPage.agentRequest.${key}`, { value })
+  const askerName = text('requester_name')
+  const asker = askerName || t(agent.requester_given ? 'auditLogsPage.agentRequest.notMatched' : 'auditLogsPage.agentRequest.notGiven')
+  const chatType = text('chat_type')
+  const chat = [chatType ? t(`auditLogsPage.agentRequest.chatTypes.${chatType}`, { defaultValue: chatType }) : '', text('chat_id'), text('message_id')].filter(Boolean).join(' · ')
+  // What the asker has or lacks only means something when there is an asker.
+  const access = !askerName || typeof agent.requester_access !== 'boolean' ? '' : t(agent.requester_access ? 'auditLogsPage.agentRequest.yes' : 'auditLogsPage.agentRequest.no')
+  const missing = askerName && Array.isArray(agent.requester_missing) ? agent.requester_missing.map(String).join(', ') : ''
+  const mode = text('mode')
   return [
-    `Asker: ${asker}`,
-    chat ? `Chat: ${chat}` : '',
-    `Asker has own access: ${access}`,
-    missing ? `Asker lacks: ${missing}` : '',
-    typeof agent.masked_sensitive_columns === 'number' ? `Masked sensitive columns: ${agent.masked_sensitive_columns}` : '',
-    text('mode') ? `Mode: ${text('mode')}` : '',
+    line('asker', asker),
+    chat ? line('chat', chat) : '',
+    access ? line('ownAccess', access) : '',
+    missing ? line('lacks', missing) : '',
+    typeof agent.masked_sensitive_columns === 'number' ? line('masked', String(agent.masked_sensitive_columns)) : '',
+    mode ? line('mode', t(`auditLogsPage.agentRequest.modes.${mode}`, { defaultValue: mode })) : '',
   ].filter(Boolean).join('\n')
 }
 

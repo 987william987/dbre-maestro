@@ -504,11 +504,11 @@ describe('UsersPage', () => {
 
     fireEvent.click(within(userRow).getByRole('button', { name: 'Manage' }))
     // The mode only matters for an agent, so it appears once the type is chosen.
-    expect(screen.queryByRole('button', { name: 'When the asker lacks access' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Check mode' })).not.toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Account type' }))
     fireEvent.click(screen.getByRole('option', { name: 'Agent' }))
-    fireEvent.click(screen.getByRole('button', { name: 'When the asker lacks access' }))
-    fireEvent.click(screen.getByRole('option', { name: 'Refuse (enforce)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check mode' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Enforce: the agent keeps only its public scope' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Save Changes' }))[1])

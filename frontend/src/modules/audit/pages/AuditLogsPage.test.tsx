@@ -98,7 +98,7 @@ describe('AuditLogsPage', () => {
           resource_type: 'db_connection',
           resource_id: 4,
           ip_address: null,
-          details: { sql: 'SELECT 1', agent: { mode: 'enforce', requester_given: false, requester_id: 0, requester_name: '' } },
+          details: { sql: 'SELECT 1', agent: { mode: 'enforce', requester_given: false, requester_id: 0, requester_name: '', requester_missing: ['shop.stores'] } },
           created_at: '2026-06-13T00:18:55Z',
         },
       ],
@@ -125,6 +125,20 @@ describe('AuditLogsPage', () => {
     expect(summary).toHaveTextContent('Asker has own access: no')
     expect(summary).toHaveTextContent('Asker lacks: shop.orders')
     expect(summary).toHaveTextContent('Masked sensitive columns: 2')
+    expect(summary).toHaveTextContent('Mode: observe')
+
+    // With no asker there is nobody who could lack access, even if an older entry recorded a list.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[1])
+    const unnamed = await screen.findByText(/Asker: not given/)
+    expect(unnamed).not.toHaveTextContent('Asker lacks')
+    expect(unnamed).not.toHaveTextContent('Asker has own access')
+
+    // The summary follows the interface language like the rest of the dialog.
+    await i18n.changeLanguage('zh-TW')
+    expect(await screen.findByText('Agent 代查')).toBeInTheDocument()
+    expect(screen.getByText(/提問者：未指明/)).toHaveTextContent('模式：強制')
+    await i18n.changeLanguage('en')
   })
 
   it('maps visible resource labels to resource_type filters', async () => {

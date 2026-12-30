@@ -174,7 +174,8 @@ func (a *agentRequest) combine(refs []queryaccess.ObjectRef, agentDecisions, req
 			requesterDecision = requesterDecisions[i]
 		}
 		requesterAllows := requesterDecision == queryaccess.DecisionAllow
-		if !requesterAllows {
+		// With nobody identified there is no one to lack access: record nothing rather than every table.
+		if a.Requester != nil && !requesterAllows {
 			access.RequesterMissing = append(access.RequesterMissing, ref)
 		}
 		// A deny rule on the agent is the DBA saying no agent reads this, whoever asks. A deny rule on the

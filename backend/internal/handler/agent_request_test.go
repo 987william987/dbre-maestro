@@ -51,7 +51,13 @@ func TestAgentCombineDecidesFromAgentAndRequester(t *testing.T) {
 			if runs := len(access.Missing) == 0; runs != tc.runs {
 				t.Fatalf("runs = %v, want %v", runs, tc.runs)
 			}
-			if own := len(access.RequesterMissing) == 0; own != tc.askerHasOwn {
+			own := access.requesterHasAccess(request)
+			if tc.requester == nil {
+				// Nobody to speak of: the record must not say an unnamed asker "lacks" the table.
+				if own != nil || len(access.RequesterMissing) != 0 {
+					t.Fatalf("no asker: has access = %v, missing = %v; want neither recorded", own, access.RequesterMissing)
+				}
+			} else if own == nil || *own != tc.askerHasOwn {
 				t.Fatalf("asker has own access = %v, want %v", own, tc.askerHasOwn)
 			}
 		})
