@@ -4,6 +4,13 @@ import { cn } from '@/lib/utils'
 
 export type DataTableSortDirection = 'asc' | 'desc'
 
+/**
+ * For the scroll wrapper of a table that sits directly in a card: the card is the frame, so the table has no
+ * border or padding of its own and its first and last columns line up with the card's title (px-4). A
+ * bordered, rounded table inside a padded card draws a box within a box.
+ */
+export const CARD_TABLE_CLASS = 'overflow-x-auto [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4'
+
 export function DataTableSurface({ className, ...props }: HTMLAttributes<HTMLElement>) {
   return (
     <section
@@ -28,7 +35,10 @@ export function DataTable({ className, ...props }: TableHTMLAttributes<HTMLTable
 export function DataTableHead({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
   return (
     <thead
-      className={cn('bg-editor-toolbar text-left text-[12px] font-medium text-muted', className)}
+      // An opaque background, so a sticky head covers the rows scrolling under it. `bg-editor-toolbar`, used
+      // here before, is not a colour Tailwind knows, so heads had no background at all and a sticky one
+      // showed the rows through its text.
+      className={cn('bg-panel text-left text-[12px] font-medium text-muted', className)}
       {...props}
     />
   )

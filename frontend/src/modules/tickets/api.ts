@@ -222,7 +222,8 @@ export type RollbackPreviewItem = {
 export type RollbackSQLPreview = { rollback_sql: string; truncated: boolean; total_bytes: number }
 
 type ListTicketsParams = {
-  status?: TicketStatus
+  /** Tickets in any of these statuses; none means every status. */
+  statuses?: TicketStatus[]
   type?: TicketType
   keyword?: string
   ticketNo?: string
@@ -238,8 +239,8 @@ type ListTicketsParams = {
 
 export async function listTickets(params: ListTicketsParams = {}) {
   const query = new URLSearchParams()
-  if (params.status) {
-    query.set('status', params.status)
+  if (params.statuses?.length) {
+    query.set('status', params.statuses.join(','))
   }
   if (params.type) {
     query.set('type', params.type)

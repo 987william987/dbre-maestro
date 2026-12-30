@@ -1,13 +1,13 @@
-import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, ChevronDown, Download, Loader2, MessageSquareText, Minus, Play, Plus, RotateCcw, ShieldCheck, ShieldX, Square, X } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, Download, Loader2, MessageSquareText, Minus, Play, Plus, RotateCcw, ShieldCheck, ShieldX, Square, X } from 'lucide-react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { format as formatSQL } from 'sql-formatter'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
-import { formatDateTime, formatNumber } from '@/shared/lib/format'
+import { formatDateTime, formatElapsed, formatNumber, formatShortDateTime } from '@/shared/lib/format'
 import { MAESTRO_REALTIME_EVENT } from '@/shared/realtime/events'
 import type { DMLExecutionMode, OnlineDDLMode, OnlineDDLParameters, OnlineDDLRun, QueryAccessTicketItem, Ticket, TicketDetail, TicketScope, TicketWorkflowParticipants, TicketWorkflowResolution, TicketWorkflowTrace, DDLPrecheckResult, DDLStatsWarmupResult } from '@/shared/types/ticket'
 import type { TicketStatus } from '@/shared/types/ticket'
@@ -17,7 +17,7 @@ import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DDLPrecheckSummary } from '@/modules/tickets/components/DDLPrecheckSummary'
 import { DDLStatsWarmupPanel } from '@/modules/tickets/components/DDLStatsWarmupPanel'
 import { ExecutionWarmupInfo } from '@/modules/tickets/components/ExecutionWarmupInfo'
-import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
+import { CARD_TABLE_CLASS, DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
 import { reviewIssuesOf, type ReviewIssue } from '@/shared/review/reviewIssues'
@@ -31,15 +31,78 @@ import { apiErrorText } from '@/modules/tickets/executionPlanErrors'
 import { OnlineDDLExecutionPanel } from '@/modules/tickets/components/OnlineDDLExecutionPanel'
 import type { RollbackPreviewItem, RollbackSQLPreview } from '@/modules/tickets/api'
 
+/** One block of the ticket page: a card with its title, so a table inside can use the card as its frame. */
+// One line by default, with a control to show the rest: a long title or description wrapped over many lines
+// and stretched the overview row.
+function ClampedText({ text, label, className }: { text: string; label: string; className?: string }) {
+  const { t } = useTranslation()
+  const textRef = useRef<HTMLSpanElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [overflowing, setOverflowing] = useState(false)
+
+  useLayoutEffect(() => {
+    const element = textRef.current
+    if (!element || expanded) {
+      return
+    }
+    const measure = () => setOverflowing(element.scrollWidth > element.clientWidth)
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      return
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [text, expanded])
+
+  return (
+    <div className={cn('flex min-w-0 gap-1', expanded ? 'items-start' : 'items-center', className)}>
+      <span ref={textRef} className={cn('min-w-0', expanded ? 'whitespace-pre-line break-words' : 'truncate')}>{text}</span>
+      {overflowing || expanded ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((current) => !current)}
+          className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted transition hover:text-ink focus:outline-none focus:ring-2 focus:ring-primary/20"
+          aria-expanded={expanded}
+          aria-label={t(expanded ? 'tickets.detail.fields.collapse' : 'tickets.detail.fields.showFull', { field: label })}
+        >
+          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+function DetailCard({ title, footer, children }: { title: string; footer?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    // min-w-0: the card is a grid item, and without it a wide table would widen the card (and the page)
+    // instead of scrolling inside it.
+    <section className="min-w-0 rounded-xl border border-border bg-panel shadow-soft">
+      <div className="flex min-h-11 items-center border-b border-border px-4 py-2.5">
+        <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
+      </div>
+      {/* The body is clipped to the card's rounded corners only when it is the last thing in the card; a footer
+          below it must not be clipped, since it can hold menus that open past the card's edge. */}
+      <div className={footer ? undefined : 'overflow-hidden rounded-b-xl'}>{children}</div>
+      {footer}
+    </section>
+  )
+}
+
 function DetailTable({
   headers,
   rows,
+  flush = false,
+  className,
 }: {
   headers: string[]
   rows: Array<Array<React.ReactNode>>
+  /** Directly inside a card: no frame of its own, edge to edge. */
+  flush?: boolean
+  className?: string
 }) {
   return (
-    <div className="mt-3 overflow-x-auto rounded-xl border border-border">
+    <div className={cn(flush ? CARD_TABLE_CLASS : 'mt-3 overflow-x-auto rounded-xl border border-border', className)}>
       <DataTable>
         <DataTableHead>
           <tr>
@@ -81,20 +144,6 @@ function formatTicketActor(name: string | null | undefined, id: number | null | 
 
 function ticketUsesExecutor(ticket: Ticket) {
   return ticket.ticket_type === 'ddl' || ticket.ticket_type === 'dml' || ticket.ticket_type === 'redis_command'
-}
-
-function formatTicketReviewerActor(ticket: Ticket, workflowResolution?: TicketWorkflowResolution | null) {
-  if (workflowResolution && !workflowResolution.approval_enabled) {
-    return i18n.t('tickets.detail.system')
-  }
-  return formatTicketActor(ticket.reviewer_name, ticket.reviewer_id ?? null)
-}
-
-function formatTicketExecutorActor(ticket: Ticket, workflowResolution?: TicketWorkflowResolution | null) {
-  if (ticketUsesExecutor(ticket) && workflowResolution?.execution_mode === 'auto_after_approval') {
-    return i18n.t('tickets.detail.system')
-  }
-  return formatTicketActor(ticket.executor_name, ticket.executor_id ?? null)
 }
 
 function formatTicketDatabaseScope(ticket: Ticket, fallback: string) {
@@ -368,6 +417,27 @@ function formatTicketSQLForDisplay(sql: string, ticketType: Ticket['ticket_type'
   }
 }
 
+// The statement table's SQL column is at most 590px wide: about 80 characters of its 12px monospace font.
+const STATEMENT_ONE_LINE_MAX_WIDTH = 80
+
+// A statement written on one line that fits the column is shown on one line. The formatter would break it into
+// several short lines, which made it "expandable" although nothing was hidden, and expanding it only left the
+// column half empty.
+function formatStatementSQLForDisplay(sql: string, ticketType: Ticket['ticket_type'], dbType?: string | null) {
+  const formatted = formatTicketSQLForDisplay(sql, ticketType, dbType)
+  if (ticketType === 'redis_command' || sql.trim().includes('\n')) {
+    return formatted
+  }
+  // The original has no line break, so every one in the formatted text was added between tokens.
+  const oneLine = formatted.replace(/\s*\n\s*/g, ' ').trim()
+  // East Asian characters take two columns of the monospace font.
+  const width = Array.from(oneLine).reduce((total, char) => total + ((char.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1), 0)
+  if (width > STATEMENT_ONE_LINE_MAX_WIDTH) {
+    return formatted
+  }
+  return formattingKeepsSQL(sql, oneLine) ? oneLine : sql.trim()
+}
+
 // formattingKeepsSQL accepts only whitespace and letter-case changes, and no new space between a name and "(".
 function formattingKeepsSQL(original: string, formatted: string) {
   const compact = (value: string) => value.replace(/\s+/g, '').toUpperCase()
@@ -621,11 +691,24 @@ function WorkflowStepDetails({ step }: { step: WorkflowStep }) {
   const comments = step.comments ?? []
   return (
     <div className="mt-3">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-h-6 min-w-0 items-center gap-2">
         <p className="text-[13px] font-medium text-ink">{step.title}</p>
         {comments.length > 0 ? <WorkflowStepCommentToggle stepTitle={step.title} comments={comments} open={open} onToggle={() => setOpen((current) => !current)} /> : null}
       </div>
       <p className="mt-1 text-[12px] font-medium text-ink">{step.actor}</p>
+      {/* Two columns, so the labels of a step with several moments ("Started", "Failed") line up. */}
+      {step.times && step.times.length > 0 ? (
+        <div className="mt-0.5 grid w-fit grid-cols-[auto_auto] gap-x-1.5 gap-y-0.5 text-[12px] text-muted">
+          {step.times.map((time) => (
+            <Fragment key={`${time.label ?? ''}${time.at}`}>
+              {time.label ? <span>{time.label}</span> : null}
+              <span className={time.label ? undefined : 'col-span-2'} title={formatDateTime(time.at, true)}>
+                {formatShortDateTime(time.at)}{time.duration ? ` · ${time.duration}` : ''}
+              </span>
+            </Fragment>
+          ))}
+        </div>
+      ) : null}
       {open && comments.length > 0 ? <WorkflowStepCommentList comments={comments} /> : null}
     </div>
   )
@@ -974,6 +1057,13 @@ function formatExecutionRuntimeProcess(row: StatementResultRow) {
 
 type WorkflowStepTone = 'done' | 'current' | 'upcoming' | 'failed'
 
+// When a step happened. A step that ended badly has a second, labelled moment (for example "Failed").
+type WorkflowStepTime = {
+  at: string
+  label?: string
+  duration?: string
+}
+
 type WorkflowStep = {
   key: string
   title: string
@@ -981,6 +1071,7 @@ type WorkflowStep = {
   tone: WorkflowStepTone
   running?: boolean
   comments?: StageComment[]
+  times?: WorkflowStepTime[]
 }
 
 function joinParticipantNames(names: string[], fallback: string) {
@@ -1042,6 +1133,33 @@ function buildWorkflowSteps(
     : ticket.status === 'approved' || ticket.status === 'completed' ? 'done'
       : ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted' ? 'failed'
         : 'upcoming'
+  // Every time is a column of the ticket itself, so a step shows one only once it has happened.
+  const moments = (...entries: Array<WorkflowStepTime | null | undefined | false>) =>
+    entries.filter((entry): entry is WorkflowStepTime => Boolean(entry && entry.at))
+  const executionEnded = ticket.status === 'completed' || ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted'
+  const endedBadly = ticket.status === 'failed' || ticket.status === 'stopped' || ticket.status === 'interrupted'
+  const executionMs = ticket.started_at && ticket.completed_at && executionEnded
+    ? new Date(ticket.completed_at).getTime() - new Date(ticket.started_at).getTime()
+    : Number.NaN
+  const submitterTimes = moments(
+    { at: ticket.created_at },
+    ticket.status === 'withdrawn' && ticket.withdrawn_at ? { at: ticket.withdrawn_at, label: i18n.t('common.ticketStatus.withdrawn') } : null,
+  )
+  const reviewerTimes = moments(
+    ticket.approved_at ? { at: ticket.approved_at } : null,
+    ticket.status === 'rejected' && !rejectedAfterReview && ticket.review_rejected_at ? { at: ticket.review_rejected_at } : null,
+  )
+  const executorTimes = moments(
+    rejectedAfterReview && ticket.execution_rejected_at ? { at: ticket.execution_rejected_at } : null,
+    ticket.started_at ? { at: ticket.started_at, label: i18n.t('tickets.detail.workflow.started'), duration: executionMs >= 0 ? formatElapsed(executionMs) : undefined } : null,
+    endedBadly && ticket.completed_at ? { at: ticket.completed_at, label: i18n.t(ticket.status === 'stopped' ? 'common.ticketStatus.stopped' : 'common.ticketStatus.failed') } : null,
+  )
+  const completionTimes = usesExecutor
+    ? moments(ticket.status === 'completed' && ticket.completed_at ? { at: ticket.completed_at } : null)
+    : moments(
+      completionTone === 'done' ? { at: ticket.completed_at ?? ticket.approved_at ?? '' } : null,
+      completionTone === 'failed' && ticket.completed_at ? { at: ticket.completed_at } : null,
+    )
   const steps: WorkflowStep[] = [
     {
       key: 'submitter',
@@ -1049,6 +1167,7 @@ function buildWorkflowSteps(
       actor: submitter,
       tone: 'done',
       comments: submitterComments,
+      times: submitterTimes,
     },
     {
       key: 'reviewer',
@@ -1056,6 +1175,7 @@ function buildWorkflowSteps(
       actor: reviewer,
       tone: reviewerTone,
       comments: reviewComments,
+      times: reviewerTimes,
     },
   ]
 
@@ -1067,6 +1187,7 @@ function buildWorkflowSteps(
       tone: executorTone,
       running: ticket.status === 'executing',
       comments: executionComments,
+      times: executorTimes,
     })
   }
 
@@ -1075,6 +1196,7 @@ function buildWorkflowSteps(
     title: i18n.t('tickets.detail.workflow.complete'),
     actor: usesExecutor ? i18n.t('tickets.detail.workflow.statusUpdate') : i18n.t('tickets.detail.workflow.approvalOutcome'),
     tone: completionTone,
+    times: completionTimes,
   })
 
   return steps
@@ -1146,11 +1268,23 @@ function WorkflowTimeline({
         <div className="grid min-w-[720px] gap-4" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
           {steps.map((step, index) => (
             <div key={step.key} className="relative pr-4 last:pr-0">
+              {/* The line to the next step is green once the flow has reached that step, so the lines show how far
+                  the ticket got; a step it stopped at, or never reached, keeps the grey line after it. */}
               {index < steps.length - 1 ? (
-                <span className="absolute left-[44px] right-0 top-[18px] h-px bg-border" aria-hidden="true" />
+                <span
+                  className={cn(
+                    'absolute left-[44px] right-0 top-[17px] h-0.5 rounded-full',
+                    step.tone === 'done' && steps[index + 1].tone !== 'upcoming' ? 'bg-emerald-500 dark:bg-emerald-600' : 'bg-border',
+                  )}
+                  aria-hidden="true"
+                />
               ) : null}
               <div className="relative">
-                <WorkflowStepIcon tone={step.tone} running={step.running} label={step.title} />
+                {/* A fixed-height row: the empty ring of the current step sat on the text baseline and pushed
+                    that step's title lower than its neighbours'. */}
+                <div className="flex h-9 items-center">
+                  <WorkflowStepIcon tone={step.tone} running={step.running} label={step.title} />
+                </div>
                 <WorkflowStepDetails step={step} />
               </div>
             </div>
@@ -1428,7 +1562,7 @@ export function TicketDetailPage() {
   const displaySQLContent = ticket ? formatTicketSQLForDisplay(ticket.sql_content, ticket.ticket_type, ticket.db_connection_type) : ''
   const displayStatementResults = statementResults.map((row) => ({
     ...row,
-    sql: formatTicketSQLForDisplay(row.sql, ticket?.ticket_type ?? 'dml', ticket?.db_connection_type),
+    sql: formatStatementSQLForDisplay(row.sql, ticket?.ticket_type ?? 'dml', ticket?.db_connection_type),
   }))
   const showReviewMessageColumn = displayStatementResults.some((row) => Boolean(row.reviewMessage?.trim()))
   const showErrorMessageColumn = displayStatementResults.some((row) => Boolean(row.errorMessage?.trim()))
@@ -1466,6 +1600,8 @@ export function TicketDetailPage() {
   )
   const generatedRollbacks = detail?.execution_rollbacks.filter((item) => item.status === 'generated') ?? []
   const canCreateRollbackTicket = Boolean(ticket && generatedRollbacks.length > 0 && user.permissions.includes('tickets.apply'))
+  // Rollback and resubmit are offered on finished tickets, when nothing else in the action panel is.
+  const showActionsSection = shouldShowActionPanel || canCreateRollbackTicket || canReapplyTicket
   const showWholeTicketRollbackNotice = Boolean(
     ticket &&
     ticket.ticket_type === 'dml' &&
@@ -1683,384 +1819,14 @@ export function TicketDetailPage() {
     })
   }
 
-  return (
-    <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <p className="min-w-0 truncate text-[14px] font-semibold text-ink">{ticket ? ticket.title : t('tickets.detail.title')}</p>
-            {ticket ? (
-              <StatusBadge
-                status={ticket.status}
-                className={cn(
-                  statusTransitioning ? 'scale-[1.03] ring-4 ring-accent/15' : '',
-                )}
-              />
-            ) : null}
-          </div>
-          {ticket ? <p className="mt-1 truncate font-mono text-[12px] font-medium text-accent">{ticket.ticket_no}</p> : null}
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {canCreateRollbackTicket ? (
-            <button
-              type="button"
-              onClick={() => void openRollbackPreview()}
-              disabled={rollbackPreviewLoading}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {rollbackPreviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
-              {t('tickets.detailActions.rollback')}
-            </button>
-          ) : null}
-          {canReapplyTicket ? (
-            <button
-              type="button"
-              onClick={handleReapplyTicket}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90"
-            >
-              <RotateCcw className="h-4 w-4" />
-              {t('tickets.detailActions.resubmit')}
-            </button>
-          ) : null}
-          <Link
-            to="/tickets"
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            {t('tickets.detailActions.backToList')}
-          </Link>
-        </div>
-      </div>
-
-      {error ? <InlineAlert>{error}</InlineAlert> : null}
-
-      {loading ? (
-        <LoadingBlock message={t('tickets.detail.loading')} className="min-h-[420px] rounded-xl border-border bg-panel" />
-      ) : !ticket || !detail ? (
-        <div className="rounded-xl border border-border bg-panel p-6 text-sm text-muted shadow-soft">{t('tickets.detail.notFound')}</div>
-      ) : (
-        <div className="space-y-3">
-          <WorkflowTimeline
-            ticket={ticket}
-            workflowParticipants={detail.workflow_participants}
-            workflowResolution={detail.workflow_resolution}
-            activityLogs={detail.activity_logs}
-            highlight={statusTransitioning}
-          />
-          <section className="rounded-xl border border-border bg-panel shadow-soft">
-            <div className="px-4 py-4">
-              <p className="text-[12px] font-medium text-muted">{t('tickets.detail.overview')}</p>
-              <DetailTable
-                headers={[
-                  t('tickets.detail.fields.ticketType'), t('tickets.detail.fields.dbConnection'), t('tickets.detail.fields.databaseSchema'),
-                  t('tickets.detail.fields.submitter'), t('tickets.detail.fields.reviewer'), t('tickets.detail.fields.executor'),
-                  t('tickets.detail.fields.description'), t('tickets.detail.fields.currentStatus'),
-                ]}
-                rows={[[
-                  formatTicketTypeLabel(ticket.ticket_type),
-                  ticket.ticket_type === 'query_access' ? queryAccessConnections : connectionLabel(ticket.db_connection_name, ticket.db_connection_deleted_at) || ticket.db_connection_id || t('tickets.detail.notSpecified'),
-                  formatTicketDatabaseScope(ticket, queryAccessScopeSummary),
-                  formatTicketActor(ticket.submitter_name, ticket.submitter_id),
-                  formatTicketReviewerActor(ticket, detail.workflow_resolution),
-                  formatTicketExecutorActor(ticket, detail.workflow_resolution),
-                  ticket.description || '—',
-                  <StatusBadge status={ticket.status} />,
-                ]]}
-              />
-            </div>
-
-            {ticket.ticket_type === 'query_access' ? (
-              <div className="px-4 pb-4">
-                <p className="text-[12px] font-medium text-muted">{t('tickets.detail.queryAccessDetails')}</p>
-                <DetailTable
-                  headers={[t('tickets.detail.queryAccess.ruleCount'), t('tickets.detail.queryAccess.accessDuration'), t('tickets.detail.queryAccess.approvedUntil'), t('tickets.detail.queryAccess.revokedAt'), t('tickets.detail.queryAccess.revokedBy')]}
-                  rows={[[
-                    queryAccessItems.length,
-                    formatQueryAccessDuration(ticket.approved_duration_minutes),
-                    ticket.approved_until ? formatDateTime(ticket.approved_until, true) : '—',
-                    ticket.revoked_at ? formatDateTime(ticket.revoked_at, true) : '—',
-                    formatTicketActor(ticket.revoked_by_name, ticket.revoked_by ?? null),
-                  ]]}
-                />
-                <div className="mt-3 overflow-x-auto rounded-xl border border-border">
-                  <DataTable>
-                    <DataTableHead>
-                      <tr>
-                        <DataTableHeaderCell>ID</DataTableHeaderCell>
-                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.effect')}</DataTableHeaderCell>
-                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.connection')}</DataTableHeaderCell>
-                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.database')}</DataTableHeaderCell>
-                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.table')}</DataTableHeaderCell>
-                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.summary')}</DataTableHeaderCell>
-                      </tr>
-                    </DataTableHead>
-                    <DataTableBody>
-                      {/* Number rules 1..n: the row id would reveal how many rules exist platform-wide. */}
-                      {queryAccessItems.map((item, index) => (
-                        <DataTableRow key={item.id}>
-                          <DataTableCell className="align-top">{index + 1}</DataTableCell>
-                          <DataTableCell className="align-top">
-                            <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${
-                              item.effect === 'deny'
-                                ? 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300'
-                                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                            }`}>
-                              {item.effect === 'deny' ? t('tickets.detail.queryAccess.deny') : t('tickets.detail.queryAccess.allow')}
-                            </span>
-                          </DataTableCell>
-                          <DataTableCell className="align-top">{formatQueryAccessConnection(item)}</DataTableCell>
-                          <DataTableCell className="align-top">{item.database_pattern === '*' ? t('tickets.detail.queryAccess.allDatabases') : item.database_pattern || item.database_name}</DataTableCell>
-                          <DataTableCell className="align-top">{item.table_pattern === '*' ? t('tickets.detail.queryAccess.allTables') : item.table_pattern || item.table_name || '—'}</DataTableCell>
-                          <DataTableCell className="align-top">{formatQueryAccessRuleSummary(item)}</DataTableCell>
-                        </DataTableRow>
-                      ))}
-                    </DataTableBody>
-                  </DataTable>
-                </div>
-              </div>
-            ) : null}
-
-            {ticket.ticket_type === 'query_access' ? null : statementResults.length === 0 ? (
-              <div className="px-4 pb-4">
-                <p className="text-[12px] font-medium text-muted">{t('tickets.detail.sqlContent')}</p>
-                <pre className="mt-2 overflow-x-auto rounded-xl border border-border bg-panel-soft p-4 font-mono text-[13px] leading-7 text-ink">
-                  <code>{displaySQLContent}</code>
-                </pre>
-              </div>
-            ) : (
-              <div className="px-4 pb-4">
-                <div>
-                  <p className="text-[12px] font-medium text-muted">{t('tickets.detail.statementResults')}</p>
-                  {showWholeTicketRollbackNotice ? (
-                    <div className="mt-2">
-                      <InlineAlert tone="warning" className="text-[12px]">
-                        {t('tickets.detail.wholeTicketRollback')}
-                      </InlineAlert>
-                    </div>
-                  ) : null}
-                  {expandableStatementKeys.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={toggleAllStatementSQLs}
-                      className="mt-1 inline-flex h-6 items-center gap-1 text-[11px] font-medium text-muted transition hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    >
-                      {allStatementSQLsExpanded ? t('tickets.detail.collapseAllSQL') : t('tickets.detail.showAllSQL')}
-                      <ChevronDown className={`h-3.5 w-3.5 transition-transform ${allStatementSQLsExpanded ? 'rotate-180' : ''}`} />
-                    </button>
-                  ) : null}
-                </div>
-                <div className="mt-3 overflow-x-auto rounded-xl border border-border">
-                  <DataTable className="w-max min-w-0 table-auto">
-                    <colgroup>
-                      <col className="w-[28px]" />
-                      <col className="w-[36px]" />
-                      <col className="w-auto" />
-                      {showStatementTableMetadata ? <col className="w-[150px]" /> : null}
-                      {showStatementTableMetadata ? <col className="w-[150px]" /> : null}
-                      {showStatementScanRows ? <col className="w-[140px]" /> : null}
-                      <col className="w-[140px]" />
-                      {showReviewMessageColumn ? <col className="w-[180px]" /> : null}
-                      {showStatementRowsAffected ? <col className="w-[150px]" /> : null}
-                      <col className="w-[150px]" />
-                      {showStatementRollback ? <col className="w-[210px]" /> : null}
-                      <col className="w-[90px]" />
-                      {showErrorMessageColumn ? <col className="w-[220px]" /> : null}
-                      {/* The plan status badge sits on the same line as the mode dropdown and Execute, so the column is wider. */}
-                      <col className={ticket.ticket_type !== 'ddl' ? 'w-[120px]' : executionPlan.length > 0 ? 'w-[400px]' : 'w-[260px]'} />
-                    </colgroup>
-                    <DataTableHead>
-                      <tr>
-                        <DataTableHeaderCell className="pl-2 pr-1" aria-label={t('tickets.detail.expandSQL')} />
-                        <DataTableHeaderCell className="pl-1 pr-2">ID</DataTableHeaderCell>
-                        <DataTableHeaderCell className="pl-1 pr-2">SQL</DataTableHeaderCell>
-                        {showStatementTableMetadata ? <DataTableHeaderCell>{t('tickets.detail.columns.tableRows')}</DataTableHeaderCell> : null}
-                        {showStatementTableMetadata ? <DataTableHeaderCell>{t('tickets.detail.columns.tableSize')}</DataTableHeaderCell> : null}
-                        {showStatementScanRows ? <DataTableHeaderCell>{t('tickets.detail.columns.scanRows')}</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>{t('tickets.detail.columns.reviewStatus')}</DataTableHeaderCell>
-                        {showReviewMessageColumn ? <DataTableHeaderCell>{t('tickets.detail.columns.reviewMessage')}</DataTableHeaderCell> : null}
-                        {showStatementRowsAffected ? <DataTableHeaderCell>{t('tickets.detail.columns.rowsAffected')}</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>{t('tickets.detail.columns.executionStatus')}</DataTableHeaderCell>
-                        {showStatementRollback ? <DataTableHeaderCell>{t('tickets.detail.columns.rollback')}</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>{t('tickets.detail.columns.duration')}</DataTableHeaderCell>
-                        {showErrorMessageColumn ? <DataTableHeaderCell>{t('tickets.detail.columns.errorMessage')}</DataTableHeaderCell> : null}
-                        <DataTableHeaderCell>{t('tickets.detail.columns.action')}</DataTableHeaderCell>
-                      </tr>
-                    </DataTableHead>
-                    <DataTableBody>
-                      {displayStatementResults.map((row) => {
-                        const rowKey = statementResultKey(row)
-                        const rowExpanded = expandedStatementSQLs.has(rowKey)
-                        const rowExpandable = isExpandableSql(row.sql)
-                        const rowActionBusy = actingExecutionID === row.executionID
-                        const rowOnlineDDLRun = (detail.online_ddl_runs ?? []).find((run) => run.execution_id === row.executionID)
-                        const rowExecution = detail.executions.find((execution) => execution.id === row.executionID)
-                        const rowPlan = executionPlan.find((item) => item.execution_id === row.executionID)
-                        const rowCanExecute = Boolean(canExecute && !isFullTicketExecutionRunMode(ticket.execution_run_mode) && !isWholeTicketDMLExecutionMode(ticket.dml_execution_mode) && ticket.ticket_type === 'dml' && ticket.status !== 'completed' && ticket.status !== 'failed' && row.executionID && row.executionStatus === 'pending')
-                        const rowCanStop = Boolean(canStop && !rowOnlineDDLRun && row.executionID && row.executionStatus === 'running')
-                        const rowLockWaitRetryCount = rowExecution?.lock_wait_retry_count ?? 0
-                        // A statement stopped by a failed dry-run was never sent to the database: it can be retried,
-                        // and its plan opens again so another mode can be chosen first.
-                        const rowDryRunFailed = Boolean(rowExecution && rowExecution.status === 'failed' && rowExecution.interruption_reason === 'dry_run_failed')
-                        const statementByStatement = ticket.execution_run_mode === 'manual_statement' && (ticket.status === 'executing' || ticket.status === 'failed')
-                        const rowPlanEditable = Boolean(rowPlan && rowExecution && (
-                          ticket.status === 'pending_execution' ||
-                          (statementByStatement && (rowExecution.status === 'pending' || rowDryRunFailed)) ||
-                          (planBatchRunning && ticket.status === 'failed' && rowDryRunFailed)))
-                        const rowCanRetryStatement = rowDryRunFailed && canRetryStatement
-                        const rowCanRetryLockWait = Boolean(canRetryLockWait && rowExecution && rowExecution.status === 'failed' && rowExecution.interruption_reason === 'lock_wait_timeout' && rowLockWaitRetryCount < lockWaitMaxRetries)
-                        return (
-                          <DataTableRow
-                            key={rowKey}
-                            className={cn(
-                              'transition-colors duration-500',
-                              row.executionStatus === 'running' ? 'bg-blue-50/35 hover:bg-blue-50/60' : '',
-                            )}
-                          >
-                            <DataTableCell className="pl-2 pr-1 align-middle">
-                              {rowExpandable ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setStatementSQLExpanded(rowKey, !rowExpanded)}
-                                  className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-primary transition hover:bg-panel-soft focus:outline-none focus:ring-2 focus:ring-primary/20"
-                                  aria-expanded={rowExpanded}
-                                  aria-label={t(rowExpanded ? 'tickets.detail.collapseSQL' : 'tickets.detail.showSQL', { number: row.seq })}
-                                >
-                                  {rowExpanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                                </button>
-                              ) : null}
-                            </DataTableCell>
-                            <DataTableCell className="pl-1 pr-2 align-middle leading-6">
-                              {row.seq}
-                            </DataTableCell>
-                            <DataTableCell className="w-fit max-w-[600px] min-w-0 overflow-hidden pl-1 pr-2 align-middle">
-                              <div className="inline-block w-fit min-w-0 max-w-[590px] overflow-hidden align-middle">
-                                <ExpandableSql
-                                  value={row.sql}
-                                  expanded={rowExpanded}
-                                  onExpandedChange={(expanded) => setStatementSQLExpanded(rowKey, expanded)}
-                                  showToggle={false}
-                                  expandedMaxHeight={false}
-                                />
-                              </div>
-                            </DataTableCell>
-                            {showStatementTableMetadata ? (
-                              <DataTableCell className="break-words whitespace-pre-line align-middle leading-6 tabular-nums">{formatReviewTableRows(row.tables)}</DataTableCell>
-                            ) : null}
-                            {showStatementTableMetadata ? (
-                              <DataTableCell className="break-words whitespace-pre-line align-middle leading-6">{formatReviewTableSizes(row.tables)}</DataTableCell>
-                            ) : null}
-                            {showStatementScanRows ? (
-                              <DataTableCell className="break-words align-middle leading-6">{formatReviewRows(row.scanRows)}</DataTableCell>
-                            ) : null}
-                            <DataTableCell className="break-words align-middle leading-6">
-                              {row.reviewStatus ? (
-                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${reviewStatusClass(row.reviewStatus)}`}>
-                                  {row.reviewStatus === 'pass' || row.reviewStatus === 'warn' || row.reviewStatus === 'error'
-                                    ? t(`tickets.detail.reviewStatuses.${row.reviewStatus}`)
-                                    : row.reviewStatus}
-                                </span>
-                              ) : '—'}
-                            </DataTableCell>
-                            {showReviewMessageColumn ? (
-                              <DataTableCell className="break-words align-middle leading-6"><ReviewMessages value={row.reviewMessage} issues={row.reviewIssues} /></DataTableCell>
-                            ) : null}
-                            {showStatementRowsAffected ? (
-                              <DataTableCell className="break-words align-middle leading-6">{row.rowsAffected ?? '—'}</DataTableCell>
-                            ) : null}
-                            <DataTableCell className="break-words align-middle leading-6"><StatementExecutionBadge status={row.executionStatus} /></DataTableCell>
-                            {showStatementRollback ? (
-                              <DataTableCell className="align-middle leading-6">
-                                <RollbackStatusCell rollback={row.rollback} />
-                              </DataTableCell>
-                            ) : null}
-                            <DataTableCell className="break-words align-middle leading-6">
-                              <span className="inline-flex items-center whitespace-nowrap">
-                                {row.duration ?? '—'}
-                                {row.warmup ? <ExecutionWarmupInfo warmup={row.warmup} durationMs={row.durationMs} /> : null}
-                              </span>
-                            </DataTableCell>
-                            {showErrorMessageColumn ? (
-                              <DataTableCell className="break-words align-middle leading-6 text-muted">{row.errorMessage || '—'}</DataTableCell>
-                            ) : null}
-                            <DataTableCell className="align-middle">
-                              {rowCanRetryLockWait && rowExecution ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void runNativeDDLWithPrecheck(rowExecution.id, () => retryTicketStatementLockWait(ticket.ticket_no, rowExecution.id))}
-                                  disabled={rowActionBusy}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-                                  {t('tickets.detailActions.retryLockWait', { count: rowLockWaitRetryCount, max: lockWaitMaxRetries })}
-                                </button>
-                              ) : ticket.ticket_type === 'ddl' && rowExecution && (!isFullTicketExecutionRunMode(ticket.execution_run_mode) || planBatchRunning) ? (
-                                <div className="flex items-center gap-2">
-                                <OnlineDDLExecutionPanel
-                                  ticketRef={ticket.ticket_no}
-                                  execution={rowExecution}
-                                  run={rowOnlineDDLRun}
-                                  plan={rowPlan}
-                                  planLocked={planBatchRunning && !rowPlanEditable}
-                                  onPlanSave={rowPlan && rowPlanEditable ? (mode, parameters, preset) => savePlanItem(rowExecution.id, rowPlan.version, mode, parameters, preset) : undefined}
-                                  modes={onlineDDLModes}
-                                  onlineDDLEligible={detail.online_ddl_eligible_execution_ids?.includes(rowExecution.id) ?? true}
-                                  canExecute={canExecute || (rowPlanEditable && canRetryStatement)}
-                                  canStop={canStop}
-                                  busy={rowActionBusy}
-                                  onRunChange={updateOnlineDDLRun}
-                                  onExecute={(mode, parameters) => mode === 'native'
-                                    ? runNativeDDLWithPrecheck(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))
-                                    : runStatementAction(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))}
-                                />
-                                {rowCanRetryStatement ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => void runStatementAction(rowExecution.id, () => retryTicketStatement(ticket.ticket_no, rowExecution.id))}
-                                    disabled={rowActionBusy}
-                                    title={t('tickets.detailActions.retryStatementHint')}
-                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
-                                  >
-                                    {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-                                    {t('tickets.detailActions.retryStatement')}
-                                  </button>
-                                ) : null}
-                                </div>
-                              ) : rowCanExecute && row.executionID ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void runStatementAction(row.executionID!, () => executeTicketStatement(ticket.ticket_no, row.executionID!))}
-                                  disabled={rowActionBusy}
-                                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-                                  {t('tickets.detailActions.execute')}
-                                </button>
-                              ) : rowCanStop && row.executionID ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void runStatementAction(row.executionID!, () => stopTicketStatement(ticket.ticket_no, row.executionID!))}
-                                  disabled={rowActionBusy}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[12px] font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/70"
-                                >
-                                  {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
-                                  {t('tickets.detailActions.stop')}
-                                </button>
-                              ) : (
-                                <span className="text-muted">—</span>
-                              )}
-                            </DataTableCell>
-                          </DataTableRow>
-                        )
-                      })}
-                    </DataTableBody>
-                  </DataTable>
-                </div>
-              </div>
-            )}
-
+  // Scopes and actions are not tables and get no card of their own: they close the card above them (the
+  // statements, the SQL, or the access request they act on), under a divider, as they sat in the single
+  // card this page used to be.
+  const renderCardFooter = () => (detail && ticket && (detail.scopes.length > 0 || showActionsSection) ? (
+    <>
             {detail.scopes.length > 0 ? (
-              <div className="px-4 pb-4">
-                <p className="text-[12px] font-medium text-muted">{t('tickets.detail.scopes')}</p>
+              <div className="border-t border-border px-4 py-4">
+                <h2 className="text-[13px] font-semibold text-ink">{t('tickets.detail.scopes')}</h2>
                 <div className="mt-3 space-y-2">
                   {detail.scopes.map((scope) => (
                     <ScopeRow key={scope.id} scope={scope} ticket={ticket} />
@@ -2069,10 +1835,12 @@ export function TicketDetailPage() {
               </div>
             ) : null}
 
-            {shouldShowActionPanel ? (
-              <div className="px-4 pb-4">
-                <p className="text-[12px] font-medium text-muted">{t('tickets.detailActions.actions')}</p>
+            {showActionsSection ? (
+              <div className="border-t border-border px-4 py-4">
+                <h2 className="text-[13px] font-semibold text-ink">{t('tickets.detailActions.actions')}</h2>
                 <div className="mt-3 space-y-4">
+                  {shouldShowActionPanel ? (
+                    <>
                   {(canReview || canWithdraw) && ticket.status === 'pending_review' ? (
                     <div className="p-0">
                       <div className="flex flex-col gap-2">
@@ -2228,26 +1996,396 @@ export function TicketDetailPage() {
                       ) : null}
                     </div>
                   ) : null}
+                    </>
+                  ) : null}
+                  {canCreateRollbackTicket || canReapplyTicket ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                  {canCreateRollbackTicket ? (
+                    <button
+                      type="button"
+                      onClick={() => void openRollbackPreview()}
+                      disabled={rollbackPreviewLoading}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {rollbackPreviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+                      {t('tickets.detailActions.rollback')}
+                    </button>
+                  ) : null}
+                  {canReapplyTicket ? (
+                    <button
+                      type="button"
+                      onClick={handleReapplyTicket}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      {t('tickets.detailActions.resubmit')}
+                    </button>
+                  ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             ) : null}
+    </>
+  ) : null)
 
-            <div className="px-4 pb-4">
+  return (
+    <div className="flex min-h-full flex-col gap-3 p-3 sm:p-4">
+      {error ? <InlineAlert>{error}</InlineAlert> : null}
+
+      {loading ? (
+        <LoadingBlock message={t('tickets.detail.loading')} className="min-h-[420px] rounded-xl border-border bg-panel" />
+      ) : !ticket || !detail ? (
+        <div className="rounded-xl border border-border bg-panel p-6 text-sm text-muted shadow-soft">{t('tickets.detail.notFound')}</div>
+      ) : (
+        <div className="space-y-3">
+          <WorkflowTimeline
+            ticket={ticket}
+            workflowParticipants={detail.workflow_participants}
+            workflowResolution={detail.workflow_resolution}
+            activityLogs={detail.activity_logs}
+            highlight={statusTransitioning}
+          />
+          <div className="grid gap-3">
+            {/* Who submitted, reviewed and executed is in the approval flow above, with the candidates while a
+                stage is still open; the overview does not repeat them. */}
+            <DetailCard title={t('tickets.detail.overview')}>
+              <DetailTable
+                flush
+                headers={[
+                  t('tickets.detail.fields.title'),
+                  t('tickets.detail.fields.ticketType'), t('tickets.detail.fields.dbConnection'), t('tickets.detail.fields.databaseSchema'),
+                  t('tickets.detail.fields.description'), t('tickets.detail.fields.currentStatus'),
+                ]}
+                rows={[[
+                  <ClampedText text={ticket.title} label={t('tickets.detail.fields.title')} className="max-w-[320px] font-medium text-ink" />,
+                  formatTicketTypeLabel(ticket.ticket_type),
+                  ticket.ticket_type === 'query_access' ? queryAccessConnections : connectionLabel(ticket.db_connection_name, ticket.db_connection_deleted_at) || ticket.db_connection_id || t('tickets.detail.notSpecified'),
+                  formatTicketDatabaseScope(ticket, queryAccessScopeSummary),
+                  ticket.description ? <ClampedText text={ticket.description} label={t('tickets.detail.fields.description')} className="max-w-[360px]" /> : '—',
+                  <StatusBadge status={ticket.status} className={cn(statusTransitioning ? 'scale-[1.03] ring-4 ring-accent/15' : '')} />,
+                ]]}
+              />
+            </DetailCard>
+
+            {ticket.ticket_type === 'query_access' ? (
+              <DetailCard title={t('tickets.detail.queryAccessDetails')} footer={renderCardFooter()}>
+                <DetailTable
+                  flush
+                  headers={[t('tickets.detail.queryAccess.ruleCount'), t('tickets.detail.queryAccess.accessDuration'), t('tickets.detail.queryAccess.approvedUntil'), t('tickets.detail.queryAccess.revokedAt'), t('tickets.detail.queryAccess.revokedBy')]}
+                  rows={[[
+                    queryAccessItems.length,
+                    formatQueryAccessDuration(ticket.approved_duration_minutes),
+                    ticket.approved_until ? formatDateTime(ticket.approved_until, true) : '—',
+                    ticket.revoked_at ? formatDateTime(ticket.revoked_at, true) : '—',
+                    formatTicketActor(ticket.revoked_by_name, ticket.revoked_by ?? null),
+                  ]]}
+                />
+                <div className={cn(CARD_TABLE_CLASS, 'border-t border-border')}>
+                  <DataTable>
+                    <DataTableHead>
+                      <tr>
+                        <DataTableHeaderCell>ID</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.effect')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.connection')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.database')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.table')}</DataTableHeaderCell>
+                        <DataTableHeaderCell>{t('tickets.detail.queryAccess.summary')}</DataTableHeaderCell>
+                      </tr>
+                    </DataTableHead>
+                    <DataTableBody>
+                      {/* Number rules 1..n: the row id would reveal how many rules exist platform-wide. */}
+                      {queryAccessItems.map((item, index) => (
+                        <DataTableRow key={item.id}>
+                          <DataTableCell className="align-top">{index + 1}</DataTableCell>
+                          <DataTableCell className="align-top">
+                            <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${
+                              item.effect === 'deny'
+                                ? 'bg-red-50 text-danger dark:bg-red-950/50 dark:text-red-300'
+                                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                            }`}>
+                              {item.effect === 'deny' ? t('tickets.detail.queryAccess.deny') : t('tickets.detail.queryAccess.allow')}
+                            </span>
+                          </DataTableCell>
+                          <DataTableCell className="align-top">{formatQueryAccessConnection(item)}</DataTableCell>
+                          <DataTableCell className="align-top">{item.database_pattern === '*' ? t('tickets.detail.queryAccess.allDatabases') : item.database_pattern || item.database_name}</DataTableCell>
+                          <DataTableCell className="align-top">{item.table_pattern === '*' ? t('tickets.detail.queryAccess.allTables') : item.table_pattern || item.table_name || '—'}</DataTableCell>
+                          <DataTableCell className="align-top">{formatQueryAccessRuleSummary(item)}</DataTableCell>
+                        </DataTableRow>
+                      ))}
+                    </DataTableBody>
+                  </DataTable>
+                </div>
+              </DetailCard>
+            ) : null}
+
+            {ticket.ticket_type === 'query_access' ? null : statementResults.length === 0 ? (
+              <DetailCard title={t('tickets.detail.sqlContent')} footer={renderCardFooter()}>
+                <pre className="overflow-x-auto bg-panel-soft p-4 font-mono text-[13px] leading-7 text-ink">
+                  <code>{displaySQLContent}</code>
+                </pre>
+              </DetailCard>
+            ) : (
+              <DetailCard
+                title={t('tickets.detail.statementResults')}
+                footer={renderCardFooter()}
+              >
+                  {showWholeTicketRollbackNotice ? (
+                    <div className="border-b border-border px-4 py-3">
+                      <InlineAlert tone="warning" className="text-[12px]">
+                        {t('tickets.detail.wholeTicketRollback')}
+                      </InlineAlert>
+                    </div>
+                  ) : null}
+                <div className={CARD_TABLE_CLASS}>
+                  <DataTable className="w-max min-w-0 table-auto">
+                    <colgroup>
+                      <col className="w-[28px]" />
+                      <col className="w-[36px]" />
+                      <col className="w-auto" />
+                      {showStatementTableMetadata ? <col className="w-[150px]" /> : null}
+                      {showStatementTableMetadata ? <col className="w-[150px]" /> : null}
+                      {showStatementScanRows ? <col className="w-[140px]" /> : null}
+                      <col className="w-[140px]" />
+                      {showReviewMessageColumn ? <col className="w-[180px]" /> : null}
+                      {showStatementRowsAffected ? <col className="w-[150px]" /> : null}
+                      <col className="w-[150px]" />
+                      {showStatementRollback ? <col className="w-[210px]" /> : null}
+                      <col className="w-[90px]" />
+                      {showErrorMessageColumn ? <col className="w-[220px]" /> : null}
+                      {/* The plan status badge sits on the same line as the mode dropdown and Execute, so the column is wider. */}
+                      <col className={ticket.ticket_type !== 'ddl' ? 'w-[120px]' : executionPlan.length > 0 ? 'w-[400px]' : 'w-[260px]'} />
+                    </colgroup>
+                    <DataTableHead>
+                      <tr>
+                        {/* Expand or collapse every statement: the same control as each row's, in the same column. */}
+                        <DataTableHeaderCell className="py-0 pl-2 pr-1" aria-label={expandableStatementKeys.length > 0 ? undefined : t('tickets.detail.expandSQL')}>
+                          {expandableStatementKeys.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={toggleAllStatementSQLs}
+                              className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-primary transition hover:bg-panel-soft focus:outline-none focus:ring-2 focus:ring-primary/20"
+                              aria-expanded={allStatementSQLsExpanded}
+                              aria-label={allStatementSQLsExpanded ? t('tickets.detail.collapseAllSQL') : t('tickets.detail.showAllSQL')}
+                              title={allStatementSQLsExpanded ? t('tickets.detail.collapseAllSQL') : t('tickets.detail.showAllSQL')}
+                            >
+                              {allStatementSQLsExpanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                            </button>
+                          ) : null}
+                        </DataTableHeaderCell>
+                        <DataTableHeaderCell className="pl-1 pr-2">ID</DataTableHeaderCell>
+                        <DataTableHeaderCell className="pl-1 pr-2">SQL</DataTableHeaderCell>
+                        {showStatementTableMetadata ? <DataTableHeaderCell>{t('tickets.detail.columns.tableRows')}</DataTableHeaderCell> : null}
+                        {showStatementTableMetadata ? <DataTableHeaderCell>{t('tickets.detail.columns.tableSize')}</DataTableHeaderCell> : null}
+                        {showStatementScanRows ? <DataTableHeaderCell>{t('tickets.detail.columns.scanRows')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.detail.columns.reviewStatus')}</DataTableHeaderCell>
+                        {showReviewMessageColumn ? <DataTableHeaderCell>{t('tickets.detail.columns.reviewMessage')}</DataTableHeaderCell> : null}
+                        {showStatementRowsAffected ? <DataTableHeaderCell>{t('tickets.detail.columns.rowsAffected')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.detail.columns.executionStatus')}</DataTableHeaderCell>
+                        {showStatementRollback ? <DataTableHeaderCell>{t('tickets.detail.columns.rollback')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.detail.columns.duration')}</DataTableHeaderCell>
+                        {showErrorMessageColumn ? <DataTableHeaderCell>{t('tickets.detail.columns.errorMessage')}</DataTableHeaderCell> : null}
+                        <DataTableHeaderCell>{t('tickets.detail.columns.action')}</DataTableHeaderCell>
+                      </tr>
+                    </DataTableHead>
+                    <DataTableBody>
+                      {displayStatementResults.map((row) => {
+                        const rowKey = statementResultKey(row)
+                        const rowExpanded = expandedStatementSQLs.has(rowKey)
+                        const rowExpandable = isExpandableSql(row.sql)
+                        const rowActionBusy = actingExecutionID === row.executionID
+                        const rowOnlineDDLRun = (detail.online_ddl_runs ?? []).find((run) => run.execution_id === row.executionID)
+                        const rowExecution = detail.executions.find((execution) => execution.id === row.executionID)
+                        const rowPlan = executionPlan.find((item) => item.execution_id === row.executionID)
+                        const rowCanExecute = Boolean(canExecute && !isFullTicketExecutionRunMode(ticket.execution_run_mode) && !isWholeTicketDMLExecutionMode(ticket.dml_execution_mode) && ticket.ticket_type === 'dml' && ticket.status !== 'completed' && ticket.status !== 'failed' && row.executionID && row.executionStatus === 'pending')
+                        const rowCanStop = Boolean(canStop && !rowOnlineDDLRun && row.executionID && row.executionStatus === 'running')
+                        const rowLockWaitRetryCount = rowExecution?.lock_wait_retry_count ?? 0
+                        // A statement stopped by a failed dry-run was never sent to the database: it can be retried,
+                        // and its plan opens again so another mode can be chosen first.
+                        const rowDryRunFailed = Boolean(rowExecution && rowExecution.status === 'failed' && rowExecution.interruption_reason === 'dry_run_failed')
+                        const statementByStatement = ticket.execution_run_mode === 'manual_statement' && (ticket.status === 'executing' || ticket.status === 'failed')
+                        const rowPlanEditable = Boolean(rowPlan && rowExecution && (
+                          ticket.status === 'pending_execution' ||
+                          (statementByStatement && (rowExecution.status === 'pending' || rowDryRunFailed)) ||
+                          (planBatchRunning && ticket.status === 'failed' && rowDryRunFailed)))
+                        const rowCanRetryStatement = rowDryRunFailed && canRetryStatement
+                        const rowCanRetryLockWait = Boolean(canRetryLockWait && rowExecution && rowExecution.status === 'failed' && rowExecution.interruption_reason === 'lock_wait_timeout' && rowLockWaitRetryCount < lockWaitMaxRetries)
+                        return (
+                          <DataTableRow
+                            key={rowKey}
+                            className={cn(
+                              'transition-colors duration-500',
+                              row.executionStatus === 'running' ? 'bg-blue-50/35 hover:bg-blue-50/60' : '',
+                            )}
+                          >
+                            <DataTableCell className="pl-2 pr-1 align-middle">
+                              {rowExpandable ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setStatementSQLExpanded(rowKey, !rowExpanded)}
+                                  className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-primary transition hover:bg-panel-soft focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                  aria-expanded={rowExpanded}
+                                  aria-label={t(rowExpanded ? 'tickets.detail.collapseSQL' : 'tickets.detail.showSQL', { number: row.seq })}
+                                >
+                                  {rowExpanded ? <Minus className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                                </button>
+                              ) : null}
+                            </DataTableCell>
+                            <DataTableCell className="pl-1 pr-2 align-middle leading-6">
+                              {row.seq}
+                            </DataTableCell>
+                            <DataTableCell className="w-fit max-w-[600px] min-w-0 overflow-hidden pl-1 pr-2 align-middle">
+                              {/* The minimum width is the SQL's length on one line (in the monospace font, capped at the
+                                  column's maximum). The SQL is formatted over several short lines, so without it the
+                                  column shrinks to the longest of them when expanded and every column to its right
+                                  jumps left. */}
+                              <div
+                                className="inline-block w-fit max-w-[590px] overflow-hidden align-middle font-mono text-[12px]"
+                                style={{ minWidth: `min(${row.sql.replace(/\s+/g, ' ').trim().length}ch, 590px)` }}
+                              >
+                                <ExpandableSql
+                                  value={row.sql}
+                                  expanded={rowExpanded}
+                                  onExpandedChange={(expanded) => setStatementSQLExpanded(rowKey, expanded)}
+                                  showToggle={false}
+                                  expandedMaxHeight={false}
+                                />
+                              </div>
+                            </DataTableCell>
+                            {showStatementTableMetadata ? (
+                              <DataTableCell className="break-words whitespace-pre-line align-middle leading-6 tabular-nums">{formatReviewTableRows(row.tables)}</DataTableCell>
+                            ) : null}
+                            {showStatementTableMetadata ? (
+                              <DataTableCell className="break-words whitespace-pre-line align-middle leading-6">{formatReviewTableSizes(row.tables)}</DataTableCell>
+                            ) : null}
+                            {showStatementScanRows ? (
+                              <DataTableCell className="break-words align-middle leading-6">{formatReviewRows(row.scanRows)}</DataTableCell>
+                            ) : null}
+                            <DataTableCell className="break-words align-middle leading-6">
+                              {row.reviewStatus ? (
+                                <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${reviewStatusClass(row.reviewStatus)}`}>
+                                  {row.reviewStatus === 'pass' || row.reviewStatus === 'warn' || row.reviewStatus === 'error'
+                                    ? t(`tickets.detail.reviewStatuses.${row.reviewStatus}`)
+                                    : row.reviewStatus}
+                                </span>
+                              ) : '—'}
+                            </DataTableCell>
+                            {showReviewMessageColumn ? (
+                              <DataTableCell className="break-words align-middle leading-6"><ReviewMessages value={row.reviewMessage} issues={row.reviewIssues} /></DataTableCell>
+                            ) : null}
+                            {showStatementRowsAffected ? (
+                              <DataTableCell className="break-words align-middle leading-6">{row.rowsAffected ?? '—'}</DataTableCell>
+                            ) : null}
+                            <DataTableCell className="break-words align-middle leading-6"><StatementExecutionBadge status={row.executionStatus} /></DataTableCell>
+                            {showStatementRollback ? (
+                              <DataTableCell className="align-middle leading-6">
+                                <RollbackStatusCell rollback={row.rollback} />
+                              </DataTableCell>
+                            ) : null}
+                            <DataTableCell className="break-words align-middle leading-6">
+                              <span className="inline-flex items-center whitespace-nowrap">
+                                {row.duration ?? '—'}
+                                {row.warmup ? <ExecutionWarmupInfo warmup={row.warmup} durationMs={row.durationMs} /> : null}
+                              </span>
+                            </DataTableCell>
+                            {showErrorMessageColumn ? (
+                              <DataTableCell className="align-middle leading-6 text-muted">
+                                {row.errorMessage ? <ClampedText text={row.errorMessage} label={t('tickets.detail.columns.errorMessage')} className="w-[196px]" /> : '—'}
+                              </DataTableCell>
+                            ) : null}
+                            <DataTableCell className="align-middle">
+                              {rowCanRetryLockWait && rowExecution ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void runNativeDDLWithPrecheck(rowExecution.id, () => retryTicketStatementLockWait(ticket.ticket_no, rowExecution.id))}
+                                  disabled={rowActionBusy}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                                  {t('tickets.detailActions.retryLockWait', { count: rowLockWaitRetryCount, max: lockWaitMaxRetries })}
+                                </button>
+                              ) : ticket.ticket_type === 'ddl' && rowExecution && (!isFullTicketExecutionRunMode(ticket.execution_run_mode) || planBatchRunning) ? (
+                                <div className="flex items-center gap-2">
+                                <OnlineDDLExecutionPanel
+                                  ticketRef={ticket.ticket_no}
+                                  execution={rowExecution}
+                                  run={rowOnlineDDLRun}
+                                  plan={rowPlan}
+                                  planLocked={planBatchRunning && !rowPlanEditable}
+                                  onPlanSave={rowPlan && rowPlanEditable ? (mode, parameters, preset) => savePlanItem(rowExecution.id, rowPlan.version, mode, parameters, preset) : undefined}
+                                  modes={onlineDDLModes}
+                                  onlineDDLEligible={detail.online_ddl_eligible_execution_ids?.includes(rowExecution.id) ?? true}
+                                  canExecute={canExecute || (rowPlanEditable && canRetryStatement)}
+                                  canStop={canStop}
+                                  busy={rowActionBusy}
+                                  onRunChange={updateOnlineDDLRun}
+                                  onExecute={(mode, parameters) => mode === 'native'
+                                    ? runNativeDDLWithPrecheck(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))
+                                    : runStatementAction(rowExecution.id, () => executeTicketStatement(ticket.ticket_no, rowExecution.id, mode, parameters))}
+                                />
+                                {rowCanRetryStatement ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => void runStatementAction(rowExecution.id, () => retryTicketStatement(ticket.ticket_no, rowExecution.id))}
+                                    disabled={rowActionBusy}
+                                    title={t('tickets.detailActions.retryStatementHint')}
+                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                                    {t('tickets.detailActions.retryStatement')}
+                                  </button>
+                                ) : null}
+                                </div>
+                              ) : rowCanExecute && row.executionID ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void runStatementAction(row.executionID!, () => executeTicketStatement(ticket.ticket_no, row.executionID!))}
+                                  disabled={rowActionBusy}
+                                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-2.5 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                                  {t('tickets.detailActions.execute')}
+                                </button>
+                              ) : rowCanStop && row.executionID ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void runStatementAction(row.executionID!, () => stopTicketStatement(ticket.ticket_no, row.executionID!))}
+                                  disabled={rowActionBusy}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[12px] font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/70"
+                                >
+                                  {rowActionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
+                                  {t('tickets.detailActions.stop')}
+                                </button>
+                              ) : (
+                                <span className="text-muted">—</span>
+                              )}
+                            </DataTableCell>
+                          </DataTableRow>
+                        )
+                      })}
+                    </DataTableBody>
+                  </DataTable>
+                </div>
+              </DetailCard>
+            )}
+
+            <section className="overflow-hidden rounded-xl border border-border bg-panel shadow-soft">
               <button
                 type="button"
                 onClick={() => setOtherDetailsOpen((current) => !current)}
-                className="inline-flex items-center gap-1.5 text-left"
+                className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-panel-soft/60"
                 aria-expanded={otherDetailsOpen}
               >
-                <span className="text-[12px] font-medium text-muted">{t('tickets.detail.otherDetails')}</span>
+                <span className="text-[13px] font-semibold text-ink">{t('tickets.detail.otherDetails')}</span>
                 <ChevronDown className={`h-4 w-4 text-muted transition-transform ${otherDetailsOpen ? 'rotate-180' : ''}`} />
               </button>
               {otherDetailsOpen ? (
-                <div className="space-y-4">
+                <div>
                   {executionRuntimeRows.length > 0 ? (
-                    <div>
-                      <p className="mt-3 text-[12px] font-medium text-muted">{t('tickets.detail.statementRuntime')}</p>
+                    <div className="border-t border-border">
+                      <p className="border-b border-border bg-panel-soft px-4 py-2 text-[12px] font-medium text-ink">{t('tickets.detail.statementRuntime')}</p>
                       <DetailTable
+                        flush
                         headers={['ID', t('tickets.detail.runtime.sentToDB'), t('tickets.detail.runtime.dbProcess'), t('tickets.detail.runtime.outcome'), t('tickets.detail.runtime.reason')]}
                         rows={executionRuntimeRows.map((row) => [
                           row.seq,
@@ -2259,9 +2397,10 @@ export function TicketDetailPage() {
                       />
                     </div>
                   ) : null}
-                  <div>
-                    <p className="mt-3 text-[12px] font-medium text-muted">{t('tickets.detail.activityLog')}</p>
+                  <div className="border-t border-border">
+                    <p className="border-b border-border bg-panel-soft px-4 py-2 text-[12px] font-medium text-ink">{t('tickets.detail.activityLog')}</p>
                     <DetailTable
+                      flush
                       headers={[t('tickets.detail.activity.action'), t('tickets.detail.activity.actor'), t('tickets.detail.activity.timestamp'), t('tickets.detail.activity.detail')]}
                       rows={detail.activity_logs.map((log) => [
                         formatActivityAction(log.action_type),
@@ -2273,10 +2412,10 @@ export function TicketDetailPage() {
                   </div>
                 </div>
               ) : null}
-            </div>
+            </section>
 
             {canViewWorkflowTrace && detail.workflow_resolution_trace ? (
-              <div className="px-4 pb-4">
+              <section className="rounded-xl border border-border bg-panel px-4 py-3 shadow-soft">
                 <button
                   type="button"
                   onClick={() => setDebugTraceOpen((current) => !current)}
@@ -2293,9 +2432,9 @@ export function TicketDetailPage() {
                     ticket={ticket}
                   />
                 ) : null}
-              </div>
+              </section>
             ) : null}
-          </section>
+          </div>
         </div>
       )}
 

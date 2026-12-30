@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { formatShortDateTime } from '@/shared/lib/format'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ticket, TicketDetail, TicketStatus, TicketType } from '@/shared/types/ticket'
@@ -291,7 +292,8 @@ describe('TicketDetailPage role visibility', () => {
     renderPage()
 
     await waitFor(() => expect(screen.getByText('Approval Flow')).toBeInTheDocument())
-    expect(screen.getAllByText('System').length).toBeGreaterThanOrEqual(2)
+    // Only the approval flow names who acted; the overview no longer repeats it. Review is the one System step.
+    expect(screen.getAllByText('System')).toHaveLength(1)
     expect(screen.getAllByText('william').length).toBeGreaterThan(0)
     expect(screen.queryByText('admin_sre_test, william, kirin')).not.toBeInTheDocument()
   })
@@ -329,7 +331,8 @@ describe('TicketDetailPage role visibility', () => {
     renderPage()
 
     await waitFor(() => expect(screen.getByText('Approval Flow')).toBeInTheDocument())
-    expect(screen.getAllByText('System').length).toBeGreaterThanOrEqual(4)
+    // Review and Execution, each once, in the approval flow.
+    expect(screen.getAllByText('System')).toHaveLength(2)
     expect(screen.queryByText(/^0$/)).not.toBeInTheDocument()
     expect(screen.queryByText('admin_sre_test, william, kirin')).not.toBeInTheDocument()
   })
@@ -465,7 +468,7 @@ describe('TicketDetailPage role visibility', () => {
     renderPage()
 
     const sqlLabel = await screen.findByText('SQL Content')
-    const sqlBlock = sqlLabel.parentElement?.querySelector('pre')
+    const sqlBlock = sqlLabel.closest('section')?.querySelector('pre')
     expect(sqlBlock?.textContent).toContain('SELECT\n  id,')
     expect(sqlBlock?.textContent).toContain('FROM\n  users')
     expect(sqlBlock?.textContent).toContain('ORDER BY\n  id')
@@ -488,7 +491,7 @@ describe('TicketDetailPage role visibility', () => {
 
     renderPage()
 
-    const sqlBlock = (await screen.findByText('SQL Content')).parentElement?.querySelector('pre')
+    const sqlBlock = (await screen.findByText('SQL Content')).closest('section')?.querySelector('pre')
     expect(sqlBlock?.textContent).toContain('INSERT INTO')
     expect(sqlBlock?.textContent).toContain("('x', NOW())")
     expect(sqlBlock?.textContent).toContain('ON DUPLICATE KEY UPDATE')
@@ -510,7 +513,7 @@ describe('TicketDetailPage role visibility', () => {
 
     renderPage()
 
-    const sqlBlock = (await screen.findByText('SQL Content')).parentElement?.querySelector('pre')
+    const sqlBlock = (await screen.findByText('SQL Content')).closest('section')?.querySelector('pre')
     expect(sqlBlock?.textContent).toBe(submitted)
   })
 
@@ -1035,6 +1038,241 @@ describe('TicketDetailPage role visibility', () => {
     expect(screen.getByText('2.00 GB')).toBeInTheDocument()
     expect(screen.queryByText('Scan Rows')).not.toBeInTheDocument()
     expect(screen.queryByText('Rows Affected')).not.toBeInTheDocument()
+  })
+
+  // Each step of the approval flow says when it happened, from the ticket's own timestamps; a step that has not
+  // happened yet shows no time.
+  describe('審批流程的時間', () => {
+    const asUser = () => mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    const stepOf = (title: string) => screen.getByText(title).closest('div.relative') as HTMLElement
+
+    it('已完成的工單顯示提交、審批、開始執行與完成時間，執行步驟帶耗時', async () => {
+      asUser()
+      mockedGetTicket.mockResolvedValue(buildDetail({
+        ...baseTicket,
+        ticket_type: 'ddl',
+        status: 'completed',
+        reviewer_id: 2,
+        reviewer_name: 'reviewer',
+        executor_id: 3,
+        executor_name: 'executor',
+        created_at: '2026-06-09T10:00:00Z',
+        approved_at: '2026-06-09T10:05:00Z',
+        started_at: '2026-06-09T10:10:00Z',
+        completed_at: '2026-06-09T10:13:12Z',
+      }))
+
+      renderPage()
+
+      await screen.findByText('Approval Flow')
+      expect(within(stepOf('Submitted')).getByText(formatShortDateTime('2026-06-09T10:00:00Z'))).toBeInTheDocument()
+      expect(within(stepOf('Review')).getByText(formatShortDateTime('2026-06-09T10:05:00Z'))).toBeInTheDocument()
+      expect(within(stepOf('Execution')).getByText(`${formatShortDateTime('2026-06-09T10:10:00Z')} · 3m 12s`)).toBeInTheDocument()
+      expect(within(stepOf('Complete')).getByText(formatShortDateTime('2026-06-09T10:13:12Z'))).toBeInTheDocument()
+    })
+
+    // The lines between the steps show progress: green up to the step the flow has reached, grey after it.
+    it.each([
+      { name: '等待審批：只有提交到審批是綠的', ticket: { status: 'pending_review' as const }, reached: [true, false, false] },
+      { name: '等待執行：走到執行為止是綠的', ticket: { status: 'pending_execution' as const, reviewer_id: 2, reviewer_name: 'reviewer', approved_at: '2026-06-09T10:05:00Z' }, reached: [true, true, false] },
+      { name: '已完成：全部是綠的', ticket: { status: 'completed' as const, reviewer_id: 2, reviewer_name: 'reviewer', executor_id: 3, executor_name: 'executor', approved_at: '2026-06-09T10:05:00Z', started_at: '2026-06-09T10:10:00Z', completed_at: '2026-06-09T10:13:12Z' }, reached: [true, true, true] },
+      { name: '執行失敗：失敗之後維持灰色', ticket: { status: 'failed' as const, reviewer_id: 2, reviewer_name: 'reviewer', executor_id: 3, executor_name: 'executor', approved_at: '2026-06-09T10:05:00Z', started_at: '2026-06-09T10:10:00Z', completed_at: '2026-06-09T10:10:45Z' }, reached: [true, true, false] },
+      { name: '撤回：沒有走到審批，全部灰色', ticket: { status: 'withdrawn' as const, withdrawn_at: '2026-06-09T10:02:00Z' }, reached: [false, false, false] },
+    ])('$name', async ({ ticket, reached }) => {
+      asUser()
+      mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, ticket_type: 'ddl', ...ticket }))
+
+      renderPage()
+
+      await screen.findByText('Approval Flow')
+      const lines = ['Submitted', 'Review', 'Execution'].map((title) => stepOf(title).parentElement?.querySelector(':scope > span[aria-hidden="true"]') as HTMLElement)
+      expect(lines.map((line) => line.classList.contains('bg-emerald-500'))).toEqual(reached)
+    })
+
+    it('等待審批的工單只有提交時間', async () => {
+      asUser()
+      mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, ticket_type: 'ddl', status: 'pending_review', created_at: '2026-06-09T10:00:00Z' }))
+
+      renderPage()
+
+      await screen.findByText('Approval Flow')
+      expect(within(stepOf('Submitted')).getByText(formatShortDateTime('2026-06-09T10:00:00Z'))).toBeInTheDocument()
+      for (const title of ['Review', 'Execution', 'Complete']) {
+        expect(within(stepOf(title)).queryByText(/\d{2}:\d{2}/)).not.toBeInTheDocument()
+      }
+    })
+
+    it('失敗的工單在執行步驟顯示開始時間、耗時與失敗時間，完成步驟沒有時間', async () => {
+      asUser()
+      mockedGetTicket.mockResolvedValue(buildDetail({
+        ...baseTicket,
+        ticket_type: 'ddl',
+        status: 'failed',
+        reviewer_id: 2,
+        reviewer_name: 'reviewer',
+        executor_id: 3,
+        executor_name: 'executor',
+        created_at: '2026-06-09T10:00:00Z',
+        approved_at: '2026-06-09T10:05:00Z',
+        started_at: '2026-06-09T10:10:00Z',
+        completed_at: '2026-06-09T10:10:45Z',
+      }))
+
+      renderPage()
+
+      await screen.findByText('Approval Flow')
+      const execution = stepOf('Execution')
+      // Two labelled lines: when it started (with how long it ran) and when it failed.
+      expect(within(execution).getByText('Started').nextElementSibling).toHaveTextContent(`${formatShortDateTime('2026-06-09T10:10:00Z')} · 45s`)
+      expect(within(execution).getByText('Failed').nextElementSibling).toHaveTextContent(formatShortDateTime('2026-06-09T10:10:45Z'))
+      expect(within(stepOf('Complete')).queryByText(/\d{2}:\d{2}/)).not.toBeInTheDocument()
+    })
+
+    it('撤回的工單在提交步驟顯示撤回時間', async () => {
+      asUser()
+      mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, ticket_type: 'ddl', status: 'withdrawn', created_at: '2026-06-09T10:00:00Z', withdrawn_at: '2026-06-09T10:02:00Z' }))
+
+      renderPage()
+
+      await screen.findByText('Approval Flow')
+      expect(within(stepOf('Submitted')).getByText('Withdrawn').nextElementSibling).toHaveTextContent(formatShortDateTime('2026-06-09T10:02:00Z'))
+    })
+  })
+
+  // The page used to open with a row repeating the ticket's number and status, and a long description wrapped
+  // over many lines. The title now sits in the overview, and long text is one line with a control to show it all.
+  it('標題在概覽中、頁首不再重複工單號與返回按鈕；過長的描述預設一行並可展開', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return (this.textContent ?? '').length > 40 ? 900 : 100
+    })
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360)
+    const description = 'Backfill the flags for every historical row.\nSecond line with the reason and the ticket it follows up on.'
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, description }))
+
+    try {
+      renderPage()
+
+      const title = await screen.findByText(baseTicket.title)
+      expect(title.closest('table')).not.toBeNull()
+      expect(screen.queryByText(baseTicket.ticket_no)).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: /back to list/i })).not.toBeInTheDocument()
+      // The short title fits, so it has no control.
+      expect(screen.queryByRole('button', { name: 'Show full Title' })).not.toBeInTheDocument()
+
+      const text = screen.getByText(/Backfill the flags for every historical row/)
+      expect(text).toHaveClass('truncate')
+      fireEvent.click(screen.getByRole('button', { name: 'Show full Description' }))
+      expect(text).not.toHaveClass('truncate')
+      expect(text).toHaveClass('whitespace-pre-line')
+      fireEvent.click(screen.getByRole('button', { name: 'Collapse Description' }))
+      expect(text).toHaveClass('truncate')
+    } finally {
+      scrollWidth.mockRestore()
+      clientWidth.mockRestore()
+    }
+  })
+
+  // A tool's error output can run to a dozen lines in a 220px column and stretched the statement row; it is one
+  // line until the DBA opens it.
+  it('過長的錯誤訊息預設一行，可展開看完整內容', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return (this.textContent ?? '').length > 40 ? 900 : 100
+    })
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(196)
+    const errorMessage = 'SQL was not sent to DB. Connection/setup failed before execution: the gh-ost dry-run failed, so the statement was not run.'
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, status: 'failed' }, {
+      executions: [{ id: 21, ticket_id: 12, seq: 1, sql_stmt: 'UPDATE users SET flagged = 1 WHERE id < 10', status: 'failed', rows_affected: 0, error_msg: errorMessage }],
+    }))
+
+    try {
+      renderPage()
+
+      const text = await screen.findByText(/SQL was not sent to DB/)
+      expect(text).toHaveClass('truncate')
+      fireEvent.click(screen.getByRole('button', { name: 'Show full Error Message' }))
+      expect(text).not.toHaveClass('truncate')
+      expect(text).toHaveTextContent(errorMessage)
+    } finally {
+      scrollWidth.mockRestore()
+      clientWidth.mockRestore()
+    }
+  })
+
+  // Rollback and resubmit used to sit in the heading row; a finished ticket has no other action, so the
+  // actions section must still appear for them.
+  it('已結束的工單在操作區提供重新提交', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, status: 'rejected' }))
+
+    renderPage()
+
+    const resubmit = await screen.findByRole('button', { name: 'Resubmit' })
+    const section = resubmit.closest('div.border-t') as HTMLElement
+    expect(within(section).getByRole('heading', { name: 'Actions' })).toBeInTheDocument()
+  })
+
+  // A short statement used to be reformatted over several lines, which gave it an expand control although
+  // nothing was hidden; expanding it only narrowed the column. Only SQL that does not fit one line expands.
+  it('一行寫得下的短語句維持單行、不提供展開；長語句才可展開', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    const longSQL = `ALTER TABLE orders ${Array.from({ length: 8 }, (_, index) => `ADD COLUMN extra_${index} VARCHAR(64) NULL`).join(', ')}`
+    const review = (seq: number, sql: string) => ({ id: seq, ticket_id: 12, seq, sql_stmt: sql, phase: 'validation', scan_rows: 0, status: 'pass', message: null })
+    mockedGetTicket.mockResolvedValue(buildDetail(baseTicket, {
+      review_results: [
+        review(1, 'alter table t_part add partition (partition p4 values less than (40))'),
+        review(2, longSQL),
+      ],
+    }))
+
+    renderPage()
+
+    expect(await screen.findByText('Statement Results')).toBeInTheDocument()
+    const short = screen.getByText(/alter table t_part add partition/i)
+    expect(short.textContent).not.toContain('\n')
+    expect(screen.getAllByRole('button', { name: /Show full SQL/i })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /Show full SQL statement 2/i })).toBeInTheDocument()
   })
 
   it('可一次展開與收合所有長 SQL，且逐列 SQL 仍可獨立控制', async () => {

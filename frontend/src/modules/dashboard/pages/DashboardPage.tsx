@@ -8,7 +8,7 @@ import { ApiError } from '@/shared/api/client'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import type { Ticket, TicketType } from '@/shared/types/ticket'
 import { EmptyBlock } from '@/shared/ui/EmptyBlock'
-import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
+import { CARD_TABLE_CLASS, DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
@@ -142,9 +142,6 @@ function DashboardPanel({
 // Every ticket list on the dashboard shows the same number of rows; the full list is one click away.
 const DASHBOARD_TICKET_ROWS = 5
 
-// A table inside a card runs edge to edge and its first and last columns line up with the card's title: the
-// card is the frame. A bordered, rounded table inside the padded card drew a box within a box.
-const CARD_TABLE_CLASS = 'overflow-x-auto [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4'
 
 function DistributionBar({ item, total }: { item: DashboardCount; total: number }) {
   const { t } = useTranslation()
@@ -460,10 +457,10 @@ export function DashboardPage() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-2">
-            <DashboardPanel flush title={t('dashboard.platform.recentAttention')}>
+            <DashboardPanel flush title={t('dashboard.platform.recentAttention')} action={<Link to="/tickets?status=needs_admin_attention,executing,pending_execution,failed,stopped,interrupted,rejected" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
               <TicketTable tickets={platform.recent_attention.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noAttention')} />
             </DashboardPanel>
-            <DashboardPanel flush title={t('dashboard.platform.longPendingTickets')}>
+            <DashboardPanel flush title={t('dashboard.platform.longPendingTickets')} action={<Link to="/tickets?status=pending_review,pending_execution" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
               <TicketTable tickets={platform.long_pending_tickets.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noLongPending')} />
             </DashboardPanel>
           </div>
@@ -484,7 +481,7 @@ export function DashboardPage() {
                 <CountList items={platform.execution_risk.by_outcome} empty={t('dashboard.platform.risk.empty')} />
               </div>
             </DashboardPanel>
-            <DashboardPanel flush title={t('dashboard.platform.recentFailedTickets')}>
+            <DashboardPanel flush title={t('dashboard.platform.recentFailedTickets')} action={<Link to="/tickets?status=failed,stopped,interrupted" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
               <TicketTable tickets={platform.recent_failed_tickets.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noRecentFailed')} />
             </DashboardPanel>
           </div>

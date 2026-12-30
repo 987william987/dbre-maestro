@@ -1754,6 +1754,24 @@ def group_t():
         problems.append(f"progress is not the small answer it should be: extra keys {sorted(extra)}, {len(json.dumps(progress))} vs detail {len(json.dumps(detail))} bytes")
     check("T1 執行進度只回傳會變動的部分（狀態、每句結果、回滾狀態），不含 SQL 本文", problems)
 
+    # 儀表板的工單清單各由好幾種狀態組成，「View all」要讓工單列表查到同一批工單，所以列表的 status
+    # 可以一次給多種（以逗號分隔）。單一狀態照舊。
+    problems = []
+    ls, one = call("GET", "/tickets?status=completed&limit=50")
+    ms, many = call("GET", "/tickets?status=completed,pending_execution,%20pending_review&limit=50")
+    ns, none = call("GET", "/tickets?status=not_a_status&limit=5")
+    one_statuses = {t["status"] for t in (one.get("tickets") or [])} if ls == 200 else None
+    many_statuses = {t["status"] for t in (many.get("tickets") or [])} if ms == 200 else None
+    if ls != 200 or one_statuses != {"completed"}:
+        problems.append(f"single status HTTP {ls} statuses={one_statuses}")
+    if ms != 200 or not many_statuses or not many_statuses <= {"completed", "pending_execution", "pending_review"} or len(many_statuses) < 2:
+        problems.append(f"several statuses HTTP {ms} statuses={many_statuses}")
+    if ms == 200 and ls == 200 and many.get("total", 0) <= one.get("total", 0):
+        problems.append(f"several statuses must find more tickets than one of them: {many.get('total')} vs {one.get('total')}")
+    if ns != 200 or none.get("total") != 0:
+        problems.append(f"an unknown status must match nothing: HTTP {ns} total={none.get('total')}")
+    check("T1b 工單列表可一次以多種狀態篩選（逗號分隔）；單一狀態與不存在的狀態行為不變", problems)
+
     # 回滾語句仍然照常產生，也仍然拿得到：只是不再隨著詳情整批讀出。
     wait_for(lambda: all(r.get("status") not in ("pending", "generating") for r in call("GET", f"/tickets/{no}/progress")[1].get("execution_rollbacks") or [{}]), 60)
     rollbacks = call("GET", f"/tickets/{no}")[1].get("execution_rollbacks") or []

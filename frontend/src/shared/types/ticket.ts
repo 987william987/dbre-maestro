@@ -65,8 +65,10 @@ export type Ticket = {
   executor_name?: string | null
   review_comment?: string | null
   rejection_reason?: string | null
+  approved_at?: string | null
   review_rejected_at?: string | null
   execution_rejected_at?: string | null
+  withdrawn_at?: string | null
   scheduled_at?: string | null
   started_at?: string | null
   completed_at?: string | null

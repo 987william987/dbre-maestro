@@ -17,6 +17,7 @@ import { EmptyBlock } from '@/shared/ui/EmptyBlock'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
+import { MultiDropdownSelect } from '@/shared/ui/MultiDropdownSelect'
 import { Pagination } from '@/shared/ui/Pagination'
 import { SearchInput } from '@/shared/ui/SearchInput'
 import { StatusBadge, changePlanStatusClass } from '@/shared/ui/StatusBadge'
@@ -122,7 +123,7 @@ type TicketFilters = {
   dbConnection: string
   database: string
   type: '' | TicketType
-  status: '' | TicketStatus
+  statuses: TicketStatus[]
   from: string
   to: string
 }
@@ -137,9 +138,15 @@ const EMPTY_FILTERS: TicketFilters = {
   dbConnection: '',
   database: '',
   type: '',
-  status: '',
+  statuses: [],
   from: '',
   to: '',
+}
+
+/** The statuses named in a link's "status" parameter, in the list's own order; anything else is ignored. */
+function statusesFromSearch(raw: string | null): TicketStatus[] {
+  const asked = new Set((raw ?? '').split(',').map((part) => part.trim()))
+  return STATUS_OPTIONS.map((option) => option.value).filter((value): value is TicketStatus => value !== '' && asked.has(value))
 }
 
 export function TicketsPage() {
@@ -154,7 +161,22 @@ export function ChangePlansPage() { return <ChangePlanList /> }
 
 function TicketList() {
   const { t } = useTranslation()
-  const [filters, setFilters] = useState<TicketFilters>(EMPTY_FILTERS)
+  // A link may open the list already filtered ("?status=failed,stopped,interrupted"): that is how the
+  // dashboard's ticket lists lead to all the tickets behind them. The link sets the filters when the page
+  // opens and again whenever its "status" changes (the sidebar's plain "All Tickets" clears them); after
+  // that the filters are the person's to change.
+  const [searchParams] = useSearchParams()
+  const linkedStatuses = searchParams.get('status') ?? ''
+  const [filters, setFilters] = useState<TicketFilters>(() => ({ ...EMPTY_FILTERS, statuses: statusesFromSearch(linkedStatuses) }))
+  const appliedLinkRef = useRef(linkedStatuses)
+  useEffect(() => {
+    if (appliedLinkRef.current === linkedStatuses) {
+      return
+    }
+    appliedLinkRef.current = linkedStatuses
+    setFilters({ ...EMPTY_FILTERS, statuses: statusesFromSearch(linkedStatuses) })
+    setOffset(0)
+  }, [linkedStatuses])
   const [offset, setOffset] = useState(0)
   const [visibleColumns, setVisibleColumns] = useState<TicketColumnKey[]>(DEFAULT_VISIBLE_COLUMNS)
   const [columnMenuOpen, setColumnMenuOpen] = useState(false)
@@ -169,7 +191,7 @@ function TicketList() {
   const ticketsQuery = useCachedQuery(`tickets:${JSON.stringify(debouncedQuery)}`, async () => {
     const { filters: nextFilters, offset: nextOffset } = debouncedQuery
     const response = await listTickets({
-      status: nextFilters.status || undefined,
+      statuses: nextFilters.statuses.length > 0 ? nextFilters.statuses : undefined,
       type: nextFilters.type || undefined,
       ticketNo: nextFilters.ticketNo.trim() || undefined,
       title: nextFilters.title.trim() || undefined,
@@ -261,10 +283,10 @@ function TicketList() {
   }, [])
 
   const hasActiveFilters = useMemo(
-    () => Boolean(filters.ticketNo.trim() || filters.title.trim() || filters.submitter.trim() || filters.dbConnection.trim() || filters.database.trim() || filters.type || filters.status || filters.from || filters.to),
+    () => Boolean(filters.ticketNo.trim() || filters.title.trim() || filters.submitter.trim() || filters.dbConnection.trim() || filters.database.trim() || filters.type || filters.statuses.length > 0 || filters.from || filters.to),
     [filters],
   )
-  const statusOptions = STATUS_OPTIONS.map((option) => ({
+  const statusOptions = STATUS_OPTIONS.filter((option) => option.value !== '').map((option) => ({
     ...option,
     label: option.value === '' ? t('tickets.list.allStatuses') : option.value === 'interrupted' ? t('tickets.list.interrupted') : t(`common.ticketStatus.${statusTranslationKey(option.value)}`),
   }))
@@ -327,13 +349,15 @@ function TicketList() {
     {
       key: 'status',
       width: 160,
-      active: Boolean(filters.status),
+      active: filters.statuses.length > 0,
       node: (
-        <SelectField
+        <MultiDropdownSelect
           ariaLabel={t('tickets.list.columns.status')}
-          value={filters.status}
-          onChange={(value) => updateFilters({ status: value as '' | TicketStatus })}
+          values={filters.statuses}
+          onChange={(values) => updateFilters({ statuses: values as TicketStatus[] })}
           options={statusOptions}
+          placeholder={t('tickets.list.allStatuses')}
+          summary={(count) => t('tickets.list.statusCount', { count })}
         />
       ),
     },

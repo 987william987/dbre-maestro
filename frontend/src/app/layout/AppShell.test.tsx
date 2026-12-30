@@ -465,6 +465,23 @@ describe('AppShell notifications', () => {
       expect(within(trail).getByText(list)).toBeInTheDocument()
     })
 
+    // The detail pages have no "back to list" button of their own: the list step of the trail is the way back.
+    it.each([
+      { path: '/tickets/TK-20261229-000000000-ABC123', list: 'All Tickets', to: '/tickets' },
+      { path: '/tickets/change-plans/CP-20261229-000000000-abc123', list: 'All Change Plans', to: '/tickets/change-plans' },
+    ])('$path links its list step back to the list', async ({ path, list, to }) => {
+      renderShell(path)
+      const trail = (await screen.findByText(path.split('/').pop() as string)).parentElement?.parentElement as HTMLElement
+      expect(within(trail).getByRole('link', { name: list })).toHaveAttribute('href', to)
+    })
+
+    it('a list page has no link in its trail', async () => {
+      renderShell('/tickets')
+      await waitFor(() => expect(document.title).toBe('All Tickets · DBRE Maestro'))
+      const trail = screen.getByText('DBRE Maestro', { selector: 'span' }).parentElement?.parentElement as HTMLElement
+      expect(within(trail).queryByRole('link')).not.toBeInTheDocument()
+    })
+
     it.each([
       { path: '/tickets', title: 'All Tickets' },
       { path: '/tickets/change-plans', title: 'All Change Plans' },

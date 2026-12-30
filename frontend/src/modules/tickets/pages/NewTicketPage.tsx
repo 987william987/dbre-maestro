@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { oneDark } from '@codemirror/theme-one-dark'
@@ -9,7 +10,7 @@ import { format as formatSQL } from 'sql-formatter'
 import { ApiError } from '@/shared/api/client'
 import { i18n } from '@/shared/i18n/i18n'
 import { formatNumber } from '@/shared/lib/format'
-import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
+import { CARD_TABLE_CLASS, DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { ExpandableSql, isExpandableSql } from '@/shared/ui/ExpandableSql'
 import { ReviewMessages } from '@/shared/ui/ReviewMessages'
@@ -999,7 +1000,9 @@ export function NewTicketPage() {
           )}
         </section>
 
-        <div>
+        {/* min-w-0: without it the review tables' fixed column widths widen this grid item, and the whole
+            page with it, past the viewport instead of scrolling inside their own card. */}
+        <div className="min-w-0">
           {error ? (
             <div className="mb-4 rounded-lg border border-danger/20 bg-red-50 px-4 py-3 text-[13px] text-danger dark:bg-red-950/50 dark:text-red-300">
               {error}
@@ -1021,9 +1024,10 @@ export function NewTicketPage() {
                   </span>
                 </div>
               </div>
-              <div className="px-4 py-4">
-                <p className="text-[12px] font-medium text-ink">{t('tickets.create.review.summary')}</p>
-                <div className="mt-3 overflow-x-auto rounded-xl border border-border">
+              {/* The card frames the tables: each runs edge to edge under its own small heading. */}
+              <div>
+                <p className="px-4 pb-2 pt-3 text-[12px] font-medium text-ink">{t('tickets.create.review.summary')}</p>
+                <div className={cn(CARD_TABLE_CLASS, 'border-t border-border/80')}>
                   <DataTable className={`${showReviewScanRows ? 'min-w-[1040px]' : 'min-w-[920px]'} w-full table-fixed`}>
                     <ReviewSummaryColumnGroup showScanRows={showReviewScanRows} />
                     <DataTableHead>
@@ -1100,9 +1104,9 @@ export function NewTicketPage() {
               </div>
 
               {showDetailedReviewChecks && parserResults.length > 0 ? (
-                <div className="px-4 pt-4">
-                  <p className="text-[12px] font-medium text-ink">{t('tickets.create.review.parserResults')}</p>
-                  <div className="mt-3 overflow-x-auto rounded-xl border border-border">
+                <div className="border-t border-border/80">
+                  <p className="px-4 pb-2 pt-3 text-[12px] font-medium text-ink">{t('tickets.create.review.parserResults')}</p>
+                  <div className={cn(CARD_TABLE_CLASS, 'border-t border-border/80')}>
                     <DataTable className="min-w-[1060px] w-full table-fixed">
                       <ReviewResultColumnGroup />
                       <DataTableHead>
@@ -1170,9 +1174,9 @@ export function NewTicketPage() {
               ) : null}
 
               {showDetailedReviewChecks && validationResults.length > 0 ? (
-                <div className="px-4 py-4">
-                  <p className="text-[12px] font-medium text-ink">{t('tickets.create.review.validationResults')}</p>
-                  <div className="mt-3 overflow-x-auto rounded-xl border border-border">
+                <div className="border-t border-border/80">
+                  <p className="px-4 pb-2 pt-3 text-[12px] font-medium text-ink">{t('tickets.create.review.validationResults')}</p>
+                  <div className={cn(CARD_TABLE_CLASS, 'border-t border-border/80')}>
                     <DataTable className="min-w-[1060px] w-full table-fixed">
                       <ReviewResultColumnGroup />
                       <DataTableHead>

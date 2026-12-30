@@ -1399,10 +1399,7 @@ func (h *TicketHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := repository.TicketListFilter{}
-	if s := r.URL.Query().Get("status"); s != "" {
-		ts := model.TicketStatus(s)
-		filter.Status = &ts
-	}
+	filter.Statuses = parseTicketStatusFilter(r.URL.Query().Get("status"))
 	if s := strings.TrimSpace(r.URL.Query().Get("type")); s != "" {
 		tt := model.TicketType(s)
 		filter.Type = &tt
@@ -2552,6 +2549,26 @@ func (h *TicketHandler) buildTicketResponses(ctx context.Context, tickets []mode
 		responses = append(responses, response)
 	}
 	return responses, nil
+}
+
+// parseTicketStatusFilter reads the list endpoint's status parameter: one status, or several separated by
+// commas ("failed,stopped,interrupted"), which is how the dashboard's ticket lists link to the full list.
+// Blanks and repeats are dropped; a value that is not a status simply matches no ticket.
+func parseTicketStatusFilter(raw string) []model.TicketStatus {
+	var statuses []model.TicketStatus
+	seen := map[model.TicketStatus]struct{}{}
+	for _, part := range strings.Split(raw, ",") {
+		status := model.TicketStatus(strings.TrimSpace(part))
+		if status == "" {
+			continue
+		}
+		if _, ok := seen[status]; ok {
+			continue
+		}
+		seen[status] = struct{}{}
+		statuses = append(statuses, status)
+	}
+	return statuses
 }
 
 func sortedUint64Keys(set map[uint64]struct{}) []uint64 {

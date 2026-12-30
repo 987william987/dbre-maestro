@@ -118,7 +118,7 @@
 
 | API | Gate | 備註 |
 |---|---|---|
-| `GET /api/tickets` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；篩選參數 `status`、`type`、`ticket_no`、`title`、`submitter`、`db_connection`（連線名稱模糊比對）、`database`（資料庫名稱模糊比對）、`from`、`to` |
+| `GET /api/tickets` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；篩選參數 `status`（可用逗號給多種狀態，例如 `failed,stopped,interrupted`，符合任一種即列出）、`type`、`ticket_no`、`title`、`submitter`、`db_connection`（連線名稱模糊比對）、`database`（資料庫名稱模糊比對）、`from`、`to` |
 | `GET /api/tickets/workflow-dashboard-summary` | `requireTicketsRead` | 回傳目前使用者可見的 workflow dashboard 聚合資料 |
 | `GET /api/tickets/{id}` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；DDL detail 同時回傳 `online_ddl_runs`、不含 secret 的 mode enablement，以及 `online_ddl_eligible_execution_ids`（可用 gh-ost／pt-osc 的語句，僅單句 `ALTER TABLE`，與 dry run／執行共用 parser） |
 | `GET /api/tickets/{id}/progress` | `tickets.read` + 與詳情相同的可見性檢查。只回傳執行期間會變動的部分：`status`、`updated_at`、`executions`（不含 `sql_stmt`）、`execution_rollbacks`（狀態、筆數、大小，不含回滾語句）。執行中的 DML 工單詳情頁以它更新畫面 |

@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertTriangle, Archive, ArrowLeft, CalendarRange, Bell, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { readSidebarCollapsed, SIDEBAR_COLLAPSED_STORAGE_KEY } from '@/app/layout/ShellSkeleton'
@@ -674,6 +674,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     }
     return items
   }, [activeNavChild, activeNavItem, location.pathname, t])
+  // On a ticket or change plan page the list is one step up the trail, and that step is the way back to it.
+  const breadcrumbListPath = activeNavChild && detailRecordNumber(location.pathname, activeNavChild.to) ? activeNavChild.to : ''
   // Name the browser tab after the page, so several open tabs can be told apart.
   useEffect(() => {
     const pageLabel = breadcrumbItems.length > 1 ? breadcrumbItems[breadcrumbItems.length - 1] : ''
@@ -1227,9 +1229,15 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 {breadcrumbItems.map((item, index) => (
                   <div key={`${item}-${index}`} className="flex shrink-0 items-center gap-3">
                     {index > 0 ? <span className="text-muted">/</span> : null}
-                    <span className={cn(index === breadcrumbItems.length - 1 ? 'font-medium text-ink' : 'text-muted')}>
-                      {item}
-                    </span>
+                    {breadcrumbListPath && index === breadcrumbItems.length - 2 ? (
+                      <Link to={breadcrumbListPath} className="rounded text-muted underline-offset-4 transition hover:text-ink hover:underline focus:outline-none focus:ring-2 focus:ring-primary/20">
+                        {item}
+                      </Link>
+                    ) : (
+                      <span className={cn(index === breadcrumbItems.length - 1 ? 'font-medium text-ink' : 'text-muted')}>
+                        {item}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
