@@ -60,6 +60,14 @@ func TestDBConnectionRepoDeleteCleansConfigurationReferences(t *testing.T) {
 		 ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = VALUES(updated_at)`)).
 		WithArgs(settingDBMetadataObjectConnectionIDs, `[1,11]`, sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	// The account scan list too: Settings refuses to save a list naming a deleted connection.
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM platform_settings WHERE key_name = ?`)).
+		WithArgs(settingDBMetadataAccountConnectionIDs).
+		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`[10,12]`))
+	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO platform_settings (key_name, value, created_at, updated_at) VALUES (?, ?, ?, ?)
+		 ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = VALUES(updated_at)`)).
+		WithArgs(settingDBMetadataAccountConnectionIDs, `[12]`, sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	for _, query := range []string{
 		`DELETE FROM db_connection_credentials WHERE db_connection_id = ?`,
 		`DELETE FROM user_db_connections WHERE db_connection_id = ?`,
@@ -175,4 +183,62 @@ func TestDBConnectionRepoResolveCredentialFailsWhenSecretSourceMissing(t *testin
 	if _, _, err := repo.ResolveCredential(conn, model.DBCredentialRoleReadonly); err == nil {
 		t.Fatal("ResolveCredential() should fail without a secret source")
 	}
+}
+
+// The scans only cover connections listed in Settings, so a new connection is added to both lists when it is
+// created; otherwise it is never scanned until someone remembers to tick it.
+func TestIncludeNewDBConnectionInScans(t *testing.T) {
+	const selectSetting = "SELECT value FROM platform_settings WHERE key_name = ? FOR UPDATE"
+	const upsertSetting = "INSERT INTO platform_settings (key_name, value, created_at, updated_at) VALUES (?, ?, ?, ?)"
+	run := func(t *testing.T, dbType string, expect func(mock sqlmock.Sqlmock)) {
+		t.Helper()
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatalf("sqlmock.New: %v", err)
+		}
+		defer db.Close()
+		mock.ExpectBegin()
+		expect(mock)
+		tx, err := sqlx.NewDb(db, "sqlmock").Beginx()
+		if err != nil {
+			t.Fatalf("Beginx: %v", err)
+		}
+		if err := includeNewDBConnectionInScans(context.Background(), tx, 12, dbType); err != nil {
+			t.Fatalf("includeNewDBConnectionInScans(%s) error = %v", dbType, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("%s: %v", dbType, err)
+		}
+	}
+
+	t.Run("a MySQL connection joins both scans, after the ones already listed", func(t *testing.T) {
+		run(t, "mysql", func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(regexp.QuoteMeta(selectSetting)).WithArgs(settingDBMetadataObjectConnectionIDs).
+				WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`[1,10]`))
+			mock.ExpectExec(regexp.QuoteMeta(upsertSetting)).
+				WithArgs(settingDBMetadataObjectConnectionIDs, `[1,10,12]`, sqlmock.AnyArg(), sqlmock.AnyArg()).
+				WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectQuery(regexp.QuoteMeta(selectSetting)).WithArgs(settingDBMetadataAccountConnectionIDs).
+				WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(`[]`))
+			mock.ExpectExec(regexp.QuoteMeta(upsertSetting)).
+				WithArgs(settingDBMetadataAccountConnectionIDs, `[12]`, sqlmock.AnyArg(), sqlmock.AnyArg()).
+				WillReturnResult(sqlmock.NewResult(0, 1))
+		})
+	})
+
+	t.Run("lists that were never saved are created", func(t *testing.T) {
+		run(t, "postgres", func(mock sqlmock.Sqlmock) {
+			for _, key := range []string{settingDBMetadataObjectConnectionIDs, settingDBMetadataAccountConnectionIDs} {
+				mock.ExpectQuery(regexp.QuoteMeta(selectSetting)).WithArgs(key).WillReturnRows(sqlmock.NewRows([]string{"value"}))
+				mock.ExpectExec(regexp.QuoteMeta(upsertSetting)).
+					WithArgs(key, `[12]`, sqlmock.AnyArg(), sqlmock.AnyArg()).
+					WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+		})
+	})
+
+	// Neither scan reads Redis; listing it would only add a skipped connection to every run.
+	t.Run("a Redis connection is not added", func(t *testing.T) {
+		run(t, "redis", func(sqlmock.Sqlmock) {})
+	})
 }

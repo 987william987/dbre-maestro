@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -585,6 +586,7 @@ func TestDBConnectionHandlerCreateWarnsDeniedHostWithoutBlocking(t *testing.T) {
 	mock.ExpectExec(`DELETE FROM db_connection_credentials WHERE db_connection_id = \?`).
 		WithArgs(uint64(7)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
+	expectNewConnectionJoinsScans(mock, 7)
 	mock.ExpectCommit()
 	mock.ExpectQuery(`SELECT \* FROM db_connections WHERE id = \?`).
 		WithArgs(uint64(7)).
@@ -658,6 +660,7 @@ func TestDBConnectionHandlerCreatePostgresDefaultsDatabaseNameToPostgres(t *test
 	mock.ExpectExec(`DELETE FROM db_connection_credentials WHERE db_connection_id = \?`).
 		WithArgs(uint64(8)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
+	expectNewConnectionJoinsScans(mock, 8)
 	mock.ExpectCommit()
 	mock.ExpectQuery(`SELECT \* FROM db_connections WHERE id = \?`).
 		WithArgs(uint64(8)).
@@ -756,5 +759,16 @@ func TestTicketHandlerCreateRejectsSQLEditorTicketTypes(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
+// A new MySQL or PostgreSQL connection is added to the object and account scan lists in the same transaction.
+func expectNewConnectionJoinsScans(mock sqlmock.Sqlmock, id uint64) {
+	for range 2 {
+		mock.ExpectQuery(`SELECT value FROM platform_settings WHERE key_name = \? FOR UPDATE`).
+			WillReturnRows(sqlmock.NewRows([]string{"value"}))
+		mock.ExpectExec(`INSERT INTO platform_settings`).
+			WithArgs(sqlmock.AnyArg(), "["+strconv.FormatUint(id, 10)+"]", sqlmock.AnyArg(), sqlmock.AnyArg()).
+			WillReturnResult(sqlmock.NewResult(0, 1))
 	}
 }

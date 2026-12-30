@@ -979,6 +979,27 @@ def group_f():
           [] if cs == 422 and missing in (cb or {}).get("error", "") and "readonly credential" in cb.get("error", "") and not saved
           else [f"create HTTP {cs} {cb}; saved={[c.get('id') for c in saved]}"])
 
+    # F6：新建的 MySQL／PostgreSQL 連線自動納入物件掃描與帳號掃描（掃描只涵蓋設定頁勾選的連線，沒人記得去勾
+    # 的新連線就永遠不會被掃到）；刪除後從兩份清單移除，否則設定頁會因為清單裡有不存在的連線而無法儲存。
+    scan_name = f"{TITLE} scan default"
+    for conn in [c for c in (call("GET", "/db-connections")[1] or {}).get("connections", []) if c.get("name") == scan_name]:
+        call("DELETE", f"/db-connections/{conn['id']}")
+    ss, sb = call("POST", "/db-connections", {
+        "name": scan_name, "db_type": "mysql",
+        "host": os.environ.get("E2E_TARGET_HOST", "host.docker.internal"), "port": int(os.environ.get("E2E_TARGET_PORT", "13330")),
+        "username": "root", "password": os.environ.get("E2E_TARGET_PASSWORD", "e2e_root"),
+        "ssl_mode": "disable", "database_name": DB,
+    })
+    scan_id = (sb or {}).get("id")
+    after_create = call("GET", "/settings")[1] or {}
+    listed = [scan_id in (after_create.get(key) or []) for key in ("db_metadata_object_enabled_connection_ids", "db_metadata_account_enabled_connection_ids")]
+    ds = call("DELETE", f"/db-connections/{scan_id}")[0] if scan_id else None
+    after_delete = call("GET", "/settings")[1] or {}
+    left = [scan_id in (after_delete.get(key) or []) for key in ("db_metadata_object_enabled_connection_ids", "db_metadata_account_enabled_connection_ids")]
+    check("F6 新連線自動納入物件與帳號掃描，刪除後從兩份清單移除",
+          [] if ss in (200, 201) and scan_id and listed == [True, True] and ds in (200, 204) and left == [False, False]
+          else [f"create HTTP {ss} id={scan_id} listed={listed}; delete HTTP {ds} left={left}"])
+
     # 修改既有連線改成引用讀不到的 secret，同樣要拒絕，原本的帳密不變，連線照常可用。
     def credentials_of(conn_id):
         conn = next((c for c in (call("GET", "/db-connections")[1] or {}).get("connections", []) if c.get("id") == conn_id), {})
