@@ -573,21 +573,30 @@ func main() {
 			r.Get("/access-scopes", ticketH.AccountAccessScopes)
 		})
 
+		// Agent accounts are kept out of the features that are not checked against the person who asked.
+		noAgentExport := middleware.RejectAgentAccounts("Agent accounts cannot export data: an export hands over a whole result set and is not checked against the person who asked. The asker can request the export themselves in the SQL Editor.")
+		noAgentAdminMode := middleware.RejectAgentAccounts("Agent accounts cannot use admin mode: it runs statements with the read-write account and is not checked against the person who asked. A DBA has to do this on the platform.")
+		noAgentSensitiveAccess := middleware.RejectAgentAccounts("Agent accounts cannot request sensitive data access: only an asker's own approval lifts masking, and only in a private chat. The asker can request it themselves in the SQL Editor (Sensitive Access).")
+		noAgentScheduledReports := middleware.RejectAgentAccounts("Agent accounts cannot create or change scheduled reports: a report keeps running and sending data with nobody asking. A person with the permission has to set it up on the platform.")
+
 		r.Route("/exports", func(r chi.Router) {
 			r.With(
 				requireAuth,
 				middleware.RequireActiveUser(userRepo),
+				noAgentExport,
 				middleware.InjectPermissions(userRepo),
 				middleware.RequirePermission("sql_editor.export"),
 			).Post("/", exportH.Create)
 			r.With(
 				requireAuth,
 				middleware.RequireActiveUser(userRepo),
+				noAgentExport,
 				middleware.InjectPermissions(userRepo),
 			).Get("/download/{token}", exportH.Download)
 			r.With(
 				requireAuth,
 				middleware.RequireActiveUser(userRepo),
+				noAgentExport,
 				middleware.InjectPermissions(userRepo),
 			).Get("/{id}/download", exportH.DownloadByID)
 		})
@@ -839,9 +848,9 @@ func main() {
 			r.With(requireSQLEditorRead).Get("/constraints", queryH.Constraints)
 			r.With(requireSQLEditorQuery).Post("/", queryH.Execute)
 			r.With(requireSQLEditorQuery).Post("/cancel", queryH.Cancel)
-			r.With(requireSQLEditorAdmin).Post("/admin/activate", queryH.ActivateAdminMode)
-			r.With(requireSQLEditorAdmin).Post("/admin/execute", queryH.ExecuteAdmin)
-			r.With(requireSQLEditorSensitiveApply).Post("/sensitive-access", queryH.CreateSensitiveAccessTicket)
+			r.With(noAgentAdminMode, requireSQLEditorAdmin).Post("/admin/activate", queryH.ActivateAdminMode)
+			r.With(noAgentAdminMode, requireSQLEditorAdmin).Post("/admin/execute", queryH.ExecuteAdmin)
+			r.With(noAgentSensitiveAccess, requireSQLEditorSensitiveApply).Post("/sensitive-access", queryH.CreateSensitiveAccessTicket)
 			r.With(requireSQLEditorQuery).Get("/history", queryH.ListHistory)
 			r.With(requireSQLEditorQuery).Get("/saved-queries", queryH.ListSavedQueries)
 			r.With(requireSQLEditorQuery).Post("/saved-queries", queryH.CreateSavedQuery)
@@ -855,9 +864,9 @@ func main() {
 			r.With(requireScheduledSQLReportsRead).Get("/", scheduledReportH.List)
 			r.With(requireScheduledSQLReportsRead).Get("/connections", scheduledReportH.ListConnections)
 			r.With(requireScheduledSQLReportsRead).Get("/recipients", scheduledReportH.ListRecipients)
-			r.With(requireScheduledSQLReportsWrite).Post("/", scheduledReportH.Create)
+			r.With(noAgentScheduledReports, requireScheduledSQLReportsWrite).Post("/", scheduledReportH.Create)
 			r.With(requireScheduledSQLReportsRead).Get("/{id}", scheduledReportH.Get)
-			r.With(requireScheduledSQLReportsWrite).Patch("/{id}", scheduledReportH.Update)
+			r.With(noAgentScheduledReports, requireScheduledSQLReportsWrite).Patch("/{id}", scheduledReportH.Update)
 			r.With(requireScheduledSQLReportsWrite).Delete("/{id}", scheduledReportH.Delete)
 		})
 

@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -93,6 +94,24 @@ func RequireActiveUser(users *repository.UserRepo) func(http.Handler) http.Handl
 			}
 
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxActiveUser, user)))
+		})
+	}
+}
+
+// RejectAgentAccounts refuses agent accounts on a route, whatever permissions they hold. An agent answers for
+// other people and its queries are checked against whoever asked; a feature that cannot make that check must
+// not be reachable through it. message says why and what to do instead. It must come after RequireActiveUser.
+func RejectAgentAccounts(message string) func(http.Handler) http.Handler {
+	body, _ := json.Marshal(map[string]string{"code": "agent_not_allowed", "error": message})
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if ActiveUserFromCtx(r.Context()).IsAgent() {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write(body)
+				return
+			}
+			next.ServeHTTP(w, r)
 		})
 	}
 }

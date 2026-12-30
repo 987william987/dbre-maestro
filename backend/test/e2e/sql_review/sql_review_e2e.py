@@ -1137,6 +1137,18 @@ def group_f():
           [] if agent_audit.get("requester_name") == asker_name and agent_audit.get("chat_type") == "group" and agent_audit.get("message_id") == "om_e2e" and agent_audit.get("requester_access") is True
           else [f"entries={len(entries)} found={bool(found)} agent={agent_audit}"])
 
+    # G10：不會依提問者檢查的功能，agent 帳號一律不能用，並說明原因與替代做法。匯出會把整份結果交出去、管理員
+    # 模式用讀寫帳號執行、排程報表沒有人問也會持續送資料；敏感資料存取的核准只認提問者本人，agent 申請了也沒用。
+    blocked = {
+        "匯出": call_as(agent_token, "POST", "/exports", {"db_connection_id": connection_id, "sql": "SELECT 1"}),
+        "管理員模式": call_as(agent_token, "POST", "/query/admin/activate", {"db_connection_id": connection_id}),
+        "敏感資料存取申請": call_as(agent_token, "POST", "/query/sensitive-access", {"db_connection_id": connection_id, "sql": "SELECT 1"}),
+        "建立排程報表": call_as(agent_token, "POST", "/scheduled-sql-reports", {"name": "e2e agent report"}),
+    }
+    wrong = [f"{name}: HTTP {st} {str(body)[:120]}" for name, (st, body) in blocked.items()
+             if not (st == 403 and isinstance(body, dict) and body.get("code") == "agent_not_allowed" and "Agent accounts cannot" in body.get("error", ""))]
+    check("G10 agent 帳號不能匯出、用管理員模式、申請敏感資料存取或建立排程報表，並說明原因", wrong)
+
     # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
     # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。
     settings = call("GET", "/settings")[1] or {}
