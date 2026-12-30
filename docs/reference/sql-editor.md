@@ -111,7 +111,7 @@ SQL Editor 查詢受三層限制：
 
 ### 每人查詢限流
 
-`/api/query` 另外限制每位使用者同時執行數（`sql_editor_max_concurrent_queries_per_user`，預設 2）與每分鐘查詢數（`sql_editor_queries_per_minute_per_user`，預設 10），超過回 `429` 並記錄 `query_blocked` audit。詳見 [settings.md](settings.md#sql-editor-每人查詢限流)。
+`/api/query` 另外限制每位使用者同時執行數（`sql_editor_max_concurrent_queries_per_user`，預設 2）與每分鐘查詢數（`sql_editor_queries_per_minute_per_user`，預設 10），超過回 `429` 並記錄 `query_blocked` audit。Agent 帳號改用另一組上限（`sql_editor_max_concurrent_queries_per_agent`、`sql_editor_queries_per_minute_per_agent`），算在 agent 帳號上、所有透過它提問的人共用，訊息會註明。詳見 [settings.md](settings.md#sql-editor-每人查詢限流)。
 
 ## Connection / Pool
 

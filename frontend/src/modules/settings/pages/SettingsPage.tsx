@@ -55,6 +55,8 @@ type SettingsForm = {
   sqlEditorPostgresStatementTimeoutMs: string
   sqlEditorMaxConcurrentQueriesPerUser: string
   sqlEditorQueriesPerMinutePerUser: string
+  sqlEditorMaxConcurrentQueriesPerAgent: string
+  sqlEditorQueriesPerMinutePerAgent: string
   sqlExportAppTimeoutSeconds: string
   sqlExportMySQLMaxExecutionTimeMs: string
   sqlExportPostgresStatementTimeoutMs: string
@@ -592,6 +594,19 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                     label={t('settingsPage.queryExecution.queriesPerMinutePerUser')}
                     value={form.sqlEditorQueriesPerMinutePerUser}
                     onChange={(value) => setForm((current) => current ? { ...current, sqlEditorQueriesPerMinutePerUser: value } : current)}
+                  />
+                </div>
+                <p className="px-4 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.agentRateLimitHelp')}</p>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
+                  <Field
+                    label={t('settingsPage.queryExecution.maxConcurrentPerAgent')}
+                    value={form.sqlEditorMaxConcurrentQueriesPerAgent}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlEditorMaxConcurrentQueriesPerAgent: value } : current)}
+                  />
+                  <Field
+                    label={t('settingsPage.queryExecution.queriesPerMinutePerAgent')}
+                    value={form.sqlEditorQueriesPerMinutePerAgent}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlEditorQueriesPerMinutePerAgent: value } : current)}
                   />
                 </div>
                   </div>
@@ -1460,6 +1475,8 @@ function toForm(settings: PlatformSettings): SettingsForm {
     sqlEditorPostgresStatementTimeoutMs: String(settings.sql_editor_postgres_statement_timeout_ms),
     sqlEditorMaxConcurrentQueriesPerUser: String(settings.sql_editor_max_concurrent_queries_per_user),
     sqlEditorQueriesPerMinutePerUser: String(settings.sql_editor_queries_per_minute_per_user),
+    sqlEditorMaxConcurrentQueriesPerAgent: String(settings.sql_editor_max_concurrent_queries_per_agent),
+    sqlEditorQueriesPerMinutePerAgent: String(settings.sql_editor_queries_per_minute_per_agent),
     sqlExportAppTimeoutSeconds: String(settings.sql_export_app_timeout_seconds),
     sqlExportMySQLMaxExecutionTimeMs: String(settings.sql_export_mysql_max_execution_time_ms),
     sqlExportPostgresStatementTimeoutMs: String(settings.sql_export_postgres_statement_timeout_ms),
@@ -1546,6 +1563,8 @@ function toPayload(
     sql_editor_postgres_statement_timeout_ms: parsePositiveInt(form.sqlEditorPostgresStatementTimeoutMs, 25000),
     sql_editor_max_concurrent_queries_per_user: parsePositiveInt(form.sqlEditorMaxConcurrentQueriesPerUser, 2),
     sql_editor_queries_per_minute_per_user: parsePositiveInt(form.sqlEditorQueriesPerMinutePerUser, 10),
+    sql_editor_max_concurrent_queries_per_agent: parsePositiveInt(form.sqlEditorMaxConcurrentQueriesPerAgent, 2),
+    sql_editor_queries_per_minute_per_agent: parsePositiveInt(form.sqlEditorQueriesPerMinutePerAgent, 10),
     sql_export_app_timeout_seconds: parsePositiveInt(form.sqlExportAppTimeoutSeconds, 30),
     sql_export_mysql_max_execution_time_ms: parsePositiveInt(form.sqlExportMySQLMaxExecutionTimeMs, 25000),
     sql_export_postgres_statement_timeout_ms: parsePositiveInt(form.sqlExportPostgresStatementTimeoutMs, 25000),

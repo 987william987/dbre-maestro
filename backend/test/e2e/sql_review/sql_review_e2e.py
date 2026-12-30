@@ -1167,6 +1167,29 @@ def group_f():
     check("G11 agent 可查詢替提問者能查什麼：列出公共範圍與提問者的權限；沒帶提問者只有公共範圍；一般使用者不能用",
           [] if ok else [f"asker HTTP {a_s} {str(a_b)[:260]}; none HTTP {n_s} public={n_t('public')} requester={n_t('requester')} codes={codes(n_b)}; user HTTP {u_s} {str(u_b)[:120]}"])
 
+    # G12：agent 帳號有自己的查詢上限，和每人的上限分開設定。一個 agent 替很多人查，上限算在 agent 帳號上、大家共用，
+    # 所以要能單獨調整；調低 agent 的上限不能影響一般使用者。測完把設定還原。
+    original = call("GET", "/settings")[1] or {}
+    agent_keys = ("sql_editor_max_concurrent_queries_per_agent", "sql_editor_queries_per_minute_per_agent")
+    has_fields = all(isinstance(original.get(k), int) and original[k] > 0 for k in agent_keys)
+    lowered = dict(original, sql_editor_queries_per_minute_per_agent=1)
+    ps1, pb1 = call("PATCH", "/settings", lowered)
+    try:
+        # 還不認得這兩個欄位的舊版前端存檔時不會帶上它們：要保留原值，不能讓存檔失敗。
+        without = {k: v for k, v in lowered.items() if k not in agent_keys}
+        ps2, pb2 = call("PATCH", "/settings", without)
+        kept = (call("GET", "/settings")[1] or {}).get("sql_editor_queries_per_minute_per_agent")
+        rs, rb = ask("SELECT id FROM t_part LIMIT 1")
+        us, ub = call_as(asker_token, "POST", "/query", {"db_connection_id": connection_id, "database": DB, "sql": "SELECT id FROM t_small LIMIT 1"})
+    finally:
+        rs2, rb2 = call("PATCH", "/settings", original)
+    restored = call("GET", "/settings")[1] or {}
+    ok = (has_fields and ps1 == 200 and ps2 == 200 and kept == 1
+          and rs == 429 and isinstance(rb, dict) and "this agent account" in rb.get("error", "") and "1 queries per minute" in rb.get("error", "")
+          and us == 200 and rs2 == 200 and all(restored.get(k) == original.get(k) for k in agent_keys))
+    check("G12 agent 的查詢上限可單獨設定：調低後 agent 被限流並說明是共用的上限，一般使用者不受影響，舊版存檔保留原值",
+          [] if ok else [f"fields={has_fields} patch HTTP {ps1} {str(pb1)[:120]}; without HTTP {ps2} {str(pb2)[:120]} kept={kept}; agent HTTP {rs} {str(rb)[:160]}; user HTTP {us} {str(ub)[:100]}; restore HTTP {rs2} {str(rb2)[:120]}"])
+
     # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
     # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。
     settings = call("GET", "/settings")[1] or {}

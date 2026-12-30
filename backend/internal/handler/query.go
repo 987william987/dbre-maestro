@@ -401,9 +401,17 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "could not identify who the agent is asking for; try again shortly")
 		return
 	}
-	release, blockReason, blockMessage := h.queryLimiter.admit(userID, h.loadSQLEditorQueryLimits(r.Context()), time.Now())
+	// Agent accounts have limits of their own: one agent serves many people, so it usually needs more room
+	// than a person, and an admin can tune it without changing what people get.
+	release, blockReason, blockMessage := h.queryLimiter.admit(userID, h.loadSQLEditorQueryLimits(r.Context(), agentReq != nil), time.Now())
 	if blockReason != "" {
-		h.auditBlockedQuery(r, userID, req.DBConnectionID, req.SQL, blockReason, nil)
+		var blockedFor map[string]any
+		if agentReq != nil {
+			asker := agentReq.auditDetails(agentAccess{})
+			delete(asker, "requester_access") // no query ran, so nothing was decided about the asker
+			blockedFor = map[string]any{"agent": asker}
+		}
+		h.auditBlockedQuery(r, userID, req.DBConnectionID, req.SQL, blockReason, blockedFor)
 		jsonErr(w, http.StatusTooManyRequests, blockMessage)
 		return
 	}

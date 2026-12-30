@@ -95,6 +95,8 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     sql_editor_postgres_statement_timeout_ms: 25000,
     sql_editor_max_concurrent_queries_per_user: 2,
     sql_editor_queries_per_minute_per_user: 10,
+    sql_editor_max_concurrent_queries_per_agent: 2,
+    sql_editor_queries_per_minute_per_agent: 10,
     sql_export_app_timeout_seconds: 120,
     sql_export_mysql_max_execution_time_ms: 90000,
     sql_export_postgres_statement_timeout_ms: 90000,
@@ -219,6 +221,8 @@ describe('SettingsPage', () => {
       sql_editor_postgres_statement_timeout_ms: 25000,
       sql_editor_max_concurrent_queries_per_user: 2,
       sql_editor_queries_per_minute_per_user: 10,
+      sql_editor_max_concurrent_queries_per_agent: 2,
+      sql_editor_queries_per_minute_per_agent: 10,
       sql_export_app_timeout_seconds: 120,
       sql_export_mysql_max_execution_time_ms: 90000,
       sql_export_postgres_statement_timeout_ms: 90000,
@@ -255,6 +259,26 @@ describe('SettingsPage', () => {
 
   // The per-user query limits are what stop a bot from saturating a prod replica with
   // short heavy queries; if the form dropped them, the backend would reject every save.
+  // One agent account answers for many people, so its limits are set apart from a person's: raising them must
+  // not raise what each person gets, and the other way round.
+  it('query execution 可單獨調整 agent 帳號的查詢上限，不影響每人的上限', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings()
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue(settings)
+    mockSettingsDependencies()
+    renderSettingsPageSection('query-execution')
+    fireEvent.change(await screen.findByLabelText('每個 agent 同時執行查詢上限'), { target: { value: '8' } })
+    fireEvent.change(screen.getByLabelText('每個 agent 每分鐘查詢上限'), { target: { value: '60' } })
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      sql_editor_max_concurrent_queries_per_user: 2,
+      sql_editor_queries_per_minute_per_user: 10,
+      sql_editor_max_concurrent_queries_per_agent: 8,
+      sql_editor_queries_per_minute_per_agent: 60,
+    })))
+  })
+
   it('query execution 可調整 SQL Editor 每人併發與每分鐘查詢上限', async () => {
     await i18n.changeLanguage('zh-TW')
     const settings = makeSettings()
@@ -268,6 +292,8 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
       sql_editor_max_concurrent_queries_per_user: 1,
       sql_editor_queries_per_minute_per_user: 5,
+      sql_editor_max_concurrent_queries_per_agent: 2,
+      sql_editor_queries_per_minute_per_agent: 10,
     })))
   })
 
@@ -464,6 +490,8 @@ describe('SettingsPage', () => {
       sql_editor_postgres_statement_timeout_ms: 25000,
       sql_editor_max_concurrent_queries_per_user: 2,
       sql_editor_queries_per_minute_per_user: 10,
+      sql_editor_max_concurrent_queries_per_agent: 2,
+      sql_editor_queries_per_minute_per_agent: 10,
       sql_export_app_timeout_seconds: 120,
       sql_export_mysql_max_execution_time_ms: 90000,
       sql_export_postgres_statement_timeout_ms: 90000,
@@ -763,7 +791,7 @@ describe('SettingsPage', () => {
 
     const blockOf = (title: string) => screen.getByText(title).closest('section') as HTMLElement
     const editor = blockOf(await screen.findByText('SQL Editor').then((node) => node.textContent as string))
-    for (const part of ['Query timeout', 'Per-user query limits', 'Administrator console timeout', 'Export timeout']) {
+    for (const part of ['Query timeout', 'Query limits', 'Administrator console timeout', 'Export timeout']) {
       expect(within(editor).getByText(part)).toBeInTheDocument()
     }
     const tickets = blockOf('Ticket Execution')
