@@ -1,5 +1,5 @@
 // Takes the documentation screenshots from the demo stack (compose.yml + seed.py).
-// Usage: node capture.mjs [name-filter] [zh-TW|en]
+// Usage: node capture.mjs [name-filter[,name-filter...]] [zh-TW|en]
 import { chromium } from 'playwright-core'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -11,7 +11,8 @@ const BASE = process.env.DEMO_WEB ?? 'http://localhost:15173'
 const OUT = join(here, '../../docs/assets/screenshots')
 const PASSWORD = 'Demo-Screenshots-1!'
 const state = JSON.parse(readFileSync(join(here, '.seed-state.json'), 'utf8'))
-const filter = process.argv[2] ?? ''
+// Several screens can be named at once, so one run (and one sign-in per user) retakes all of them.
+const filters = (process.argv[2] ?? '').split(',').filter(Boolean)
 const onlyLocale = process.argv[3] ?? ''
 const VIEWPORT = { width: 1440, height: 900 }
 
@@ -70,7 +71,7 @@ const LABEL = {
   targetDatabase: /目標資料庫|target database/i,
   sqlReview: /SQL 審查|SQL Review/i,
   assetSelector: /資產選擇器|Asset Selector/i,
-  showFullMessage: /顯示完整訊息|Show full message/i,
+  showFullMessage: /顯示完整審查訊息|Show full review messages/i,
   executeTicket: /^(整單執行|Execute ticket)$/i,
   warmUp: /預熱並估算|Warm up and estimate/i,
   adminMode: /^(管理員模式|Admin mode)$/i,
@@ -162,7 +163,8 @@ async function openTicket(page, ticketNo) {
 async function showExecutionModes(page) {
   await openTicket(page, state.tickets.ddl_plan)
   await page.getByRole('button', { name: /語句 2 執行方式|Statement 2 execution mode/ }).waitFor({ timeout: 30000 })
-  const more = page.locator('button[aria-expanded="false"]').filter({ hasText: LABEL.showFullMessage })
+  // The control is an arrow beside the first line; its name changes once the messages are unfolded.
+  const more = page.getByRole('button', { name: LABEL.showFullMessage })
   while (await more.count()) await more.first().click()
   await page.evaluate(() => {
     for (const table of document.querySelectorAll('table')) table.parentElement.scrollLeft = table.scrollWidth
@@ -210,7 +212,7 @@ const SCREENS = [
   { name: '01-dashboard', user: 'ben.lin', open: async (page) => { await page.goto(`${BASE}/dashboard`) } },
   {
     // A developer fills in a DDL ticket and runs the SQL review before submitting.
-    name: '02-submit-ticket', user: 'ben.lin', height: 1500,
+    name: '02-submit-ticket', user: 'ben.lin', height: 1370,
     open: async (page) => {
       await page.goto(`${BASE}/tickets/new`)
       await page.locator('main input').nth(0).fill('Add a delivery window to orders')
@@ -225,14 +227,14 @@ const SCREENS = [
   },
   {
     // The data owner opens a ticket that waits for approval.
-    name: '03-review-ticket', user: 'olivia.wang', height: 960,
+    name: '03-review-ticket', user: 'olivia.wang', height: 845,
     open: async (page) => {
       await page.goto(`${BASE}/tickets/${state.tickets.dml_pending_review}`)
       await page.getByText(state.tickets.dml_pending_review).first().waitFor({ timeout: 30000 })
     },
   },
   {
-    name: '04-ticket-detail', user: 'alice.chen', height: 940,
+    name: '04-ticket-detail', user: 'alice.chen', height: 700,
     open: async (page) => {
       await page.goto(`${BASE}/tickets/${state.tickets.ddl_completed}`)
       await page.getByText(state.tickets.ddl_completed).first().waitFor({ timeout: 30000 })
@@ -251,17 +253,17 @@ const SCREENS = [
     },
   },
   { name: '06-db-metadata', user: 'alice.chen', open: async (page) => { await page.goto(`${BASE}/db-metadata/objects`) } },
-  { name: '07-slow-queries', user: 'alice.chen', height: 1500, open: async (page) => { await page.goto(`${BASE}/dba-tools/slow-queries`) } },
-  { name: '08-db-connections', user: 'demo.admin', height: 620, open: async (page) => { await page.goto(`${BASE}/db-connections`) } },
+  { name: '07-slow-queries', user: 'alice.chen', height: 1100, open: async (page) => { await page.goto(`${BASE}/dba-tools/slow-queries`) } },
+  { name: '08-db-connections', user: 'demo.admin', height: 395, open: async (page) => { await page.goto(`${BASE}/db-connections`) } },
   { name: '09-sql-review-rules', user: 'demo.admin', height: 1100, open: async (page) => { await page.goto(`${BASE}/sql-review-rules/mysql`) } },
   {
     // The DBA opens an approved DDL ticket: each statement has its own execution mode, next to what the review found.
-    name: '10-execution-plan', user: 'alice.chen', width: 1830, height: 1110, keepScroll: true,
+    name: '10-execution-plan', user: 'alice.chen', width: 1830, height: 840, keepScroll: true,
     open: async (page) => { await showExecutionModes(page) },
   },
   {
     // The DBA changes how one statement will run.
-    name: '11-execution-mode-select', user: 'alice.chen', width: 1830, height: 1110, keepScroll: true,
+    name: '11-execution-mode-select', user: 'alice.chen', width: 1830, height: 840, keepScroll: true,
     open: async (page) => {
       await showExecutionModes(page)
       await page.getByRole('button', { name: /語句 2 執行方式|Statement 2 execution mode/ }).click()
@@ -270,7 +272,7 @@ const SCREENS = [
   },
   {
     // The gh-ost settings of one statement.
-    name: '12-online-ddl-parameters', user: 'alice.chen', width: 1830, height: 1110, keepScroll: true,
+    name: '12-online-ddl-parameters', user: 'alice.chen', width: 1830, height: 840, keepScroll: true,
     open: async (page) => {
       await showExecutionModes(page)
       await page.getByRole('button', { name: /設定語句 2 gh-ost|Configure statement 2 gh-ost/ }).click()
@@ -280,7 +282,7 @@ const SCREENS = [
   {
     // Before executing: who holds metadata locks or long transactions, and how long ADD COLUMN would block.
     // The dialog is only opened; the ticket is not executed.
-    name: '13-ddl-precheck', user: 'alice.chen', height: 1010,
+    name: '13-ddl-precheck', user: 'alice.chen', height: 895,
     open: async (page) => {
       await openTicket(page, state.tickets.ddl_plan)
       await page.getByRole('button', { name: LABEL.executeTicket }).click()
@@ -321,7 +323,7 @@ const SCREENS = [
   },
   {
     // The security reviewer sees the request: which masked columns, for how long, and why.
-    name: '18-sensitive-access-ticket', user: 'sam.wu', height: 1320,
+    name: '18-sensitive-access-ticket', user: 'sam.wu', height: 1300,
     open: async (page) => { await openTicket(page, state.tickets.sensitive_access) },
   },
   {
@@ -411,7 +413,7 @@ const SCREENS = [
   },
   {
     // The developer's approved export request, with the download action.
-    name: '26-export-ticket', user: 'ben.lin', height: 1140,
+    name: '26-export-ticket', user: 'ben.lin', height: 1075,
     open: async (page) => { await openTicket(page, state.tickets.export) },
   },
   {
@@ -475,7 +477,7 @@ try {
   for (const run of RUNS) {
     if (onlyLocale && run.locale !== onlyLocale) continue
     for (const screen of run.screens) {
-      if (filter && !screen.name.includes(filter)) continue
+      if (filters.length && !filters.some((filter) => screen.name.includes(filter))) continue
       // A new page per screen keeps one screen's state (open menus, scroll position) out of the next.
       const context = await session(browser, { user: screen.user, locale: run.locale, mode: run.mode })
       const page = await context.newPage()
