@@ -8,12 +8,13 @@ import { Prec } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
 import { format as formatSQL, type SqlLanguage } from 'sql-formatter'
 import {
+  ChevronDown,
+  ChevronRight,
   Database,
   Download,
-  Filter,
   FileClock,
+  Filter,
   Folder,
-  FolderTree,
   History,
   Layers3,
   Play,
@@ -25,8 +26,8 @@ import {
   StarOff,
   Table2,
   Trash2,
-  X,
   Workflow,
+  X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/shared/api/client'
@@ -178,6 +179,8 @@ const HISTORY_LIMIT = 20
 const SAVED_QUERY_LIMIT = 20
 const SAVED_QUERY_LABEL_MAX_LENGTH = 255
 const MAX_EDITOR_TABS = 10
+// More accessible connections than this and the connection list opens with its groups collapsed.
+const CONNECTION_GROUP_COLLAPSE_THRESHOLD = 30
 const SEARCH_INDEX_MIN_KEYWORD_LENGTH = 3
 const EDITOR_BASE_VISIBLE_LINES = 12
 const EDITOR_MAX_HEIGHT = 840
@@ -1245,6 +1248,8 @@ export function SQLEditorPage() {
   const { user } = useAuth()
   const { pushToast } = useToast()
   const [copiedIndicator, setCopiedIndicator] = useState<{ x: number; y: number } | null>(null)
+  // Which connection groups the person opened or closed by hand; the rest follow the default below.
+  const [connectionGroupToggles, setConnectionGroupToggles] = useState<Record<string, boolean>>({})
   const copiedIndicatorTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const showCopiedIndicator = useCallback((x: number, y: number) => {
     if (copiedIndicatorTimeoutRef.current !== null) {
@@ -1576,6 +1581,87 @@ export function SQLEditorPage() {
         connections: [...groupConnections].sort((left, right) => left.name.localeCompare(right.name)),
       }))
   }, [filteredConnections])
+  // With many connections the list opens as a few group headings instead of one long column; a search
+  // opens every group so its matches show. Nothing is hidden: every connection stays one click away.
+  const connectionGroupsCollapsedByDefault = accessibleConnections.length > CONNECTION_GROUP_COLLAPSE_THRESHOLD && !activeAssetPickerSearch.trim()
+  const isConnectionGroupCollapsed = (dbType: string) => connectionGroupToggles[dbType] ?? connectionGroupsCollapsedByDefault
+  const renderConnectionPicker = () => (
+    <>
+                  <div className="flex items-center rounded-lg border border-border bg-panel px-2 transition focus-within:border-border-strong">
+                    <div className="min-w-0 flex-1">
+                      <SearchInput
+                        aria-label={t('sqlEditorPage.assetPickerSearch')}
+                        value={activeAssetPickerSearch}
+                        onChange={(event) => updateActiveTab({ assetPickerSearch: event.target.value })}
+                        placeholder={t('sqlEditorPage.searchAssets')}
+                        wrapperClassName="h-8 rounded-none border-0 bg-transparent px-0 shadow-none focus-within:border-transparent"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t('sqlEditorPage.reloadInstances')}
+                      title={t('sqlEditorPage.reloadInstances')}
+                      onClick={() => void handleReloadConnections()}
+                      disabled={!canQuery || connectionsLoading}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-panel-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${connectionsLoading ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
+                  <div className="mt-3 max-h-[440px] overflow-auto">
+                    {filteredConnections.length === 0 ? (
+                      <p className="px-1 py-2 text-[12px] text-muted">{t('sqlEditorPage.noMatchingAssets')}</p>
+                    ) : (
+                      <div>
+                        {groupedAssetPickerConnections.map((group) => (
+                          <div key={group.dbType} className="border-t border-border first:border-t-0">
+                            <button
+                              type="button"
+                              aria-expanded={!isConnectionGroupCollapsed(group.dbType)}
+                              onClick={() => setConnectionGroupToggles((current) => ({ ...current, [group.dbType]: !isConnectionGroupCollapsed(group.dbType) }))}
+                              className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-2 text-left text-[12px] font-medium text-muted hover:bg-panel-soft hover:text-ink"
+                            >
+                              {isConnectionGroupCollapsed(group.dbType) ? <ChevronRight className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+                              <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                              <span className="tabular-nums text-faint">{group.connections.length}</span>
+                            </button>
+                            {isConnectionGroupCollapsed(group.dbType) ? null : (
+                            <div className="grid gap-1 pb-2">
+                              {group.connections.map((connection) => {
+                                const selected = activeConnection?.id === connection.id
+                                return (
+                                  <button
+                                    key={connection.id}
+                                    type="button"
+                                    onClick={(event) => {
+                                      const x = event.clientX
+                                      const y = event.clientY
+                                      void copyToClipboard(connection.name).then((copied) => {
+                                        if (copied) {
+                                          showCopiedIndicator(x, y)
+                                        }
+                                      })
+                                      handleSelectConnection(connection)
+                                    }}
+                                    className={`flex w-full items-center rounded-md px-2.5 py-2 text-left text-[12px] ${
+                                      selected
+                                        ? 'bg-panel-soft text-ink ring-1 ring-border'
+                                        : 'text-ink hover:bg-panel-soft'
+                                    }`}
+                                  >
+                                    <span className="min-w-0 flex-1 break-words font-medium leading-5" title={connection.name}>{connection.name}</span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+    </>
+  )
   const activeTabRunning = activeTab ? runningTabIDs.includes(activeTab.id) : false
   const activeAdminMode = adminMode?.tabID === activeTab?.id ? adminMode : null
   const activeTabCanStop = activeTabRunning && activeConnection?.db_type !== 'redis'
@@ -2970,7 +3056,7 @@ export function SQLEditorPage() {
     }
 
     return () => observer.disconnect()
-  }, [activeResultView, activeTab?.id, activeTab?.result, activeResultPage, activeVisibleColumnIndexes])
+  }, [activeResultView, activeTab?.id, activeTab?.result, activeResultPage, activeVisibleColumnIndexes, activeConnection?.id])
 
   useLayoutEffect(() => {
     const profile = formatProfileRef.current
@@ -3105,93 +3191,37 @@ export function SQLEditorPage() {
                 <button
                   type="button"
                   aria-label={t('sqlEditorPage.assetSelector')}
+                  aria-expanded={activeAssetPickerOpen}
                   onClick={() => updateActiveTab({ assetPickerOpen: !activeAssetPickerOpen })}
-                  className="group flex min-h-10 w-full items-center gap-2 rounded-lg px-1 py-1 text-left text-[12px] text-ink transition hover:bg-panel-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+                  // Before a connection is chosen this is the only control in the column, drawn as the
+                  // dropdown it is (border and chevron), so it reads as the place to start.
+                  className={cn(
+                    'group flex min-h-10 w-full items-center gap-2 rounded-lg border px-2 py-1 text-left text-[12px] text-ink transition hover:bg-panel-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
+                    activeConnection ? 'border-border' : 'border-border-strong bg-panel shadow-soft',
+                  )}
                 >
-                  <FolderTree className="h-4 w-4 shrink-0 text-muted" />
-                  <div className="min-w-0 flex-1">
-                    {activeConnection ? (
-                      <div className="min-w-0">
-                        <p className="truncate text-[12px] font-medium leading-5 text-ink" title={activeConnection.name}>{activeConnection.name}</p>
-                        <p className="text-[10px] font-medium uppercase leading-4 tracking-[0.12em] text-muted">
-                          {formatConnectionBadge(activeConnection)}
-                        </p>
-                      </div>
-                    ) : (
-                      <span className="text-[13px] font-medium text-ink">{t('sqlEditorPage.selectAssets')}</span>
-                    )}
-                  </div>
+                  <Database className="h-4 w-4 shrink-0 text-ink" />
+                  {/* One line in both states. The engine is in the tooltip: the list groups connections by engine, and a second line under the name cost a row of the column. */}
+                  <span
+                    className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink"
+                    title={activeConnection ? `${activeConnection.name} · ${formatConnectionBadge(activeConnection)}` : undefined}
+                  >
+                    {activeConnection ? activeConnection.name : t('sqlEditorPage.chooseConnectionTitle')}
+                  </span>
+                  <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted transition-transform', activeAssetPickerOpen && 'rotate-180')} />
                 </button>
 
               {activeAssetPickerOpen ? (
                 <div className="motion-pop absolute -left-3 -right-3 top-[calc(100%+8px)] z-20 rounded-lg border border-border bg-panel p-3 shadow-soft">
-                  <div className="flex items-center rounded-lg border border-border bg-panel px-2 transition focus-within:border-border-strong">
-                    <div className="min-w-0 flex-1">
-                      <SearchInput
-                        aria-label={t('sqlEditorPage.assetPickerSearch')}
-                        value={activeAssetPickerSearch}
-                        onChange={(event) => updateActiveTab({ assetPickerSearch: event.target.value })}
-                        placeholder={t('sqlEditorPage.searchAssets')}
-                        wrapperClassName="h-8 rounded-none border-0 bg-transparent px-0 shadow-none focus-within:border-transparent"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={t('sqlEditorPage.reloadInstances')}
-                      title={t('sqlEditorPage.reloadInstances')}
-                      onClick={() => void handleReloadConnections()}
-                      disabled={!canQuery || connectionsLoading}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-panel-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${connectionsLoading ? 'animate-spin' : ''}`} />
-                    </button>
-                  </div>
-                  <div className="mt-3 max-h-[440px] overflow-auto">
-                    {filteredConnections.length === 0 ? (
-                      <p className="px-1 py-2 text-[12px] text-muted">{t('sqlEditorPage.noMatchingAssets')}</p>
-                    ) : (
-                      <div>
-                        {groupedAssetPickerConnections.map((group) => (
-                          <div key={group.dbType} className="border-t border-border first:border-t-0">
-                            <p className="px-2 pb-1 pt-3 text-[12px] font-medium text-muted first:pt-1">{group.label}</p>
-                            <div className="grid gap-1 pb-2">
-                              {group.connections.map((connection) => {
-                                const selected = activeConnection?.id === connection.id
-                                return (
-                                  <button
-                                    key={connection.id}
-                                    type="button"
-                                    onClick={(event) => {
-                                      const x = event.clientX
-                                      const y = event.clientY
-                                      void copyToClipboard(connection.name).then((copied) => {
-                                        if (copied) {
-                                          showCopiedIndicator(x, y)
-                                        }
-                                      })
-                                      handleSelectConnection(connection)
-                                    }}
-                                    className={`flex w-full items-center rounded-md px-2.5 py-2 text-left text-[12px] ${
-                                      selected
-                                        ? 'bg-panel-soft text-ink ring-1 ring-border'
-                                        : 'text-ink hover:bg-panel-soft'
-                                    }`}
-                                  >
-                                    <span className="min-w-0 flex-1 break-words font-medium leading-5" title={connection.name}>{connection.name}</span>
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  {renderConnectionPicker()}
                 </div>
               ) : null}
               </div>
             </div>
 
+            {!activeConnection ? (
+              <p className="px-4 py-3 text-[12px] leading-5 text-muted">{connectionsLoading ? t('sqlEditorPage.loadingConnections') : t('sqlEditorPage.chooseConnectionHint')}</p>
+            ) : (
             <div className="flex min-h-0 flex-1 flex-col px-3 pt-3 pb-3">
               {activeTab?.metadataError ? <InlineAlert className="mb-2" tone="info">{activeTab.metadataError}</InlineAlert> : null}
               <div className="flex items-center rounded-lg border border-border bg-panel px-2 transition focus-within:border-border-strong">
@@ -3245,6 +3275,7 @@ export function SQLEditorPage() {
                 )}
               </div>
             </div>
+            )}
           </section>
 
           <section className="flex min-h-0 flex-col bg-panel">
@@ -3308,7 +3339,7 @@ export function SQLEditorPage() {
                       type="button"
                       onClick={activeTabCanStop ? handleStopQuery : handleRunQuery}
                       disabled={activeTabRunning ? !activeTabCanStop : (!canQuery || !activeTab.connectionId || !(activeSelectedSQL.trim() || activeTab.sql.trim()))}
-                      title={activeTabCanStop ? t('sqlEditorPage.stopTitle') : undefined}
+                      title={activeTabCanStop ? t('sqlEditorPage.stopTitle') : !activeTab.connectionId ? t('sqlEditorPage.runNeedsConnection') : undefined}
                       className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px] font-bold transition disabled:cursor-not-allowed disabled:bg-border disabled:text-faint ${
                         activeTabCanStop ? 'bg-danger text-white hover:bg-red-700 dark:text-zinc-950' : 'bg-brand text-brand-fg hover:bg-brand/90'
                       }`}

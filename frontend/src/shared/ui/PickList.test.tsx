@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { PickList, type PickListGroup } from '@/modules/users/components/PickList'
+import { PickList, type PickListGroup } from '@/shared/ui/PickList'
 
 // A thousand connections over three engines: the size this list has to stay usable at.
 const engines = ['MySQL', 'PgSQL', 'Redis']
@@ -67,5 +67,24 @@ describe('PickList', () => {
     fireEvent.change(screen.getByLabelText('Search DB connections'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Selected only' }))
     expect(screen.getByText('Nothing is selected yet.')).toBeInTheDocument()
+  })
+
+  // A thousand connections cannot be ticked one at a time. The bulk actions work on what is in view, so a
+  // search for a prefix followed by "select all shown" takes exactly that batch, and never a locked entry.
+  it('selects and clears everything in view at once, leaving locked entries alone', () => {
+    const onToggleMany = vi.fn()
+    renderList({ selected: ['1'], locked: { '2': 'Protected' }, onToggleMany })
+    fireEvent.change(screen.getByLabelText('Search DB connections'), { target: { value: 'mysql-000' } })
+
+    // mysql-0000 .. mysql-0009 are shown: one is already selected, one is locked.
+    fireEvent.click(screen.getByRole('button', { name: 'Select all shown (9)' }))
+    expect(onToggleMany).toHaveBeenLastCalledWith(['0', '3', '4', '5', '6', '7', '8', '9'], true)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear shown (1)' }))
+    expect(onToggleMany).toHaveBeenLastCalledWith(['1'], false)
+  })
+
+  it('offers no bulk actions unless the caller handles them', () => {
+    renderList()
+    expect(screen.queryByRole('button', { name: /Select all shown/ })).not.toBeInTheDocument()
   })
 })

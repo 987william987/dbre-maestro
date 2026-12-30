@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -15,6 +15,8 @@ import type { DBConnection } from '@/shared/types/dbConnection'
 import type { ApprovalPolicy, PlatformSettings, WorkflowRule, WorkflowRulePreview } from '@/shared/types/settings'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
+import { PickList } from '@/shared/ui/PickList'
+import type { PickListGroup } from '@/shared/ui/PickList'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { Switch } from '@/shared/ui/Switch'
 import { useToast } from '@/shared/ui/ToastContext'
@@ -122,6 +124,13 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
   const locked = (key: string) => settings?.env_locked_fields?.includes(key) ?? false
   const [form, setForm] = useState<SettingsForm | null>(null)
   const [connections, setConnections] = useState<Array<Pick<DBConnection, 'id' | 'name' | 'db_type' | 'host' | 'port'>>>([])
+  // The connections a scan can include, grouped by engine for the pick lists. Account scans read native
+  // accounts and grants, which only MySQL and PostgreSQL have.
+  const objectScanGroups = useMemo(() => connectionPickGroups(connections), [connections])
+  const accountScanGroups = useMemo(
+    () => connectionPickGroups(connections.filter((connection) => connection.db_type === 'mysql' || connection.db_type === 'postgres')),
+    [connections],
+  )
   const [authGroups, setAuthGroups] = useState<AuthGroupSummary[]>([])
   const [users, setUsers] = useState<Array<{ id: number; username: string }>>([])
   const [loading, setLoading] = useState(true)
@@ -535,109 +544,236 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             </div>
           </section>
 
+          {/* One block per feature: everything about the SQL Editor together, everything about how tickets
+              run together. They used to be nine separate blocks in the order they were added, with the
+              editor's four spread across the page. */}
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
-            <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.editorTitle')}</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.editorHelp')}</p>
+            <div className="rounded-t-xl border-b border-border/80 bg-panel-soft/60 px-4 py-3">
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.groupEditorTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.groupEditorHelp')}</p>
             </div>
-            <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
-              <Field
-                label={t('settingsPage.queryExecution.appTimeout')}
-                value={form.sqlEditorAppTimeoutSeconds}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlEditorAppTimeoutSeconds: value } : current)}
-              />
-              <Field
-                label={t('settingsPage.queryExecution.mysqlTimeout')}
-                value={form.sqlEditorMySQLMaxExecutionTimeMs}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlEditorMySQLMaxExecutionTimeMs: value } : current)}
-              />
-              <Field
-                label={t('settingsPage.queryExecution.postgresTimeout')}
-                value={form.sqlEditorPostgresStatementTimeoutMs}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlEditorPostgresStatementTimeoutMs: value } : current)}
-              />
+            <div className="divide-y divide-border/80">
+              <div>
+                <div className="px-4 pt-4">
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.queryExecution.editorTitle')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.editorHelp')}</p>
+                </div>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
+                  <Field
+                    label={t('settingsPage.queryExecution.appTimeout')}
+                    value={form.sqlEditorAppTimeoutSeconds}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlEditorAppTimeoutSeconds: value } : current)}
+                  />
+                  <Field
+                    label={t('settingsPage.queryExecution.mysqlTimeout')}
+                    value={form.sqlEditorMySQLMaxExecutionTimeMs}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlEditorMySQLMaxExecutionTimeMs: value } : current)}
+                  />
+                  <Field
+                    label={t('settingsPage.queryExecution.postgresTimeout')}
+                    value={form.sqlEditorPostgresStatementTimeoutMs}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlEditorPostgresStatementTimeoutMs: value } : current)}
+                  />
+                </div>
+                  </div>
+              <div>
+                <div className="px-4 pt-4">
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.queryExecution.rateLimitTitle')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.rateLimitHelp')}</p>
+                </div>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
+                  <Field
+                    label={t('settingsPage.queryExecution.maxConcurrentPerUser')}
+                    value={form.sqlEditorMaxConcurrentQueriesPerUser}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlEditorMaxConcurrentQueriesPerUser: value } : current)}
+                  />
+                  <Field
+                    label={t('settingsPage.queryExecution.queriesPerMinutePerUser')}
+                    value={form.sqlEditorQueriesPerMinutePerUser}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlEditorQueriesPerMinutePerUser: value } : current)}
+                  />
+                </div>
+                  </div>
+              <div>
+                <div className="px-4 pt-4">
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.queryExecution.adminTitle')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.adminHelp')}</p>
+                </div>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
+                  <Field
+                    label={t('settingsPage.queryExecution.adminTimeout')}
+                    value={form.sqlEditorAdminAppTimeoutSeconds}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlEditorAdminAppTimeoutSeconds: value } : current)}
+                  />
+                </div>
+                  </div>
+              <div>
+                <div className="px-4 pt-4">
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.queryExecution.exportTitle')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.exportHelp')}</p>
+                </div>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
+                  <Field
+                    label={t('settingsPage.queryExecution.appTimeout')}
+                    value={form.sqlExportAppTimeoutSeconds}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlExportAppTimeoutSeconds: value } : current)}
+                  />
+                  <Field
+                    label={t('settingsPage.queryExecution.mysqlTimeout')}
+                    value={form.sqlExportMySQLMaxExecutionTimeMs}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlExportMySQLMaxExecutionTimeMs: value } : current)}
+                  />
+                  <Field
+                    label={t('settingsPage.queryExecution.postgresTimeout')}
+                    value={form.sqlExportPostgresStatementTimeoutMs}
+                    onChange={(value) => setForm((current) => current ? { ...current, sqlExportPostgresStatementTimeoutMs: value } : current)}
+                  />
+                </div>
+                  </div>
             </div>
           </section>
 
           <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
-            <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.rateLimitTitle')}</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.rateLimitHelp')}</p>
+            <div className="rounded-t-xl border-b border-border/80 bg-panel-soft/60 px-4 py-3">
+              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.groupTicketsTitle')}</p>
+              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.groupTicketsHelp')}</p>
             </div>
-            <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
-              <Field
-                label={t('settingsPage.queryExecution.maxConcurrentPerUser')}
-                value={form.sqlEditorMaxConcurrentQueriesPerUser}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlEditorMaxConcurrentQueriesPerUser: value } : current)}
-              />
-              <Field
-                label={t('settingsPage.queryExecution.queriesPerMinutePerUser')}
-                value={form.sqlEditorQueriesPerMinutePerUser}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlEditorQueriesPerMinutePerUser: value } : current)}
-              />
-            </div>
-          </section>
-
-          <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
-            <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.onlineDDLTitle')}</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.onlineDDLHelp')}</p>
-            </div>
-            <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
-              {([
-                ['gh-ost', form.ddlGhostEnabled] as const,
-                ['pt-osc', form.ddlPTOSCEnabled] as const,
-              ]).map(([mode, checked]) => {
-                const readiness = settings?.online_ddl_tools?.[mode]
-                const label = t('settingsPage.queryExecution.enableOnlineDDL', { mode })
-                return (
-                  <div key={mode} className="rounded-lg border border-border bg-panel-soft px-4 py-3">
+            <div className="divide-y divide-border/80">
+              <div>
+                <div className="px-4 pt-4">
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.queryExecution.changePlanTitle')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.changePlanHelp')}</p>
+                </div>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
+                  <div className="rounded-lg border border-border bg-panel-soft px-4 py-3">
                     <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
                       <Switch
-                        ariaLabel={label}
-                        checked={checked}
-                        onChange={(enabled) => setForm((current) => current ? {
-                          ...current,
-                          ...(mode === 'gh-ost' ? { ddlGhostEnabled: enabled } : { ddlPTOSCEnabled: enabled }),
-                        } : current)}
+                        ariaLabel={t('settingsPage.queryExecution.enableChangePlanCreation')}
+                        checked={form.changePlanCreationEnabled}
+                        onChange={(enabled) => setForm((current) => current ? { ...current, changePlanCreationEnabled: enabled } : current)}
                       />
-                      {label}
+                      {t('settingsPage.queryExecution.enableChangePlanCreation')}
                     </label>
-                    <p className={`mt-2 text-[12px] ${readiness?.available ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>
-                      {readiness?.available
-                        ? t('settingsPage.queryExecution.ready', { version: readiness.version ? ` · ${readiness.version}` : '' })
-                        : t('settingsPage.queryExecution.binaryUnavailable')}
-                    </p>
                   </div>
-                )
-              })}
-            </div>
-          </section>
-
-          <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
-            <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.nativeDDLLockWaitTitle')}</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.nativeDDLLockWaitHelp')}</p>
-            </div>
-            <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
-              <Field
-                type="number"
-                label={t('settingsPage.queryExecution.nativeDDLLockWaitTimeout')}
-                value={form.ddlNativeLockWaitTimeoutSeconds}
-                onChange={(value) => setForm((current) => current ? { ...current, ddlNativeLockWaitTimeoutSeconds: value } : current)}
-              />
-              <Field
-                type="number"
-                label={t('settingsPage.queryExecution.nativeDDLLockWaitMaxRetries')}
-                value={form.ddlNativeLockWaitMaxRetries}
-                onChange={(value) => setForm((current) => current ? { ...current, ddlNativeLockWaitMaxRetries: value } : current)}
-              />
-              <Field
-                type="number"
-                label={t('settingsPage.queryExecution.nativeDDLPrecheckLongTrx')}
-                value={form.ddlNativePrecheckLongTrxSeconds}
-                onChange={(value) => setForm((current) => current ? { ...current, ddlNativePrecheckLongTrxSeconds: value } : current)}
-              />
+                </div>
+                  </div>
+              <div>
+                <div className="px-4 pt-4">
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.queryExecution.onlineDDLTitle')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.onlineDDLHelp')}</p>
+                </div>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
+                  {([
+                    ['gh-ost', form.ddlGhostEnabled] as const,
+                    ['pt-osc', form.ddlPTOSCEnabled] as const,
+                  ]).map(([mode, checked]) => {
+                    const readiness = settings?.online_ddl_tools?.[mode]
+                    const label = t('settingsPage.queryExecution.enableOnlineDDL', { mode })
+                    return (
+                      <div key={mode} className="rounded-lg border border-border bg-panel-soft px-4 py-3">
+                        <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
+                          <Switch
+                            ariaLabel={label}
+                            checked={checked}
+                            onChange={(enabled) => setForm((current) => current ? {
+                              ...current,
+                              ...(mode === 'gh-ost' ? { ddlGhostEnabled: enabled } : { ddlPTOSCEnabled: enabled }),
+                            } : current)}
+                          />
+                          {label}
+                        </label>
+                        <p className={`mt-2 text-[12px] ${readiness?.available ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>
+                          {readiness?.available
+                            ? t('settingsPage.queryExecution.ready', { version: readiness.version ? ` · ${readiness.version}` : '' })
+                            : t('settingsPage.queryExecution.binaryUnavailable')}
+                        </p>
+                      </div>
+                    )
+                  })}
+                </div>
+                  </div>
+              <div>
+                <div className="px-4 pt-4">
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.queryExecution.nativeDDLLockWaitTitle')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.nativeDDLLockWaitHelp')}</p>
+                </div>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
+                  <Field
+                    type="number"
+                    label={t('settingsPage.queryExecution.nativeDDLLockWaitTimeout')}
+                    value={form.ddlNativeLockWaitTimeoutSeconds}
+                    onChange={(value) => setForm((current) => current ? { ...current, ddlNativeLockWaitTimeoutSeconds: value } : current)}
+                  />
+                  <Field
+                    type="number"
+                    label={t('settingsPage.queryExecution.nativeDDLLockWaitMaxRetries')}
+                    value={form.ddlNativeLockWaitMaxRetries}
+                    onChange={(value) => setForm((current) => current ? { ...current, ddlNativeLockWaitMaxRetries: value } : current)}
+                  />
+                  <Field
+                    type="number"
+                    label={t('settingsPage.queryExecution.nativeDDLPrecheckLongTrx')}
+                    value={form.ddlNativePrecheckLongTrxSeconds}
+                    onChange={(value) => setForm((current) => current ? { ...current, ddlNativePrecheckLongTrxSeconds: value } : current)}
+                  />
+                </div>
+                  </div>
+              <div>
+                <div className="px-4 pt-4">
+                  <p className="text-[13px] font-semibold text-ink">{t('settingsPage.queryExecution.rollbackTitle')}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-muted">
+                    {t('settingsPage.queryExecution.rollbackHelp')}
+                  </p>
+                </div>
+                <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
+                  {/* The switch has a row to itself: beside two labelled fields it sat lower than they did, and the
+                      engine list next to it had no label at all. */}
+                  <label className="flex items-center gap-2 text-[13px] font-medium text-ink md:col-span-3">
+                    <Switch
+                      ariaLabel={t('settingsPage.queryExecution.rollbackEnabled')}
+                      checked={form.mysqlRollbackEnabled}
+                      onChange={(checked) => setForm((current) => current ? { ...current, mysqlRollbackEnabled: checked } : current)}
+                    />
+                    {t('settingsPage.queryExecution.rollbackEnabled')}
+                  </label>
+                  <div className="grid min-w-0 gap-1.5">
+                    <span className="text-[12px] font-medium text-muted">{t('settingsPage.queryExecution.rollbackEngineLabel')}</span>
+                    <DropdownSelect
+                      ariaLabel={t('settingsPage.queryExecution.rollbackEngine')}
+                      value={form.mysqlRollbackEngine}
+                      onChange={(value) =>
+                        setForm((current) =>
+                          current
+                            ? {
+                                ...current,
+                                mysqlRollbackEngine:
+                                  value === 'my2sql' || value === 'prior_backup' || value === 'hybrid' ? value : 'hybrid',
+                              }
+                            : current,
+                        )
+                      }
+                      options={MYSQL_ROLLBACK_ENGINES.map((value) => ({ value, label: t(`settingsPage.queryExecution.rollbackEngines.${value}`) }))}
+                      placeholder={t('settingsPage.queryExecution.rollbackEnginePlaceholder')}
+                    />
+                  </div>
+                  <Field
+                    label={t('settingsPage.queryExecution.my2sqlPath')}
+                    value={form.mysqlRollbackMy2SQLPath}
+                    onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackMy2SQLPath: value } : current)}
+                    placeholder="my2sql"
+                  />
+                  <Field
+                    label={t('settingsPage.queryExecution.generationTimeout')}
+                    value={form.mysqlRollbackGenerationTimeoutSeconds}
+                    onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackGenerationTimeoutSeconds: value } : current)}
+                  />
+                  <Field
+                    label={t('settingsPage.queryExecution.maxRollbackBytes')}
+                    value={form.mysqlRollbackMaxSQLBytes}
+                    onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackMaxSQLBytes: value } : current)}
+                  />
+                </div>
+                  </div>
             </div>
           </section>
 
@@ -665,117 +801,6 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
             </div>
           </section>
 
-          <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
-            <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.changePlanTitle')}</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.changePlanHelp')}</p>
-            </div>
-            <div className="grid gap-4 px-4 py-4 md:grid-cols-2">
-              <div className="rounded-lg border border-border bg-panel-soft px-4 py-3">
-                <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
-                  <Switch
-                    ariaLabel={t('settingsPage.queryExecution.enableChangePlanCreation')}
-                    checked={form.changePlanCreationEnabled}
-                    onChange={(enabled) => setForm((current) => current ? { ...current, changePlanCreationEnabled: enabled } : current)}
-                  />
-                  {t('settingsPage.queryExecution.enableChangePlanCreation')}
-                </label>
-              </div>
-            </div>
-          </section>
-
-          <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
-            <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.adminTitle')}</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.adminHelp')}</p>
-            </div>
-            <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
-              <Field
-                label={t('settingsPage.queryExecution.adminTimeout')}
-                value={form.sqlEditorAdminAppTimeoutSeconds}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlEditorAdminAppTimeoutSeconds: value } : current)}
-              />
-            </div>
-          </section>
-
-          <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
-            <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.exportTitle')}</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.queryExecution.exportHelp')}</p>
-            </div>
-            <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
-              <Field
-                label={t('settingsPage.queryExecution.appTimeout')}
-                value={form.sqlExportAppTimeoutSeconds}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlExportAppTimeoutSeconds: value } : current)}
-              />
-              <Field
-                label={t('settingsPage.queryExecution.mysqlTimeout')}
-                value={form.sqlExportMySQLMaxExecutionTimeMs}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlExportMySQLMaxExecutionTimeMs: value } : current)}
-              />
-              <Field
-                label={t('settingsPage.queryExecution.postgresTimeout')}
-                value={form.sqlExportPostgresStatementTimeoutMs}
-                onChange={(value) => setForm((current) => current ? { ...current, sqlExportPostgresStatementTimeoutMs: value } : current)}
-              />
-            </div>
-          </section>
-
-          <section className={`${section === 'query-execution' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
-            <div className="border-b border-border/80 px-4 py-3">
-              <p className="text-[14px] font-semibold text-ink">{t('settingsPage.queryExecution.rollbackTitle')}</p>
-              <p className="mt-1 text-[12px] leading-5 text-muted">
-                {t('settingsPage.queryExecution.rollbackHelp')}
-              </p>
-            </div>
-            <div className="grid gap-4 px-4 py-4 md:grid-cols-3">
-              <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
-                <Switch
-                  ariaLabel={t('settingsPage.queryExecution.rollbackEnabled')}
-                  checked={form.mysqlRollbackEnabled}
-                  onChange={(checked) => setForm((current) => current ? { ...current, mysqlRollbackEnabled: checked } : current)}
-                />
-                {t('settingsPage.queryExecution.rollbackEnabled')}
-              </label>
-              <div className="min-w-0">
-                <DropdownSelect
-                  ariaLabel={t('settingsPage.queryExecution.rollbackEngine')}
-                  value={form.mysqlRollbackEngine}
-                  onChange={(value) =>
-                    setForm((current) =>
-                      current
-                        ? {
-                            ...current,
-                            mysqlRollbackEngine:
-                              value === 'my2sql' || value === 'prior_backup' || value === 'hybrid' ? value : 'hybrid',
-                          }
-                        : current,
-                    )
-                  }
-                  options={MYSQL_ROLLBACK_ENGINES.map((value) => ({ value, label: t(`settingsPage.queryExecution.rollbackEngines.${value}`) }))}
-                  placeholder={t('settingsPage.queryExecution.rollbackEnginePlaceholder')}
-                />
-              </div>
-              <Field
-                label={t('settingsPage.queryExecution.my2sqlPath')}
-                value={form.mysqlRollbackMy2SQLPath}
-                onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackMy2SQLPath: value } : current)}
-                placeholder="my2sql"
-              />
-              <Field
-                label={t('settingsPage.queryExecution.generationTimeout')}
-                value={form.mysqlRollbackGenerationTimeoutSeconds}
-                onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackGenerationTimeoutSeconds: value } : current)}
-              />
-              <Field
-                label={t('settingsPage.queryExecution.maxRollbackBytes')}
-                value={form.mysqlRollbackMaxSQLBytes}
-                onChange={(value) => setForm((current) => current ? { ...current, mysqlRollbackMaxSQLBytes: value } : current)}
-              />
-            </div>
-          </section>
-
           <section className={`${section === 'scans' ? '' : 'hidden '}rounded-xl border border-border bg-panel shadow-soft`}>
             <div className="border-b border-border/80 px-4 py-3">
               <p className="text-[14px] font-semibold text-ink">{t('settingsPage.scans.accountTitle')}</p>
@@ -794,23 +819,16 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                   <p className="text-[13px] font-medium text-ink">{t('settingsPage.scans.includedConnections')}</p>
                   <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.accountConnectionsHelp')}</p>
                 </div>
-                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-medium text-muted">{t('settingsPage.scans.selected', { count: form.accountConnectionIDs.length })}</div>
               </div>
-              <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {connections.filter((connection) => connection.db_type === 'mysql' || connection.db_type === 'postgres').map((connection) => {
-                  const checked = form.accountConnectionIDs.includes(connection.id)
-                  return (
-                    <label key={connection.id} className={`flex cursor-pointer items-start gap-4 rounded-xl border px-4 py-4 transition ${checked ? 'border-border-strong bg-panel-soft' : 'border-border bg-panel hover:bg-panel-soft'}`}>
-                      <div className="pt-1">
-                        <Switch ariaLabel={t('settingsPage.scans.accountConnectionAria', { name: connection.name })} checked={checked} onChange={() => setForm((current) => current ? { ...current, accountConnectionIDs: checked ? current.accountConnectionIDs.filter((id) => id !== connection.id) : [...current.accountConnectionIDs, connection.id].sort((left, right) => left - right) } : current)} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[13px] font-medium leading-6 text-ink">{connection.name}</p>
-                        <p className="text-[11px] uppercase text-muted">{formatDBType(connection.db_type)}</p>
-                      </div>
-                    </label>
-                  )
-                })}
+              <div className="mt-4">
+                <PickList
+                  label={t('settingsPage.scans.includedConnections')}
+                  groups={accountScanGroups}
+                  selected={form.accountConnectionIDs.map(String)}
+                  searchPlaceholder={t('settingsPage.scans.searchConnections')}
+                  onToggle={(id, checked) => setForm((current) => current ? { ...current, accountConnectionIDs: toggleConnectionIDs(current.accountConnectionIDs, [id], checked) } : current)}
+                  onToggleMany={(ids, checked) => setForm((current) => current ? { ...current, accountConnectionIDs: toggleConnectionIDs(current.accountConnectionIDs, ids, checked) } : current)}
+                />
               </div>
             </div>
           </section>
@@ -907,9 +925,6 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                   <p className="text-[13px] font-medium text-ink">{t('settingsPage.scans.includedConnections')}</p>
                   <p className="mt-1 text-[12px] leading-5 text-muted">{t('settingsPage.scans.objectConnectionsHelp')}</p>
                 </div>
-                <div className="rounded-full border border-border bg-panel-soft px-3 py-1 text-[11px] font-medium text-muted">
-                  {t('settingsPage.scans.selected', { count: form.objectConnectionIDs.length })}
-                </div>
               </div>
 
               {connections.length === 0 ? (
@@ -917,45 +932,15 @@ export function SettingsPage({ section = 'workflow' }: { section?: SettingsSecti
                   {t('settingsPage.scans.noConnections')}
                 </div>
               ) : (
-                <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  {connections.map((connection) => {
-                    const checked = form.objectConnectionIDs.includes(connection.id)
-                    return (
-                      <label
-                        key={connection.id}
-                        className={`flex cursor-pointer items-start gap-4 rounded-xl border px-4 py-4 transition ${
-                          checked ? 'border-border-strong bg-panel-soft' : 'border-border bg-panel hover:bg-panel-soft'
-                        }`}
-                      >
-                        <div className="pt-1">
-                          <Switch
-                            ariaLabel={t('settingsPage.scans.objectConnectionAria', { name: connection.name })}
-                            checked={checked}
-                            onChange={() =>
-                              setForm((current) =>
-                                current
-                                  ? {
-                                      ...current,
-                                      objectConnectionIDs: checked
-                                        ? current.objectConnectionIDs.filter((id) => id !== connection.id)
-                                        : [...current.objectConnectionIDs, connection.id].sort((left, right) => left - right),
-                                    }
-                                  : current,
-                              )
-                            }
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-[13px] font-medium leading-6 text-ink">{connection.name}</p>
-                            <span className="rounded-full border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
-                              {formatDBType(connection.db_type)}
-                            </span>
-                          </div>
-                        </div>
-                      </label>
-                    )
-                  })}
+                <div className="mt-4">
+                  <PickList
+                    label={t('settingsPage.scans.includedConnections')}
+                    groups={objectScanGroups}
+                    selected={form.objectConnectionIDs.map(String)}
+                    searchPlaceholder={t('settingsPage.scans.searchConnections')}
+                    onToggle={(id, checked) => setForm((current) => current ? { ...current, objectConnectionIDs: toggleConnectionIDs(current.objectConnectionIDs, [id], checked) } : current)}
+                    onToggleMany={(ids, checked) => setForm((current) => current ? { ...current, objectConnectionIDs: toggleConnectionIDs(current.objectConnectionIDs, ids, checked) } : current)}
+                  />
                 </div>
               )}
             </div>
@@ -1624,6 +1609,24 @@ function parsePositiveInt(value: string, fallback: number) {
     return fallback
   }
   return parsed
+}
+
+function connectionPickGroups(connections: Array<Pick<DBConnection, 'id' | 'name' | 'db_type'>>): PickListGroup[] {
+  const byEngine = new Map<string, PickListGroup['items']>()
+  for (const connection of connections) {
+    const engine = formatDBType(connection.db_type)
+    byEngine.set(engine, [...(byEngine.get(engine) ?? []), { id: String(connection.id), label: connection.name }])
+  }
+  return [...byEngine.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([label, items]) => ({ label, items: items.sort((left, right) => left.label.localeCompare(right.label)) }))
+}
+
+/** The id list after ticking or clearing some connections, kept sorted as the settings store it. */
+function toggleConnectionIDs(current: number[], ids: string[], checked: boolean) {
+  const changed = new Set(ids.map(Number))
+  const next = checked ? [...new Set([...current, ...changed])] : current.filter((id) => !changed.has(id))
+  return next.sort((left, right) => left - right)
 }
 
 function formatDBType(dbType: string) {

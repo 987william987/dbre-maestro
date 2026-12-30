@@ -30,7 +30,7 @@ import { useDismissablePanel } from '@/shared/ui/useDismissablePanel'
 import { ListFilterBar, type ListFilterSelect } from '@/modules/users/components/ListFilterBar'
 import { PermissionMatrix, type PermissionMatrixRow } from '@/modules/users/components/PermissionMatrix'
 import { QueryAccessPanel } from '@/modules/users/components/QueryAccessPanel'
-import { PickList, type PickListGroup } from '@/modules/users/components/PickList'
+import { PickList, type PickListGroup } from '@/shared/ui/PickList'
 import {
   filterAuthGroups, filterQueryAccessRules, filterResources, filterUsers, normalizeDBType, readFilter,
   type AuthGroupsFilter, type QueryAccessFilter, type ResourcesFilter, type UsersFilter,
