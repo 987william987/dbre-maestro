@@ -32,6 +32,10 @@ var agentRoutes = []agentRoute{
 	{http.MethodGet, regexp.MustCompile(`^/db-connections$`)},
 	{http.MethodGet, regexp.MustCompile(`^/db-connections/[0-9]+/metadata(?:/.*)?$`)},
 	{http.MethodGet, regexp.MustCompile(`^/db-metadata/(?:inventory|objects|partitions)$`)},
+	// Request sensitive data access, request an export and download it, in the asker's name.
+	{http.MethodPost, regexp.MustCompile(`^/query/sensitive-access$`)},
+	{http.MethodPost, regexp.MustCompile(`^/exports$`)},
+	{http.MethodGet, regexp.MustCompile(`^/exports/(?:[0-9]+/download|download/[^/]+)$`)},
 	// Submit tickets (query access, DDL, DML), follow them and withdraw them.
 	{http.MethodGet, regexp.MustCompile(`^/tickets$`)},
 	{http.MethodPost, regexp.MustCompile(`^/tickets$`)},
@@ -57,13 +61,11 @@ var agentRefusals = []struct {
 	{regexp.MustCompile(`^/tickets/[^/]+/(?:approve|reject|revoke)$`), "Agent accounts cannot review tickets: a decision on a ticket has to be made by a person. A reviewer can do this on the platform or from the Lark approval card."},
 	{regexp.MustCompile(`^/tickets/[^/]+/(?:execute|stop|executions|online-ddl|execution-plan|ddl-precheck|ddl-stats-warmup|rollbacks)`), "Agent accounts cannot execute, stop or change how a ticket runs: that has to be done by a person on the platform."},
 	{regexp.MustCompile(`^/query/admin/`), "Agent accounts cannot use admin mode: it runs statements with the read-write account. A DBA has to do this on the platform."},
-	{regexp.MustCompile(`^/query/sensitive-access$`), "Agent accounts cannot request sensitive data access yet. The asker can request it themselves in the SQL Editor (Sensitive Access)."},
-	{regexp.MustCompile(`^/exports`), "Agent accounts cannot export data yet. The asker can request the export themselves in the SQL Editor."},
 	{regexp.MustCompile(`^/change-plans/[^/]+/(?:retry|cancel)$`), "Agent accounts cannot retry or cancel a running change plan: that has to be done by a person on the platform."},
 	{regexp.MustCompile(`^/scheduled-sql-reports`), "Agent accounts cannot use scheduled reports: a report keeps running and sending data with nobody asking. A person with the permission has to set it up on the platform."},
 }
 
-const agentGeneralRefusal = "Agent accounts can only query data, list connections and tables, and submit, follow and withdraw tickets and change plans. This action is not available to an agent account; a person has to do it on the platform."
+const agentGeneralRefusal = "Agent accounts can only query data, list connections and tables, request sensitive data access and exports, and submit, follow and withdraw tickets and change plans. This action is not available to an agent account; a person has to do it on the platform."
 
 // AgentRouteAllowed says whether an agent account may call method on path, and if not, why and what to do.
 func AgentRouteAllowed(method, path string) (bool, string) {

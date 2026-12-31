@@ -24,6 +24,7 @@ Agent 是替提問的人做事的帳號（例如聊天機器人）。它自己�
 | 查詢資料 | `POST /api/query`、`POST /api/query/cancel`、`GET /api/query/constraints` |
 | 查詢歷史與常用查詢 | `GET /api/query/history`、`GET`／`POST /api/query/saved-queries`、`DELETE /api/query/saved-queries/{id}` |
 | 列出連線、資料庫、資料表與欄位 | `GET /api/query/connections`、`GET /api/query/agent/access`、`GET /api/db-connections`（連線管理清單）、`GET /api/db-connections/{id}/metadata/...`、`GET /api/db-metadata/{inventory,objects,partitions}` |
+| 申請敏感資料存取、申請匯出並下載匯出檔 | `POST /api/query/sensitive-access`、`POST /api/exports`、`GET /api/exports/{id}/download` |
 | 提交工單（只限 `query_access`、`ddl`、`dml`）與提交前的 SQL 預審 | `POST /api/tickets`、`POST /api/tickets/review`、`GET /api/tickets/connections[/{id}/databases]` |
 | 查看工單狀態與進度、撤回工單 | `GET /api/tickets`、`GET /api/tickets/{id}`、`GET /api/tickets/{id}/progress`、`POST /api/tickets/{id}/withdraw` |
 | 變更計畫：預覽、建立、修改草稿、提交、查看、撤回 | `GET`／`POST /api/change-plans`、`POST /api/change-plans/preview`、`GET`／`PATCH /api/change-plans/{id}`、`GET /api/change-plans/{id}/continuation`、`POST /api/change-plans/{id}/submit`、`POST /api/change-plans/{id}/withdraw` |
@@ -31,7 +32,20 @@ Agent 是替提問的人做事的帳號（例如聊天機器人）。它自己�
 
 其餘 API 對 agent 帳號一律回 `403`，`code` 為 `agent_not_allowed`，`error` 說明原因與該由誰處理。審批、執行、停止、重試或取消執行中的變更計畫、管理員模式、排程報表，以及其他管理功能都在白名單之外。白名單放在所有需要登入的 API 都會經過的檢查點（`middleware.RequireActiveUser`），新增的 API 預設也是拒絕；一般使用者不經過這個檢查。
 
-查詢歷史、常用查詢、連線管理清單、工單與變更計畫目前都是 agent 帳號自己的（各功能原本的權限檢查照舊）；匯出與敏感資料存取的申請尚未開放給 agent。
+## 以誰的名義
+
+| 功能 | 以誰的名義處理 |
+|---|---|
+| 工單、變更計畫、敏感資料存取申請、匯出申請與下載 | **提問者**。請求整個以提問者的身分處理：檢查的是提問者的功能權限與連線範圍，建立的工單屬於提問者（提交者是他，之後的通知、撤回、核准後的權限都算在他身上） |
+| 查詢、列出連線與資料表、「能查什麼」 | agent，並加上提問者的權限（見下一節） |
+| 查詢歷史、常用查詢、連線管理清單、db-metadata | agent 帳號自己 |
+
+以提問者的名義處理時：
+
+- 工單記下代為提交的 agent（`tickets.submitted_via_agent_id`，API 的 `submitted_via_agent_id`）；稽核的操作人是提問者，details 多一個 `via_agent`（agent 的編號與名稱、對話類型、聊天室與訊息編號）。
+- 查詢回應裡的 `query_context_token` 屬於提問者，所以 agent 替他查過之後，可以接著以他的名義申請敏感資料存取或匯出。
+- 沒有帶提問者或對應不到時回 `403`，`code` 為 `agent_requester_required`，說明要帶上提問者，或請對方先用 Lark 登入平台一次。例外：`observe` 模式下，工單與變更計畫仍以 agent 帳號自己的名義處理，和設為 agent 之前相同；敏感資料存取與匯出一律需要提問者。
+- 匯出檔含敏感欄位時只能在私聊下載，否則回 `403 sensitive_export_not_private`。
 
 ## 查詢時的判斷
 
@@ -67,7 +81,7 @@ agent 以自己的帳號呼叫，另外帶上這些標頭。**只有 agent 帳�
 | `X-Maestro-Chat-Type` | `p2p`（私聊）或 `group`。沒有帶或其他值都視為別人看得到的對話 |
 | `X-Maestro-Chat-Id`、`X-Maestro-Message-Id` | 聊天室與訊息編號，寫入稽核，供事後對回原訊息 |
 
-這些值平台無法自行驗證，必須由 agent 的執行框架從聊天事件取得後填入，不可以讓模型自己填。open_id 每個 Lark 應用各一套，不能用來對應，請用 union_id。白名單裡的每一個呼叫都應該帶上，不只查詢。
+這些值平台無法自行驗證，必須由 agent 的執行框架從聊天事件取得後填入，不可以讓模型自己填。open_id 每個 Lark 應用各一套，不能用來對應，請用 union_id。白名單裡的每一個呼叫都應該帶上，不只查詢：工單、申請與下載都靠它決定以誰的名義處理。
 
 ## 回應
 
@@ -146,6 +160,5 @@ agent 帳號有自己的一組上限（設定頁「查詢與執行 › 查詢限
 
 ## 尚未涵蓋
 
-- 以提問者的名義提交工單、申請敏感資料存取、申請與下載匯出。
 - 未遮罩的資料發出後的收回機制。
 - 「事先查詢能查什麼」不包含提問者是否看得到敏感欄位的原值。

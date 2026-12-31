@@ -164,6 +164,7 @@ func (r *AuditRepo) List(ctx context.Context, f AuditListFilter, limit, offset i
 
 func (r *AuditRepo) Log(ctx context.Context, e AuditEntry) error {
 	var detailsJSON []byte
+	e.Details = withAgentVia(ctx, e.Details)
 	if e.Details != nil {
 		var err error
 		detailsJSON, err = json.Marshal(e.Details)

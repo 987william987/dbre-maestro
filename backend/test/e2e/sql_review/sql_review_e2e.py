@@ -1149,17 +1149,23 @@ def group_f():
           [] if agent_audit.get("requester_name") == asker_name and agent_audit.get("chat_type") == "group" and agent_audit.get("message_id") == "om_e2e" and agent_audit.get("requester_access") is True
           else [f"entries={len(entries)} found={bool(found)} agent={agent_audit}"])
 
-    # G10：不會依提問者檢查的功能，agent 帳號一律不能用，並說明原因與替代做法。匯出會把整份結果交出去、管理員
-    # 模式用讀寫帳號執行、排程報表沒有人問也會持續送資料；敏感資料存取的核准只認提問者本人，agent 申請了也沒用。
+    # G10：管理員模式和排程報表不在白名單，agent 不能用。申請敏感資料存取和匯出是替某個人做的事：
+    # 沒有說是誰，就沒有人可以當申請人，要拒絕並說明要帶上提問者。
     blocked = {
-        "匯出": call_as(agent_token, "POST", "/exports", {"db_connection_id": connection_id, "sql": "SELECT 1"}),
         "管理員模式": call_as(agent_token, "POST", "/query/admin/activate", {"db_connection_id": connection_id}),
-        "敏感資料存取申請": call_as(agent_token, "POST", "/query/sensitive-access", {"db_connection_id": connection_id, "sql": "SELECT 1"}),
         "建立排程報表": call_as(agent_token, "POST", "/scheduled-sql-reports", {"name": "e2e agent report"}),
     }
     wrong = [f"{name}: HTTP {st} {str(body)[:120]}" for name, (st, body) in blocked.items()
              if not (st == 403 and isinstance(body, dict) and body.get("code") == "agent_not_allowed" and "Agent accounts cannot" in body.get("error", ""))]
-    check("G10 agent 帳號不能匯出、用管理員模式、申請敏感資料存取或建立排程報表，並說明原因", wrong)
+    for name, (st, body) in {
+        "匯出（沒有提問者）": call_as(agent_token, "POST", "/exports", {"db_connection_id": connection_id, "sql_content": "SELECT 1"}),
+        "敏感資料存取（沒有提問者）": call_as(agent_token, "POST", "/query/sensitive-access", {"db_connection_id": connection_id, "sql_content": "SELECT 1"}),
+        "提交工單（強制模式、沒有提問者）": call_as(agent_token, "POST", "/tickets", {"ticket_type": "query_access", "db_connection_id": connection_id, "approved_duration_minutes": 60,
+                                                                               "scope_mode": "table", "items": [{"database_name": DB, "table_name": "t_order"}]}),
+    }.items():
+        if not (st == 403 and isinstance(body, dict) and body.get("code") == "agent_requester_required" and "does not say who that is" in body.get("error", "")):
+            wrong.append(f"{name}: HTTP {st} {str(body)[:140]}")
+    check("G10 agent 不能用管理員模式與排程報表；沒有提問者時不能申請匯出、敏感資料存取或提交工單，並說明原因", wrong)
 
     # G11：agent 在回答前可以先問「替這個人能查什麼」，才能事先告訴對方哪些查得到、哪些要先申請，而不是查了才被拒。
     # 這時 agent 帳號直接被授予 t_part（公共範圍），提問者被授予 t_small。
@@ -1229,7 +1235,7 @@ def group_f():
         "稽核日誌": call_as(agent_token, "GET", "/audit-logs"),
         "審批工單": call_as(agent_token, "POST", "/tickets/999999/approve", {}),
         "執行工單": call_as(agent_token, "POST", "/tickets/999999/execute", {}),
-        "Redis 指令工單": call_as(agent_token, "POST", "/tickets", {"ticket_type": "redis_command", "title": "e2e", "sql_content": "PING", "db_connection_id": connection_id}),
+        "Redis 指令工單": call_as(agent_token, "POST", "/tickets", {"ticket_type": "redis_command", "title": "e2e", "sql_content": "PING", "db_connection_id": connection_id}, headers=as_asker),
     }
     wrong = [f"{name}: HTTP {st} {str(body)[:100]}" for name, (st, body) in refused.items()
              if not (st == 403 and isinstance(body, dict) and body.get("code") == "agent_not_allowed")]
@@ -1239,8 +1245,9 @@ def group_f():
         "常用查詢": call_as(agent_token, "GET", "/query/saved-queries"),
         "連線管理清單": call_as(agent_token, "GET", "/db-connections"),
         "變更計畫清單": call_as(agent_token, "GET", "/change-plans"),
-        "撤回工單": call_as(agent_token, "POST", "/tickets/999999/withdraw", {}),
-        "撤回變更計畫": call_as(agent_token, "POST", "/change-plans/999999/withdraw", {}),
+        "變更計畫清單（以提問者的名義）": call_as(agent_token, "GET", "/change-plans", headers=as_asker),
+        "撤回工單": call_as(agent_token, "POST", "/tickets/999999/withdraw", {}, headers=as_asker),
+        "撤回變更計畫": call_as(agent_token, "POST", "/change-plans/999999/withdraw", {}, headers=as_asker),
     }.items():
         if isinstance(body, dict) and body.get("code") == "agent_not_allowed":
             wrong.append(f"{name} 應該在白名單內: HTTP {st} {str(body)[:100]}")
@@ -1250,7 +1257,7 @@ def group_f():
     }.items():
         if not (st == 403 and isinstance(body, dict) and body.get("code") == "agent_not_allowed"):
             wrong.append(f"{name}: HTTP {st} {str(body)[:100]}")
-    tl_s, _ = call_as(agent_token, "GET", "/tickets?limit=1")
+    tl_s, _ = call_as(agent_token, "GET", "/tickets?limit=1", headers=as_asker)
     person_s, _ = call("GET", "/users")
     if tl_s != 200:
         wrong.append(f"agent 查看工單清單應該可以: HTTP {tl_s}")
@@ -1265,6 +1272,82 @@ def group_f():
     check("G15 提問者是管理員：沒有公開的表也查得到，紀錄為提問者自己有權限",
           [] if adm_s == 200 and agent_part(adm_b).get("requester_has_access") is True and agent_part(adm_b).get("requester", {}).get("username") == admin.get("username")
           else [f"admin email={bool(admin.get('email'))}; HTTP {adm_s} {str(adm_b)[:260]}"])
+
+    # G17：agent 以提問者的名義提交工單。提交者是提問者本人（之後的審批通知、撤回、權限都算在他身上），
+    # 工單另外記下是哪個 agent 代為提交；用的是提問者自己的權限，所以他要有提交工單的權限。
+    qa_body = {"ticket_type": "query_access", "db_connection_id": connection_id, "approved_duration_minutes": 60, "title": "e2e agent on behalf",
+               "scope_mode": "table", "items": [{"database_name": DB, "table_name": "t_order"}]}
+    ts_, tb_ = call_as(agent_token, "POST", "/tickets", qa_body, headers=private)
+    made = (tb_ or {}).get("ticket") or tb_ or {}
+    made_id = made.get("id")
+    seen = (call("GET", f"/tickets/{made_id}")[1] or {}) if made_id else {}
+    seen_ticket = seen.get("ticket") or seen
+    viewed_s, _ = call_as(agent_token, "GET", f"/tickets/{made_id}", headers=private) if made_id else (0, None)
+    trail = (call("GET", f"/audit-logs?actor_name={asker_name}&limit=30")[1] or {}).get("logs") or []
+    def via_agent(entry):
+        details = entry.get("details")
+        if isinstance(details, str):
+            try: details = json.loads(details)
+            except ValueError: details = {}
+        return (details or {}).get("via_agent") or {}
+    logged = next((e for e in trail if e.get("resource_id") == made_id and via_agent(e).get("agent_name") == agent_name), None)
+    wd_s, wd_b = call_as(agent_token, "POST", f"/tickets/{made_id}/withdraw", {}, headers=private) if made_id else (0, None)
+    ok = (ts_ in (200, 201) and seen_ticket.get("submitter_id") == asker_id and seen_ticket.get("submitted_via_agent_id") == agent_id
+          and viewed_s == 200 and logged is not None and logged.get("actor_name") == asker_name and via_agent(logged).get("message_id") == "om_e2e" and wd_s == 200)
+    check("G17 agent 以提問者的名義提交工單：提交者是提問者，工單與稽核記下代為提交的 agent，可以代為查看與撤回",
+          [] if ok else [f"create HTTP {ts_} {str(tb_)[:160]}; submitter={seen_ticket.get('submitter_id')} via={seen_ticket.get('submitted_via_agent_id')} (asker {asker_id}, agent {agent_id}); "
+                         f"view HTTP {viewed_s}; audit={bool(logged)}; withdraw HTTP {wd_s} {str(wd_b)[:100]}"])
+
+    # G18：agent 替提問者申請敏感資料存取與匯出。先以提問者的權限查一次，拿到的查詢憑證屬於提問者，
+    # 再以他的名義提出申請；兩張工單的提交者都是提問者。測完撤回。
+    q_s, q_b = ask("SELECT id, v FROM t_small ORDER BY id LIMIT 1", private)
+    token_ = (q_b or {}).get("query_context_token") if isinstance(q_b, dict) else None
+    base = {"db_connection_id": connection_id, "sql_content": "SELECT id, v FROM t_small ORDER BY id LIMIT 1", "database_name": DB, "query_context_token": token_, "reason": "e2e agent on behalf"}
+    sa_s, sa_b = call_as(agent_token, "POST", "/query/sensitive-access", dict(base, approved_duration_minutes=60), headers=private)
+    ex_s, ex_b = call_as(agent_token, "POST", "/exports", base, headers=private)
+    filed = []
+    for body in (sa_b, ex_b):
+        t = (body or {}).get("ticket") or {} if isinstance(body, dict) else {}
+        tid = t.get("id") or (body or {}).get("ticket_id") if isinstance(body, dict) else None
+        if tid:
+            full = (call("GET", f"/tickets/{tid}")[1] or {})
+            filed.append((full.get("ticket") or full))
+            call_as(agent_token, "POST", f"/tickets/{tid}/withdraw", {}, headers=private)
+    # 本機的非敏感匯出會自動核准：核准後 agent 以提問者的名義下載檔案（之後由 agent 傳給提問者）。
+    export_id = None
+    if isinstance(ex_b, dict) and ex_b.get("ticket_id"):
+        # agent 以提問者的名義查看工單，從工單詳情拿到匯出檔的編號與狀態。
+        export_request = (call_as(agent_token, "GET", f"/tickets/{ex_b['ticket_id']}", headers=private)[1] or {}).get("export_request") or {}
+        if export_request.get("status") == "ready":
+            export_id = export_request.get("id")
+    dl_status, dl_head = 0, ""
+    if export_id:
+        dl_req = urllib.request.Request(f"{BASE}/exports/{export_id}/download", headers={"Authorization": "Bearer " + agent_token, **private})
+        try:
+            with urllib.request.urlopen(dl_req, timeout=60) as resp:
+                dl_status, dl_head = resp.status, resp.read(200).decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            dl_status, dl_head = e.code, e.read(200).decode(errors="replace")
+    # 同一個檔案，沒有帶提問者時不能下載（沒有人可以當下載者）。
+    nobody_s, _ = call_as(agent_token, "GET", f"/exports/{export_id}/download") if export_id else (403, None)
+    downloaded = export_id is None or (dl_status == 200 and "id" in (dl_head.splitlines() or [""])[0].lower() and nobody_s == 403)
+    # 敏感存取是否成立取決於查詢有沒有敏感欄位：這句沒有，平台會以 4xx 說明不需要申請；重點是不再被白名單擋下。
+    sa_ok = sa_s in (200, 201) or (isinstance(sa_b, dict) and sa_b.get("code") not in ("agent_not_allowed", "agent_requester_required") and sa_s in (400, 409, 422))
+    ok = (q_s == 200 and bool(token_) and sa_ok and ex_s in (200, 201) and downloaded
+          and all(t.get("submitter_id") == asker_id and t.get("submitted_via_agent_id") == agent_id for t in filed) and len(filed) >= 1)
+    check("G18 agent 替提問者申請匯出與敏感資料存取：以提問者的名義提出，工單的提交者是提問者",
+          [] if ok else [f"query HTTP {q_s} token={bool(token_)}; sensitive HTTP {sa_s} {str(sa_b)[:160]}; export HTTP {ex_s} {str(ex_b)[:200]}; filed={[(t.get('submitter_id'), t.get('submitted_via_agent_id')) for t in filed]}; download id={export_id} HTTP {dl_status} {dl_head[:80]!r}"])
+    print(f"      (G18 匯出下載: export_id={export_id} HTTP {dl_status} 開頭={dl_head[:40]!r})")
+
+    # G19：觀察模式下沒有帶提問者時，agent 仍以自己的名義提交工單，和標成 agent 之前一樣，不會因為發版而中斷。
+    call("PATCH", f"/users/{agent_id}", {"agent_requester_mode": "observe"})
+    ob_s, ob_b = call_as(agent_token, "POST", "/tickets", dict(qa_body, items=[{"database_name": DB, "table_name": "t_part"}]))
+    ob_ticket = (ob_b or {}).get("ticket") or ob_b or {}
+    if ob_ticket.get("id"):
+        call_as(agent_token, "POST", f"/tickets/{ob_ticket['id']}/withdraw", {})
+    call("PATCH", f"/users/{agent_id}", {"agent_requester_mode": "enforce"})
+    check("G19 觀察模式、沒有提問者：agent 仍以自己的名義提交工單，行為與原本相同",
+          [] if ob_s in (200, 201) and ob_ticket.get("submitter_id") == agent_id and not ob_ticket.get("submitted_via_agent_id") else [f"HTTP {ob_s} {str(ob_b)[:220]}"])
 
     restore_s, _ = call("PATCH", "/settings", agent_limits_before)
     check("G16 測試調高的 agent 查詢上限已還原", [] if restore_s == 200 else [f"restore HTTP {restore_s}"])

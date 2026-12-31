@@ -13,7 +13,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 
 - 後端：`go vet ./...`、`go test ./...` 通過。全速平行時 `my2sql` 的兩個 5 秒逾時測試偶爾失敗，`-p 2` 或單獨執行皆通過。
 - 前端：`npm run lint` 0 errors、0 warnings；`npm test` 58 個檔案、649 個測試通過；`npm run build` 通過（Vite 仍有單一 chunk 超過 500 kB 的 warning）。
-- 真實提交測試：`make test-sql-review-e2e` 162/162 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
+- 真實提交測試：`make test-sql-review-e2e` 165/165 通過（MySQL 與 PostgreSQL 的審查、提交、執行計畫、執行，以及幾項平台行為）。
 - 整合測試：`make test-change-plan-integration`（含 Lark 卡片動作權限）、`make test-db-metadata-bloat-integration` 通過。
 - Migration 最新為 `121`。
 - `AppErrorBoundary` 測試會刻意把 `NotFoundError` 的 stack trace 寫到 stderr；suite 通過時不是測試失敗。
@@ -45,6 +45,7 @@ DBRE Maestro 是資料庫治理平台，集中管理 SQL 查詢、DDL／DML／Re
 - **12-24** 文件截圖由 10 個畫面擴充到 31 個（執行計畫與工具參數、執行前檢查、SQL Editor 管理員模式、遮罩與敏感欄位申請、分區表檢查、DBA 工具各頁、變更計畫、工作流程規則、權限群組、稽核日誌、排程報表），見[畫面導覽](explanation/product-tour.md)。製作截圖時發現並修正的介面問題：連線階段管理的操作按鈕折行、保護原因與 SQL 展開按鈕未翻譯、分區表修復提示仍寫外部工具不支援分區操作、排程報表啟用中顯示「已完成」、資料表結構同步工作顯示連線編號。
 - **12-24** 刪除 DB 連線時一併刪除只適用於它的工作流程規則。原本是把規則的連線清空，而沒有連線的規則適用所有連線，刪除一個連線可能讓它的專屬規則（例如測試連線的免審批、自動執行）接管其他連線的工單。
 - **12-24** 已刪除的 DB 連線不再佔用名稱（migration `118`：唯一性只算未刪除的連線，需 MySQL 8.0.13 以上）；已刪除的連線在工單、變更計畫、儀表板統計、稽核紀錄、Lark 卡片與通知上顯示為「名稱（已刪除 日期）」，同名的新舊連線與多次刪除重建都分得出來；SQL 編輯器的查詢歷史與已儲存查詢，連線已不可用時標示。
+- **12-31** Agent 代理模型，第 2 步：工單、變更計畫、敏感資料存取申請、匯出申請與下載改為**以提問者的身分處理**（`RequireActiveUser` 中切換身分：之後檢查的是提問者的權限，建立的工單屬於提問者）。工單新增 `submitted_via_agent_id`（migration 124）記下代為提交的 agent；稽核自動加上 `via_agent`。查詢憑證 `query_context_token` 改屬於提問者，agent 代查後可接著代為申請。沒有提問者時回 `403 agent_requester_required`（`observe` 模式下工單與變更計畫仍以 agent 自己的名義，避免發版中斷）。含敏感欄位的匯出檔只能在私聊下載。白名單新增撤回工單、變更計畫、查詢歷史、常用查詢、連線管理清單、敏感存取與匯出。尚未做：工單頁／Lark 卡片／稽核頁顯示「經由 agent」、收回機制。e2e 補 G17–G19，改寫 G10、G14。
 - **12-30** Agent 改為「代理」模型，第 1 步：(1) agent 帳號只能呼叫白名單內的 API（查詢、查詢歷史與常用查詢、列出連線與資料表、連線管理清單、提交／追蹤／撤回 `query_access`／`ddl`／`dml` 工單與變更計畫），其餘回 `403 agent_not_allowed`；檢查放在 `RequireActiveUser`，涵蓋所有需要登入的 API，一般使用者不經過。(2) 提問者的權限等同他自己登入平台：含全部權限；連線改為「agent 的公共範圍或提問者的資料庫範圍」任一方即可，agent 帳號不需要擁有提問者會用到的連線。(3) 敏感欄位只在私聊、且整句都靠提問者自己的權限查到時，依提問者本人看得到的顯示；經由公共範圍查到的一律遮罩。(4) `GET /query/connections`、資料表清單、`/query/agent/access` 同樣認兩邊的連線範圍。尚未做：以提問者的名義提交工單、敏感資料存取與匯出的申請、收回機制。e2e 補 G13–G16，G9 改寫。規則見 [agent-access](reference/agent-access.md)。
 - **12-30** 稽核明細的 Agent 摘要修正：沒有提問者時不再記錄也不再顯示「提問者缺少哪些表」（原本會把查到的每張表都列進去）；摘要內容改為跟著介面語言顯示。
 - **12-30** 使用者面板的 agent 說明改成現行規則：原本寫「除了檢查 agent 自己的權限，也會檢查提問者的權限」，是改採「agent 自己有或提問者有」之前的說法。欄位名稱由「提問者沒有權限時」改為「檢查模式」，選項改為「觀察：agent 沿用現有權限」「強制：agent 只剩公共範圍」。`users-and-rbac` 的對應段落同步更新。

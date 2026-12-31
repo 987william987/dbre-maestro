@@ -26,16 +26,16 @@ import (
 //
 // Headers set by any other kind of account are ignored, so they can never widen what a user may read.
 const (
-	headerRequesterUnionID = "X-Maestro-Requester-Union-Id"
-	headerRequesterEmail   = "X-Maestro-Requester-Email"
-	headerChatType         = "X-Maestro-Chat-Type"
-	headerChatID           = "X-Maestro-Chat-Id"
-	headerMessageID        = "X-Maestro-Message-Id"
+	headerRequesterUnionID = middleware.HeaderRequesterUnionID
+	headerRequesterEmail   = middleware.HeaderRequesterEmail
+	headerChatType         = middleware.HeaderChatType
+	headerChatID           = middleware.HeaderChatID
+	headerMessageID        = middleware.HeaderMessageID
 )
 
 const (
-	agentChatGroup   = "group"
-	agentChatPrivate = "p2p"
+	agentChatGroup   = middleware.AgentChatGroup
+	agentChatPrivate = middleware.AgentChatPrivate
 )
 
 // agentRequest is what an agent said about the question it is answering.
@@ -55,63 +55,30 @@ type agentRequest struct {
 	MessageID string
 }
 
-func agentHeader(r *http.Request, name string, max int) string {
-	value := strings.TrimSpace(r.Header.Get(name))
-	if len(value) > max {
-		return ""
-	}
-	return value
-}
-
 // agentRequestFrom returns nil unless the caller is an agent account.
 func (h *QueryHandler) agentRequestFrom(r *http.Request) (*agentRequest, error) {
 	return agentRequestFor(r, h.users)
 }
 
-// agentRequestFor reads who an agent account is asking for. It returns nil unless the caller is an agent.
+// agentRequestFor reads who an agent account is asking for. It returns nil unless the request is being
+// handled as an agent: a person's request, or one an agent makes in the asker's name, is not.
 func agentRequestFor(r *http.Request, users *repository.UserRepo) (*agentRequest, error) {
 	agent := middleware.ActiveUserFromCtx(r.Context())
 	if !agent.IsAgent() {
 		return nil, nil
 	}
-	request := &agentRequest{
-		Agent:     agent,
-		Mode:      agent.NormalizedAgentRequesterMode(),
-		UnionID:   agentHeader(r, headerRequesterUnionID, 128),
-		Email:     strings.ToLower(agentHeader(r, headerRequesterEmail, 254)),
-		ChatID:    agentHeader(r, headerChatID, 128),
-		MessageID: agentHeader(r, headerMessageID, 128),
-	}
-	switch strings.ToLower(agentHeader(r, headerChatType, 16)) {
-	case agentChatGroup:
-		request.ChatType = agentChatGroup
-	case agentChatPrivate:
-		request.ChatType = agentChatPrivate
-	}
-	request.Given = request.UnionID != "" || request.Email != ""
-	if !request.Given || users == nil {
-		return request, nil
-	}
-
-	var requester *model.User
-	var err error
-	if request.UnionID != "" {
-		requester, err = users.GetByLarkOperator(r.Context(), "", request.UnionID)
-		if err != nil {
+	call := middleware.AgentCallFromCtx(r.Context())
+	if call == nil {
+		var err error
+		if call, err = middleware.ResolveAgentCall(r, users, agent); err != nil {
 			return nil, err
 		}
 	}
-	if requester == nil && request.Email != "" {
-		requester, err = users.FindByExactEmail(r.Context(), request.Email)
-		if err != nil {
-			return nil, err
-		}
-	}
-	// A disabled account, another agent, or the agent itself is nobody's permission to borrow.
-	if requester != nil && requester.IsActive && !requester.IsAgent() && requester.ID != agent.ID {
-		request.Requester = requester
-	}
-	return request, nil
+	return &agentRequest{
+		Agent: agent, Mode: agent.NormalizedAgentRequesterMode(),
+		Given: call.Given, Requester: call.Requester,
+		UnionID: call.UnionID, Email: call.Email, ChatType: call.ChatType, ChatID: call.ChatID, MessageID: call.MessageID,
+	}, nil
 }
 
 func (a *agentRequest) enforce() bool {

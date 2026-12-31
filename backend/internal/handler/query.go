@@ -579,7 +579,13 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "masking failed")
 		return
 	}
-	queryContextToken, err := newQueryContextToken(h.jwtSecret, userID, conn.ID, req.SQL, queryCtx.DatabaseName, queryCtx.SchemaName, buildSQLScopeAnalysisFromDecisions(conn.ID, decisions))
+	// The token lets whoever ran this query request an export or sensitive access for it. When an agent ran
+	// it for someone, that request is made in the asker's name, so the token is theirs.
+	tokenUserID := userID
+	if agentReq != nil && agentReq.Requester != nil {
+		tokenUserID = agentReq.Requester.ID
+	}
+	queryContextToken, err := newQueryContextToken(h.jwtSecret, tokenUserID, conn.ID, req.SQL, queryCtx.DatabaseName, queryCtx.SchemaName, buildSQLScopeAnalysisFromDecisions(conn.ID, decisions))
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "create query context failed")
 		return

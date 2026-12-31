@@ -306,10 +306,15 @@ func (r *TicketRepo) CreateWithScopes(ctx context.Context, t *model.Ticket, scop
 		return nil, fmt.Errorf("generate ticket number: %w", err)
 	}
 
+	// Filed by an agent account in the submitter's name: remember which agent.
+	if via, ok := AgentViaFromCtx(ctx); ok && t.SubmittedViaAgentID == nil {
+		agentID := via.AgentID
+		t.SubmittedViaAgentID = &agentID
+	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO tickets (ticket_no, title, description, sql_content, ticket_type, contains_sensitive, db_connection_id, database_name, schema_name, status, submitter_id, approved_duration_minutes, approved_until, revoked_at, revoked_by, source_change_plan_item_id, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ticketNo, t.Title, t.Description, t.SQLContent, t.TicketType, t.ContainsSensitive, t.DBConnectionID, t.DatabaseName, t.SchemaName, t.SubmitterID,
+		`INSERT INTO tickets (ticket_no, title, description, sql_content, ticket_type, contains_sensitive, db_connection_id, database_name, schema_name, status, submitter_id, submitted_via_agent_id, approved_duration_minutes, approved_until, revoked_at, revoked_by, source_change_plan_item_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ticketNo, t.Title, t.Description, t.SQLContent, t.TicketType, t.ContainsSensitive, t.DBConnectionID, t.DatabaseName, t.SchemaName, t.SubmitterID, t.SubmittedViaAgentID,
 		t.ApprovedDurationMinutes, t.ApprovedUntil, t.RevokedAt, t.RevokedBy, t.SourceChangePlanItemID, timeutil.NowUTC(), timeutil.NowUTC(),
 	)
 	if err != nil {

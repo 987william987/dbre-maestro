@@ -47,6 +47,10 @@ func TestAgentRouteAllowedIsAnExplicitList(t *testing.T) {
 		{"POST", "/api/query/saved-queries"},
 		{"DELETE", "/api/query/saved-queries/3"},
 		{"GET", "/api/db-connections"},
+		{"POST", "/api/query/sensitive-access"},
+		{"POST", "/api/exports"},
+		{"GET", "/api/exports/9/download"},
+		{"GET", "/api/exports/download/abc123"},
 		{"GET", "/api/auth/me"},
 		{"POST", "/api/auth/logout"},
 	}
@@ -68,9 +72,7 @@ func TestAgentRouteAllowedIsAnExplicitList(t *testing.T) {
 		{"DELETE", "/api/change-plans/7", "can only"},
 		{"POST", "/api/query/admin/activate", "admin mode"},
 		{"POST", "/api/query/admin/execute", "admin mode"},
-		{"POST", "/api/query/sensitive-access", "sensitive data access"},
-		{"POST", "/api/exports", "export"},
-		{"GET", "/api/exports/9/download", "export"},
+		{"DELETE", "/api/exports/9", "can only"},
 		{"POST", "/api/scheduled-sql-reports", "scheduled reports"},
 		// Management pages.
 		{"GET", "/api/users", "can only"},

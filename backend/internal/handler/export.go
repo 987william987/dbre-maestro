@@ -682,6 +682,13 @@ func (h *ExportHandler) downloadExportRequest(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	// An approved export is not masked. When an agent fetches it for someone, a file with sensitive columns
+	// may only go to a private chat: whatever is posted in a group is read by everyone in it.
+	if call := middleware.AgentCallFromCtx(r.Context()); call != nil && !call.PrivateChat() && exportHasSensitiveData(ticket) {
+		h.auditExportDownloadFailure(r, userID, req, "sensitive_not_private")
+		jsonErrCode(w, http.StatusForbidden, "sensitive_export_not_private", "This export contains sensitive columns, so it can only be delivered in a private chat. Continue in a private chat with the asker and download it there.")
+		return
+	}
 
 	conn, err := h.dbConns.GetByID(r.Context(), req.DBConnectionID)
 	if err != nil {

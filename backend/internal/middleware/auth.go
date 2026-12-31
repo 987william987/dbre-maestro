@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -95,17 +94,28 @@ func RequireActiveUser(users *repository.UserRepo) func(http.Handler) http.Handl
 
 			// An agent account acts for other people, so it gets a short, explicit list of things it may do.
 			// Everything else is refused here, on every authenticated route, including ones added later.
+			ctx := context.WithValue(r.Context(), ctxActiveUser, user)
 			if user.IsAgent() {
 				if allowed, reason := AgentRouteAllowed(r.Method, r.URL.Path); !allowed {
-					body, _ := json.Marshal(map[string]string{"code": "agent_not_allowed", "error": reason})
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusForbidden)
-					_, _ = w.Write(body)
+					writeAgentRefusal(w, "agent_not_allowed", reason)
+					return
+				}
+				// Who is it acting for? On the routes done in the asker's name, the rest of the request is
+				// handled as the asker: their permissions are checked and what is created is theirs.
+				call, err := ResolveAgentCall(r, users, user)
+				if err != nil {
+					http.Error(w, `{"error":"could not identify who the agent is acting for; try again shortly"}`, http.StatusInternalServerError)
+					return
+				}
+				ctx = context.WithValue(ctx, ctxAgentCall, call)
+				var reason string
+				if ctx, reason = actAsRequester(ctx, call, r.URL.Path); reason != "" {
+					writeAgentRefusal(w, "agent_requester_required", reason)
 					return
 				}
 			}
 
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxActiveUser, user)))
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

@@ -882,7 +882,7 @@ func (h *TicketHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Agent accounts submit three kinds of ticket; the list is explicit so a new type is not open by default.
-	if middleware.ActiveUserFromCtx(r.Context()).IsAgent() && !agentMaySubmitTicketType(req.TicketType) {
+	if middleware.AgentCallFromCtx(r.Context()) != nil && !agentMaySubmitTicketType(req.TicketType) {
 		jsonErrCode(w, http.StatusForbidden, "agent_not_allowed", fmt.Sprintf("Agent accounts can submit query_access, ddl and dml tickets only, not %s. A person has to submit this on the platform.", req.TicketType))
 		return
 	}

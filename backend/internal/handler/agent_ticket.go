@@ -10,3 +10,8 @@ func agentMaySubmitTicketType(ticketType model.TicketType) bool {
 	}
 	return false
 }
+
+// exportHasSensitiveData says whether an export's ticket was marked as containing sensitive columns.
+func exportHasSensitiveData(ticket *model.Ticket) bool {
+	return ticket != nil && ticket.ContainsSensitive != nil && *ticket.ContainsSensitive
+}
