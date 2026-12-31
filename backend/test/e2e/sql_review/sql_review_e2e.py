@@ -1292,11 +1292,15 @@ def group_f():
         return (details or {}).get("via_agent") or {}
     logged = next((e for e in trail if e.get("resource_id") == made_id and via_agent(e).get("agent_name") == agent_name), None)
     wd_s, wd_b = call_as(agent_token, "POST", f"/tickets/{made_id}/withdraw", {}, headers=private) if made_id else (0, None)
+    # 用 agent 的名字搜尋稽核，要找得到它以別人的名義做的事（紀錄的操作人是提問者）。
+    by_agent = (call("GET", f"/audit-logs?actor_name={agent_name}&limit=50")[1] or {}).get("logs") or []
+    found_by_agent = any(e.get("resource_id") == made_id and e.get("actor_name") == asker_name for e in by_agent)
     ok = (ts_ in (200, 201) and seen_ticket.get("submitter_id") == asker_id and seen_ticket.get("submitted_via_agent_id") == agent_id
+          and seen_ticket.get("submitted_via_agent_name") == agent_name and found_by_agent
           and viewed_s == 200 and logged is not None and logged.get("actor_name") == asker_name and via_agent(logged).get("message_id") == "om_e2e" and wd_s == 200)
     check("G17 agent 以提問者的名義提交工單：提交者是提問者，工單與稽核記下代為提交的 agent，可以代為查看與撤回",
           [] if ok else [f"create HTTP {ts_} {str(tb_)[:160]}; submitter={seen_ticket.get('submitter_id')} via={seen_ticket.get('submitted_via_agent_id')} (asker {asker_id}, agent {agent_id}); "
-                         f"view HTTP {viewed_s}; audit={bool(logged)}; withdraw HTTP {wd_s} {str(wd_b)[:100]}"])
+                         f"via name={seen_ticket.get('submitted_via_agent_name')} found_by_agent={found_by_agent}; view HTTP {viewed_s}; audit={bool(logged)}; withdraw HTTP {wd_s} {str(wd_b)[:100]}"])
 
     # G18：agent 替提問者申請敏感資料存取與匯出。先以提問者的權限查一次，拿到的查詢憑證屬於提問者，
     # 再以他的名義提出申請；兩張工單的提交者都是提問者。測完撤回。
@@ -1348,6 +1352,41 @@ def group_f():
     call("PATCH", f"/users/{agent_id}", {"agent_requester_mode": "enforce"})
     check("G19 觀察模式、沒有提問者：agent 仍以自己的名義提交工單，行為與原本相同",
           [] if ob_s in (200, 201) and ob_ticket.get("submitter_id") == agent_id and not ob_ticket.get("submitted_via_agent_id") else [f"HTTP {ob_s} {str(ob_b)[:220]}"])
+
+    # G20：查詢歷史與常用查詢是提問者的。agent 替他查的查詢記在他的歷史裡（他自己登入平台也看得到）；
+    # agent 以他的名義存的常用查詢是他的。沒有帶提問者時（強制模式）不能讀，因為沒有「誰的歷史」。
+    marker = f"e2e_hist_{int(time.time())}"
+    ask(f"SELECT id AS {marker} FROM t_small LIMIT 1", private)
+    hist_via = (call_as(agent_token, "GET", "/query/history?limit=20", headers=private)[1] or {})
+    hist_own = (call_as(asker_token, "GET", "/query/history?limit=20")[1] or {})
+    in_history = lambda body: any(marker in (e.get("sql_content") or "") for e in (body.get("items") or body.get("history") or []))
+    sv_s, sv_b = call_as(agent_token, "POST", "/query/saved-queries", {"label": marker, "sql_content": "SELECT 1", "db_connection_id": connection_id}, headers=private)
+    saved_own = (call_as(asker_token, "GET", "/query/saved-queries")[1] or {})
+    saved_items = saved_own.get("items") or saved_own.get("saved_queries") or []
+    mine = next((q for q in saved_items if q.get("label") == marker), None)
+    if mine:
+        call_as(agent_token, "DELETE", f"/query/saved-queries/{mine['id']}", headers=private)
+    nobody_hist_s, nobody_hist_b = call_as(agent_token, "GET", "/query/history?limit=1")
+    conn_list_s, conn_list_b = call_as(agent_token, "GET", "/db-connections", headers=private)
+    ok = (in_history(hist_via) and in_history(hist_own) and sv_s in (200, 201) and mine is not None
+          and nobody_hist_s == 403 and isinstance(nobody_hist_b, dict) and nobody_hist_b.get("code") == "agent_requester_required"
+          and not (isinstance(conn_list_b, dict) and conn_list_b.get("code") in ("agent_not_allowed", "agent_requester_required")))
+    check("G20 查詢歷史與常用查詢屬於提問者：agent 代查的查詢進到他的歷史，代存的常用查詢是他的；沒有提問者時不能讀",
+          [] if ok else [f"history via agent={in_history(hist_via)} own={in_history(hist_own)} keys={list(hist_via.keys())[:4]}; save HTTP {sv_s} {str(sv_b)[:120]} listed={mine is not None} keys={list(saved_own.keys())[:4]}; "
+                         f"no asker HTTP {nobody_hist_s} {str(nobody_hist_b)[:100]}; connections HTTP {conn_list_s} {str(conn_list_b)[:80]}"])
+
+    # G21：agent 以提問者的名義建立變更計畫。提交者是提問者，計畫記下是哪個 agent 代為提交（只建立草稿，不送審）。
+    pv_s, pv_b = call_as(agent_token, "POST", "/change-plans/preview", {"title": f"{TITLE} agent plan", "default_db_connection_id": connection_id, "default_database_name": DB,
+                                                                       "sql_content": "ALTER TABLE t_small COMMENT = 'e2e agent plan';"}, headers=private)
+    cp_s, cp_b, plan_seen = 0, None, {}
+    if pv_s == 200 and isinstance(pv_b, dict) and pv_b.get("preview_hash"):
+        cp_s, cp_b = call_as(agent_token, "POST", "/change-plans/", {"title": f"{TITLE} agent plan", "preview_hash": pv_b["preview_hash"], "stages": pv_b["stages"]}, headers=private)
+        if cp_s in (200, 201) and isinstance(cp_b, dict) and cp_b.get("id"):
+            plan_seen = call("GET", f"/change-plans/{cp_b['id']}")[1] or {}
+            call_as(agent_token, "POST", f"/change-plans/{cp_b['id']}/withdraw", {}, headers=private)
+    check("G21 agent 以提問者的名義建立變更計畫：提交者是提問者，計畫記下代為提交的 agent",
+          [] if cp_s in (200, 201) and plan_seen.get("submitter_id") == asker_id and plan_seen.get("submitted_via_agent_id") == agent_id and plan_seen.get("submitted_via_agent_name") == agent_name
+          else [f"preview HTTP {pv_s} {str(pv_b)[:160]}; create HTTP {cp_s} {str(cp_b)[:160]}; plan submitter={plan_seen.get('submitter_id')} via={plan_seen.get('submitted_via_agent_id')}/{plan_seen.get('submitted_via_agent_name')}"])
 
     restore_s, _ = call("PATCH", "/settings", agent_limits_before)
     check("G16 測試調高的 agent 查詢上限已還原", [] if restore_s == 200 else [f"restore HTTP {restore_s}"])

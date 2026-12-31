@@ -663,7 +663,12 @@ function ChangePlanList() {
             <DataTableCell><Link to={`/tickets/change-plans/${plan.id}`} className="inline-flex max-w-full rounded-md px-1.5 py-0.5 text-[12px] text-ink hover:bg-accent-soft hover:text-accent"><span className="truncate">{plan.plan_no}</span></Link></DataTableCell>
             <DataTableCell><p className="truncate text-[12px] text-ink" title={plan.title}>{plan.title}</p></DataTableCell>
             <DataTableCell><p className="truncate text-[12px] text-ink" title={plan.description || undefined}>{plan.description || '-'}</p></DataTableCell>
-            <DataTableCell><p className="truncate">{plan.submitter_name || plan.submitter_id}</p></DataTableCell>
+            <DataTableCell>
+              <p className="truncate" title={plan.submitted_via_agent_id ? t('tickets.detail.viaAgent', { agent: plan.submitted_via_agent_name?.trim() || t('tickets.detail.viaAgentUnknown') }) : undefined}>
+                {plan.submitter_name || plan.submitter_id}
+                {plan.submitted_via_agent_name ? <span className="ml-1.5 text-muted">{t('auditLogsPage.viaAgent', { name: plan.submitted_via_agent_name })}</span> : null}
+              </p>
+            </DataTableCell>
             <DataTableCell><span className={cn('inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize', changePlanStatusClass(plan.status))}>{changePlanStatusLabel(plan.status)}</span></DataTableCell>
             <DataTableCell>{plan.current_stage_position ? t('tickets.changePlanList.stage', { number: plan.current_stage_position }) : '-'}</DataTableCell>
             <DataTableCell className="whitespace-nowrap">{formatDateTime(plan.created_at)}</DataTableCell>

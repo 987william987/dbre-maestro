@@ -57,6 +57,9 @@ export type Ticket = {
   status: TicketStatus
   submitter_id: number
   submitter_name?: string | null
+  /** The agent account that filed the ticket in the submitter's name, if any. */
+  submitted_via_agent_id?: number | null
+  submitted_via_agent_name?: string | null
   source_change_plan_id?: number | null
   source_change_plan_no?: string | null
   reviewer_id?: number | null

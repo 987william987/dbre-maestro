@@ -117,9 +117,9 @@ func ResolveAgentCall(r *http.Request, users *repository.UserRepo, agent *model.
 }
 
 // Routes an agent handles in the asker's name: the request is processed as if the asker had made it, with the
-// asker's permissions, and what it creates belongs to the asker. Everything else on the agent's list (queries,
-// listings) is handled as the agent, with the asker's access added where the handler says so.
-var agentAsRequesterRoutes = regexp.MustCompile(`^/(?:tickets|change-plans|exports|query/sensitive-access)(?:/|$)`)
+// asker's permissions, and what it creates or lists belongs to the asker. Queries and the listing of tables
+// stay with the agent, where the handler adds the asker's access to the agent's public scope.
+var agentAsRequesterRoutes = regexp.MustCompile(`^/(?:(?:tickets|change-plans|exports|query/sensitive-access|query/history|query/saved-queries)(?:/|$)|db-connections$)`)
 
 // Of those, the ones that make no sense without a person: there is nobody for the agent itself to request
 // sensitive data or an export for.

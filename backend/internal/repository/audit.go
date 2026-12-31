@@ -58,8 +58,10 @@ func (r *AuditRepo) List(ctx context.Context, f AuditListFilter, limit, offset i
 	if f.ActorName != nil {
 		// An agent's query is recorded under the agent's name with the asker in details.agent. Searching for
 		// a person finds both what they did themselves and what an agent did for them.
-		where += " AND (actor_name LIKE ? OR JSON_UNQUOTE(JSON_EXTRACT(details, '$.agent.requester_name')) LIKE ?)"
-		args = append(args, "%"+*f.ActorName+"%", "%"+*f.ActorName+"%")
+		// The other way round, what an agent did in a person's name is recorded under the person with the
+		// agent in details.via_agent: searching for the agent finds those too.
+		where += " AND (actor_name LIKE ? OR JSON_UNQUOTE(JSON_EXTRACT(details, '$.agent.requester_name')) LIKE ? OR JSON_UNQUOTE(JSON_EXTRACT(details, '$.via_agent.agent_name')) LIKE ?)"
+		args = append(args, "%"+*f.ActorName+"%", "%"+*f.ActorName+"%", "%"+*f.ActorName+"%")
 	}
 	if f.ResourceType != nil {
 		where += " AND resource_type = ?"

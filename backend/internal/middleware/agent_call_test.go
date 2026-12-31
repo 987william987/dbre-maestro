@@ -27,7 +27,8 @@ func TestActAsRequesterHandsTheRequestToTheAsker(t *testing.T) {
 	call := agentCallFixture(model.AgentRequesterModeEnforce, asker, true)
 	base := context.WithValue(context.WithValue(context.Background(), CtxUserID, uint64(50)), ctxActiveUser, call.Agent)
 
-	for _, path := range []string{"/api/tickets", "/api/tickets/42/withdraw", "/api/change-plans/7/submit", "/api/exports", "/api/exports/9/download", "/api/query/sensitive-access"} {
+	for _, path := range []string{"/api/tickets", "/api/tickets/42/withdraw", "/api/change-plans/7/submit", "/api/exports", "/api/exports/9/download", "/api/query/sensitive-access",
+		"/api/query/history", "/api/query/saved-queries", "/api/query/saved-queries/3", "/api/db-connections"} {
 		ctx, reason := actAsRequester(base, call, path)
 		if reason != "" {
 			t.Fatalf("%s refused: %s", path, reason)
@@ -39,7 +40,7 @@ func TestActAsRequesterHandsTheRequestToTheAsker(t *testing.T) {
 			t.Fatalf("%s: via = %+v, %v; want the agent recorded", path, via, ok)
 		}
 	}
-	for _, path := range []string{"/api/query", "/api/query/connections", "/api/db-connections/3/metadata", "/api/query/history"} {
+	for _, path := range []string{"/api/query", "/api/query/connections", "/api/query/agent/access", "/api/db-connections/3/metadata"} {
 		ctx, reason := actAsRequester(base, call, path)
 		if reason != "" || UserIDFromCtx(ctx) != 50 {
 			t.Fatalf("%s: user %d, reason %q; want it left with the agent", path, UserIDFromCtx(ctx), reason)

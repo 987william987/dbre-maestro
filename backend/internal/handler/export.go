@@ -266,7 +266,8 @@ func (h *ExportHandler) ticketSubmitterName(ctx context.Context, ticket *model.T
 	if err != nil || user == nil || strings.TrimSpace(user.Username) == "" {
 		return strconv.FormatUint(ticket.SubmitterID, 10)
 	}
-	return user.Username
+	// Used in the notices sent to reviewers: say so when an agent filed the export in this person's name.
+	return user.Username + submittedViaAgentNote(ctx, h.users, ticket)
 }
 
 // POST /exports

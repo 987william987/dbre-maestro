@@ -128,6 +128,9 @@ export type ChangePlan = {
   description?: string | null
   submitter_id: number
   submitter_name?: string
+  /** The agent account that submitted the plan in the submitter's name, if any. */
+  submitted_via_agent_id?: number | null
+  submitted_via_agent_name?: string | null
   source_change_plan_id?: number | null
   source_plan_no?: string | null
   continued_by_plan_id?: number | null

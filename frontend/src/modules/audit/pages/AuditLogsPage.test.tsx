@@ -101,8 +101,20 @@ describe('AuditLogsPage', () => {
           details: { sql: 'SELECT 1', agent: { mode: 'enforce', requester_given: false, requester_id: 0, requester_name: '', requester_missing: ['shop.stores'] } },
           created_at: '2026-06-13T00:18:55Z',
         },
+        {
+          // A ticket the agent filed in ben's name: recorded under ben, with the agent alongside.
+          id: 9,
+          actor_name: 'ben',
+          actor_id: 7,
+          action_type: 'ticket_create',
+          resource_type: 'ticket',
+          resource_id: 42,
+          ip_address: null,
+          details: { ticket_no: 'TK-1', via_agent: { agent_id: 50, agent_name: 'andy-the-bot', chat_type: 'p2p', chat_id: 'oc_1', message_id: 'om_9' } },
+          created_at: '2026-06-13T00:19:55Z',
+        },
       ],
-      total: 2,
+      total: 3,
       limit: 20,
       offset: 0,
     })
@@ -116,6 +128,7 @@ describe('AuditLogsPage', () => {
     )
 
     expect(await screen.findByText('for ben')).toBeInTheDocument()
+    expect(screen.getByText('via andy-the-bot')).toBeInTheDocument()
     expect(screen.getByText('asker not given')).toBeInTheDocument()
 
     fireEvent.click(screen.getAllByRole('button', { name: 'View' })[0])
@@ -133,6 +146,13 @@ describe('AuditLogsPage', () => {
     const unnamed = await screen.findByText(/Asker: not given/)
     expect(unnamed).not.toHaveTextContent('Asker lacks')
     expect(unnamed).not.toHaveTextContent('Asker has own access')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[2])
+    expect(await screen.findByText('Via Agent')).toBeInTheDocument()
+    expect(screen.getByText(/Agent: andy-the-bot/)).toHaveTextContent('Chat: private · oc_1 · om_9')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[1])
 
     // The summary follows the interface language like the rest of the dialog.
     await i18n.changeLanguage('zh-TW')

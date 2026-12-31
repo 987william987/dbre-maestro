@@ -45,27 +45,30 @@ const (
 )
 
 type ChangePlan struct {
-	ID                   uint64               `db:"id" json:"id"`
-	PlanNo               string               `db:"plan_no" json:"plan_no"`
-	Title                string               `db:"title" json:"title"`
-	Description          *string              `db:"description" json:"description,omitempty"`
-	SubmitterID          uint64               `db:"submitter_id" json:"submitter_id"`
-	SubmitterName        string               `db:"submitter_name" json:"submitter_name"`
-	SourceChangePlanID   *uint64              `db:"source_change_plan_id" json:"source_change_plan_id,omitempty"`
-	SourcePlanNo         *string              `db:"source_plan_no" json:"source_plan_no,omitempty"`
-	ContinuedByPlanID    *uint64              `db:"continued_by_plan_id" json:"continued_by_plan_id,omitempty"`
-	ContinuedByPlanNo    *string              `db:"continued_by_plan_no" json:"continued_by_plan_no,omitempty"`
-	Status               ChangePlanStatus     `db:"status" json:"status"`
-	CurrentStagePosition *uint                `db:"current_stage_position" json:"current_stage_position,omitempty"`
-	PreviewHash          *string              `db:"preview_hash" json:"preview_hash,omitempty"`
-	StableErrorCode      *string              `db:"stable_error_code" json:"stable_error_code,omitempty"`
-	ErrorSummary         *string              `db:"error_summary" json:"error_summary,omitempty"`
-	SubmittedAt          *time.Time           `db:"submitted_at" json:"submitted_at,omitempty"`
-	CompletedAt          *time.Time           `db:"completed_at" json:"completed_at,omitempty"`
-	CreatedAt            time.Time            `db:"created_at" json:"created_at"`
-	UpdatedAt            time.Time            `db:"updated_at" json:"updated_at"`
-	Stages               []ChangePlanStage    `db:"-" json:"stages,omitempty"`
-	RelatedPlans         []ChangePlanRelation `db:"-" json:"related_plans,omitempty"`
+	ID            uint64  `db:"id" json:"id"`
+	PlanNo        string  `db:"plan_no" json:"plan_no"`
+	Title         string  `db:"title" json:"title"`
+	Description   *string `db:"description" json:"description,omitempty"`
+	SubmitterID   uint64  `db:"submitter_id" json:"submitter_id"`
+	SubmitterName string  `db:"submitter_name" json:"submitter_name"`
+	// The agent account that submitted the plan in the submitter's name, if any.
+	SubmittedViaAgentID   *uint64              `db:"submitted_via_agent_id" json:"submitted_via_agent_id,omitempty"`
+	SubmittedViaAgentName *string              `db:"submitted_via_agent_name" json:"submitted_via_agent_name,omitempty"`
+	SourceChangePlanID    *uint64              `db:"source_change_plan_id" json:"source_change_plan_id,omitempty"`
+	SourcePlanNo          *string              `db:"source_plan_no" json:"source_plan_no,omitempty"`
+	ContinuedByPlanID     *uint64              `db:"continued_by_plan_id" json:"continued_by_plan_id,omitempty"`
+	ContinuedByPlanNo     *string              `db:"continued_by_plan_no" json:"continued_by_plan_no,omitempty"`
+	Status                ChangePlanStatus     `db:"status" json:"status"`
+	CurrentStagePosition  *uint                `db:"current_stage_position" json:"current_stage_position,omitempty"`
+	PreviewHash           *string              `db:"preview_hash" json:"preview_hash,omitempty"`
+	StableErrorCode       *string              `db:"stable_error_code" json:"stable_error_code,omitempty"`
+	ErrorSummary          *string              `db:"error_summary" json:"error_summary,omitempty"`
+	SubmittedAt           *time.Time           `db:"submitted_at" json:"submitted_at,omitempty"`
+	CompletedAt           *time.Time           `db:"completed_at" json:"completed_at,omitempty"`
+	CreatedAt             time.Time            `db:"created_at" json:"created_at"`
+	UpdatedAt             time.Time            `db:"updated_at" json:"updated_at"`
+	Stages                []ChangePlanStage    `db:"-" json:"stages,omitempty"`
+	RelatedPlans          []ChangePlanRelation `db:"-" json:"related_plans,omitempty"`
 }
 
 type ChangePlanRelation struct {

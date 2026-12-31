@@ -14,6 +14,11 @@ func TestFormatAuditActorNamesWhoAnAgentActedFor(t *testing.T) {
 	if got := formatAuditActor(agentEntry); got != "andy-the-bot (for ben)" {
 		t.Fatalf("agent entry = %q", got)
 	}
+	// A ticket an agent filed in a person's name is recorded under the person; the file names the agent too.
+	viaEntry := model.AuditLog{ActorName: "ben", Details: json.RawMessage(`{"via_agent":{"agent_name":"andy-the-bot"}}`)}
+	if got := formatAuditActor(viaEntry); got != "ben (via andy-the-bot)" {
+		t.Fatalf("via entry = %q", got)
+	}
 	for _, details := range []string{``, `{"sql":"SELECT 1"}`, `{"agent":{"requester_name":""}}`, `not json`} {
 		entry := model.AuditLog{ActorName: "ben", Details: json.RawMessage(details)}
 		if got := formatAuditActor(entry); got != "ben" {

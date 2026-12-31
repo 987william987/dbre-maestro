@@ -622,7 +622,7 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 	if h.artifacts != nil {
 		rowCount := len(result.Rows)
 		_, _ = h.artifacts.AddHistory(r.Context(), &model.QueryHistoryEntry{
-			UserID:           userID,
+			UserID:           tokenUserID, // the asker's history when an agent ran it for them
 			DBConnectionID:   req.DBConnectionID,
 			DBConnectionName: conn.Name,
 			DatabaseName:     optionalTrimmedString(req.Database),
@@ -2175,8 +2175,12 @@ func (h *QueryHandler) executeRedis(w http.ResponseWriter, r *http.Request, conn
 
 	if h.artifacts != nil {
 		rowCount := len(result.Rows)
+		historyUserID := userID
+		if agentReq != nil && agentReq.Requester != nil {
+			historyUserID = agentReq.Requester.ID // the asker's history when an agent ran it for them
+		}
 		_, _ = h.artifacts.AddHistory(r.Context(), &model.QueryHistoryEntry{
-			UserID:           userID,
+			UserID:           historyUserID,
 			DBConnectionID:   conn.ID,
 			DBConnectionName: conn.Name,
 			RedisDBIndex:     &dbIndex,

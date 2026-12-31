@@ -558,7 +558,8 @@ func larkTicketSubmitterName(ctx context.Context, users *repository.UserRepo, ti
 	if err != nil || user == nil {
 		return ""
 	}
-	return strings.TrimSpace(user.Username)
+	// A reviewer has to see that the person did not file this on the platform themselves.
+	return strings.TrimSpace(user.Username) + submittedViaAgentNote(ctx, users, ticket)
 }
 
 func larkCardCodeBlock(value string, limit int) string {

@@ -709,6 +709,7 @@ function WorkflowStepDetails({ step }: { step: WorkflowStep }) {
           ))}
         </div>
       ) : null}
+      {step.note ? <p className="mt-0.5 text-[12px] text-muted">{step.note}</p> : null}
       {open && comments.length > 0 ? <WorkflowStepCommentList comments={comments} /> : null}
     </div>
   )
@@ -1081,6 +1082,8 @@ type WorkflowStep = {
   running?: boolean
   comments?: StageComment[]
   times?: WorkflowStepTime[]
+  // A line under the step, for something a reviewer should know about how it happened.
+  note?: string
 }
 
 function joinParticipantNames(names: string[], fallback: string) {
@@ -1177,6 +1180,10 @@ function buildWorkflowSteps(
       tone: 'done',
       comments: submitterComments,
       times: submitterTimes,
+      // An agent filed it in the submitter's name: the person did not do this on the platform themselves.
+      note: ticket.submitted_via_agent_id
+        ? i18n.t('tickets.detail.viaAgent', { agent: ticket.submitted_via_agent_name?.trim() || i18n.t('tickets.detail.viaAgentUnknown') })
+        : undefined,
     },
     {
       key: 'reviewer',

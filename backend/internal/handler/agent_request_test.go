@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -295,5 +296,21 @@ func TestAgentMaySubmitOnlyTheListedTicketTypes(t *testing.T) {
 		if got := agentMaySubmitTicketType(ticketType); got != want {
 			t.Errorf("%s: allowed = %v, want %v", ticketType, got, want)
 		}
+	}
+}
+
+// The note is added to a submitter's name wherever a ticket is announced. A ticket a person filed themselves
+// must read exactly as before.
+func TestSubmittedViaAgentNoteOnlyForTicketsAnAgentFiled(t *testing.T) {
+	agentID := uint64(50)
+	if note := submittedViaAgentNote(context.Background(), nil, &model.Ticket{SubmitterID: 7}); note != "" {
+		t.Fatalf("person's own ticket: %q, want no note", note)
+	}
+	if note := submittedViaAgentNote(context.Background(), nil, nil); note != "" {
+		t.Fatalf("nil ticket: %q", note)
+	}
+	// Without a user lookup the note is left out rather than guessed.
+	if note := submittedViaAgentNote(context.Background(), nil, &model.Ticket{SubmitterID: 7, SubmittedViaAgentID: &agentID}); note != "" {
+		t.Fatalf("no user repo: %q", note)
 	}
 }

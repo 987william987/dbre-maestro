@@ -1265,6 +1265,20 @@ describe('TicketDetailPage role visibility', () => {
 
   // Rollback and resubmit used to sit in the heading row; a finished ticket has no other action, so the
   // actions section must still appear for them.
+  // An agent can file a ticket in someone's name. The submitter shown is that person, so a reviewer must also
+  // see that they did not file it on the platform themselves; a ticket filed by the person shows no such line.
+  it('由 agent 代為提交的工單在提交步驟註明是哪個 agent', async () => {
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, status: 'pending_review', submitted_via_agent_id: 50, submitted_via_agent_name: 'andy-the-bot' }))
+    const { unmount } = renderPage()
+    expect(await screen.findByText('Submitted by andy-the-bot on their behalf')).toBeInTheDocument()
+    unmount()
+
+    mockedGetTicket.mockResolvedValue(buildDetail({ ...baseTicket, status: 'pending_review' }))
+    renderPage()
+    await screen.findByText('Approval Flow')
+    expect(screen.queryByText(/on their behalf/)).not.toBeInTheDocument()
+  })
+
   it('已結束的工單在操作區提供重新提交', async () => {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',

@@ -461,7 +461,7 @@ func (h *ChangePlanHandler) changePlanTicketInputs(ctx context.Context, plan *mo
 			item := plan.Stages[stageIndex].Items[itemIndex]
 			previewItem := preview.Stages[stageIndex].Items[itemIndex]
 			connectionID, database := item.DBConnectionID, item.DatabaseName
-			ticket := model.Ticket{Title: item.Title, Description: item.Description, SQLContent: item.SQLContent, TicketType: item.TicketType, DBConnectionID: &connectionID, DatabaseName: &database, SubmitterID: plan.SubmitterID, SourceChangePlanItemID: &item.ID}
+			ticket := model.Ticket{Title: item.Title, Description: item.Description, SQLContent: item.SQLContent, TicketType: item.TicketType, DBConnectionID: &connectionID, DatabaseName: &database, SubmitterID: plan.SubmitterID, SubmittedViaAgentID: plan.SubmittedViaAgentID, SourceChangePlanItemID: &item.ID}
 			resolution, err := resolveTicketWorkflow(ctx, h.tickets.settings, h.tickets.users, &ticket)
 			if err != nil {
 				return nil, fmt.Errorf("resolve workflow for item %d: %w", item.Position, err)

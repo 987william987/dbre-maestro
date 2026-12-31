@@ -316,6 +316,7 @@ export function AuditLogsPage() {
                     <DataTableCell className="whitespace-nowrap">
                       {formatActor(log, t)}
                       {formatOnBehalfOf(log, t) ? <span className="ml-1.5 text-muted">{formatOnBehalfOf(log, t)}</span> : null}
+                      {formatViaAgent(log, t) ? <span className="ml-1.5 text-muted">{formatViaAgent(log, t)}</span> : null}
                     </DataTableCell>
                     <DataTableCell className="whitespace-nowrap">{formatActionType(log.action_type, t)}</DataTableCell>
                     <DataTableCell className="max-w-[360px]">
@@ -465,6 +466,31 @@ function formatOnBehalfOf(log: AuditLog, t: TFunction) {
   }
   const name = typeof agent.requester_name === 'string' ? agent.requester_name.trim() : ''
   return name ? t('auditLogsPage.onBehalfOf', { name }) : t('auditLogsPage.noRequester')
+}
+
+// The other direction: something an agent did in a person's name is recorded under the person, with the agent
+// in details.via_agent.
+function formatViaAgent(log: AuditLog, t: TFunction) {
+  const via = parseAuditDetails(log.details)?.via_agent
+  if (!isRecord(via)) {
+    return ''
+  }
+  const name = typeof via.agent_name === 'string' ? via.agent_name.trim() : ''
+  return name ? t('auditLogsPage.viaAgent', { name }) : ''
+}
+
+function formatViaAgentDetails(details: Record<string, unknown>, t: TFunction) {
+  const via = details.via_agent
+  if (!isRecord(via)) {
+    return ''
+  }
+  const text = (key: string) => (typeof via[key] === 'string' ? (via[key] as string).trim() : '')
+  const chatType = text('chat_type')
+  const chat = [chatType ? t(`auditLogsPage.agentRequest.chatTypes.${chatType}`, { defaultValue: chatType }) : '', text('chat_id'), text('message_id')].filter(Boolean).join(' · ')
+  return [
+    t('auditLogsPage.agentRequest.agent', { value: text('agent_name') || String(via.agent_id ?? '') }),
+    chat ? t('auditLogsPage.agentRequest.chat', { value: chat }) : '',
+  ].filter(Boolean).join('\n')
 }
 
 function formatAgentRequest(details: Record<string, unknown>, t: TFunction) {
@@ -640,6 +666,7 @@ function buildStandardDetailSummary(details: Record<string, unknown>, usedKeys: 
     { label: 'Submitter', keys: ['submitter_name', 'submitter_id'] },
     { label: 'Requester', keys: ['requester_name', 'requester_id'] },
     { label: 'Agent Request', keys: ['agent'], format: formatAgentRequest },
+    { label: 'Via Agent', keys: ['via_agent'], format: formatViaAgentDetails },
     { label: 'Approver', keys: ['approver_name', 'approver_id'] },
     { label: 'Reviewer', keys: ['reviewer_name', 'reviewer_id'] },
     { label: 'Executor', keys: ['executor_name', 'executor_id'] },

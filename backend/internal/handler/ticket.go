@@ -90,9 +90,11 @@ type ticketResponse struct {
 	// DBConnectionType lets the UI format SQL with the target's dialect.
 	DBConnectionType *string `json:"db_connection_type,omitempty"`
 	SubmitterName    string  `json:"submitter_name"`
-	ReviewerName     *string `json:"reviewer_name,omitempty"`
-	ExecutorName     *string `json:"executor_name,omitempty"`
-	RevokedByName    *string `json:"revoked_by_name,omitempty"`
+	// SubmittedViaAgentName is the agent account that filed the ticket in the submitter's name, if any.
+	SubmittedViaAgentName *string `json:"submitted_via_agent_name,omitempty"`
+	ReviewerName          *string `json:"reviewer_name,omitempty"`
+	ExecutorName          *string `json:"executor_name,omitempty"`
+	RevokedByName         *string `json:"revoked_by_name,omitempty"`
 }
 
 type ticketWorkflowParticipants struct {
@@ -528,7 +530,7 @@ func (h *TicketHandler) buildTicketNotificationBody(ctx context.Context, ticket 
 		fmt.Sprintf("目前狀態：%s", h.ticketStateLabel(currentStatus)),
 	}
 	if submitterName := h.ticketSubmitterName(ctx, ticket); submitterName != "" {
-		parts = append(parts, fmt.Sprintf("提交者：%s", submitterName))
+		parts = append(parts, fmt.Sprintf("提交者：%s%s", submitterName, submittedViaAgentNote(ctx, h.users, ticket)))
 	}
 	if ticket.DBConnectionID != nil && h.dbConns != nil {
 		conn, err := h.dbConns.GetAnyByID(ctx, *ticket.DBConnectionID)
@@ -2452,6 +2454,13 @@ func (h *TicketHandler) buildTicketResponse(ctx context.Context, ticket *model.T
 		return ticketResponse{}, err
 	}
 	response.SubmitterName = submitterName
+	if ticket.SubmittedViaAgentID != nil {
+		agentName, err := h.lookupUsername(ctx, *ticket.SubmittedViaAgentID)
+		if err != nil {
+			return ticketResponse{}, err
+		}
+		response.SubmittedViaAgentName = &agentName
+	}
 
 	if ticket.ReviewerID != nil {
 		reviewerName, err := h.lookupUsername(ctx, *ticket.ReviewerID)
@@ -2491,6 +2500,9 @@ func (h *TicketHandler) buildTicketResponses(ctx context.Context, tickets []mode
 			connIDSet[*ticket.DBConnectionID] = struct{}{}
 		}
 		userIDSet[ticket.SubmitterID] = struct{}{}
+		if ticket.SubmittedViaAgentID != nil {
+			userIDSet[*ticket.SubmittedViaAgentID] = struct{}{}
+		}
 		for _, id := range []*uint64{ticket.ReviewerID, ticket.ExecutorID, ticket.RevokedBy} {
 			if id != nil {
 				userIDSet[*id] = struct{}{}
@@ -2539,6 +2551,10 @@ func (h *TicketHandler) buildTicketResponses(ctx context.Context, tickets []mode
 			}
 		}
 		response.SubmitterName = username(ticket.SubmitterID)
+		if ticket.SubmittedViaAgentID != nil {
+			name := username(*ticket.SubmittedViaAgentID)
+			response.SubmittedViaAgentName = &name
+		}
 		if ticket.ReviewerID != nil {
 			name := username(*ticket.ReviewerID)
 			response.ReviewerName = &name

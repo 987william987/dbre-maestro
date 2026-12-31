@@ -98,7 +98,12 @@ func (r *ChangePlanRepo) Create(ctx context.Context, input ChangePlanCreateInput
 	defer tx.Rollback()
 	now := timeutil.NowUTC()
 	planNo := fmt.Sprintf("CP-%s-%s", now.Format("20060102-150405000"), uuid.NewString()[:6])
-	result, err := tx.ExecContext(ctx, `INSERT INTO change_plans (plan_no,title,description,submitter_id,source_change_plan_id,status,preview_hash,created_at,updated_at) VALUES (?,?,?,?,?,'draft',?,?,?)`, planNo, input.Title, nullableText(input.Description), input.SubmitterID, input.SourceChangePlanID, nullableText(input.PreviewHash), now, now)
+	// Submitted by an agent account in the submitter's name: remember which agent.
+	var viaAgentID *uint64
+	if via, ok := AgentViaFromCtx(ctx); ok {
+		viaAgentID = &via.AgentID
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO change_plans (plan_no,title,description,submitter_id,submitted_via_agent_id,source_change_plan_id,status,preview_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,'draft',?,?,?)`, planNo, input.Title, nullableText(input.Description), input.SubmitterID, viaAgentID, input.SourceChangePlanID, nullableText(input.PreviewHash), now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +211,7 @@ func (r *ChangePlanRepo) GetByID(ctx context.Context, id uint64) (*model.ChangeP
 func (r *ChangePlanRepo) getVisibleByID(ctx context.Context, id uint64, ownerID *uint64) (*model.ChangePlan, error) {
 	var plan model.ChangePlan
 	query := `SELECT p.*,u.username AS submitter_name,
+		(SELECT agent.username FROM users agent WHERE agent.id=p.submitted_via_agent_id) AS submitted_via_agent_name,
 		(SELECT source.plan_no FROM change_plans source WHERE source.id=p.source_change_plan_id) AS source_plan_no,
 		(SELECT child.id FROM change_plans child WHERE child.source_change_plan_id=p.id ORDER BY child.id DESC LIMIT 1) AS continued_by_plan_id,
 		(SELECT child.plan_no FROM change_plans child WHERE child.source_change_plan_id=p.id ORDER BY child.id DESC LIMIT 1) AS continued_by_plan_no
@@ -296,7 +302,7 @@ func (r *ChangePlanRepo) List(ctx context.Context, filter ChangePlanListFilter, 
 	}
 	plans := []model.ChangePlan{}
 	listArgs := append(append([]any{}, args...), limit, offset)
-	err := r.db.SelectContext(ctx, &plans, `SELECT p.*,u.username AS submitter_name`+base+` ORDER BY p.created_at DESC,p.id DESC LIMIT ? OFFSET ?`, listArgs...)
+	err := r.db.SelectContext(ctx, &plans, `SELECT p.*,u.username AS submitter_name,(SELECT agent.username FROM users agent WHERE agent.id=p.submitted_via_agent_id) AS submitted_via_agent_name`+base+` ORDER BY p.created_at DESC,p.id DESC LIMIT ? OFFSET ?`, listArgs...)
 	return plans, total, err
 }
 
@@ -385,7 +391,7 @@ func (r *ChangePlanRepo) SubmitWithTickets(ctx context.Context, id, ownerID uint
 				reviewComment = input.Workflow.ErrorMessage
 			}
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO tickets (ticket_no,title,description,sql_content,ticket_type,contains_sensitive,db_connection_id,database_name,schema_name,status,submitter_id,source_change_plan_item_id,reviewer_id,review_comment,approved_at,pending_execution_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ticketNo, t.Title, t.Description, t.SQLContent, t.TicketType, t.ContainsSensitive, t.DBConnectionID, t.DatabaseName, t.SchemaName, input.InitialStatus, t.SubmitterID, input.ItemID, reviewerID, reviewComment, approvedAt, pendingExecutionAt, now, now)
+		res, err := tx.ExecContext(ctx, `INSERT INTO tickets (ticket_no,title,description,sql_content,ticket_type,contains_sensitive,db_connection_id,database_name,schema_name,status,submitter_id,submitted_via_agent_id,source_change_plan_item_id,reviewer_id,review_comment,approved_at,pending_execution_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ticketNo, t.Title, t.Description, t.SQLContent, t.TicketType, t.ContainsSensitive, t.DBConnectionID, t.DatabaseName, t.SchemaName, input.InitialStatus, t.SubmitterID, t.SubmittedViaAgentID, input.ItemID, reviewerID, reviewComment, approvedAt, pendingExecutionAt, now, now)
 		if err != nil {
 			return false, nil, err
 		}

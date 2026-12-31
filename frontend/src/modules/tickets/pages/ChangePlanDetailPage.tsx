@@ -173,6 +173,12 @@ export function ChangePlanDetailPage() {
           {plan ? <ChangePlanStatusBadge status={plan.status} /> : null}
         </div>
         {plan ? <p className="mt-1 truncate font-mono text-[12px] font-medium text-accent">{plan.plan_no}</p> : null}
+        {/* An agent submitted it in the submitter's name: the person did not do this on the platform themselves. */}
+        {plan?.submitted_via_agent_id ? (
+          <p className="mt-1 text-[12px] text-muted">
+            {plan.submitter_name ? `${plan.submitter_name} · ` : ''}{t('tickets.detail.viaAgent', { agent: plan.submitted_via_agent_name?.trim() || t('tickets.detail.viaAgentUnknown') })}
+          </p>
+        ) : null}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {plan?.status === 'active' && isOwner ? <button type="button" disabled={actionPending != null} onClick={() => setWithdrawConfirmOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 text-[12px] font-medium text-danger transition hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-60">{actionPending === 'withdraw' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}{t('tickets.changePlanDetail.withdraw')}</button> : null}
