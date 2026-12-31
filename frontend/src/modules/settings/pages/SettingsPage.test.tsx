@@ -97,6 +97,7 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     sql_editor_queries_per_minute_per_user: 10,
     sql_editor_max_concurrent_queries_per_agent: 2,
     sql_editor_queries_per_minute_per_agent: 10,
+    agent_unmasked_retention_minutes: 5,
     sql_export_app_timeout_seconds: 120,
     sql_export_mysql_max_execution_time_ms: 90000,
     sql_export_postgres_statement_timeout_ms: 90000,
@@ -223,6 +224,7 @@ describe('SettingsPage', () => {
       sql_editor_queries_per_minute_per_user: 10,
       sql_editor_max_concurrent_queries_per_agent: 2,
       sql_editor_queries_per_minute_per_agent: 10,
+      agent_unmasked_retention_minutes: 5,
       sql_export_app_timeout_seconds: 120,
       sql_export_mysql_max_execution_time_ms: 90000,
       sql_export_postgres_statement_timeout_ms: 90000,
@@ -276,6 +278,7 @@ describe('SettingsPage', () => {
       sql_editor_queries_per_minute_per_user: 10,
       sql_editor_max_concurrent_queries_per_agent: 8,
       sql_editor_queries_per_minute_per_agent: 60,
+      agent_unmasked_retention_minutes: 5,
     })))
   })
 
@@ -294,6 +297,7 @@ describe('SettingsPage', () => {
       sql_editor_queries_per_minute_per_user: 5,
       sql_editor_max_concurrent_queries_per_agent: 2,
       sql_editor_queries_per_minute_per_agent: 10,
+      agent_unmasked_retention_minutes: 5,
     })))
   })
 
@@ -492,6 +496,7 @@ describe('SettingsPage', () => {
       sql_editor_queries_per_minute_per_user: 10,
       sql_editor_max_concurrent_queries_per_agent: 2,
       sql_editor_queries_per_minute_per_agent: 10,
+      agent_unmasked_retention_minutes: 5,
       sql_export_app_timeout_seconds: 120,
       sql_export_mysql_max_execution_time_ms: 90000,
       sql_export_postgres_statement_timeout_ms: 90000,

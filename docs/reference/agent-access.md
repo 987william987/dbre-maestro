@@ -22,6 +22,7 @@ Agent 是替提問的人做事的帳號（例如聊天機器人）。它自己�
 | 可以做的事 | API |
 |---|---|
 | 查詢資料 | `POST /api/query`、`POST /api/query/cancel`、`GET /api/query/constraints` |
+| 回報已撤回敏感資料、列出待撤回的項目 | `POST /api/query/agent/disclosures/{id}/recalled`、`GET /api/query/agent/disclosures` |
 | 查詢歷史與常用查詢 | `GET /api/query/history`、`GET`／`POST /api/query/saved-queries`、`DELETE /api/query/saved-queries/{id}` |
 | 列出連線、資料庫、資料表與欄位 | `GET /api/query/connections`、`GET /api/query/agent/access`、`GET /api/db-connections`（連線管理清單）、`GET /api/db-connections/{id}/metadata/...`、`GET /api/db-metadata/{inventory,objects,partitions}` |
 | 申請敏感資料存取、申請匯出並下載匯出檔 | `POST /api/query/sensitive-access`、`POST /api/exports`、`GET /api/exports/{id}/download` |
@@ -113,6 +114,7 @@ agent 以自己的帳號呼叫，另外帶上這些標頭。**只有 agent 帳�
 | `sensitive_masked_public_scope` | 私聊，但資料是經由公共範圍查到的，公共範圍一律遮罩 |
 | `sensitive_masked_requester_no_access` | 私聊，但提問者本人看不到原值。可以在 SQL 編輯器申請敏感資料存取 |
 | `sensitive_masked_no_requester` | 私聊，但沒有可辨識的提問者 |
+| `sensitive_unmasked_recall_required` | 結果含未遮罩的敏感資料。只能在這個私聊傳送，並在期限前撤回訊息、回報平台（見「未遮罩資料的收回」） |
 
 查詢被拒時回 `403`：
 
@@ -150,6 +152,24 @@ agent 以自己的帳號呼叫，另外帶上這些標頭。**只有 agent 帳�
 
 `GET /api/query/connections` 與資料表清單（`/api/db-connections/{id}/metadata/...`）同樣認兩邊的連線範圍。
 
+## 未遮罩資料的收回
+
+未遮罩的敏感資料交給 agent 之後，會由 agent 在私聊傳給提問者，並留在聊天裡。平台沒有發那則訊息，無法自己收回；它做的是告訴 agent 期限、記錄交付，並讓逾期未回報的情況看得到。
+
+- 查詢回應含未遮罩的敏感欄位時，`agent_request` 多一個 `disclosure`，`notices` 多一則 `sensitive_unmasked_recall_required`：
+
+  ```json
+  { "disclosure": { "id": 12, "recall_due_at": "2026-12-31T03:00:00Z", "recall_after_seconds": 300, "report_to": "/api/query/agent/disclosures/12/recalled" } }
+  ```
+
+- 下載含敏感欄位的匯出檔時，回應標頭帶 `X-Maestro-Disclosure-Id` 與 `X-Maestro-Recall-Due-At`。
+- 保留時間在設定頁「查詢與執行 › 查詢限流」的「Agent 發出未遮罩資料的保留時間」（`agent_unmasked_retention_minutes`，預設 5 分鐘，1 到 10080）。
+- agent 要做的事：記下自己發出的訊息，在期限前撤回，再呼叫 `POST /api/query/agent/disclosures/{id}/recalled`（可帶 `{"message_ids": [...]}`，重複回報無妨）。`GET /api/query/agent/disclosures` 列出還沒回報的項目，供重啟後接續。
+- 交付紀錄無法建立時，平台不會送出未遮罩的資料（回 `500`）。
+- 稽核：回報寫入 `agent_sensitive_recalled`（`late` 表示是否超過期限）；每分鐘檢查一次，逾期未回報的寫入 `agent_sensitive_recall_overdue`，每筆一次。
+
+收回只能縮短資料留在聊天裡的時間；對方已經看到、複製或截圖的收不回來。Lark 對機器人撤回訊息有時間限制（由 Lark 管理員設定），保留時間要設在那個限制之內。
+
 ## 查詢頻率上限
 
 agent 帳號有自己的一組上限（設定頁「查詢與執行 › 查詢限流」），和每人的上限分開調整。上限算在 agent 帳號上，所有提問者共用；超過時回 `429`，訊息會註明。
@@ -164,5 +184,4 @@ agent 帳號有自己的一組上限（設定頁「查詢與執行 › 查詢限
 
 ## 尚未涵蓋
 
-- 未遮罩的資料發出後的收回機制。
 - 「事先查詢能查什麼」不包含提問者是否看得到敏感欄位的原值。

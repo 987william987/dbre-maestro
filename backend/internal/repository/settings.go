@@ -56,6 +56,7 @@ const (
 	settingSQLEditorQueriesPerMinute       = "sql_editor_queries_per_minute_per_user"
 	settingSQLEditorMaxConcurrentPerAgent  = "sql_editor_max_concurrent_queries_per_agent"
 	settingSQLEditorQueriesPerMinuteAgent  = "sql_editor_queries_per_minute_per_agent"
+	settingAgentUnmaskedRetentionMinutes   = "agent_unmasked_retention_minutes"
 	settingSQLExportAppTimeoutSeconds      = "sql_export_app_timeout_seconds"
 	settingSQLExportMySQLMaxExecTimeMs     = "sql_export_mysql_max_execution_time_ms"
 	settingSQLExportPGStatementTimeoutMs   = "sql_export_postgres_statement_timeout_ms"
@@ -177,6 +178,7 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 		SQLEditorPostgresStatementTimeoutMs:   25000,
 		SQLEditorMaxConcurrentQueriesPerUser:  2,
 		SQLEditorQueriesPerMinutePerUser:      10,
+		AgentUnmaskedRetentionMinutes:         5,
 		SQLExportAppTimeoutSeconds:            30,
 		SQLExportMySQLMaxExecutionTimeMs:      25000,
 		SQLExportPostgresStatementTimeoutMs:   25000,
@@ -432,6 +434,13 @@ func (r *SettingsRepo) Get(ctx context.Context) (*model.PlatformSettings, error)
 	}
 	if sqlEditorQueriesPerMinuteAgent != nil {
 		settings.SQLEditorQueriesPerMinutePerAgent = *sqlEditorQueriesPerMinuteAgent
+	}
+	agentUnmaskedRetentionMinutes, err := r.getInt(ctx, settingAgentUnmaskedRetentionMinutes)
+	if err != nil {
+		return nil, err
+	}
+	if agentUnmaskedRetentionMinutes != nil {
+		settings.AgentUnmaskedRetentionMinutes = *agentUnmaskedRetentionMinutes
 	}
 	sqlExportAppTimeoutSeconds, err := r.getInt(ctx, settingSQLExportAppTimeoutSeconds)
 	if err != nil {
@@ -829,6 +838,9 @@ func (r *SettingsRepo) Replace(ctx context.Context, settings *model.PlatformSett
 		return err
 	}
 	if err := upsertInt(ctx, tx, settingSQLEditorQueriesPerMinuteAgent, settings.SQLEditorQueriesPerMinutePerAgent); err != nil {
+		return err
+	}
+	if err := upsertInt(ctx, tx, settingAgentUnmaskedRetentionMinutes, settings.AgentUnmaskedRetentionMinutes); err != nil {
 		return err
 	}
 	if err := upsertInt(ctx, tx, settingSQLExportAppTimeoutSeconds, settings.SQLExportAppTimeoutSeconds); err != nil {

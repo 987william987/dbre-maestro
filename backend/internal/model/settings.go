@@ -104,7 +104,10 @@ type PlatformSettings struct {
 	SQLEditorMaxConcurrentQueriesPerUser int      `json:"sql_editor_max_concurrent_queries_per_user"`
 	SQLEditorQueriesPerMinutePerUser     int      `json:"sql_editor_queries_per_minute_per_user"`
 	// The same two limits for agent accounts. An agent's limit is shared by everyone asking through it.
-	SQLEditorMaxConcurrentQueriesPerAgent int      `json:"sql_editor_max_concurrent_queries_per_agent"`
+	SQLEditorMaxConcurrentQueriesPerAgent int `json:"sql_editor_max_concurrent_queries_per_agent"`
+	// How long unmasked sensitive data an agent passed on in a private chat may stay there before the agent
+	// has to recall its message.
+	AgentUnmaskedRetentionMinutes         int      `json:"agent_unmasked_retention_minutes"`
 	SQLEditorQueriesPerMinutePerAgent     int      `json:"sql_editor_queries_per_minute_per_agent"`
 	SQLExportAppTimeoutSeconds            int      `json:"sql_export_app_timeout_seconds"`
 	SQLExportMySQLMaxExecutionTimeMs      int      `json:"sql_export_mysql_max_execution_time_ms"`

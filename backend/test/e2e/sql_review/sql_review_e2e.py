@@ -1123,8 +1123,12 @@ def group_f():
         call("DELETE", f"/masking-rules/{mb['id']}")
     value = lambda body: (body.get("rows") or [[None, None]])[0][1] if isinstance(body, dict) else None
     sensitive = lambda body: [c for c in codes(body) if c.startswith("sensitive_")]
+    # 私聊拿到原值的那一筆有收回期限（G22 會完整驗證）；這裡直接回報已收回，不留下逾期紀錄。
+    g9_disclosure = (agent_part(p_b).get("disclosure") or {}).get("id")
+    if g9_disclosure:
+        call_as(agent_token, "POST", f"/query/agent/disclosures/{g9_disclosure}/recalled", {})
     ok = (ms in (200, 201) and ds_ == 200 and value(db_) == "1"
-          and p_s == 200 and value(p_b) == "1" and sensitive(p_b) == []
+          and p_s == 200 and value(p_b) == "1" and sensitive(p_b) == ["sensitive_unmasked_recall_required"]
           and g_s == 200 and value(g_b) == "****" and sensitive(g_b) == ["sensitive_masked_not_private"]
           and pub_s == 200 and sensitive(pub_b) == ["sensitive_masked_public_scope"]
           and n_s == 200 and value(n_b) == "****" and sensitive(n_b) == ["sensitive_masked_requester_no_access"])
@@ -1387,6 +1391,47 @@ def group_f():
     check("G21 agent 以提問者的名義建立變更計畫：提交者是提問者，計畫記下代為提交的 agent",
           [] if cp_s in (200, 201) and plan_seen.get("submitter_id") == asker_id and plan_seen.get("submitted_via_agent_id") == agent_id and plan_seen.get("submitted_via_agent_name") == agent_name
           else [f"preview HTTP {pv_s} {str(pv_b)[:160]}; create HTTP {cp_s} {str(cp_b)[:160]}; plan submitter={plan_seen.get('submitter_id')} via={plan_seen.get('submitted_via_agent_id')}/{plan_seen.get('submitted_via_agent_name')}"])
+
+    # G22：未遮罩的敏感資料交給 agent 之後會留在聊天裡。平台收不回那則訊息，能做的是：告訴 agent 最晚何時撤回、
+    # 記下這次交付、看它有沒有回報已撤回；沒有在期限內回報就寫入稽核，讓 DBA 看得到。
+    for rule in (call("GET", "/masking-rules")[1] or {}).get("rules", []):
+        if rule.get("column_name") == secret:
+            call("DELETE", f"/masking-rules/{rule['id']}")
+    rs_, rb_ = call("POST", "/masking-rules", {"column_name": secret, "match_type": "exact", "mask_mode": "full", "mask_config": {}})
+    call("PATCH", f"/users/{asker_id}", {"direct_permissions": ["global.sensitive"]})
+    settings_now = call("GET", "/settings")[1] or {}
+    call("PATCH", "/settings", dict(settings_now, agent_unmasked_retention_minutes=1))
+    disclosure_of = lambda body: agent_part(body).get("disclosure") or {}
+    u1_s, u1_b = ask(masked_sql, private)       # 這一筆會回報已撤回
+    u2_s, u2_b = ask(masked_sql, private)       # 這一筆故意不回報，等它逾期
+    grp_s, grp_b = ask(masked_sql, as_asker)    # 群聊：遮罩，沒有交付紀錄
+    call("PATCH", "/settings", settings_now)
+    call("PATCH", f"/users/{asker_id}", {"direct_permissions": []})
+    if isinstance(rb_, dict) and rb_.get("id"):
+        call("DELETE", f"/masking-rules/{rb_['id']}")
+    d1, d2 = disclosure_of(u1_b), disclosure_of(u2_b)
+    pending_ids = lambda: [d.get("id") for d in ((call_as(agent_token, "GET", "/query/agent/disclosures")[1] or {}).get("disclosures") or [])]
+    before = pending_ids()
+    rc_s, rc_b = call_as(agent_token, "POST", f"/query/agent/disclosures/{d1.get('id')}/recalled", {"message_ids": ["om_reply_1"]})
+    again_s, again_b = call_as(agent_token, "POST", f"/query/agent/disclosures/{d1.get('id')}/recalled", {})
+    after = pending_ids()
+    other_s, _ = call("POST", f"/query/agent/disclosures/{d2.get('id')}/recalled", {})   # 一般使用者不能替 agent 回報
+    def overdue_logged():
+        logs = (call("GET", "/audit-logs?action_type=agent_sensitive_recall_overdue&limit=20")[1] or {}).get("logs") or []
+        return any(e.get("resource_id") == d2.get("id") for e in logs)
+    overdue = bool(d2.get("id")) and bool(wait_for(overdue_logged, seconds=170))
+    recalled_logged = any(e.get("resource_id") == d1.get("id") for e in ((call("GET", "/audit-logs?action_type=agent_sensitive_recalled&limit=20")[1] or {}).get("logs") or []))
+    if d2.get("id"):
+        call_as(agent_token, "POST", f"/query/agent/disclosures/{d2['id']}/recalled", {})
+    ok = (rs_ in (200, 201) and u1_s == 200 and value(u1_b) == "1" and d1.get("id") and d1.get("recall_due_at") and 0 < d1.get("recall_after_seconds", 0) <= 60
+          and "sensitive_unmasked_recall_required" in codes(u1_b) and d2.get("id") and d2.get("id") != d1.get("id")
+          and grp_s == 200 and value(grp_b) == "****" and not disclosure_of(grp_b)
+          and d1.get("id") in before and d2.get("id") in before
+          and rc_s == 200 and rc_b.get("already_reported") is False and again_s == 200 and again_b.get("already_reported") is True
+          and d1.get("id") not in after and d2.get("id") in after and other_s == 403 and recalled_logged and overdue)
+    check("G22 未遮罩資料的收回：回應給收回期限並記錄交付，agent 回報後從待收回清單移除；逾期未回報會寫入稽核",
+          [] if ok else [f"rule HTTP {rs_}; first HTTP {u1_s} {value(u1_b)} {d1} codes={codes(u1_b)}; second {d2}; group HTTP {grp_s} {value(grp_b)} {disclosure_of(grp_b)}; "
+                         f"pending before={before} after={after}; recalled HTTP {rc_s} {rc_b} again HTTP {again_s} {again_b}; other HTTP {other_s}; recalled_logged={recalled_logged} overdue={overdue}"])
 
     restore_s, _ = call("PATCH", "/settings", agent_limits_before)
     check("G16 測試調高的 agent 查詢上限已還原", [] if restore_s == 200 else [f"restore HTTP {restore_s}"])

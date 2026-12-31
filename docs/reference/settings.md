@@ -96,6 +96,7 @@ SQL Editor timeout 只作用於 SQL Editor `/api/query`：
 | 每人每分鐘查詢上限 | `sql_editor_queries_per_minute_per_user` | `10` | 同一使用者 60 秒滑動視窗內可開始的查詢數 |
 | 每個 agent 同時執行查詢上限 | `sql_editor_max_concurrent_queries_per_agent` | 與每人的上限相同 | agent 帳號專用。算在 agent 帳號上，所有透過它提問的人共用；儲存過一次之後與每人的上限各自獨立 |
 | 每個 agent 每分鐘查詢上限 | `sql_editor_queries_per_minute_per_agent` | 與每人的上限相同 | 同上 |
+| Agent 發出未遮罩資料的保留時間 | `agent_unmasked_retention_minutes` | `5` | agent 在私聊傳出未遮罩的敏感資料後，最晚多久要撤回訊息並回報。1 到 10080 分鐘。見 [agent-access](agent-access.md) |
 
 超過限制回 `429`，並記錄 `query_blocked` audit（reason `query_concurrency_limit` / `query_rate_limit`）。計數存在各 app replica 記憶體，多 replica 時實際上限為 N 倍；儲存後下一次請求即生效。
 

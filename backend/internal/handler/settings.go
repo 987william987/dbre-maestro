@@ -635,6 +635,13 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	if req.SQLEditorQueriesPerMinutePerAgent == 0 {
 		req.SQLEditorQueriesPerMinutePerAgent = currentSettings.SQLEditorQueriesPerMinutePerAgent
 	}
+	if req.AgentUnmaskedRetentionMinutes == 0 {
+		req.AgentUnmaskedRetentionMinutes = currentSettings.AgentUnmaskedRetentionMinutes
+	}
+	if req.AgentUnmaskedRetentionMinutes <= 0 || req.AgentUnmaskedRetentionMinutes > 7*24*60 {
+		jsonErr(w, http.StatusUnprocessableEntity, "agent_unmasked_retention_minutes must be between 1 and 10080 (7 days)")
+		return
+	}
 	if req.SQLEditorMaxConcurrentQueriesPerAgent <= 0 {
 		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_max_concurrent_queries_per_agent must be greater than 0")
 		return
@@ -817,6 +824,7 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"sql_editor_queries_per_minute_per_user":      req.SQLEditorQueriesPerMinutePerUser,
 			"sql_editor_max_concurrent_queries_per_agent": req.SQLEditorMaxConcurrentQueriesPerAgent,
 			"sql_editor_queries_per_minute_per_agent":     req.SQLEditorQueriesPerMinutePerAgent,
+			"agent_unmasked_retention_minutes":            req.AgentUnmaskedRetentionMinutes,
 			"sql_export_app_timeout_seconds":              req.SQLExportAppTimeoutSeconds,
 			"sql_export_mysql_max_execution_time_ms":      req.SQLExportMySQLMaxExecutionTimeMs,
 			"sql_export_postgres_statement_timeout_ms":    req.SQLExportPostgresStatementTimeoutMs,

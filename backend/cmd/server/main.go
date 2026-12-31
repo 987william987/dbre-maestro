@@ -445,6 +445,10 @@ func main() {
 	redisSensitivePrefixH := handler.NewRedisSensitiveKeyPrefixHandler(redisSensitivePrefixRepo, dbConnRepo, auditRepo)
 	sqlReviewRuleH := handler.NewSQLReviewRuleHandler(sqlReviewRuleRepo, auditRepo)
 	queryH := handler.NewQueryHandler(dbConnRepo, userRepo, maskingRuleRepo, auditRepo, queryArtifactRepo, ticketRepo, redisSensitivePrefixRepo, settingsRepo, queryAccessRepo, maskingEngine, whitelistRepo, notifRepo, eventBroker, larkDispatcher, cfg.AppBaseURL, cfg.JWTSecret)
+	// Unmasked sensitive data handed to agent accounts: recorded with a recall deadline.
+	agentDisclosureRepo := repository.NewAgentDisclosureRepo(metaDB)
+	queryH.SetAgentDisclosures(agentDisclosureRepo)
+	exportH.SetAgentDisclosures(agentDisclosureRepo)
 	userH := handler.NewUserHandler(userRepo, authGroupRepo, sessionRepo, auditRepo, dbConnRepo)
 	queryAccessAdminH := handler.NewQueryAccessAdminHandler(queryAccessRepo, userRepo, authGroupRepo, dbConnRepo, auditRepo)
 	metadataH := handler.NewMetadataHandler(dbConnRepo, userRepo)
@@ -491,6 +495,7 @@ func main() {
 	// Background scheduler: poll every 30s for due scheduled tickets
 	go runScheduler(ticketRepo, dbConnRepo, ticketH)
 	go runAuthCleanup(sessionRepo, larkLoginRepo, ssoLoginRepo, mfaChallengeRepo)
+	go runAgentRecallCheck(agentDisclosureRepo, userRepo, auditRepo)
 	go runScheduledSQLReportScheduler(scheduledReportH)
 	go runSlowQueryJobScheduler(slowQueryJobs)
 	go inventoryJob.Start(context.Background())
@@ -840,6 +845,8 @@ func main() {
 			r.With(requireSQLEditorQuery).Post("/", queryH.Execute)
 			r.With(requireSQLEditorQuery).Post("/cancel", queryH.Cancel)
 			r.With(requireSQLEditorQuery).Get("/agent/access", queryH.AgentAccess)
+			r.With(requireSQLEditorQuery).Get("/agent/disclosures", queryH.ListAgentDisclosures)
+			r.With(requireSQLEditorQuery).Post("/agent/disclosures/{id}/recalled", queryH.ReportAgentDisclosureRecalled)
 			r.With(requireSQLEditorAdmin).Post("/admin/activate", queryH.ActivateAdminMode)
 			r.With(requireSQLEditorAdmin).Post("/admin/execute", queryH.ExecuteAdmin)
 			r.With(requireSQLEditorSensitiveApply).Post("/sensitive-access", queryH.CreateSensitiveAccessTicket)
@@ -1063,6 +1070,19 @@ const (
 	authCleanupBatchSize  = 1000
 	authCleanupBatchPause = 200 * time.Millisecond
 )
+
+// runAgentRecallCheck writes an audit entry for each hand-over of unmasked data to an agent whose recall was
+// not reported by its deadline. It checks once a minute, so an overdue recall shows up promptly.
+func runAgentRecallCheck(disclosures *repository.AgentDisclosureRepo, users *repository.UserRepo, audit *repository.AuditRepo) {
+	for {
+		time.Sleep(time.Minute)
+		if count, err := handler.LogOverdueAgentDisclosures(context.Background(), disclosures, users, audit, time.Now().UTC()); err != nil {
+			slog.Warn("agent recall check failed", "err", err)
+		} else if count > 0 {
+			slog.Warn("agent did not report recalling sensitive data in time", "count", count)
+		}
+	}
+}
 
 // runAuthCleanup removes auth rows nothing else deletes: sessions that stopped
 // being usable more than sessionRetention ago, and Lark/SSO login attempts and

@@ -98,6 +98,8 @@ type QueryHandler struct {
 	activeQueries *activeSQLQueryRegistry
 
 	queryLimiter *userQueryLimiter
+	// disclosures records unmasked sensitive data handed to an agent account, with its recall deadline.
+	disclosures *agentDisclosures
 }
 
 type sqlEditorConstraintsResponse struct {
@@ -579,6 +581,22 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "masking failed")
 		return
 	}
+	// Unmasked sensitive data is about to go to an agent, which will post it in a private chat. Record the
+	// hand-over and its recall deadline first: without a record, the data is not sent unmasked.
+	var disclosure *repository.AgentDisclosure
+	if agentReq != nil && agentReq.Requester != nil && len(decisions) > maskedColumns {
+		if h.disclosures != nil {
+			disclosure, err = h.disclosures.record(r.Context(), repository.AgentDisclosure{
+				AgentID: agentReq.Agent.ID, RequesterID: agentReq.Requester.ID, Kind: repository.AgentDisclosureQuery, DBConnectionID: &conn.ID,
+				SensitiveColumns: len(decisions) - maskedColumns, ChatID: agentReq.ChatID, MessageID: agentReq.MessageID,
+			})
+		}
+		if disclosure == nil {
+			slog.Error("record agent disclosure failed", "agent_id", agentReq.Agent.ID, "err", err)
+			jsonErr(w, http.StatusInternalServerError, "could not record the hand-over of sensitive data, so it was not sent; try again shortly")
+			return
+		}
+	}
 	// The token lets whoever ran this query request an export or sensitive access for it. When an agent ran
 	// it for someone, that request is made in the asker's name, so the token is theirs.
 	tokenUserID := userID
@@ -604,9 +622,18 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		if notice, ok := h.maskingNotice(agentReq, agentScope, agentAccessResult, maskedColumns); ok {
 			notices = append(notices, notice)
 		}
+		if disclosure != nil {
+			notices = append(notices, agentDisclosureNotice(disclosure))
+		}
 		agentPayload = agentReq.payload(agentAccessResult, notices)
 		agentDetails := agentReq.auditDetails(agentAccessResult)
 		agentDetails["masked_sensitive_columns"] = maskedColumns
+		if disclosure != nil {
+			agentPayload["disclosure"] = agentDisclosurePayload(disclosure)
+			agentDetails["unmasked_sensitive_columns"] = disclosure.SensitiveColumns
+			agentDetails["disclosure_id"] = disclosure.ID
+			agentDetails["recall_due_at"] = disclosure.RecallDueAt.UTC().Format(time.RFC3339)
+		}
 		auditDetails["agent"] = agentDetails
 	}
 	h.audit.Log(r.Context(), repository.AuditEntry{

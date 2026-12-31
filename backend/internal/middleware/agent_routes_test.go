@@ -23,6 +23,8 @@ func TestAgentRouteAllowedIsAnExplicitList(t *testing.T) {
 		{"GET", "/api/query/connections"},
 		{"GET", "/api/query/constraints"},
 		{"GET", "/api/query/agent/access"},
+		{"GET", "/api/query/agent/disclosures"},
+		{"POST", "/api/query/agent/disclosures/12/recalled"},
 		{"GET", "/api/db-connections/12/metadata"},
 		{"GET", "/api/db-connections/12/metadata/shop/orders/columns"},
 		{"GET", "/api/db-metadata/inventory"},

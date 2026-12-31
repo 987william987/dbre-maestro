@@ -24,6 +24,9 @@ var agentRoutes = []agentRoute{
 	{http.MethodPost, regexp.MustCompile(`^/query$`)},
 	{http.MethodPost, regexp.MustCompile(`^/query/cancel$`)},
 	{http.MethodGet, regexp.MustCompile(`^/query/(?:constraints|connections|agent/access|history)$`)},
+	// What it still has to recall, and reporting that it recalled a message with sensitive data.
+	{http.MethodGet, regexp.MustCompile(`^/query/agent/disclosures$`)},
+	{http.MethodPost, regexp.MustCompile(`^/query/agent/disclosures/[0-9]+/recalled$`)},
 	// Saved queries.
 	{http.MethodGet, regexp.MustCompile(`^/query/saved-queries$`)},
 	{http.MethodPost, regexp.MustCompile(`^/query/saved-queries$`)},
