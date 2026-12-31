@@ -131,7 +131,7 @@ export function EmptyState({ variant = 'queue', onViewHistory, className }: Empt
           onClick={onViewHistory}
           className={cn(
             'mt-1 inline-flex h-9 items-center gap-1.5 rounded-control border border-border',
-            'bg-panel px-4 text-xs font-semibold text-ink',
+            'bg-panel px-4 text-xs font-medium text-ink',
             'hover:bg-page transition-colors',
           )}
         >

@@ -70,3 +70,28 @@ func TestAuditListEmptyPageSkipsDetailsQuery(t *testing.T) {
 		t.Fatalf("unmet expectations: %v", err)
 	}
 }
+
+// What an agent does in a person's name is recorded under the person. The entry must still say which agent
+// did it and from which conversation, or the log would read as if the person had been on the platform.
+func TestWithAgentViaAddsTheAgentToAuditDetails(t *testing.T) {
+	ctx := WithAgentVia(context.Background(), AgentVia{AgentID: 50, AgentName: "andy-the-bot", ChatType: "p2p", ChatID: "oc_1", MessageID: "om_1"})
+
+	original := map[string]any{"ticket_no": "TK-1"}
+	got, ok := withAgentVia(ctx, original).(map[string]any)
+	if !ok || got["ticket_no"] != "TK-1" {
+		t.Fatalf("details = %#v", got)
+	}
+	via, _ := got["via_agent"].(map[string]any)
+	if via["agent_name"] != "andy-the-bot" || via["message_id"] != "om_1" {
+		t.Fatalf("via_agent = %#v", via)
+	}
+	if _, touched := original["via_agent"]; touched {
+		t.Fatal("the caller's map was modified")
+	}
+	if fromNil, _ := withAgentVia(ctx, nil).(map[string]any); fromNil["via_agent"] == nil {
+		t.Fatalf("nil details = %#v, want via_agent added", fromNil)
+	}
+	if plain := withAgentVia(context.Background(), original).(map[string]any); plain["via_agent"] != nil {
+		t.Fatal("a person's own request must not be marked")
+	}
+}

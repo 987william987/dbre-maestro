@@ -19,6 +19,7 @@ type createDDLOrDMLTicketCommand struct {
 	DBConnectionID         *uint64
 	DatabaseName           string
 	SubmitterID            uint64
+	SubmittedViaAgentID    *uint64
 	ActorName              string
 	IPAddress              string
 	SourceChangePlanItemID *uint64
@@ -158,6 +159,7 @@ func (h *TicketHandler) prepareDDLOrDMLTicket(ctx context.Context, cmd createDDL
 		DBConnectionID:         cmd.DBConnectionID,
 		DatabaseName:           databaseName,
 		SubmitterID:            cmd.SubmitterID,
+		SubmittedViaAgentID:    cmd.SubmittedViaAgentID,
 		SourceChangePlanItemID: cmd.SourceChangePlanItemID,
 	}
 	persistedResults := make([]model.TicketReviewResult, 0, len(reviewResults))

@@ -91,22 +91,24 @@ func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	// Strip password hash before returning
 	type userView struct {
-		ID                uint64            `json:"id"`
-		Username          string            `json:"username"`
-		Email             string            `json:"email"`
-		LarkRecipient     string            `json:"lark_recipient"`
-		LarkRecipientType string            `json:"lark_recipient_type"`
-		LarkUnionID       string            `json:"lark_union_id"`
-		AuthGroups        []model.AuthGroup `json:"auth_groups"`
-		Permissions       []string          `json:"permissions"`
-		DirectPermissions []string          `json:"direct_permissions"`
-		DBConnectionIDs   []uint64          `json:"db_connection_ids"`
-		Protected         bool              `json:"protected"`
-		IsActive          bool              `json:"is_active"`
-		LastLoginAt       *string           `json:"last_login_at"`
-		Online            bool              `json:"online"`
-		CreatedAt         string            `json:"created_at"`
-		UpdatedAt         string            `json:"updated_at"`
+		ID                 uint64            `json:"id"`
+		Username           string            `json:"username"`
+		Email              string            `json:"email"`
+		LarkRecipient      string            `json:"lark_recipient"`
+		LarkRecipientType  string            `json:"lark_recipient_type"`
+		LarkUnionID        string            `json:"lark_union_id"`
+		AuthGroups         []model.AuthGroup `json:"auth_groups"`
+		Permissions        []string          `json:"permissions"`
+		DirectPermissions  []string          `json:"direct_permissions"`
+		DBConnectionIDs    []uint64          `json:"db_connection_ids"`
+		Protected          bool              `json:"protected"`
+		IsActive           bool              `json:"is_active"`
+		AccountType        string            `json:"account_type"`
+		AgentRequesterMode string            `json:"agent_requester_mode"`
+		LastLoginAt        *string           `json:"last_login_at"`
+		Online             bool              `json:"online"`
+		CreatedAt          string            `json:"created_at"`
+		UpdatedAt          string            `json:"updated_at"`
 	}
 	userIDs := make([]uint64, 0, len(users))
 	for _, u := range users {
@@ -154,22 +156,24 @@ func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 
 		views = append(views, userView{
-			ID:                u.ID,
-			Username:          u.Username,
-			Email:             u.Email,
-			LarkRecipient:     u.LarkRecipient,
-			LarkRecipientType: normalizeLarkRecipientType(u.LarkRecipientType),
-			LarkUnionID:       u.LarkUnionID,
-			AuthGroups:        groups,
-			Permissions:       permissionKeys,
-			DirectPermissions: directPermissionKeys,
-			DBConnectionIDs:   dbConnectionIDs,
-			Protected:         u.IsProtected,
-			IsActive:          u.IsActive,
-			LastLoginAt:       lastLoginAt,
-			Online:            sessionSummary.ActiveSessionCount > 0,
-			CreatedAt:         u.CreatedAt.Format("2006-01-02T15:04:05Z"),
-			UpdatedAt:         u.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+			ID:                 u.ID,
+			Username:           u.Username,
+			Email:              u.Email,
+			LarkRecipient:      u.LarkRecipient,
+			LarkRecipientType:  normalizeLarkRecipientType(u.LarkRecipientType),
+			LarkUnionID:        u.LarkUnionID,
+			AuthGroups:         groups,
+			Permissions:        permissionKeys,
+			DirectPermissions:  directPermissionKeys,
+			DBConnectionIDs:    dbConnectionIDs,
+			Protected:          u.IsProtected,
+			IsActive:           u.IsActive,
+			AccountType:        u.NormalizedAccountType(),
+			AgentRequesterMode: u.NormalizedAgentRequesterMode(),
+			LastLoginAt:        lastLoginAt,
+			Online:             sessionSummary.ActiveSessionCount > 0,
+			CreatedAt:          u.CreatedAt.Format("2006-01-02T15:04:05Z"),
+			UpdatedAt:          u.UpdatedAt.Format("2006-01-02T15:04:05Z"),
 		})
 	}
 	timings.mark("user_relationships")
@@ -312,6 +316,8 @@ func (h *UserHandler) Get(w http.ResponseWriter, r *http.Request) {
 		"lark_union_id":            user.LarkUnionID,
 		"protected":                user.IsProtected,
 		"is_active":                user.IsActive,
+		"account_type":             user.NormalizedAccountType(),
+		"agent_requester_mode":     user.NormalizedAgentRequesterMode(),
 		"created_at":               user.CreatedAt,
 		"updated_at":               user.UpdatedAt,
 		"memberships":              memberships,
@@ -584,6 +590,8 @@ func (h *UserHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		LarkUnionID           *string   `json:"lark_union_id"`
 		Password              *string   `json:"password"`
 		IsActive              *bool     `json:"is_active"`
+		AccountType           *string   `json:"account_type"`
+		AgentRequesterMode    *string   `json:"agent_requester_mode"`
 		AuthGroups            *[]string `json:"auth_groups"`
 		DirectPermissions     *[]string `json:"direct_permissions"`
 		DirectDBConnectionIDs *[]uint64 `json:"direct_db_connection_ids"`
@@ -598,6 +606,24 @@ func (h *UserHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusForbidden, err.Error())
 		return
 	}
+
+	// Validated before anything is written, so a bad value does not leave the rest of the patch half applied.
+	accountType, requesterMode := user.NormalizedAccountType(), user.NormalizedAgentRequesterMode()
+	if req.AccountType != nil {
+		accountType = strings.TrimSpace(*req.AccountType)
+		if accountType != model.AccountTypeUser && accountType != model.AccountTypeAgent {
+			jsonErr(w, http.StatusUnprocessableEntity, `account_type must be "user" or "agent"`)
+			return
+		}
+	}
+	if req.AgentRequesterMode != nil {
+		requesterMode = strings.TrimSpace(*req.AgentRequesterMode)
+		if requesterMode != model.AgentRequesterModeObserve && requesterMode != model.AgentRequesterModeEnforce {
+			jsonErr(w, http.StatusUnprocessableEntity, `agent_requester_mode must be "observe" or "enforce"`)
+			return
+		}
+	}
+	agentSettingsChanged := accountType != user.NormalizedAccountType() || requesterMode != user.NormalizedAgentRequesterMode()
 
 	username := user.Username
 	if req.Username != nil && *req.Username != "" {
@@ -650,6 +676,20 @@ func (h *UserHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusInternalServerError, "update password failed")
 			return
 		}
+	}
+
+	if agentSettingsChanged {
+		if err := h.users.UpdateAgentSettings(r.Context(), id, accountType, requesterMode); err != nil {
+			jsonErr(w, http.StatusInternalServerError, "update account type failed")
+			return
+		}
+		h.usersAudit(r, actorID, id, "user_agent_settings_updated", map[string]any{
+			"username":                  user.Username,
+			"account_type_from":         user.NormalizedAccountType(),
+			"account_type_to":           accountType,
+			"agent_requester_mode_from": user.NormalizedAgentRequesterMode(),
+			"agent_requester_mode_to":   requesterMode,
+		})
 	}
 
 	isActive := user.IsActive
@@ -782,7 +822,7 @@ func (h *UserHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		IPAddress:    clientIP(r),
 	})
 
-	jsonOK(w, map[string]any{"id": id, "username": username, "email": email, "lark_recipient": larkRecipient, "lark_recipient_type": larkRecipientType, "lark_union_id": larkUnionID, "is_active": isActive})
+	jsonOK(w, map[string]any{"id": id, "username": username, "email": email, "lark_recipient": larkRecipient, "lark_recipient_type": larkRecipientType, "lark_union_id": larkUnionID, "is_active": isActive, "account_type": accountType, "agent_requester_mode": requesterMode})
 }
 
 func normalizeLarkRecipientType(value string) string {

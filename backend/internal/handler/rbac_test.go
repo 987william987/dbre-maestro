@@ -386,6 +386,77 @@ func TestUserHandlerPatchDisableUserRevokesSessions(t *testing.T) {
 	}
 }
 
+// An administrator marks an account as an agent and chooses how it treats askers without access. The change is
+// audited on its own, because it decides whose permissions the account's queries are checked against.
+func TestUserHandlerPatchSetsAgentAccountTypeAndMode(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := NewUserHandler(repository.NewUserRepo(sqlxDB), repository.NewAuthGroupRepo(sqlxDB), repository.NewSessionRepo(sqlxDB), repository.NewAuditRepo(sqlxDB), repository.NewDBConnectionRepo(sqlxDB, []byte("01234567890123456789012345678901")))
+
+	mock.ExpectQuery(`SELECT \* FROM users WHERE id = \?`).
+		WithArgs(uint64(7)).
+		WillReturnRows(userRows())
+	mock.ExpectExec(`UPDATE users SET username=\?, email=\?, lark_recipient=\?, lark_recipient_type=\?, lark_union_id=\?, updated_at=\? WHERE id=\?`).
+		WithArgs("alice", "alice@example.com", "", "open_id", "", sqlmock.AnyArg(), uint64(7)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE users SET account_type=\?, agent_requester_mode=\?, updated_at=\? WHERE id=\?`).
+		WithArgs("agent", "enforce", sqlmock.AnyArg(), uint64(7)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO audit_logs`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "user_agent_settings_updated", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(`INSERT INTO audit_logs`).WillReturnResult(sqlmock.NewResult(2, 1))
+
+	req := withURLParam(httptest.NewRequest(http.MethodPatch, "/users/7", strings.NewReader(`{"account_type":"agent","agent_requester_mode":"enforce"}`)), "id", "7")
+	ctx := context.WithValue(req.Context(), middleware.CtxUserID, uint64(99))
+	ctx = context.WithValue(ctx, middleware.CtxUsername, "operator")
+	req = req.WithContext(ctx)
+	rec := httptest.NewRecorder()
+	handler.Patch(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"account_type":"agent"`) || !strings.Contains(rec.Body.String(), `"agent_requester_mode":"enforce"`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
+// A value the platform does not know must be refused before anything is written.
+func TestUserHandlerPatchRejectsUnknownAccountType(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	handler := NewUserHandler(repository.NewUserRepo(sqlxDB), repository.NewAuthGroupRepo(sqlxDB), repository.NewSessionRepo(sqlxDB), repository.NewAuditRepo(sqlxDB), repository.NewDBConnectionRepo(sqlxDB, []byte("01234567890123456789012345678901")))
+
+	for _, body := range []string{`{"account_type":"robot"}`, `{"agent_requester_mode":"ignore"}`} {
+		mock.ExpectQuery(`SELECT \* FROM users WHERE id = \?`).WithArgs(uint64(7)).WillReturnRows(userRows())
+		req := withURLParam(httptest.NewRequest(http.MethodPatch, "/users/7", strings.NewReader(body)), "id", "7")
+		ctx := context.WithValue(req.Context(), middleware.CtxUserID, uint64(99))
+		req = req.WithContext(context.WithValue(ctx, middleware.CtxUsername, "operator"))
+		rec := httptest.NewRecorder()
+		handler.Patch(rec, req)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s: status = %d, want %d, body=%s", body, rec.Code, http.StatusUnprocessableEntity, rec.Body.String())
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
 func TestAuthGroupHandlerList(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

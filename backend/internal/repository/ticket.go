@@ -127,16 +127,17 @@ type TicketListFilter struct {
 	VisibleToAllTickets   bool
 	VisibleToExecutorPool bool
 	ReviewWorkflowTypes   []model.ApprovalWorkflowType
-	Status                *model.TicketStatus
-	Type                  *model.TicketType
-	Keyword               *string
-	TicketNo              *string
-	Title                 *string
-	Submitter             *string
-	DBConnection          *string
-	Database              *string
-	From                  *time.Time
-	To                    *time.Time
+	// Statuses keeps tickets in any of these statuses; empty means every status.
+	Statuses     []model.TicketStatus
+	Type         *model.TicketType
+	Keyword      *string
+	TicketNo     *string
+	Title        *string
+	Submitter    *string
+	DBConnection *string
+	Database     *string
+	From         *time.Time
+	To           *time.Time
 }
 
 // TicketListItem is the compact projection used by the ticket workspace. Full
@@ -305,10 +306,15 @@ func (r *TicketRepo) CreateWithScopes(ctx context.Context, t *model.Ticket, scop
 		return nil, fmt.Errorf("generate ticket number: %w", err)
 	}
 
+	// Filed by an agent account in the submitter's name: remember which agent.
+	if via, ok := AgentViaFromCtx(ctx); ok && t.SubmittedViaAgentID == nil {
+		agentID := via.AgentID
+		t.SubmittedViaAgentID = &agentID
+	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO tickets (ticket_no, title, description, sql_content, ticket_type, contains_sensitive, db_connection_id, database_name, schema_name, status, submitter_id, approved_duration_minutes, approved_until, revoked_at, revoked_by, source_change_plan_item_id, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ticketNo, t.Title, t.Description, t.SQLContent, t.TicketType, t.ContainsSensitive, t.DBConnectionID, t.DatabaseName, t.SchemaName, t.SubmitterID,
+		`INSERT INTO tickets (ticket_no, title, description, sql_content, ticket_type, contains_sensitive, db_connection_id, database_name, schema_name, status, submitter_id, submitted_via_agent_id, approved_duration_minutes, approved_until, revoked_at, revoked_by, source_change_plan_item_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ticketNo, t.Title, t.Description, t.SQLContent, t.TicketType, t.ContainsSensitive, t.DBConnectionID, t.DatabaseName, t.SchemaName, t.SubmitterID, t.SubmittedViaAgentID,
 		t.ApprovedDurationMinutes, t.ApprovedUntil, t.RevokedAt, t.RevokedBy, t.SourceChangePlanItemID, timeutil.NowUTC(), timeutil.NowUTC(),
 	)
 	if err != nil {
@@ -576,9 +582,11 @@ func (r *TicketRepo) List(ctx context.Context, filter TicketListFilter, limit, o
 		where += ` AND (` + strings.Join(visibility, ` OR `) + `)`
 		args = append(args, visibilityArgs...)
 	}
-	if filter.Status != nil {
-		where += ` AND t.status = ?`
-		args = append(args, *filter.Status)
+	if len(filter.Statuses) > 0 {
+		where += ` AND t.status IN (?` + strings.Repeat(`, ?`, len(filter.Statuses)-1) + `)`
+		for _, status := range filter.Statuses {
+			args = append(args, status)
+		}
 	}
 	if filter.Type != nil {
 		where += ` AND t.ticket_type = ?`
@@ -1492,9 +1500,19 @@ func (r *TicketRepo) SetExecutorIfEmpty(ctx context.Context, ticketID uint64, ex
 	return err
 }
 
+// ticketStatusEndsExecution reports whether execution is over in this status, so completed_at records when.
+// Interrupted is included: such a ticket used to keep completed_at empty and showed no end time.
+func ticketStatusEndsExecution(status model.TicketStatus) bool {
+	switch status {
+	case model.TicketStatusCompleted, model.TicketStatusFailed, model.TicketStatusStopped, model.TicketStatusInterrupted:
+		return true
+	}
+	return false
+}
+
 func (r *TicketRepo) SetExecutionAggregateStatus(ctx context.Context, ticketID uint64, status model.TicketStatus) error {
 	now := timeutil.NowUTC()
-	if status == model.TicketStatusCompleted || status == model.TicketStatusFailed || status == model.TicketStatusStopped {
+	if ticketStatusEndsExecution(status) {
 		_, err := r.db.ExecContext(ctx,
 			`UPDATE tickets SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?`,
 			status, now, now, ticketID,
@@ -1839,7 +1857,7 @@ func (r *TicketRepo) RecoverExecutingTickets(ctx context.Context) ([]TicketExecu
 		}
 
 		status := AggregateTicketStatusFromCounts(len(executions), pending, running, completed, failed, ticket.ExecutionRunMode)
-		if status == model.TicketStatusCompleted || status == model.TicketStatusFailed || status == model.TicketStatusStopped {
+		if ticketStatusEndsExecution(status) {
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE tickets SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?`,
 				status, now, now, ticketID,

@@ -17,7 +17,7 @@ import { STALE_ROWS_CLASS, useCachedQuery } from '@/shared/lib/useCachedQuery'
 import type { AuthGroup, CurrentUser } from '@/shared/types/auth'
 import type { AuthGroupDetail } from '@/shared/types/authGroup'
 import type { DBConnection, DBConnectionBindings } from '@/shared/types/dbConnection'
-import type { UserDetail, UserSummary } from '@/shared/types/user'
+import type { AccountType, AgentRequesterMode, UserDetail, UserSummary } from '@/shared/types/user'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import type { DropdownOptionGroup } from '@/shared/ui/DropdownSelect'
@@ -30,7 +30,7 @@ import { useDismissablePanel } from '@/shared/ui/useDismissablePanel'
 import { ListFilterBar, type ListFilterSelect } from '@/modules/users/components/ListFilterBar'
 import { PermissionMatrix, type PermissionMatrixRow } from '@/modules/users/components/PermissionMatrix'
 import { QueryAccessPanel } from '@/modules/users/components/QueryAccessPanel'
-import { PickList, type PickListGroup } from '@/modules/users/components/PickList'
+import { PickList, type PickListGroup } from '@/shared/ui/PickList'
 import {
   filterAuthGroups, filterQueryAccessRules, filterResources, filterUsers, normalizeDBType, readFilter,
   type AuthGroupsFilter, type QueryAccessFilter, type ResourcesFilter, type UsersFilter,
@@ -149,6 +149,8 @@ type UserDraft = {
   larkUnionID: string
   password: string
   isActive: boolean
+  accountType: AccountType
+  agentRequesterMode: AgentRequesterMode
   authGroups: AuthGroup[]
   directPermissions: string[]
   directDBConnectionIDs: number[]
@@ -180,6 +182,8 @@ const EMPTY_USER_DRAFT: UserDraft = {
   larkUnionID: '',
   password: '',
   isActive: true,
+  accountType: 'user',
+  agentRequesterMode: 'observe',
   authGroups: [],
   directPermissions: [],
   directDBConnectionIDs: [],
@@ -349,6 +353,13 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   }, [authGroups])
 
   const selectedUserIsProtected = selectedUser?.protected === true
+  // An agent should hold as little as possible: everything it can read is one persuasive question away from
+  // anyone who can talk to it. All permissions and the unmasking permission are the two that matter most.
+  const agentDraftIsOverPrivileged = userDraft.accountType === 'agent' && (
+    selectedUserIsProtected ||
+    userDraft.authGroups.some((groupName) => authGroups.some((group) => group.name === groupName && (group.all_permissions || (group.permissions ?? []).includes('global.sensitive')))) ||
+    userDraft.directPermissions.includes('global.sensitive')
+  )
   const selectedAuthGroupIsProtected = selectedAuthGroup?.protected === true
   const currentUserCanManageProtectedAccess = canManageProtectedAccess(currentUser)
   const selectedUserSecurityLocked = selectedUserIsProtected && !currentUserCanManageProtectedAccess
@@ -411,6 +422,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
         larkUnionID: detail.lark_union_id ?? '',
         password: '',
         isActive: detail.is_active,
+        accountType: detail.account_type === 'agent' ? 'agent' : 'user',
+        agentRequesterMode: detail.agent_requester_mode === 'enforce' ? 'enforce' : 'observe',
         authGroups: detail.memberships.map((membership) => membership.auth_group),
         directPermissions: detail.direct_permissions ?? [],
         directDBConnectionIDs: detail.direct_db_connection_ids ?? [],
@@ -723,6 +736,8 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           lark_union_id?: string
           password?: string
           is_active?: boolean
+          account_type?: AccountType
+          agent_requester_mode?: AgentRequesterMode
           auth_groups?: string[]
           direct_permissions?: string[]
           direct_db_connection_ids?: number[]
@@ -739,6 +754,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
           payload.lark_recipient_type = userDraft.larkRecipientType
           payload.lark_union_id = userDraft.larkUnionID.trim()
           payload.is_active = userDraft.isActive
+          // Sent only when changed: whose permissions an account's queries are checked against should never be
+          // rewritten as a side effect of saving something else.
+          const savedAccountType = selectedUser?.account_type === 'agent' ? 'agent' : 'user'
+          const savedRequesterMode = selectedUser?.agent_requester_mode === 'enforce' ? 'enforce' : 'observe'
+          if (userDraft.accountType !== savedAccountType || (userDraft.accountType === 'agent' && userDraft.agentRequesterMode !== savedRequesterMode)) {
+            payload.account_type = userDraft.accountType
+            payload.agent_requester_mode = userDraft.agentRequesterMode
+          }
           payload.auth_groups = userDraft.authGroups
           payload.direct_permissions = userDraft.directPermissions
           payload.direct_db_connection_ids = userDraft.directDBConnectionIDs
@@ -1026,7 +1049,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
   }
 
   const connectionFilterOptions = useMemo(
-    () => [...connections].sort((left, right) => left.name.localeCompare(right.name)).map((connection) => ({ value: String(connection.id), label: connection.name })),
+    () => groupConnectionOptions(connections),
     [connections],
   )
   const listFilterBar: { searchLabel: string; searchPlaceholder: string; values: Record<string, string>; selects: ListFilterSelect[] } = viewMode === 'users'
@@ -1168,7 +1191,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             <button
               type="button"
               onClick={openCreateUserDrawer}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90"
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90"
             >
               <UserPlus className="h-4 w-4" />
               {t('usersPage.actions.createUser')}
@@ -1177,7 +1200,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
               <button
                 type="button"
                 onClick={() => setQueryAccessPanel({ rule: null })}
-                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90"
               >
                 <KeyRound className="h-4 w-4" />
                 {t('usersPage.queryAccess.panel.create')}
@@ -1186,7 +1209,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
             <button
               type="button"
               onClick={openCreateAuthGroupDrawer}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
             >
               <Shield className="h-4 w-4" />
               {t('usersPage.access.createAuthGroup')}
@@ -1234,6 +1257,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                               <p>{user.username}</p>
                             </div>
                             {user.protected ? <Tag label={t('usersPage.status.protected')} tone="danger" /> : null}
+                            {user.account_type === 'agent' ? <Tag label={t('usersPage.agent.badge')} title={t('usersPage.agent.badgeTitle')} /> : null}
                           </div>
                         </DataTableCell>
                         <DataTableCell>
@@ -1264,7 +1288,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           <button
                             type="button"
                             onClick={() => void openEditUserDrawer(user.id)}
-                            className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page"
+                            className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page"
                           >
                             {canWrite ? t('usersPage.actions.manage') : t('usersPage.actions.view')}
                           </button>
@@ -1318,7 +1342,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           <button
                             type="button"
                             onClick={() => void openEditAuthGroupDrawer(group.name as AuthGroup)}
-                            className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page"
+                            className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page"
                           >
                             {canWrite ? t('usersPage.actions.manage') : t('usersPage.actions.view')}
                           </button>
@@ -1413,7 +1437,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                   type="button"
                                   onClick={() => setQueryAccessPanel({ rule })}
                                   disabled={!active}
-                                  className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+                                  className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   {t('usersPage.queryAccess.editAction')}
                                 </button>
@@ -1421,7 +1445,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                 type="button"
                                 onClick={() => void handleRevokeQueryAccessRule(rule.id)}
                                 disabled={!active}
-                                className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {t('usersPage.queryAccess.revoke')}
                               </button>
@@ -1448,7 +1472,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 
 
       {drawerState ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...drawerPanel.backdropProps}>
+        <div className="motion-overlay fixed inset-0 z-40 flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...drawerPanel.backdropProps}>
           <div
             role="dialog"
             aria-modal="true"
@@ -1530,7 +1554,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             >
                               <Info className="h-3.5 w-3.5" />
                             </span>
-                            <span className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-20 hidden w-64 rounded-md border border-border bg-panel px-3 py-2 text-[11px] font-medium normal-case tracking-normal text-muted shadow-soft group-hover:block group-focus-within:block">
+                            <span className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-20 hidden w-64 rounded-lg border border-border bg-panel px-3 py-2 text-[11px] font-medium normal-case tracking-normal text-muted shadow-soft group-hover:block group-focus-within:block">
                               {t('usersPage.profile.larkOpenIDDescription')}
                             </span>
                           </span>
@@ -1569,6 +1593,41 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                           />
                         </label>
                       </div>
+                      {/* An agent answers for other people: its queries are also checked against the person who asked. */}
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid gap-1.5 text-[12px] font-medium text-muted">
+                          <span>{t('usersPage.agent.accountType')}</span>
+                          <DropdownSelect
+                            ariaLabel={t('usersPage.agent.accountType')}
+                            value={userDraft.accountType}
+                            onChange={(value) => setUserDraft((current) => ({ ...current, accountType: value === 'agent' ? 'agent' : 'user' }))}
+                            options={[{ value: 'user', label: t('usersPage.agent.types.user') }, { value: 'agent', label: t('usersPage.agent.types.agent') }]}
+                            disabled={saving || userDrawerReadOnly || selectedUserIsProtected}
+                            searchable={false}
+                            triggerClassName="h-10 bg-panel-soft text-[13px] focus:border-accent focus:ring-2 focus:ring-accent/20"
+                          />
+                        </div>
+                        {userDraft.accountType === 'agent' ? (
+                          <div className="grid gap-1.5 text-[12px] font-medium text-muted">
+                            <span>{t('usersPage.agent.requesterMode')}</span>
+                            <DropdownSelect
+                              ariaLabel={t('usersPage.agent.requesterMode')}
+                              value={userDraft.agentRequesterMode}
+                              onChange={(value) => setUserDraft((current) => ({ ...current, agentRequesterMode: value === 'enforce' ? 'enforce' : 'observe' }))}
+                              options={[{ value: 'observe', label: t('usersPage.agent.modes.observe') }, { value: 'enforce', label: t('usersPage.agent.modes.enforce') }]}
+                              disabled={saving || userDrawerReadOnly}
+                              searchable={false}
+                              triggerClassName="h-10 bg-panel-soft text-[13px] focus:border-accent focus:ring-2 focus:ring-accent/20"
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                      {userDraft.accountType === 'agent' ? (
+                        <p className="text-[12px] leading-5 text-muted">{t('usersPage.agent.help')}</p>
+                      ) : null}
+                      {userDraft.accountType === 'agent' && agentDraftIsOverPrivileged ? (
+                        <InlineAlert tone="warning" className="text-[12px]">{t('usersPage.agent.overPrivileged')}</InlineAlert>
+                      ) : null}
                       <label className="grid gap-1.5 text-[12px] font-medium text-muted">
                         {t('usersPage.profile.password')}
                         <input
@@ -1656,7 +1715,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
 <CardSection title={t('usersPage.sessions.title')} icon={<Shield className="h-4 w-4 text-accent" />}>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                          <p className="text-[12px] font-semibold text-ink">{t('usersPage.sessions.management')}</p>
+                          <p className="text-[12px] font-medium text-ink">{t('usersPage.sessions.management')}</p>
                           <p className="mt-1 text-[11px] text-muted">{t('usersPage.sessions.help')}</p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1664,7 +1723,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             type="button"
                             onClick={() => void refreshSelectedUserSessions(drawerState.userId)}
                             disabled={!canWrite || sessionsLoading || sessionsActing !== null}
-                            className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:opacity-50"
+                            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:opacity-50"
                           >
                             <RefreshCw className={`h-3.5 w-3.5 ${sessionsLoading ? 'animate-spin' : ''}`} />
                             {t('usersPage.sessions.refresh')}
@@ -1673,7 +1732,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                             type="button"
                             onClick={() => void handleRevokeUserSessions()}
                             disabled={!canWrite || sessionsLoading || sessionsActing !== null || selectedUserSessions.every((session) => session.revoked_at != null)}
-                            className="inline-flex h-9 items-center gap-2 rounded-md border border-danger/20 bg-red-50 px-3 text-[12px] font-semibold text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
+                            className="inline-flex h-9 items-center gap-2 rounded-lg border border-danger/20 bg-red-50 px-3 text-[12px] font-medium text-danger transition hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:hover:bg-red-950/60"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             {t('usersPage.sessions.revokeAll')}
@@ -1721,7 +1780,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                                           type="button"
                                           onClick={() => void handleRevokeUserSession(session.id)}
                                           disabled={!canWrite || sessionsActing !== null || revoked}
-                                          className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft disabled:opacity-50"
+                                          className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-medium text-ink transition hover:bg-panel-soft disabled:opacity-50"
                                         >
                                           <Trash2 className="h-3.5 w-3.5" />
                                           {t('usersPage.sessions.revoke')}
@@ -1752,21 +1811,21 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-3">
                           <div>
-                            <p className="text-[12px] font-semibold text-ink">{t('usersPage.controls.resetMFA')}</p>
+                            <p className="text-[12px] font-medium text-ink">{t('usersPage.controls.resetMFA')}</p>
                             <p className="mt-1 text-[11px] text-muted">{t('usersPage.controls.resetMFAHelp')}</p>
                           </div>
                           <button
                             type="button"
                             onClick={requestResetUserMFA}
                             disabled={saving || !canWrite}
-                            className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+                            className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-panel px-4 text-[13px] font-medium text-ink transition hover:bg-page disabled:opacity-50"
                           >
                             {t('usersPage.controls.resetMFA')}
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 dark:border-amber-800 dark:bg-amber-950/40">
                           <div>
-                            <p className="flex items-center gap-2 text-[12px] font-semibold text-amber-800 dark:text-amber-300">
+                            <p className="flex items-center gap-2 text-[12px] font-medium text-amber-800 dark:text-amber-300">
                               {t('usersPage.controls.signInStatus')}
                               <Tag label={selectedUser?.is_active ? t('usersPage.status.active') : t('usersPage.status.disabled')} tone={selectedUser?.is_active ? 'success' : 'danger'} />
                             </p>
@@ -1787,14 +1846,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                         </div>
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-danger">{t('usersPage.controls.deleteUser')}</p>
+                            <p className="text-[12px] font-medium text-danger">{t('usersPage.controls.deleteUser')}</p>
                             <p className="mt-1 text-[11px] text-danger/80">{t('usersPage.controls.deleteHelp')}</p>
                           </div>
                           <button
                             type="button"
                             onClick={requestDeleteUser}
                             disabled={saving || !canWrite}
-                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-semibold text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
+                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-medium text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
                           >
                             {t('usersPage.controls.delete')}
                           </button>
@@ -1894,14 +1953,14 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       <div className="grid gap-3">
                         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                           <div>
-                            <p className="text-[12px] font-semibold text-danger">{t('usersPage.access.deleteAuthGroup')}</p>
+                            <p className="text-[12px] font-medium text-danger">{t('usersPage.access.deleteAuthGroup')}</p>
                             <p className="mt-1 text-[11px] text-danger/80">{t('usersPage.controls.deleteHelp')}</p>
                           </div>
                           <button
                             type="button"
                             onClick={requestDeleteAuthGroup}
                             disabled={saving || !canWrite}
-                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-semibold text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
+                            className="inline-flex h-10 items-center justify-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[13px] font-medium text-danger transition hover:bg-red-200 dark:bg-red-950/60 dark:hover:bg-red-950/80"
                           >
                             {t('usersPage.controls.delete')}
                           </button>
@@ -1920,7 +1979,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                 {drawerError ? <InlineAlert className="mb-3">{drawerError}</InlineAlert> : null}
                 {canWrite ? (
                   <div className="flex items-center justify-between gap-3">
-                    <p className={`text-[12px] ${drawerChangeCount > 0 ? 'font-semibold text-warning-strong' : 'text-muted'}`} aria-live="polite">
+                    <p className={`text-[12px] ${drawerChangeCount > 0 ? 'font-medium text-warning-strong' : 'text-muted'}`} aria-live="polite">
                       {drawerIsEdit
                         ? drawerChangeCount > 0
                           ? t('usersPage.panel.unsaved', { count: drawerChangeCount })
@@ -1931,7 +1990,7 @@ export function UsersPage({ initialView = 'users' }: { initialView?: ViewMode })
                       type="submit"
                       form={drawerIsUser ? 'users-drawer-user-form' : 'users-drawer-group-form'}
                       disabled={drawerSaveDisabled}
-                      className="inline-flex h-10 min-w-[180px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
+                      className="inline-flex h-10 min-w-[180px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:opacity-50"
                     >
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                       {drawerSaveLabel}
@@ -2014,6 +2073,14 @@ function summarizeUserChanges(
   }
   if (draft.larkUnionID !== (original.lark_union_id ?? '')) {
     lines.push(t('usersPage.confirm.changed', { field: t('usersPage.profile.larkUnionID'), from: original.lark_union_id || t('usersPage.notSet'), to: draft.larkUnionID || t('usersPage.notSet') }))
+  }
+  const originalAccountType = original.account_type === 'agent' ? 'agent' : 'user'
+  if (draft.accountType !== originalAccountType) {
+    lines.push(t('usersPage.confirm.changed', { field: t('usersPage.agent.accountType'), from: t(`usersPage.agent.types.${originalAccountType}`), to: t(`usersPage.agent.types.${draft.accountType}`) }))
+  }
+  const originalRequesterMode = original.agent_requester_mode === 'enforce' ? 'enforce' : 'observe'
+  if (draft.accountType === 'agent' && (draft.agentRequesterMode !== originalRequesterMode || originalAccountType !== 'agent')) {
+    lines.push(t('usersPage.confirm.agentMode', { mode: t(`usersPage.agent.modes.${draft.agentRequesterMode}`) }))
   }
   if (draft.password.trim()) {
     lines.push(t('usersPage.confirm.passwordUpdated'))
@@ -2375,7 +2442,7 @@ function CardSection({ title, icon, children }: { title: string; icon: ReactNode
       <div className="border-b border-border/80 px-4 py-3">
         <div className="flex items-center gap-2">
           {icon}
-          <p className="text-[13px] font-semibold text-ink">{title}</p>
+          <p className="text-[13px] font-medium text-ink">{title}</p>
         </div>
       </div>
       <div className="grid gap-4 px-4 py-4">{children}</div>
@@ -2386,7 +2453,7 @@ function CardSection({ title, icon, children }: { title: string; icon: ReactNode
 function InfoBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[11px] font-semibold text-faint">{label}</p>
+      <p className="text-[11px] font-medium text-muted">{label}</p>
       <p className="mt-1 text-[13px] text-ink">{value || '—'}</p>
     </div>
   )

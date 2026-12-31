@@ -58,6 +58,9 @@ User detail 目前管理：
 - `email` 是平台帳號資料，保持唯一
 - `lark_recipient` 目前保存 Lark `open_id`
 - `is_active = false` 代表不可登入
+- `account_type`：`user`（預設）或 `agent`。agent 是替提問的人回答問題的帳號（例如聊天機器人），它只能做白名單內的事（查詢、列出連線與資料表、申請敏感資料存取與匯出、提交／追蹤／撤回工單與變更計畫），工單與申請以提問者的名義提交；提問者有平台帳號時用提問者自己的權限，另外加上 agent 帳號的公共範圍。
+- `agent_requester_mode`：只對 agent 有意義。`observe`（預設）下 agent 帳號現有的全部權限都算公共範圍，用於切換期間；`enforce` 下公共範圍只有直接授予這個帳號的連線與查詢權限。
+- 這兩個欄位以 `PATCH /users/{id}` 修改（`account_type`、`agent_requester_mode`），變更會另外寫一筆稽核 `user_agent_settings_updated`。完整規則、呼叫方式與回應格式見 [agent-access](agent-access.md)。
 
 ## Auth Groups 視角
 

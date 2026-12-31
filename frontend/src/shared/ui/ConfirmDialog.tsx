@@ -39,7 +39,7 @@ export function ConfirmDialog({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/30 px-4">
+    <div className="motion-overlay fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/30 px-4">
       <div role="alertdialog" aria-modal="true" aria-label={title} className={cn('w-full max-w-md rounded-card border border-border bg-panel p-5 shadow-card', panelClassName)}>
         <h3 className="font-display text-xl font-black tracking-tight text-ink">{title}</h3>
         <div className="mt-2 text-sm text-muted">{description}</div>
@@ -48,7 +48,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onCancel}
             disabled={loading}
-            className="inline-flex h-10 items-center justify-center rounded-control border border-border bg-panel px-4 text-sm font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+            className="inline-flex h-10 items-center justify-center rounded-control border border-border bg-panel px-4 text-sm font-medium text-ink transition hover:bg-page disabled:opacity-50"
           >
             {cancelLabel ?? t('common.actions.cancel')}
           </button>
@@ -56,8 +56,8 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={loading || confirmDisabled}
-            className={`inline-flex h-10 items-center justify-center rounded-control px-4 text-sm font-bold text-white transition disabled:opacity-50 ${
-              tone === 'danger' ? 'bg-danger hover:bg-danger/90' : 'bg-brand hover:bg-brand/90'
+            className={`inline-flex h-10 items-center justify-center rounded-control px-4 text-sm font-bold transition disabled:opacity-50 ${
+              tone === 'danger' ? 'bg-danger text-white hover:bg-danger/90 dark:text-zinc-950' : 'bg-brand text-brand-fg hover:bg-brand/90'
             }`}
           >
             {loading ? t('common.actions.processing') : confirmLabel ?? t('common.actions.confirm')}

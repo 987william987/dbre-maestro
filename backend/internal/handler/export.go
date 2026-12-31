@@ -28,6 +28,8 @@ import (
 )
 
 type ExportHandler struct {
+	// disclosures records unmasked sensitive data handed to an agent account, with its recall deadline.
+	disclosures         *agentDisclosures
 	exports             *repository.ExportRepo
 	tickets             *repository.TicketRepo
 	dbConns             *repository.DBConnectionRepo
@@ -266,7 +268,8 @@ func (h *ExportHandler) ticketSubmitterName(ctx context.Context, ticket *model.T
 	if err != nil || user == nil || strings.TrimSpace(user.Username) == "" {
 		return strconv.FormatUint(ticket.SubmitterID, 10)
 	}
-	return user.Username
+	// Used in the notices sent to reviewers: say so when an agent filed the export in this person's name.
+	return user.Username + submittedViaAgentNote(ctx, h.users, ticket)
 }
 
 // POST /exports
@@ -682,6 +685,33 @@ func (h *ExportHandler) downloadExportRequest(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	// An approved export is not masked. When an agent fetches it for someone, a file with sensitive columns
+	// may only go to a private chat: whatever is posted in a group is read by everyone in it.
+	if call := middleware.AgentCallFromCtx(r.Context()); call != nil && !call.PrivateChat() && exportHasSensitiveData(ticket) {
+		h.auditExportDownloadFailure(r, userID, req, "sensitive_not_private")
+		jsonErrCode(w, http.StatusForbidden, "sensitive_export_not_private", "This export contains sensitive columns, so it can only be delivered in a private chat. Continue in a private chat with the asker and download it there.")
+		return
+	}
+	// The file goes to an agent, which will send it on in a private chat. Record the hand-over and tell the
+	// agent, in response headers, by when to recall the message that carries the file.
+	if call := middleware.AgentCallFromCtx(r.Context()); call != nil && exportHasSensitiveData(ticket) {
+		var disclosure *repository.AgentDisclosure
+		var recordErr error
+		if h.disclosures != nil {
+			disclosure, recordErr = h.disclosures.record(r.Context(), repository.AgentDisclosure{
+				AgentID: call.Agent.ID, RequesterID: userID, Kind: repository.AgentDisclosureExport, DBConnectionID: &req.DBConnectionID, ExportID: &req.ID,
+				ChatID: call.ChatID, MessageID: call.MessageID,
+			})
+		}
+		if disclosure == nil {
+			slog.Error("record agent export disclosure failed", "export_id", req.ID, "err", recordErr)
+			h.auditExportDownloadFailure(r, userID, req, "disclosure_record_failed")
+			http.Error(w, "could not record the hand-over of sensitive data, so the file was not sent; try again shortly", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("X-Maestro-Disclosure-Id", strconv.FormatUint(disclosure.ID, 10))
+		w.Header().Set("X-Maestro-Recall-Due-At", disclosure.RecallDueAt.UTC().Format(time.RFC3339))
+	}
 
 	conn, err := h.dbConns.GetByID(r.Context(), req.DBConnectionID)
 	if err != nil {
@@ -1020,4 +1050,9 @@ func exportQueryExecutionContextFromContext(conn *model.DBConnection, ticketData
 	}
 
 	return queryCtx
+}
+
+// SetAgentDisclosures wires the record of unmasked data handed to agent accounts.
+func (h *ExportHandler) SetAgentDisclosures(repo *repository.AgentDisclosureRepo) {
+	h.disclosures = newAgentDisclosures(repo, h.settings, h.audit)
 }

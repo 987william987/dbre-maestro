@@ -304,6 +304,42 @@ func TestTicketListFiltersByDBConnectionAndDatabase(t *testing.T) {
 	}
 }
 
+// The dashboard's ticket lists are defined by several statuses at once ("failed, stopped or interrupted"),
+// and "view all" has to open the ticket list on exactly those tickets. One status still works as before.
+func TestTicketListFiltersBySeveralStatuses(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+	repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+
+	mock.ExpectQuery(`(?s)SELECT COUNT\(\*\) FROM tickets t .*WHERE 1=1 AND t\.status IN \(\?, \?, \?\)`).
+		WithArgs(model.TicketStatusFailed, model.TicketStatusStopped, model.TicketStatusInterrupted).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`(?s)SELECT t\.id,t\.ticket_no.*WHERE 1=1 AND t\.status IN \(\?, \?, \?\) ORDER BY`).
+		WithArgs(model.TicketStatusFailed, model.TicketStatusStopped, model.TicketStatusInterrupted,
+			model.TicketStatusPendingReview, model.TicketStatusPendingExecution, model.TicketStatusNeedsAdminAttention, 20, 0).
+		WillReturnRows(ticketListRows())
+	statuses := []model.TicketStatus{model.TicketStatusFailed, model.TicketStatusStopped, model.TicketStatusInterrupted}
+	if _, _, err := repo.List(context.Background(), TicketListFilter{Statuses: statuses}, 20, 0); err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+
+	mock.ExpectQuery(`(?s)SELECT COUNT\(\*\) FROM tickets t .*WHERE 1=1 AND t\.status IN \(\?\)`).
+		WithArgs(model.TicketStatusFailed).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`(?s)SELECT t\.id,t\.ticket_no.*WHERE 1=1 AND t\.status IN \(\?\) ORDER BY`).
+		WithArgs(model.TicketStatusFailed, model.TicketStatusPendingReview, model.TicketStatusPendingExecution, model.TicketStatusNeedsAdminAttention, 20, 0).
+		WillReturnRows(ticketListRows())
+	if _, _, err := repo.List(context.Background(), TicketListFilter{Statuses: statuses[:1]}, 20, 0); err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("ExpectationsWereMet() error = %v", err)
+	}
+}
+
 func TestActiveTicketsBySubmitterExcludesApproved(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -903,5 +939,46 @@ func TestTicketRetryLockWaitTimeoutExecutionSkipsTicketThatCannotReopen(t *testi
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("mock expectations not met: %v", err)
+	}
+}
+
+// A ticket whose execution has ended records when, whatever the way it ended: the detail page shows that time,
+// and an interrupted ticket used to have none. A ticket that can still run must not get an end time.
+func TestSetExecutionAggregateStatusRecordsEndTime(t *testing.T) {
+	ended := []model.TicketStatus{model.TicketStatusCompleted, model.TicketStatusFailed, model.TicketStatusStopped, model.TicketStatusInterrupted}
+	for _, status := range ended {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatalf("sqlmock.New: %v", err)
+		}
+		repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+		mock.ExpectExec(`UPDATE tickets SET status = \?, completed_at = \?, updated_at = \? WHERE id = \?`).
+			WithArgs(status, sqlmock.AnyArg(), sqlmock.AnyArg(), uint64(7)).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		if err := repo.SetExecutionAggregateStatus(context.Background(), 7, status); err != nil {
+			t.Fatalf("SetExecutionAggregateStatus(%s) error = %v", status, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("%s: %v", status, err)
+		}
+		db.Close()
+	}
+
+	for _, status := range []model.TicketStatus{model.TicketStatusExecuting, model.TicketStatusPendingExecution} {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatalf("sqlmock.New: %v", err)
+		}
+		repo := NewTicketRepo(sqlx.NewDb(db, "sqlmock"))
+		mock.ExpectExec(`UPDATE tickets SET status = \?, updated_at = \? WHERE id = \?`).
+			WithArgs(status, sqlmock.AnyArg(), uint64(7)).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		if err := repo.SetExecutionAggregateStatus(context.Background(), 7, status); err != nil {
+			t.Fatalf("SetExecutionAggregateStatus(%s) error = %v", status, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("%s: %v", status, err)
+		}
+		db.Close()
 	}
 }

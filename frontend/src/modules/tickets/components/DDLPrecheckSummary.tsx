@@ -39,7 +39,7 @@ export function DDLPrecheckSummary({ loading, result, requestError }: Props) {
           <p className="font-semibold text-rose-700 dark:text-rose-300">{t('tickets.ddlPrecheck.lockHoldersTitle', { count: result.lock_holders.length })}</p>
           <ul className="space-y-1">
             {result.lock_holders.map((holder) => (
-              <li key={`${holder.thread_id}-${holder.database}-${holder.table}-${holder.lock_type}`} className="rounded-md border border-border bg-panel-soft px-2 py-1.5 text-ink">
+              <li key={`${holder.thread_id}-${holder.database}-${holder.table}-${holder.lock_type}`} className="rounded-lg border border-border bg-panel-soft px-2 py-1.5 text-ink">
                 <p className="font-mono">
                   {t('tickets.ddlPrecheck.lockHolderLine', {
                     thread: holder.thread_id,
@@ -63,7 +63,7 @@ export function DDLPrecheckSummary({ loading, result, requestError }: Props) {
           </p>
           <ul className="space-y-1">
             {result.long_transactions.map((trx) => (
-              <li key={trx.thread_id} className="rounded-md border border-border bg-panel-soft px-2 py-1.5 text-ink">
+              <li key={trx.thread_id} className="rounded-lg border border-border bg-panel-soft px-2 py-1.5 text-ink">
                 <p className="font-mono">
                   {t('tickets.ddlPrecheck.longTransactionLine', {
                     thread: trx.thread_id,
@@ -84,7 +84,7 @@ export function DDLPrecheckSummary({ loading, result, requestError }: Props) {
           <p className="font-semibold text-amber-700 dark:text-amber-300">{t('tickets.ddlPrecheck.unavailableTitle')}</p>
           <ul className="space-y-1">
             {result.unavailable.map((item) => (
-              <li key={`${item.check}-${item.reason}`} className="rounded-md border border-border bg-panel-soft px-2 py-1.5 text-ink">
+              <li key={`${item.check}-${item.reason}`} className="rounded-lg border border-border bg-panel-soft px-2 py-1.5 text-ink">
                 <p>
                   <span className="font-semibold">{t(`tickets.ddlPrecheck.checks.${item.check}`)}</span>
                   {'：'}

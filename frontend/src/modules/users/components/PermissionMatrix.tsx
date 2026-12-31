@@ -41,7 +41,7 @@ export function PermissionMatrix({
       <div role="table" aria-label={t('usersPage.matrix.label')} className="overflow-hidden rounded-lg border border-border">
         {rows.map((row, index) => (
           <div key={row.module} role="row" className={`grid grid-cols-[168px_minmax(0,1fr)] items-start gap-3 px-3 py-2 ${index % 2 === 1 ? 'bg-panel-soft/60' : 'bg-panel'}`}>
-            <p role="rowheader" className="pt-0.5 text-[12px] font-semibold text-ink">{row.module}</p>
+            <p role="rowheader" className="pt-0.5 text-[12px] font-medium text-ink">{row.module}</p>
             <div role="cell" className="flex flex-wrap gap-x-4 gap-y-1.5">
               {row.items.map((item) => {
                 const sources = inherited[item.key]

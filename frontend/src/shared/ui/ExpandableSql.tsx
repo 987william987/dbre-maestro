@@ -43,7 +43,7 @@ export function ExpandableSql({ value, label = 'SQL', expanded: controlledExpand
         <button
           type="button"
           onClick={toggleExpanded}
-          className={`${hideWhenCollapsed && !expanded ? '' : 'mt-2'} inline-flex items-center gap-1 text-[11px] font-semibold text-primary`}
+          className={`${hideWhenCollapsed && !expanded ? '' : 'mt-2'} inline-flex items-center gap-1 text-[11px] font-medium text-primary`}
           aria-expanded={expanded}
           aria-label={`${expanded ? 'Collapse' : hideWhenCollapsed ? 'Show' : 'Show full'} ${label}`}
         >

@@ -277,7 +277,7 @@ export function AuditLogsPage() {
                 onClick={() => {
                   void handleExport()
                 }}
-                className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-bold text-ink transition hover:bg-page xl:ml-auto"
+                className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink transition hover:bg-page xl:ml-auto"
               >
                 <Download className="h-4 w-4" />
                 {t('auditLogsPage.export')}
@@ -313,7 +313,11 @@ export function AuditLogsPage() {
                 {logs.map((log) => (
                   <DataTableRow key={log.id}>
                     <DataTableCell className="whitespace-nowrap">{formatAuditDateTime(log.created_at, true)}</DataTableCell>
-                    <DataTableCell className="whitespace-nowrap">{formatActor(log, t)}</DataTableCell>
+                    <DataTableCell className="whitespace-nowrap">
+                      {formatActor(log, t)}
+                      {formatOnBehalfOf(log, t) ? <span className="ml-1.5 text-muted">{formatOnBehalfOf(log, t)}</span> : null}
+                      {formatViaAgent(log, t) ? <span className="ml-1.5 text-muted">{formatViaAgent(log, t)}</span> : null}
+                    </DataTableCell>
                     <DataTableCell className="whitespace-nowrap">{formatActionType(log.action_type, t)}</DataTableCell>
                     <DataTableCell className="max-w-[360px]">
                       <div className="truncate" title={formatResource(log, t)}>
@@ -325,7 +329,7 @@ export function AuditLogsPage() {
                       <button
                         type="button"
                         onClick={() => setSelectedLog(log)}
-                        className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted transition hover:bg-page hover:text-ink"
+                        className="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted transition hover:bg-page hover:text-ink"
                       >
                         {t('auditLogsPage.view')}
                       </button>
@@ -341,7 +345,7 @@ export function AuditLogsPage() {
       <Pagination offset={offset} pageSize={PAGE_SIZE} count={logs.length} total={total} onChange={setOffset} />
 
       {selectedLog ? createPortal(
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
+        <div className="motion-overlay fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4">
           <div
             role="dialog"
             aria-modal="true"
@@ -374,7 +378,7 @@ export function AuditLogsPage() {
 
               <section className="rounded-xl border border-border bg-panel shadow-soft">
                 <div className="border-b border-border/80 px-4 py-3">
-                  <p className="text-[13px] font-semibold text-ink">{t('auditLogsPage.summary')}</p>
+                  <p className="text-[13px] font-medium text-ink">{t('auditLogsPage.summary')}</p>
                 </div>
                 <div className="grid gap-2 px-4 py-4 sm:grid-cols-2">
                   {buildDetailSummary(selectedLog, t).map((item) => (
@@ -385,7 +389,7 @@ export function AuditLogsPage() {
 
               <section className="rounded-xl border border-border bg-panel shadow-soft">
                 <div className="border-b border-border/80 px-4 py-3">
-                  <p className="text-[13px] font-semibold text-ink">{t('auditLogsPage.rawDetails')}</p>
+                  <p className="text-[13px] font-medium text-ink">{t('auditLogsPage.rawDetails')}</p>
                 </div>
                 <div className="px-4 py-4">
                   <pre className="overflow-x-auto rounded-lg bg-panel-soft px-3 py-3 text-[12px] text-muted">
@@ -433,7 +437,7 @@ function FilterHint({
   return (
     <div className={`group relative ${className ?? ''}`}>
       {children}
-      <div className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-20 hidden w-64 rounded-md border border-border bg-panel px-3 py-2 text-[11px] font-medium text-muted shadow-soft group-hover:block">
+      <div className="pointer-events-none absolute left-0 top-[calc(100%+8px)] z-20 hidden w-64 rounded-lg border border-border bg-panel px-3 py-2 text-[11px] font-medium text-muted shadow-soft group-hover:block">
         {hint}
       </div>
     </div>
@@ -443,10 +447,75 @@ function FilterHint({
 function InfoBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel-soft px-3 py-3">
-      <p className="text-[11px] font-semibold text-faint">{label}</p>
+      <p className="text-[11px] font-medium text-muted">{label}</p>
       <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-ink">{value || '—'}</p>
     </div>
   )
+}
+
+// An agent account acts for whoever asked it. The entry is recorded under the agent; details.agent says for whom.
+function auditAgentDetails(log: AuditLog) {
+  const agent = parseAuditDetails(log.details)?.agent
+  return isRecord(agent) ? agent : null
+}
+
+function formatOnBehalfOf(log: AuditLog, t: TFunction) {
+  const agent = auditAgentDetails(log)
+  if (!agent) {
+    return ''
+  }
+  const name = typeof agent.requester_name === 'string' ? agent.requester_name.trim() : ''
+  return name ? t('auditLogsPage.onBehalfOf', { name }) : t('auditLogsPage.noRequester')
+}
+
+// The other direction: something an agent did in a person's name is recorded under the person, with the agent
+// in details.via_agent.
+function formatViaAgent(log: AuditLog, t: TFunction) {
+  const via = parseAuditDetails(log.details)?.via_agent
+  if (!isRecord(via)) {
+    return ''
+  }
+  const name = typeof via.agent_name === 'string' ? via.agent_name.trim() : ''
+  return name ? t('auditLogsPage.viaAgent', { name }) : ''
+}
+
+function formatViaAgentDetails(details: Record<string, unknown>, t: TFunction) {
+  const via = details.via_agent
+  if (!isRecord(via)) {
+    return ''
+  }
+  const text = (key: string) => (typeof via[key] === 'string' ? (via[key] as string).trim() : '')
+  const chatType = text('chat_type')
+  const chat = [chatType ? t(`auditLogsPage.agentRequest.chatTypes.${chatType}`, { defaultValue: chatType }) : '', text('chat_id'), text('message_id')].filter(Boolean).join(' · ')
+  return [
+    t('auditLogsPage.agentRequest.agent', { value: text('agent_name') || String(via.agent_id ?? '') }),
+    chat ? t('auditLogsPage.agentRequest.chat', { value: chat }) : '',
+  ].filter(Boolean).join('\n')
+}
+
+function formatAgentRequest(details: Record<string, unknown>, t: TFunction) {
+  const agent = details.agent
+  if (!isRecord(agent)) {
+    return ''
+  }
+  const text = (key: string) => (typeof agent[key] === 'string' ? (agent[key] as string).trim() : '')
+  const line = (key: string, value: string) => t(`auditLogsPage.agentRequest.${key}`, { value })
+  const askerName = text('requester_name')
+  const asker = askerName || t(agent.requester_given ? 'auditLogsPage.agentRequest.notMatched' : 'auditLogsPage.agentRequest.notGiven')
+  const chatType = text('chat_type')
+  const chat = [chatType ? t(`auditLogsPage.agentRequest.chatTypes.${chatType}`, { defaultValue: chatType }) : '', text('chat_id'), text('message_id')].filter(Boolean).join(' · ')
+  // What the asker has or lacks only means something when there is an asker.
+  const access = !askerName || typeof agent.requester_access !== 'boolean' ? '' : t(agent.requester_access ? 'auditLogsPage.agentRequest.yes' : 'auditLogsPage.agentRequest.no')
+  const missing = askerName && Array.isArray(agent.requester_missing) ? agent.requester_missing.map(String).join(', ') : ''
+  const mode = text('mode')
+  return [
+    line('asker', asker),
+    chat ? line('chat', chat) : '',
+    access ? line('ownAccess', access) : '',
+    missing ? line('lacks', missing) : '',
+    typeof agent.masked_sensitive_columns === 'number' ? line('masked', String(agent.masked_sensitive_columns)) : '',
+    mode ? line('mode', t(`auditLogsPage.agentRequest.modes.${mode}`, { defaultValue: mode })) : '',
+  ].filter(Boolean).join('\n')
 }
 
 function formatActor(log: AuditLog, t: TFunction) {
@@ -596,6 +665,8 @@ function buildStandardDetailSummary(details: Record<string, unknown>, usedKeys: 
     { label: 'Actor ID', keys: ['actor_id'] },
     { label: 'Submitter', keys: ['submitter_name', 'submitter_id'] },
     { label: 'Requester', keys: ['requester_name', 'requester_id'] },
+    { label: 'Agent Request', keys: ['agent'], format: formatAgentRequest },
+    { label: 'Via Agent', keys: ['via_agent'], format: formatViaAgentDetails },
     { label: 'Approver', keys: ['approver_name', 'approver_id'] },
     { label: 'Reviewer', keys: ['reviewer_name', 'reviewer_id'] },
     { label: 'Executor', keys: ['executor_name', 'executor_id'] },

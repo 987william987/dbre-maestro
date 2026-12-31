@@ -1,13 +1,14 @@
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
+import type { DropdownOptionGroup } from '@/shared/ui/DropdownSelect'
 import { SearchInput } from '@/shared/ui/SearchInput'
 
 export type ListFilterSelect = {
   key: string
   /** What the filter is about, e.g. "Status": used in its accessible name and in its "any" option. */
   label: string
-  options: Array<{ value: string; label: string }>
+  options: Array<{ value: string; label: string } | DropdownOptionGroup>
   searchable?: boolean
 }
 
@@ -63,7 +64,7 @@ export function ListFilterBar({
         <button
           type="button"
           onClick={onClear}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-panel px-3 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
         >
           <X className="h-3.5 w-3.5" />
           {t('usersPage.filters.clear')}

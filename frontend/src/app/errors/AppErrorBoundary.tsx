@@ -189,7 +189,7 @@ function RuntimeErrorPanel({
     <div className="min-h-screen bg-page px-4 py-8 sm:px-6">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-4xl items-center justify-center">
         <div className="w-full rounded-card border border-danger/20 bg-panel p-6 shadow-card">
-          <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-danger">{i18n.t('appErrorBoundary.eyebrow')}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-danger">{i18n.t('appErrorBoundary.eyebrow')}</p>
           <h1 className="mt-2 font-display text-2xl font-black tracking-tight text-ink">{i18n.t(`appErrorBoundary.titles.${titleKey}`)}</h1>
           <p className="mt-3 text-sm text-muted">
             {loadError
@@ -198,7 +198,7 @@ function RuntimeErrorPanel({
           </p>
 
           <div className="mt-5 rounded-card border border-danger/20 bg-red-50 p-4 dark:bg-red-950/40">
-            <p className="font-mono text-sm font-semibold text-danger">{error.name}: {error.message}</p>
+            <p className="font-mono text-sm font-medium text-danger">{error.name}: {error.message}</p>
             {detail ? (
               <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words text-xs text-danger">{detail}</pre>
             ) : null}

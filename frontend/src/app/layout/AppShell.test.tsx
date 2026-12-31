@@ -58,6 +58,8 @@ function createShell(initialEntry = '/tickets') {
             <Route path="/audit-logs/pending" element={<PendingPage />} />
             <Route path="/tickets/change-plans/new" element={<div>new change plan page</div>} />
             <Route path="/tickets/:id" element={<div>ticket detail page</div>} />
+            <Route path="/tickets/change-plans" element={<div>change plans page</div>} />
+            <Route path="/tickets/change-plans/:id" element={<div>change plan detail page</div>} />
             <Route path="/sql-editor" element={<div>sql editor page</div>} />
             <Route path="/scheduled-sql-reports" element={<div>scheduled reports page</div>} />
             <Route path="/dba-tools/binlog-export" element={<div>binlog export page</div>} />
@@ -435,6 +437,58 @@ describe('AppShell notifications', () => {
 
     renderShell('/tickets')
     expect(screen.queryAllByRole('link', { name: 'Table Schemas' })).toHaveLength(0)
+  })
+
+  // The trail is built from the sidebar, which has no item for one ticket: a ticket page said "Tickets / All
+  // Tickets" and every ticket tab in the browser was titled "All Tickets". The number ends the trail and
+  // names the tab; the list pages themselves are unchanged.
+  describe('detail page trail', () => {
+    beforeEach(() => {
+      mockedUseAuth.mockReturnValue({
+        status: 'authenticated',
+        isAuthenticated: true,
+        user: { id: 1, username: 'operator', authGroups: ['operator'], authGroupDetails: [], permissions: ['tickets.read', 'tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+        accessToken: 'token',
+        login: vi.fn(),
+        logout: vi.fn(),
+        clearAuth: vi.fn(),
+      })
+    })
+
+    it.each([
+      { path: '/tickets/TK-20261229-000000000-ABC123', list: 'All Tickets', number: 'TK-20261229-000000000-ABC123' },
+      { path: '/tickets/change-plans/CP-20261229-000000000-abc123', list: 'All Change Plans', number: 'CP-20261229-000000000-abc123' },
+    ])('$path ends with the record number, which also names the tab', async ({ path, list, number }) => {
+      renderShell(path)
+      await waitFor(() => expect(document.title).toBe(`${number} · DBRE Maestro`))
+      const trail = screen.getByText(number).parentElement?.parentElement as HTMLElement
+      expect(within(trail).getByText(list)).toBeInTheDocument()
+    })
+
+    // The detail pages have no "back to list" button of their own: the list step of the trail is the way back.
+    it.each([
+      { path: '/tickets/TK-20261229-000000000-ABC123', list: 'All Tickets', to: '/tickets' },
+      { path: '/tickets/change-plans/CP-20261229-000000000-abc123', list: 'All Change Plans', to: '/tickets/change-plans' },
+    ])('$path links its list step back to the list', async ({ path, list, to }) => {
+      renderShell(path)
+      const trail = (await screen.findByText(path.split('/').pop() as string)).parentElement?.parentElement as HTMLElement
+      expect(within(trail).getByRole('link', { name: list })).toHaveAttribute('href', to)
+    })
+
+    it('a list page has no link in its trail', async () => {
+      renderShell('/tickets')
+      await waitFor(() => expect(document.title).toBe('All Tickets · DBRE Maestro'))
+      const trail = screen.getByText('DBRE Maestro', { selector: 'span' }).parentElement?.parentElement as HTMLElement
+      expect(within(trail).queryByRole('link')).not.toBeInTheDocument()
+    })
+
+    it.each([
+      { path: '/tickets', title: 'All Tickets' },
+      { path: '/tickets/change-plans', title: 'All Change Plans' },
+    ])('$path, a list, gets no extra step', async ({ path, title }) => {
+      renderShell(path)
+      await waitFor(() => expect(document.title).toBe(`${title} · DBRE Maestro`))
+    })
   })
 
   it('tickets breadcrumb 會顯示頁面說明 popover', async () => {

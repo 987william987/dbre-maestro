@@ -57,7 +57,7 @@ describe('ReviewMessages issues', () => {
     await act(async () => { await i18n.changeLanguage('zh-TW') })
     try {
       expect(screen.getByText('[warn] 欄位 c1 缺少 COMMENT')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '顯示完整審查訊息' })).toHaveTextContent('顯示完整訊息（+1）')
+      expect(screen.getByRole('button', { name: '顯示完整審查訊息' })).toHaveTextContent('+1')
     } finally {
       await act(async () => { await i18n.changeLanguage('en') })
     }

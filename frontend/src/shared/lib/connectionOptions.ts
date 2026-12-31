@@ -27,10 +27,16 @@ function getConnectionGroupOrder(dbType: string) {
   }
 }
 
-export function groupConnectionOptions(connections: DBConnection[]): DropdownOptionGroup[] {
-  const groups = new Map<string, DBConnection[]>()
+/**
+ * Connections as dropdown options grouped by engine (MySQL, PgSQL, Redis, then anything else), each group
+ * sorted by name. Every connection picker uses this, so the engine is a heading and not a suffix on each name.
+ */
+export function groupConnectionOptions<T extends Pick<DBConnection, 'id' | 'name' | 'db_type'>>(connections: ReadonlyArray<T>): DropdownOptionGroup[] {
+  const groups = new Map<string, T[]>()
   connections.forEach((connection) => {
-    groups.set(connection.db_type, [...(groups.get(connection.db_type) ?? []), connection])
+    // Some endpoints say "postgresql" and others "postgres": one engine, one heading.
+    const engine = connection.db_type === 'postgresql' ? 'postgres' : connection.db_type
+    groups.set(engine, [...(groups.get(engine) ?? []), connection])
   })
 
   return Array.from(groups.entries())

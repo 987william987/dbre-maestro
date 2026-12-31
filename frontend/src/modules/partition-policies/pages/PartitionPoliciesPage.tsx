@@ -304,7 +304,7 @@ export function PartitionPoliciesPage() {
         />
         <p className="shrink-0 whitespace-nowrap px-1 text-[12px] text-muted">{t('partitionPoliciesPage.count', { shown: shown.length, total: policies.length })}</p>
         {canManage ? (
-          <button type="button" onClick={() => openCreate()} className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft transition hover:bg-brand/90">
+          <button type="button" onClick={() => openCreate()} className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90">
             <Plus className="h-4 w-4" />
             {t('partitionPoliciesPage.actions.create')}
           </button>
@@ -365,11 +365,11 @@ export function PartitionPoliciesPage() {
                     </DataTableCell>
                     <DataTableCell>
                       <div className="flex items-center gap-1.5 whitespace-nowrap">
-                        <button type="button" onClick={() => openEdit(policy)} className="inline-flex h-8 items-center rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page">
+                        <button type="button" onClick={() => openEdit(policy)} className="inline-flex h-8 items-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page">
                           {canManage ? t('partitionPoliciesPage.actions.manage') : t('partitionPoliciesPage.actions.view')}
                         </button>
                         {canManage && !policy.connection_deleted_at ? (
-                          <button type="button" onClick={() => setConfirm({ kind: 'run', policy })} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-[12px] font-semibold text-ink transition hover:bg-panel-soft">
+                          <button type="button" onClick={() => setConfirm({ kind: 'run', policy })} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-[12px] font-medium text-ink transition hover:bg-panel-soft">
                             <Play className="h-3.5 w-3.5" />
                             {t('partitionPoliciesPage.actions.runNow')}
                           </button>
@@ -385,7 +385,7 @@ export function PartitionPoliciesPage() {
       )}
 
       {panel ? (
-        <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...dismiss.backdropProps}>
+        <div className="motion-overlay fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...dismiss.backdropProps}>
           <div role="dialog" aria-modal="true" aria-labelledby="partition-policy-panel-title" className="flex h-full w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]" {...dismiss.panelProps}>
             <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
               <div className="min-w-0">
@@ -401,7 +401,7 @@ export function PartitionPoliciesPage() {
             {editing ? (
               <div role="tablist" className="flex gap-1 border-b border-border/80 px-5">
                 {(['settings', 'runs'] as const).map((tab) => (
-                  <button key={tab} type="button" role="tab" aria-selected={panelTab === tab} onClick={() => setPanelTab(tab)} className={`-mb-px border-b-2 px-3 py-2.5 text-[13px] font-semibold transition ${panelTab === tab ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}`}>
+                  <button key={tab} type="button" role="tab" aria-selected={panelTab === tab} onClick={() => setPanelTab(tab)} className={`-mb-px border-b-2 px-3 py-2.5 text-[13px] font-medium transition ${panelTab === tab ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}`}>
                     {t(`partitionPoliciesPage.panel.${tab}`)}
                   </button>
                 ))}
@@ -469,7 +469,7 @@ export function PartitionPoliciesPage() {
                   {draft.retention !== 'none' ? (
                     <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2.5">
                       <span>
-                        <span className="block text-[12px] font-semibold text-ink">{t(exchanging ? 'partitionPoliciesPage.retention.autoExchange' : 'partitionPoliciesPage.retention.auto')}</span>
+                        <span className="block text-[12px] font-medium text-ink">{t(exchanging ? 'partitionPoliciesPage.retention.autoExchange' : 'partitionPoliciesPage.retention.auto')}</span>
                         <span className="block text-[11px] text-muted">{t(`partitionPoliciesPage.retention.${exchanging ? 'exchangeAuto' : 'auto'}${draft.autoDrop ? 'On' : 'Off'}Help`)}</span>
                       </span>
                       <Switch checked={draft.autoDrop} disabled={!canManage || saving} onChange={(autoDrop) => setDraft((current) => ({ ...current, autoDrop }))} ariaLabel={t(exchanging ? 'partitionPoliciesPage.retention.autoExchange' : 'partitionPoliciesPage.retention.auto')} />
@@ -479,7 +479,7 @@ export function PartitionPoliciesPage() {
 
                 <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2.5">
                   <span>
-                    <span className="block text-[12px] font-semibold text-ink">{t('partitionPoliciesPage.fields.enabled')}</span>
+                    <span className="block text-[12px] font-medium text-ink">{t('partitionPoliciesPage.fields.enabled')}</span>
                     <span className="block text-[11px] text-muted">{t('partitionPoliciesPage.fields.enabledHelp')}</span>
                   </span>
                   <Switch checked={draft.enabled} disabled={!canManage || saving} onChange={(enabled) => setDraft((current) => ({ ...current, enabled }))} ariaLabel={t('partitionPoliciesPage.fields.enabled')} />
@@ -487,7 +487,7 @@ export function PartitionPoliciesPage() {
 
                 <section className="rounded-lg border border-border" aria-label={t('partitionPoliciesPage.preview.title')}>
                   <div className="flex items-center justify-between border-b border-border/80 px-3 py-2">
-                    <p className="text-[12px] font-semibold text-ink">{t('partitionPoliciesPage.preview.title')}</p>
+                    <p className="text-[12px] font-medium text-ink">{t('partitionPoliciesPage.preview.title')}</p>
                     {preview.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted" /> : null}
                   </div>
                   <div className="grid gap-2 px-3 py-3 text-[12px]">
@@ -546,7 +546,7 @@ export function PartitionPoliciesPage() {
                                   dirty ? (
                                     <p className="text-muted">{t('partitionPoliciesPage.retention.saveFirst')}</p>
                                   ) : (
-                                    <button type="button" disabled={preview.loading || saving} onClick={() => setConfirm({ kind: 'drop', policy: editing, names: retention.partitions.map((partition) => partition.name), exchange: exchanging })} className="inline-flex h-9 w-fit items-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[12px] font-semibold text-danger transition hover:bg-red-200 disabled:opacity-50 dark:bg-red-950/60">
+                                    <button type="button" disabled={preview.loading || saving} onClick={() => setConfirm({ kind: 'drop', policy: editing, names: retention.partitions.map((partition) => partition.name), exchange: exchanging })} className="inline-flex h-9 w-fit items-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[12px] font-medium text-danger transition hover:bg-red-200 disabled:opacity-50 dark:bg-red-950/60">
                                       {t(exchanging ? 'partitionPoliciesPage.retention.confirmExchange' : 'partitionPoliciesPage.retention.confirmDrop', { count: retention.partitions.length })}
                                     </button>
                                   )
@@ -570,10 +570,10 @@ export function PartitionPoliciesPage() {
                 {editing && canManage ? (
                   <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-red-50 px-3 py-3 dark:bg-red-950/40">
                     <div>
-                      <p className="text-[12px] font-semibold text-danger">{t('partitionPoliciesPage.actions.delete')}</p>
+                      <p className="text-[12px] font-medium text-danger">{t('partitionPoliciesPage.actions.delete')}</p>
                       <p className="mt-1 text-[11px] text-danger/80">{t('partitionPoliciesPage.deleteHelp')}</p>
                     </div>
-                    <button type="button" onClick={() => setConfirm({ kind: 'delete', policy: editing })} disabled={saving} className="inline-flex h-9 shrink-0 items-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[12px] font-semibold text-danger transition hover:bg-red-200 disabled:opacity-50 dark:bg-red-950/60">
+                    <button type="button" onClick={() => setConfirm({ kind: 'delete', policy: editing })} disabled={saving} className="inline-flex h-9 shrink-0 items-center rounded-lg border border-danger/20 bg-red-100 px-4 text-[12px] font-medium text-danger transition hover:bg-red-200 disabled:opacity-50 dark:bg-red-950/60">
                       {t('partitionPoliciesPage.actions.delete')}
                     </button>
                   </div>
@@ -591,7 +591,7 @@ export function PartitionPoliciesPage() {
                       <li key={run.id} className="rounded-lg border border-border px-3 py-2.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <Pill tone={OUTCOME_TONE[run.outcome]}>{t(`partitionPoliciesPage.outcomes.${run.outcome}`)}</Pill>
-                          <span className="text-[11px] font-semibold text-muted">{t(run.action === 'drop' ? 'partitionPoliciesPage.runs.partDrop' : 'partitionPoliciesPage.runs.partCreate')}</span>
+                          <span className="text-[11px] font-medium text-muted">{t(run.action === 'drop' ? 'partitionPoliciesPage.runs.partDrop' : 'partitionPoliciesPage.runs.partCreate')}</span>
                           <span className="text-[12px] text-ink">{formatDateTime(run.finished_at, true)}</span>
                           <span className="text-[11px] text-muted">{run.trigger_kind === 'manual' ? t('partitionPoliciesPage.runs.manual', { name: run.actor_name ?? '' }) : t('partitionPoliciesPage.runs.schedule')}</span>
                         </div>
@@ -609,7 +609,7 @@ export function PartitionPoliciesPage() {
               <div className="flex items-center justify-between gap-3">
                 <p className="text-[12px] text-muted">{t('partitionPoliciesPage.panel.footer')}</p>
                 {canManage ? (
-                  <button type="submit" form="partition-policy-form" disabled={saving || !numbersValid || !draft.table || preview.loading || preview.data?.can_save === false || Boolean(preview.error) || (editing !== null && !dirty)} className="inline-flex h-10 min-w-[160px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50">
+                  <button type="submit" form="partition-policy-form" disabled={saving || !numbersValid || !draft.table || preview.loading || preview.data?.can_save === false || Boolean(preview.error) || (editing !== null && !dirty)} className="inline-flex h-10 min-w-[160px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:opacity-50">
                     {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                     {editing ? t('partitionPoliciesPage.actions.save') : t('partitionPoliciesPage.actions.create')}
                   </button>

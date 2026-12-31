@@ -74,7 +74,7 @@ export function SearchableMultiSelect({
         </div>
       ) : null}
       {open ? (
-        <div className="absolute left-0 top-[calc(100%+8px)] z-30 w-full min-w-[260px] overflow-hidden rounded-lg border border-border bg-panel p-2 shadow-card">
+        <div className="motion-pop absolute left-0 top-[calc(100%+8px)] z-30 w-full min-w-[260px] overflow-hidden rounded-lg border border-border bg-panel p-2 shadow-card">
           <div className="relative mb-2 flex h-9 items-center rounded-lg border border-border bg-panel-soft focus-within:border-border-strong">
             <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-faint" />
             <input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t('binlogExportPage.tableSelect.searchAria', { label: ariaLabel })} placeholder={t('binlogExportPage.tableSelect.search')} className="h-full w-full bg-transparent pl-8 pr-3 text-[12px] text-ink outline-none" />
@@ -83,7 +83,7 @@ export function SearchableMultiSelect({
             {filtered.length === 0 ? <p className="px-3 py-2 text-[12px] text-muted">{t('binlogExportPage.tableSelect.noResults')}</p> : null}
             {filtered.map((option) => {
               const selected = values.includes(option)
-              return <button key={option} type="button" role="option" aria-selected={selected} onClick={() => toggle(option)} className={cn('flex items-center justify-between rounded-md px-3 py-2 text-left text-[12px] font-medium text-ink hover:bg-panel-soft/70', selected && 'bg-panel-soft')}><span className="break-all pr-3">{option}</span>{selected ? <Check className="h-4 w-4 shrink-0" /> : null}</button>
+              return <button key={option} type="button" role="option" aria-selected={selected} onClick={() => toggle(option)} className={cn('flex items-center justify-between rounded-lg px-3 py-2 text-left text-[12px] font-medium text-ink hover:bg-panel-soft/70', selected && 'bg-panel-soft')}><span className="break-all pr-3">{option}</span>{selected ? <Check className="h-4 w-4 shrink-0" /> : null}</button>
             })}
           </div>
         </div>

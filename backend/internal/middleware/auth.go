@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/auth"
+	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/oidcbearer"
 	"github.com/dbre-maestro/maestro/internal/repository"
 )
@@ -91,7 +92,30 @@ func RequireActiveUser(users *repository.UserRepo) func(http.Handler) http.Handl
 				return
 			}
 
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxActiveUser, user)))
+			// An agent account acts for other people, so it gets a short, explicit list of things it may do.
+			// Everything else is refused here, on every authenticated route, including ones added later.
+			ctx := context.WithValue(r.Context(), ctxActiveUser, user)
+			if user.IsAgent() {
+				if allowed, reason := AgentRouteAllowed(r.Method, r.URL.Path); !allowed {
+					writeAgentRefusal(w, "agent_not_allowed", reason)
+					return
+				}
+				// Who is it acting for? On the routes done in the asker's name, the rest of the request is
+				// handled as the asker: their permissions are checked and what is created is theirs.
+				call, err := ResolveAgentCall(r, users, user)
+				if err != nil {
+					http.Error(w, `{"error":"could not identify who the agent is acting for; try again shortly"}`, http.StatusInternalServerError)
+					return
+				}
+				ctx = context.WithValue(ctx, ctxAgentCall, call)
+				var reason string
+				if ctx, reason = actAsRequester(ctx, call, r.URL.Path); reason != "" {
+					writeAgentRefusal(w, "agent_requester_required", reason)
+					return
+				}
+			}
+
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
@@ -128,6 +152,19 @@ func UsernameFromCtx(ctx context.Context) string {
 func SessionIDFromCtx(ctx context.Context) uint64 {
 	v, _ := ctx.Value(CtxSessionID).(uint64)
 	return v
+}
+
+// ActiveUserFromCtx returns the account RequireActiveUser loaded for this request, or nil when the request
+// did not pass through it.
+func ActiveUserFromCtx(ctx context.Context) *model.User {
+	user, _ := ctx.Value(ctxActiveUser).(*model.User)
+	return user
+}
+
+// WithActiveUser returns a context that carries user the way RequireActiveUser does. For tests of handlers that
+// read the account of the request.
+func WithActiveUser(ctx context.Context, user *model.User) context.Context {
+	return context.WithValue(ctx, ctxActiveUser, user)
 }
 
 type allPermissionsAnswer struct {

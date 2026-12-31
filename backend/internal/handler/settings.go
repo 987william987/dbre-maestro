@@ -628,6 +628,28 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_queries_per_minute_per_user must be greater than 0")
 		return
 	}
+	// A client that predates the agent limits does not send them: keep what is stored rather than fail the save.
+	if req.SQLEditorMaxConcurrentQueriesPerAgent == 0 {
+		req.SQLEditorMaxConcurrentQueriesPerAgent = currentSettings.SQLEditorMaxConcurrentQueriesPerAgent
+	}
+	if req.SQLEditorQueriesPerMinutePerAgent == 0 {
+		req.SQLEditorQueriesPerMinutePerAgent = currentSettings.SQLEditorQueriesPerMinutePerAgent
+	}
+	if req.AgentUnmaskedRetentionMinutes == 0 {
+		req.AgentUnmaskedRetentionMinutes = currentSettings.AgentUnmaskedRetentionMinutes
+	}
+	if req.AgentUnmaskedRetentionMinutes <= 0 || req.AgentUnmaskedRetentionMinutes > 7*24*60 {
+		jsonErr(w, http.StatusUnprocessableEntity, "agent_unmasked_retention_minutes must be between 1 and 10080 (7 days)")
+		return
+	}
+	if req.SQLEditorMaxConcurrentQueriesPerAgent <= 0 {
+		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_max_concurrent_queries_per_agent must be greater than 0")
+		return
+	}
+	if req.SQLEditorQueriesPerMinutePerAgent <= 0 {
+		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_queries_per_minute_per_agent must be greater than 0")
+		return
+	}
 	if req.SQLEditorMySQLMaxExecutionTimeMs <= 0 {
 		jsonErr(w, http.StatusUnprocessableEntity, "sql_editor_mysql_max_execution_time_ms must be greater than 0")
 		return
@@ -800,6 +822,9 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			"sql_editor_postgres_statement_timeout_ms":    req.SQLEditorPostgresStatementTimeoutMs,
 			"sql_editor_max_concurrent_queries_per_user":  req.SQLEditorMaxConcurrentQueriesPerUser,
 			"sql_editor_queries_per_minute_per_user":      req.SQLEditorQueriesPerMinutePerUser,
+			"sql_editor_max_concurrent_queries_per_agent": req.SQLEditorMaxConcurrentQueriesPerAgent,
+			"sql_editor_queries_per_minute_per_agent":     req.SQLEditorQueriesPerMinutePerAgent,
+			"agent_unmasked_retention_minutes":            req.AgentUnmaskedRetentionMinutes,
 			"sql_export_app_timeout_seconds":              req.SQLExportAppTimeoutSeconds,
 			"sql_export_mysql_max_execution_time_ms":      req.SQLExportMySQLMaxExecutionTimeMs,
 			"sql_export_postgres_statement_timeout_ms":    req.SQLExportPostgresStatementTimeoutMs,

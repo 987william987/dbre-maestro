@@ -3,7 +3,7 @@ import { Loader2, Plus, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { listMetadata } from '@/modules/sql-editor/api'
 import { createQueryAccessRulesBatch, updateQueryAccessRule, type QueryAccessRule } from '@/modules/users/api'
-import { PickList } from '@/modules/users/components/PickList'
+import { PickList } from '@/shared/ui/PickList'
 import { ApiError } from '@/shared/api/client'
 import type { QueryAccessEffect } from '@/shared/types/ticket'
 import { DropdownSelect, type DropdownOptionGroup } from '@/shared/ui/DropdownSelect'
@@ -87,7 +87,7 @@ function ScopeRow({ scope, index, single, removable, disabled, connectionOptions
   return (
     <section aria-label={name} className="grid gap-3 rounded-lg border border-border px-3 py-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[12px] font-semibold text-ink">{name}</p>
+        <p className="text-[12px] font-medium text-ink">{name}</p>
         <div className="flex items-center gap-2">
           {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted" aria-label={t('usersPage.queryAccess.loading')} /> : null}
           {removable ? (
@@ -122,7 +122,7 @@ function ScopeRow({ scope, index, single, removable, disabled, connectionOptions
       ) : (
         <>
           <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2">
-            <span className="text-[12px] font-semibold text-ink">{t('usersPage.queryAccess.allTables')} (*)</span>
+            <span className="text-[12px] font-medium text-ink">{t('usersPage.queryAccess.allTables')} (*)</span>
             <Switch checked={scope.allTables} disabled={disabled} onChange={(allTables) => onChange({ allTables, tables: [] })} ariaLabel={`${name} ${t('usersPage.queryAccess.allTables')}`} />
           </label>
           {!scope.allTables ? (
@@ -205,7 +205,7 @@ export function QueryAccessPanel({ rule, users, authGroups, connectionOptions, d
   const title = rule ? t('usersPage.queryAccess.edit', { id: rule.id }) : t('usersPage.queryAccess.panel.create')
   return (
     <>
-      <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...dismiss.backdropProps}>
+      <div className="motion-overlay fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" {...dismiss.backdropProps}>
         <div role="dialog" aria-modal="true" aria-labelledby="query-access-panel-title" className="flex h-full w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]" {...dismiss.panelProps}>
           <div className="flex items-start justify-between border-b border-border/80 px-5 py-4">
             <div className="min-w-0">
@@ -220,7 +220,7 @@ export function QueryAccessPanel({ rule, users, authGroups, connectionOptions, d
             <p className="text-[12px] text-muted">{t('usersPage.queryAccess.help')}</p>
 
             <section className="grid gap-3" aria-label={t('usersPage.queryAccess.panel.who')}>
-              <p className="text-[12px] font-semibold text-ink">{t('usersPage.queryAccess.panel.who')}</p>
+              <p className="text-[12px] font-medium text-ink">{t('usersPage.queryAccess.panel.who')}</p>
               <label className="grid max-w-[240px] gap-1.5 text-[12px] font-medium text-muted">
                 {t('usersPage.queryAccess.subjectType')}
                 <DropdownSelect ariaLabel={t('usersPage.queryAccess.subjectType')} value={subjectType} disabled={saving}
@@ -254,13 +254,13 @@ export function QueryAccessPanel({ rule, users, authGroups, connectionOptions, d
             </section>
 
             <section className="grid gap-3" aria-label={t('usersPage.queryAccess.panel.where')}>
-              <p className="text-[12px] font-semibold text-ink">{t('usersPage.queryAccess.panel.where')}</p>
+              <p className="text-[12px] font-medium text-ink">{t('usersPage.queryAccess.panel.where')}</p>
               {scopes.map((scope, index) => (
                 <ScopeRow key={scope.key} scope={scope} index={index} single={rule !== null} removable={!rule && scopes.length > 1} disabled={saving} connectionOptions={connectionOptions}
                   onChange={(patch) => patchScope(scope.key, patch)} onRemove={() => { setTouched(true); setScopes((current) => current.filter((item) => item.key !== scope.key)) }} />
               ))}
               {!rule ? (
-                <button type="button" disabled={saving} onClick={() => { setTouched(true); setScopes((current) => [...current, emptyScope(nextKey)]); setNextKey((key) => key + 1) }} className="inline-flex h-9 w-fit items-center gap-2 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50">
+                <button type="button" disabled={saving} onClick={() => { setTouched(true); setScopes((current) => [...current, emptyScope(nextKey)]); setNextKey((key) => key + 1) }} className="inline-flex h-9 w-fit items-center gap-2 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page disabled:opacity-50">
                   <Plus className="h-4 w-4" />
                   {t('usersPage.queryAccess.panel.addScope')}
                 </button>
@@ -275,7 +275,7 @@ export function QueryAccessPanel({ rule, users, authGroups, connectionOptions, d
               <p className="text-[12px] text-muted">
                 {rule ? t('usersPage.queryAccess.panel.editFooter') : incomplete ? t('usersPage.queryAccess.panel.incomplete') : t('usersPage.queryAccess.panel.willCreate', { count: ruleCount })}
               </p>
-              <button type="submit" form="query-access-form" disabled={saving || incomplete || tooMany || (rule !== null && !touched)} className="inline-flex h-10 min-w-[160px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft transition hover:bg-brand/90 disabled:opacity-50">
+              <button type="submit" form="query-access-form" disabled={saving || incomplete || tooMany || (rule !== null && !touched)} className="inline-flex h-10 min-w-[160px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft transition hover:bg-brand/90 disabled:opacity-50">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 {rule ? t('usersPage.queryAccess.save') : t('usersPage.queryAccess.panel.create')}
               </button>

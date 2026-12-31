@@ -128,6 +128,9 @@ export type ChangePlan = {
   description?: string | null
   submitter_id: number
   submitter_name?: string
+  /** The agent account that submitted the plan in the submitter's name, if any. */
+  submitted_via_agent_id?: number | null
+  submitted_via_agent_name?: string | null
   source_change_plan_id?: number | null
   source_plan_no?: string | null
   continued_by_plan_id?: number | null
@@ -222,7 +225,8 @@ export type RollbackPreviewItem = {
 export type RollbackSQLPreview = { rollback_sql: string; truncated: boolean; total_bytes: number }
 
 type ListTicketsParams = {
-  status?: TicketStatus
+  /** Tickets in any of these statuses; none means every status. */
+  statuses?: TicketStatus[]
   type?: TicketType
   keyword?: string
   ticketNo?: string
@@ -238,8 +242,8 @@ type ListTicketsParams = {
 
 export async function listTickets(params: ListTicketsParams = {}) {
   const query = new URLSearchParams()
-  if (params.status) {
-    query.set('status', params.status)
+  if (params.statuses?.length) {
+    query.set('status', params.statuses.join(','))
   }
   if (params.type) {
     query.set('type', params.type)

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { formatDateTime } from '@/shared/lib/format'
+import { groupConnectionOptions } from '@/shared/lib/connectionOptions'
 import { DropdownSelect } from '@/shared/ui/DropdownSelect'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
@@ -82,7 +83,7 @@ export function ScheduledSQLReportsPage() {
   const connectionOptions = useMemo(
     () => [
       { value: '', label: t('scheduledReportsPage.select.connection') },
-      ...connections.map((connection) => ({ value: String(connection.id), label: `${connection.name} (${connection.db_type})` })),
+      ...groupConnectionOptions(connections),
     ],
     [connections, t],
   )
@@ -316,12 +317,12 @@ export function ScheduledSQLReportsPage() {
             </div>
             <div className="flex shrink-0 items-center gap-3">
               {selectedReport && canWrite ? (
-                <button type="button" onClick={startCreate} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-bold text-white shadow-soft hover:bg-brand/90">
+                <button type="button" onClick={startCreate} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-[12px] font-semibold text-brand-fg shadow-soft hover:bg-brand/90">
                   <Plus className="h-4 w-4" />
                   {t('scheduledReportsPage.actions.new')}
                 </button>
               ) : null}
-              <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-ink">
+              <label className="inline-flex items-center gap-2 text-[12px] font-medium text-ink">
                 <input type="checkbox" checked={draft.isActive} onChange={(event) => setDraft((current) => ({ ...current, isActive: event.target.checked }))} />
                 {t('scheduledReportsPage.active')}
               </label>
@@ -384,7 +385,7 @@ export function ScheduledSQLReportsPage() {
               {recipientOptions.map((recipient) => {
                 const selected = draft.recipientUserIDs.includes(recipient.id)
                 return (
-                  <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient.id)} className={`flex items-center justify-between rounded-md px-3 py-2 text-left text-[12px] transition ${selected ? 'bg-panel text-ink shadow-soft' : 'text-muted hover:bg-panel/70'}`}>
+                  <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient.id)} className={`flex items-center justify-between rounded-lg px-3 py-2 text-left text-[12px] transition ${selected ? 'bg-panel text-ink shadow-soft' : 'text-muted hover:bg-panel/70'}`}>
                     <span className="min-w-0">
                       <span className="block truncate font-semibold">{recipient.username}</span>
                       <span className="block truncate">{recipient.email}</span>
@@ -404,12 +405,12 @@ export function ScheduledSQLReportsPage() {
           {canWrite ? (
           <div className="mt-4 flex items-center justify-end gap-2">
             {selectedReport ? (
-              <button type="button" onClick={startCreate} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-bold text-ink shadow-soft hover:border-border-strong">
+              <button type="button" onClick={startCreate} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-panel px-4 text-[13px] font-semibold text-ink shadow-soft hover:border-border-strong">
                 <X className="h-4 w-4" />
                 {t('scheduledReportsPage.actions.cancel')}
               </button>
             ) : null}
-            <button type="submit" disabled={saving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-bold text-white shadow-soft disabled:opacity-60">
+            <button type="submit" disabled={saving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-[13px] font-semibold text-brand-fg shadow-soft disabled:opacity-60">
               <CalendarClock className="h-4 w-4" />
               {saving ? t('scheduledReportsPage.actions.saving') : t('scheduledReportsPage.actions.save')}
             </button>
@@ -425,18 +426,18 @@ export function ScheduledSQLReportsPage() {
               {reports.map((report) => (
                 <button key={report.id} type="button" onClick={() => void selectReport(report)} className={`rounded-lg border px-3 py-2 text-left transition ${selectedReportID === report.id ? 'border-brand bg-panel-soft' : 'border-border bg-panel hover:border-border-strong'}`}>
                   <div className="flex items-start justify-between gap-2">
-                    <span className="min-w-0 truncate text-[13px] font-semibold text-ink">{report.name}</span>
+                    <span className="min-w-0 truncate text-[13px] font-medium text-ink">{report.name}</span>
                     <span className={`inline-flex shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-[0.04em] ${report.is_active ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}>{report.is_active ? t('scheduledReportsPage.statusActive') : t('scheduledReportsPage.statusInactive')}</span>
                   </div>
                   <p className="mt-1 truncate text-[12px] text-muted">{report.cron_expression} / {report.timezone}</p>
                   <p className="mt-1 text-[12px] text-muted">{t('scheduledReportsPage.next')}: {report.next_run_at ? formatDateTime(report.next_run_at) : '-'}</p>
                   <div className="mt-2 flex gap-2">
-                    <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-muted">
+                    <span className="inline-flex items-center gap-1 text-[12px] font-medium text-muted">
                       {canWrite ? <Pencil className="h-3.5 w-3.5" /> : null}
                       {t(canWrite ? 'scheduledReportsPage.actions.edit' : 'scheduledReportsPage.actions.view')}
                     </span>
                     {canWrite ? (
-                      <span onClick={(event) => { event.stopPropagation(); void handleDelete(report) }} className="inline-flex items-center gap-1 text-[12px] font-semibold text-danger"><Trash2 className="h-3.5 w-3.5" /> {t('scheduledReportsPage.actions.delete')}</span>
+                      <span onClick={(event) => { event.stopPropagation(); void handleDelete(report) }} className="inline-flex items-center gap-1 text-[12px] font-medium text-danger"><Trash2 className="h-3.5 w-3.5" /> {t('scheduledReportsPage.actions.delete')}</span>
                     ) : null}
                   </div>
                 </button>
@@ -487,7 +488,7 @@ function reportToDraft(report: ScheduledSQLReport): ReportDraft {
 function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
   return (
     <label className={`block ${className}`}>
-      <span className="mb-1.5 block text-[12px] font-semibold text-muted">{label}</span>
+      <span className="mb-1.5 block text-[12px] font-medium text-muted">{label}</span>
       {children}
     </label>
   )

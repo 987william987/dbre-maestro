@@ -71,6 +71,96 @@ describe('AuditLogsPage', () => {
     })
   })
 
+  // An agent's query is recorded under the agent account. Without the asker next to it, the log would say
+  // the bot read the data and hide the person it was read for.
+  it('shows who an agent account acted for, in the row and in the details', async () => {
+    mockedListAuditLogs.mockResolvedValue({
+      logs: [
+        {
+          id: 7,
+          actor_name: 'andy-the-bot',
+          actor_id: 50,
+          action_type: 'query_execute',
+          resource_type: 'db_connection',
+          resource_id: 4,
+          ip_address: null,
+          details: {
+            sql: 'SELECT id FROM orders',
+            agent: { mode: 'observe', requester_given: true, requester_id: 7, requester_name: 'ben', chat_type: 'group', chat_id: 'oc_1', message_id: 'om_1', requester_access: false, requester_missing: ['shop.orders'], masked_sensitive_columns: 2 },
+          },
+          created_at: '2026-06-13T00:17:55Z',
+        },
+        {
+          id: 8,
+          actor_name: 'andy-the-bot',
+          actor_id: 50,
+          action_type: 'query_execute',
+          resource_type: 'db_connection',
+          resource_id: 4,
+          ip_address: null,
+          details: { sql: 'SELECT 1', agent: { mode: 'enforce', requester_given: false, requester_id: 0, requester_name: '', requester_missing: ['shop.stores'] } },
+          created_at: '2026-06-13T00:18:55Z',
+        },
+        {
+          // A ticket the agent filed in ben's name: recorded under ben, with the agent alongside.
+          id: 9,
+          actor_name: 'ben',
+          actor_id: 7,
+          action_type: 'ticket_create',
+          resource_type: 'ticket',
+          resource_id: 42,
+          ip_address: null,
+          details: { ticket_no: 'TK-1', via_agent: { agent_id: 50, agent_name: 'andy-the-bot', chat_type: 'p2p', chat_id: 'oc_1', message_id: 'om_9' } },
+          created_at: '2026-06-13T00:19:55Z',
+        },
+      ],
+      total: 3,
+      limit: 20,
+      offset: 0,
+    })
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <AuditLogsPage />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('for ben')).toBeInTheDocument()
+    expect(screen.getByText('via andy-the-bot')).toBeInTheDocument()
+    expect(screen.getByText('asker not given')).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[0])
+    await waitFor(() => expect(screen.getByText('Agent Request')).toBeInTheDocument())
+    const summary = screen.getByText(/Asker: ben/)
+    expect(summary).toHaveTextContent('Chat: group · oc_1 · om_1')
+    expect(summary).toHaveTextContent('Asker has own access: no')
+    expect(summary).toHaveTextContent('Asker lacks: shop.orders')
+    expect(summary).toHaveTextContent('Masked sensitive columns: 2')
+    expect(summary).toHaveTextContent('Mode: observe')
+
+    // With no asker there is nobody who could lack access, even if an older entry recorded a list.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[1])
+    const unnamed = await screen.findByText(/Asker: not given/)
+    expect(unnamed).not.toHaveTextContent('Asker lacks')
+    expect(unnamed).not.toHaveTextContent('Asker has own access')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[2])
+    expect(await screen.findByText('Via Agent')).toBeInTheDocument()
+    expect(screen.getByText(/Agent: andy-the-bot/)).toHaveTextContent('Chat: private · oc_1 · om_9')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getAllByRole('button', { name: 'View' })[1])
+
+    // The summary follows the interface language like the rest of the dialog.
+    await i18n.changeLanguage('zh-TW')
+    expect(await screen.findByText('Agent 代查')).toBeInTheDocument()
+    expect(screen.getByText(/提問者：未指明/)).toHaveTextContent('模式：強制')
+    await i18n.changeLanguage('en')
+  })
+
   it('maps visible resource labels to resource_type filters', async () => {
     mockedListAuditLogs.mockResolvedValue({
       logs: [],

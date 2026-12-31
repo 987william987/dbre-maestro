@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, KeyRound, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Database, ShieldCheck, TicketIcon, XCircle } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/shared/i18n/i18n'
@@ -8,7 +8,7 @@ import { ApiError } from '@/shared/api/client'
 import { formatDateTime, formatNumber } from '@/shared/lib/format'
 import type { Ticket, TicketType } from '@/shared/types/ticket'
 import { EmptyBlock } from '@/shared/ui/EmptyBlock'
-import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
+import { CARD_TABLE_CLASS, DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeaderCell, DataTableRow } from '@/shared/ui/DataTable'
 import { InlineAlert } from '@/shared/ui/InlineAlert'
 import { LoadingBlock } from '@/shared/ui/LoadingBlock'
 import { StatusBadge } from '@/shared/ui/StatusBadge'
@@ -85,7 +85,7 @@ function KpiCard({
     <section className="min-w-0 rounded-xl border border-border bg-panel p-4 shadow-soft">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[12px] font-semibold text-muted">{title}</p>
+          <p className="text-[12px] font-medium text-muted">{title}</p>
           <p className="mt-2 text-[28px] font-semibold tracking-normal text-ink">{formatNumber(value)}</p>
           <p className="mt-1 text-[12px] text-muted">{helper}</p>
         </div>
@@ -119,10 +119,13 @@ function MetricGrid({ items }: { items: Array<{ label: string; value: string | n
 function DashboardPanel({
   title,
   action,
+  flush = false,
   children,
 }: {
   title: string
   action?: ReactNode
+  /** The body is a table that uses the card's own frame: no padding around it and no second border. */
+  flush?: boolean
   children: ReactNode
 }) {
   return (
@@ -131,10 +134,14 @@ function DashboardPanel({
         <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
         {action}
       </div>
-      <div className="p-4">{children}</div>
+      <div className={flush ? 'overflow-hidden rounded-b-xl' : 'p-4'}>{children}</div>
     </section>
   )
 }
+
+// Every ticket list on the dashboard shows the same number of rows; the full list is one click away.
+const DASHBOARD_TICKET_ROWS = 5
+
 
 function DistributionBar({ item, total }: { item: DashboardCount; total: number }) {
   const { t } = useTranslation()
@@ -185,10 +192,10 @@ function UserCountList({ items, empty }: { items: DashboardUserCount[]; empty?: 
 function TicketTable({ tickets, empty }: { tickets: Ticket[]; empty: string }) {
   const { t } = useTranslation()
   if (tickets.length === 0) {
-    return <EmptyBlock size="compact">{empty}</EmptyBlock>
+    return <div className="p-4"><EmptyBlock size="compact">{empty}</EmptyBlock></div>
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className={CARD_TABLE_CLASS}>
       <DataTable>
         <DataTableHead>
           <tr>
@@ -228,7 +235,7 @@ function MetadataJobRow({ label, status, updatedAt }: { label: string; status?: 
         <p className="font-medium text-ink">{label}</p>
         <p className="truncate text-[11px] text-muted">{updatedAt ? formatDateTime(updatedAt) : t('dashboard.platform.noRun')}</p>
       </div>
-      <span className={`inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-semibold ${statusClass}`}>{t(`dashboard.platform.jobStatus.${normalizedStatus}`, { defaultValue: normalizedStatus })}</span>
+      <span className={`inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-medium ${statusClass}`}>{t(`dashboard.platform.jobStatus.${normalizedStatus}`, { defaultValue: normalizedStatus })}</span>
     </div>
   )
 }
@@ -240,10 +247,10 @@ function isRenewableQueryScope(scope: DashboardQueryAccessScope, renewableConnec
 function AccessTable({ scopes, renewableConnectionIDs }: { scopes: DashboardQueryAccessScope[]; renewableConnectionIDs: Set<number> }) {
   const { t } = useTranslation()
   if (scopes.length === 0) {
-    return <EmptyBlock size="compact">{t('dashboard.access.empty')}</EmptyBlock>
+    return <div className="p-4"><EmptyBlock size="compact">{t('dashboard.access.empty')}</EmptyBlock></div>
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className={CARD_TABLE_CLASS}>
       <DataTable>
         <DataTableHead>
           <tr>
@@ -270,7 +277,7 @@ function AccessTable({ scopes, renewableConnectionIDs }: { scopes: DashboardQuer
               </DataTableCell>
               <DataTableCell>
                 {isRenewableQueryScope(scope, renewableConnectionIDs) ? (
-                  <Link to={scope.renew_ticket_path} className="inline-flex items-center gap-1 text-[12px] font-semibold text-ink hover:text-accent">
+                  <Link to={scope.renew_ticket_path} className="inline-flex items-center gap-1 text-[12px] font-medium text-ink hover:text-accent">
                     {t('dashboard.access.renew')}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
@@ -369,8 +376,8 @@ export function DashboardPage() {
         <KpiCard title={t('dashboard.kpi.failed')} value={personal.failed} helper={t('dashboard.kpi.failedHelp')} icon={XCircle} tone="danger" />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-        <DashboardPanel title={pendingTickets.length > 0 ? t('dashboard.myPendingTickets') : t('dashboard.myRecentTickets')} action={<Link to="/tickets" className="text-[12px] font-semibold text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
+      <div className="grid gap-4 xl:grid-cols-2">
+        <DashboardPanel title={pendingTickets.length > 0 ? t('dashboard.myPendingTickets') : t('dashboard.myRecentTickets')} flush action={<Link to="/tickets" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
           <TicketTable tickets={pendingTickets.length > 0 ? pendingTickets : data.personal.recent_tickets} empty={t('dashboard.noTicketHistory')} />
         </DashboardPanel>
 
@@ -380,12 +387,8 @@ export function DashboardPage() {
       </div>
 
       <div className="grid gap-2">
-        <div className="flex items-center gap-2 px-1 text-[12px] text-muted">
-          <KeyRound className="h-4 w-4" />
-          {t('dashboard.access.description')}
-        </div>
-        <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
-          <DashboardPanel title={t('dashboard.access.submissionScope')} action={<Link to="/account/access-scopes" className="text-[12px] font-semibold text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
+        <div className="grid gap-4 xl:grid-cols-2">
+          <DashboardPanel title={t('dashboard.access.submissionScope')} action={<Link to="/account/access-scopes" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
             {data.personal.db_scopes.length === 0 ? (
               <EmptyBlock size="compact">{t('dashboard.access.noDBScope')}</EmptyBlock>
             ) : (
@@ -394,7 +397,7 @@ export function DashboardPage() {
                   <div key={scope.id} className="flex items-center gap-3 rounded-lg border border-border bg-panel-soft px-3 py-2">
                     <Database className="h-4 w-4 text-muted" />
                     <div className="min-w-0">
-                      <p className="truncate text-[12px] font-semibold text-ink">{scope.name}</p>
+                      <p className="truncate text-[12px] font-medium text-ink">{scope.name}</p>
                       <p className="text-[11px] uppercase text-muted">{scope.db_type}</p>
                     </div>
                   </div>
@@ -403,7 +406,7 @@ export function DashboardPage() {
             )}
           </DashboardPanel>
 
-          <DashboardPanel title={t('dashboard.access.expiring')} action={<Link to="/account/access-scopes" className="text-[12px] font-semibold text-muted hover:text-ink">{t('dashboard.access.viewAll')}</Link>}>
+          <DashboardPanel title={t('dashboard.access.expiring')} flush action={<Link to="/account/access-scopes" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.access.viewAll')}</Link>}>
             <AccessTable scopes={expiringAccess.length > 0 ? expiringAccess : data.personal.query_access_scopes.slice(0, 5)} renewableConnectionIDs={renewableConnectionIDs} />
           </DashboardPanel>
         </div>
@@ -423,7 +426,7 @@ export function DashboardPage() {
             <KpiCard title={t('dashboard.platform.dbHealthIssues')} value={platform.db_connection_failures.length} helper={t('dashboard.platform.dbHealthIssuesHelp')} icon={Database} tone={platform.db_connection_failures.length > 0 ? 'danger' : 'success'} />
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel title={t('dashboard.platform.queue.title')}>
               <MetricGrid
                 items={[
@@ -453,16 +456,16 @@ export function DashboardPage() {
             </DashboardPanel>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-            <DashboardPanel title={t('dashboard.platform.recentAttention')}>
-              <TicketTable tickets={platform.recent_attention} empty={t('dashboard.platform.noAttention')} />
+          <div className="grid gap-4 xl:grid-cols-2">
+            <DashboardPanel flush title={t('dashboard.platform.recentAttention')} action={<Link to="/tickets?status=needs_admin_attention,executing,pending_execution,failed,stopped,interrupted,rejected" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
+              <TicketTable tickets={platform.recent_attention.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noAttention')} />
             </DashboardPanel>
-            <DashboardPanel title={t('dashboard.platform.longPendingTickets')}>
-              <TicketTable tickets={platform.long_pending_tickets} empty={t('dashboard.platform.noLongPending')} />
+            <DashboardPanel flush title={t('dashboard.platform.longPendingTickets')} action={<Link to="/tickets?status=pending_review,pending_execution" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
+              <TicketTable tickets={platform.long_pending_tickets.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noLongPending')} />
             </DashboardPanel>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel title={t('dashboard.platform.risk.title')}>
               <div className="grid gap-4">
                 <MetricGrid
@@ -478,12 +481,12 @@ export function DashboardPage() {
                 <CountList items={platform.execution_risk.by_outcome} empty={t('dashboard.platform.risk.empty')} />
               </div>
             </DashboardPanel>
-            <DashboardPanel title={t('dashboard.platform.recentFailedTickets')}>
-              <TicketTable tickets={platform.recent_failed_tickets} empty={t('dashboard.platform.noRecentFailed')} />
+            <DashboardPanel flush title={t('dashboard.platform.recentFailedTickets')} action={<Link to="/tickets?status=failed,stopped,interrupted" className="text-[12px] font-medium text-muted hover:text-ink">{t('dashboard.viewAll')}</Link>}>
+              <TicketTable tickets={platform.recent_failed_tickets.slice(0, DASHBOARD_TICKET_ROWS)} empty={t('dashboard.platform.noRecentFailed')} />
             </DashboardPanel>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel title={t('dashboard.platform.governance.title')}>
               <MetricGrid
                 items={[
@@ -506,7 +509,7 @@ export function DashboardPage() {
                     <Link key={conn.id} to="/db-connections" className="flex items-start gap-3 rounded-lg border border-rose-100 bg-rose-50/60 px-3 py-2 hover:bg-rose-50 dark:border-rose-900 dark:bg-rose-950/40 dark:hover:bg-rose-950/60">
                       <AlertTriangle className="mt-0.5 h-4 w-4 text-danger" />
                       <span className="min-w-0">
-                        <span className="block truncate text-[12px] font-semibold text-ink">{conn.name}</span>
+                        <span className="block truncate text-[12px] font-medium text-ink">{conn.name}</span>
                         <span className="block truncate text-[11px] text-muted">{conn.last_test_error || t('dashboard.platform.connectionTestFailed')}</span>
                       </span>
                     </Link>
@@ -516,7 +519,7 @@ export function DashboardPage() {
             </DashboardPanel>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+          <div className="grid gap-4 xl:grid-cols-2">
             <DashboardPanel title={t('dashboard.platform.metadata.title')}>
               <div className="grid gap-4">
                 <MetricGrid

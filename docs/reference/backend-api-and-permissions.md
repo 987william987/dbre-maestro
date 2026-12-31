@@ -118,7 +118,7 @@
 
 | API | Gate | 備註 |
 |---|---|---|
-| `GET /api/tickets` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；篩選參數 `status`、`type`、`ticket_no`、`title`、`submitter`、`db_connection`（連線名稱模糊比對）、`database`（資料庫名稱模糊比對）、`from`、`to` |
+| `GET /api/tickets` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；篩選參數 `status`（可用逗號給多種狀態，例如 `failed,stopped,interrupted`，符合任一種即列出）、`type`、`ticket_no`、`title`、`submitter`、`db_connection`（連線名稱模糊比對）、`database`（資料庫名稱模糊比對）、`from`、`to` |
 | `GET /api/tickets/workflow-dashboard-summary` | `requireTicketsRead` | 回傳目前使用者可見的 workflow dashboard 聚合資料 |
 | `GET /api/tickets/{id}` | `requireTicketsRead` | 實際結果仍受 ticket access 控制；DDL detail 同時回傳 `online_ddl_runs`、不含 secret 的 mode enablement，以及 `online_ddl_eligible_execution_ids`（可用 gh-ost／pt-osc 的語句，僅單句 `ALTER TABLE`，與 dry run／執行共用 parser） |
 | `GET /api/tickets/{id}/progress` | `tickets.read` + 與詳情相同的可見性檢查。只回傳執行期間會變動的部分：`status`、`updated_at`、`executions`（不含 `sql_stmt`）、`execution_rollbacks`（狀態、筆數、大小，不含回滾語句）。執行中的 DML 工單詳情頁以它更新畫面 |
@@ -184,12 +184,15 @@ Change Plan 來源的 DDL／DML child ticket 在所有 execution 入口共用 St
 
 ### SQL Editor / Query
 
+Agent 帳號（`account_type = agent`）只能呼叫白名單內的 API（查詢、列出連線與資料表、申請敏感資料存取與匯出、提交／追蹤／撤回工單與變更計畫；工單、變更計畫、申請與匯出下載以提問者的身分處理），其餘一律回 `403 agent_not_allowed`；白名單在 `middleware.RequireActiveUser`，涵蓋所有需要登入的 API。查詢時以 `X-Maestro-Requester-*` 標頭指定的提問者的權限加上 agent 的公共範圍判斷。規則見 [agent-access](agent-access.md)。
+
 | API | Gate | 備註 |
 |---|---|---|
 | `GET /api/query/connections` | `requireSQLEditorQuery` | 回傳使用者可用 DB connections |
 | `GET /api/query/constraints` | `requireSQLEditorRead` | 回傳 limit / timeout 約束，供 SQL Editor 初始 UI 使用 |
 | `POST /api/query` | `requireSQLEditorQuery` | 單 statement 唯讀查詢；受每人併發與每分鐘上限限制（Settings 可調，預設 2 / 10，各 replica in-memory 計數），超過回 `429` 並記錄 `query_blocked` audit（reason `query_concurrency_limit` / `query_rate_limit`） |
 | `POST /api/query/cancel` | `requireSQLEditorQuery` | 取消目前使用者以 `query_execution_id` 識別的查詢 |
+| `GET /api/query/agent/access` | `requireSQLEditorQuery`，限 agent 帳號 | 回傳 agent 替標頭指定的提問者可以查的範圍（每條連線的公共範圍與提問者的規則）；一般使用者回 `403 agent_only`。見 [agent-access](agent-access.md) |
 | `POST /api/query/admin/activate` | `requireSQLEditorAdmin` | 啟用當次管理員 console session，檢查 DB Scope 並記錄 audit |
 | `POST /api/query/admin/execute` | `requireSQLEditorAdmin` | 以 readwrite endpoint / credential 執行單一 SQL statement 或 Redis command。請求比語句先結束時（達到 `sql_editor_admin_app_timeout_seconds`，或請求被負載平衡器／proxy 的閒置逾時切斷、瀏覽器關閉），平台會終止資料庫端的語句（MySQL `KILL QUERY`、PostgreSQL cancel）；使用者按停止時由 `POST /api/query/cancel` 終止，不重複終止。逾時回 408 與 `{"code": "admin_statement_timeout", "error": "...", "timeout_seconds": N}`，網頁依 `code` 以使用者的語系顯示（`sqlEditorPage.admin.timedOut`）；訊息說明結果不確定：DDL 在最後階段無法中斷、仍可能完成，重跑前需先確認表結構。`sql_editor_admin_app_timeout_seconds` 應小於上游的閒置逾時（常見為 60 秒），否則使用者只會看到上游的錯誤、看不到這段說明 |
 | `POST /api/query/sensitive-access` | `requireSQLEditorSensitiveApply` | 建立 sensitive query access 工單 |

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/shared/ui/ToastContext'
@@ -105,6 +105,11 @@ const mockedCreateExportRequest = vi.mocked(createExportRequest)
 const mockedCreateSensitiveAccessTicket = vi.mocked(createSensitiveAccessTicket)
 const mockedUseAuth = vi.mocked(useAuth)
 const storage = new Map<string, string>()
+
+// The connection list sits behind the dropdown at the top of the side column.
+function openConnectionPicker(name = 'Asset Selector') {
+  fireEvent.click(screen.getByRole('button', { name }))
+}
 
 describe('SQLEditorPage', () => {
   beforeEach(() => {
@@ -349,7 +354,7 @@ describe('SQLEditorPage', () => {
       )
 
       expect(await screen.findByRole('button', { name: '執行' })).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: '資產選擇器' }))
+      openConnectionPicker('資產選擇器')
       fireEvent.click(screen.getByText('Primary MySQL'))
       fireEvent.change(screen.getByLabelText('CodeMirror'), { target: { value: 'SELECT raw_value FROM audit_log;' } })
       fireEvent.click(screen.getByRole('button', { name: '執行' }))
@@ -436,7 +441,7 @@ describe('SQLEditorPage', () => {
     )
 
     fireEvent.change(await screen.findByLabelText('CodeMirror'), { target: { value: 'SELECT readonly_data;' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(await screen.findByRole('button', { name: 'Admin mode' }))
 
@@ -452,7 +457,7 @@ describe('SQLEditorPage', () => {
     expect(mockedExecuteQuery).not.toHaveBeenCalled()
     expect(mockedListQueryHistory).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Secondary MySQL'))
     expect(screen.queryByText('Administrator console')).not.toBeInTheDocument()
 
@@ -512,12 +517,12 @@ describe('SQLEditorPage', () => {
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
     expect(screen.queryByText('Run read-only queries, browse metadata, and keep query history and saved queries in one workspace. Create export requests directly from the result panel.')).not.toBeInTheDocument()
-    expect(screen.getByText('Select a connection to browse objects.')).toBeInTheDocument()
+    expect(screen.getByText('Select a connection')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('CodeMirror'), {
       target: { value: 'SELECT * FROM tickets;' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(await screen.findByText('maestro'))
     expect(await screen.findByText('tickets')).toBeInTheDocument()
@@ -596,7 +601,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
 
     // Selecting a connection from the picker list also copies its name, and
     // shows a bare "Copied" indicator positioned next to the click, not a
@@ -658,7 +663,7 @@ describe('SQLEditorPage', () => {
     fireEvent.change(screen.getByLabelText('CodeMirror'), {
       target: { value: 'SELECT * FROM tickets;' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     accessToken = 'token-after-refresh'
@@ -693,12 +698,12 @@ describe('SQLEditorPage', () => {
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
     expect(await screen.findByText('Timeout 60s')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(await screen.findByText('Primary MySQL'))
     expect(await screen.findByText('Timeout 45s')).toBeInTheDocument()
     await waitFor(() => expect(mockedListMetadata).toHaveBeenCalledWith(1))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     expect(screen.queryByText('Selected')).not.toBeInTheDocument()
   })
 
@@ -730,7 +735,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     fireEvent.click(screen.getByText('Run'))
@@ -815,7 +820,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
     expect(await screen.findByText('1 row / 12 ms')).toBeInTheDocument()
@@ -877,7 +882,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     const editor = screen.getByLabelText('CodeMirror') as HTMLTextAreaElement
@@ -920,7 +925,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByRole('button', { name: 'History' }))
     fireEvent.click(screen.getByText('Run'))
@@ -945,7 +950,7 @@ describe('SQLEditorPage', () => {
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByRole('button', { name: 'History' }))
 
@@ -1017,7 +1022,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Redis Cache'))
     fireEvent.click(screen.getByRole('button', { name: 'Run' }))
 
@@ -1048,7 +1053,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.change(screen.getByLabelText('CodeMirror'), {
       target: { value: 'SELECT * FROM tickets' },
@@ -1099,7 +1104,8 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Asset Selector' })).toBeInTheDocument()
+    // Nothing is chosen for the person: the dropdown still asks for a connection.
+    expect(screen.getByRole('button', { name: 'Asset Selector' })).toHaveTextContent('Select a connection')
     expect(mockedListMetadata).not.toHaveBeenCalled()
   })
 
@@ -1166,7 +1172,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     expect(screen.getByText('Primary MySQL')).toBeInTheDocument()
     expect(screen.queryByText('Hidden Redis')).not.toBeInTheDocument()
   })
@@ -1200,7 +1206,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     expect(screen.getByText('No matching assets.')).toBeInTheDocument()
   })
 
@@ -1222,7 +1228,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     await waitFor(() => {
@@ -1249,7 +1255,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     expect(await screen.findByText('Metadata is temporarily unavailable. Please try again later.')).toBeInTheDocument()
@@ -1294,7 +1300,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
 
@@ -1320,7 +1326,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
 
@@ -1339,7 +1345,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
 
@@ -1361,7 +1367,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
 
@@ -1411,7 +1417,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     expect(await screen.findByText('maestro')).toBeInTheDocument()
@@ -1469,7 +1475,7 @@ describe('SQLEditorPage', () => {
     fireEvent.change(screen.getByLabelText('CodeMirror'), {
       target: { value: 'SELECT id FROM users;' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     expect(await screen.findByText('maestro')).toBeInTheDocument()
@@ -1503,7 +1509,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Save'))
     expect(await screen.findByText('Save SQL')).toBeInTheDocument()
@@ -1561,7 +1567,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     const editor = screen.getByLabelText('CodeMirror') as HTMLTextAreaElement
@@ -1652,7 +1658,7 @@ describe('SQLEditorPage', () => {
     expect(screen.getByRole('columnheader', { name: 'Connection' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Schema' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Rows' })).toBeInTheDocument()
-    expect(screen.getByText('Primary MySQL')).toBeInTheDocument()
+    expect(within(screen.getByRole('columnheader', { name: 'Connection' }).closest('table') as HTMLElement).getByText('Primary MySQL')).toBeInTheDocument()
     expect(screen.getByText('maestro')).toBeInTheDocument()
     expect(screen.getByText('12')).toBeInTheDocument()
     expect(screen.getByText('123 ms')).toBeInTheDocument()
@@ -1743,7 +1749,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
 
@@ -1771,7 +1777,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
     await screen.findByText('user_id')
@@ -1809,7 +1815,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(screen.getByText('Run'))
 
@@ -1915,7 +1921,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Shared MySQL'))
 
     await waitFor(() => {
@@ -1981,7 +1987,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Configured MySQL'))
 
     await waitFor(() => {
@@ -2048,7 +2054,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Shared Postgres'))
 
     await waitFor(() => {
@@ -2115,7 +2121,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Search MySQL'))
 
     await waitFor(() => {
@@ -2212,7 +2218,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Search Tables MySQL'))
 
     fireEvent.change(screen.getByLabelText('Explorer Search'), {
@@ -2275,7 +2281,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(await screen.findByText('analytics'))
     fireEvent.click(screen.getByText('Run'))
@@ -2291,7 +2297,7 @@ describe('SQLEditorPage', () => {
     })
 
     fireEvent.click(screen.getByText('New Tab'))
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(await screen.findByText('maestro'))
     fireEvent.click(screen.getByText('Run'))
@@ -2363,7 +2369,7 @@ describe('SQLEditorPage', () => {
     )
 
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
     fireEvent.click(await screen.findByText('dev_ops_intelligence'))
     fireEvent.click(screen.getByText('dev_ops_intelligence'))
@@ -2396,7 +2402,7 @@ describe('SQLEditorPage', () => {
     expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByText('New Tab'))
-    fireEvent.click(screen.getByRole('button', { name: 'Asset Selector' }))
+    openConnectionPicker()
     fireEvent.click(screen.getByText('Primary MySQL'))
 
     expect(await screen.findByText('Metadata is temporarily unavailable. Please try again later.')).toBeInTheDocument()
@@ -2408,5 +2414,77 @@ describe('SQLEditorPage', () => {
     fireEvent.click(screen.getByText('Query 2'))
 
     expect(screen.getByText('Metadata is temporarily unavailable. Please try again later.')).toBeInTheDocument()
+  })
+
+  // New colleagues did not know a connection had to be picked before anything else worked: the picker looked
+  // like a label ("Select assets", no chevron), the object search under it looked usable, and Run was gray
+  // with no reason. Until a connection is chosen the dropdown is the only control in the column.
+  it('starts with only the connection dropdown, and says why Run is unavailable', async () => {
+    render(<MemoryRouter><ToastProvider><SQLEditorPage /></ToastProvider></MemoryRouter>)
+
+    const run = await screen.findByRole('button', { name: 'Run' })
+    const dropdown = screen.getByRole('button', { name: 'Asset Selector' })
+    expect(dropdown).toHaveTextContent('Select a connection')
+    expect(dropdown).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Explorer Search')).not.toBeInTheDocument()
+    expect(screen.queryByText('Primary MySQL')).not.toBeInTheDocument()
+    expect(run).toBeDisabled()
+    expect(run).toHaveAttribute('title', 'Select a connection first')
+
+    fireEvent.click(dropdown)
+    expect(screen.getByLabelText('Asset Picker Search')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Primary MySQL'))
+
+    // Once chosen, the dropdown names the connection and the object browser appears under it.
+    expect(await screen.findByRole('button', { name: 'Asset Selector' })).toHaveTextContent('Primary MySQL')
+    expect(screen.getByLabelText('Explorer Search')).toBeInTheDocument()
+  })
+
+  // An administrator can see every connection, which may be a thousand. Past a threshold the dropdown opens
+  // as its group headings with counts instead of one very long column; a search opens the
+  // groups so its matches show. Every connection stays reachable, none is dropped.
+  it('opens a very long connection list as collapsed groups, and a search shows the matches', async () => {
+    const types = ['mysql', 'postgresql', 'redis'] as const
+    const many = Array.from({ length: 1000 }, (_, index) => ({
+      id: index + 1,
+      name: `cluster-${String(index).padStart(4, '0')}`,
+      db_type: types[index % 3],
+      host: 'db.local',
+      port: 3306,
+      database_name: null,
+      username: 'root',
+      encryption_key_version: 1,
+      ssl_mode: 'prefer',
+      extra_params: null,
+      created_by: 1,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }))
+    mockedUseAuth.mockReturnValue({
+      user: { id: 7, username: 'dba', authGroups: ['dba'], authGroupDetails: [], permissions: ['sql_editor.read', 'sql_editor.query'], dbConnectionIds: many.map((connection) => connection.id), protected: false, isActive: true },
+      status: 'authenticated',
+      isAuthenticated: true,
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedListQueryConnections.mockResolvedValue({ connections: many } as Awaited<ReturnType<typeof listQueryConnections>>)
+
+    render(<MemoryRouter><ToastProvider><SQLEditorPage /></ToastProvider></MemoryRouter>)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Asset Selector' }))
+    const mysql = await screen.findByRole('button', { name: /MySQL\s*334/ })
+    expect(mysql).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: /Redis\s*333/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('cluster-0000')).not.toBeInTheDocument()
+
+    fireEvent.click(mysql)
+    expect(screen.getByText('cluster-0000')).toBeInTheDocument()
+    expect(screen.queryByText('cluster-0001')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Asset Picker Search'), { target: { value: 'cluster-0998' } })
+    expect(screen.getByText('cluster-0998')).toBeInTheDocument()
+    expect(screen.queryByText('cluster-0000')).not.toBeInTheDocument()
   })
 })

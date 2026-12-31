@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertTriangle, Archive, ArrowLeft, CalendarRange, Bell, CalendarClock, Check, ChevronDown, CircleHelp, Database, DatabaseBackup, DatabaseZap, FileClock, FilePlus2, Globe2, KeyRound, LayoutDashboard, LogOut, Monitor, Moon, Palette, Settings2, ShieldAlert, ShieldCheck, Snail, SquareTerminal, Sun, TableProperties, Ticket, Users } from 'lucide-react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { readSidebarCollapsed, SIDEBAR_COLLAPSED_STORAGE_KEY } from '@/app/layout/ShellSkeleton'
@@ -659,6 +659,13 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     if (activeNavChild?.labelKey && activeNavChild.labelKey !== activeNavItem?.labelKey) {
       items.push(t(activeNavChild.labelKey))
     }
+    // A ticket or change plan opened from its list has no navigation item of its own: the closest one is the
+    // list, so the trail ended at "All Tickets" on a page that shows one ticket, and every such browser tab
+    // had the same title. Its number is the last step of the trail.
+    const detailNumber = activeNavChild ? detailRecordNumber(location.pathname, activeNavChild.to) : ''
+    if (detailNumber) {
+      items.push(detailNumber)
+    }
     // Account pages are opened from the user menu, not the sidebar, so they
     // have no navigation item to take their name from.
     const accountPageLabelKey = ACCOUNT_PAGE_LABEL_KEYS[location.pathname]
@@ -667,6 +674,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
     }
     return items
   }, [activeNavChild, activeNavItem, location.pathname, t])
+  // On a ticket or change plan page the list is one step up the trail, and that step is the way back to it.
+  const breadcrumbListPath = activeNavChild && detailRecordNumber(location.pathname, activeNavChild.to) ? activeNavChild.to : ''
   // Name the browser tab after the page, so several open tabs can be told apart.
   useEffect(() => {
     const pageLabel = breadcrumbItems.length > 1 ? breadcrumbItems[breadcrumbItems.length - 1] : ''
@@ -728,7 +737,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
   return (
     <div className="flex h-screen text-ink">
       <aside className={cn(
-        'group/sidebar relative hidden shrink-0 flex-col border-r border-border bg-panel transition-[width] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-sidebar lg:flex',
+        'group/sidebar relative hidden shrink-0 flex-col border-r border-border bg-panel transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-sidebar lg:flex',
         sidebarCollapsed ? 'w-[72px]' : 'w-64',
       )}>
         <button
@@ -740,7 +749,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
           style={{ cursor: sidebarCollapsed ? SIDEBAR_EXPAND_CURSOR : SIDEBAR_COLLAPSE_CURSOR }}
         />
 
-        <div className={cn('flex h-16 items-center gap-3 px-4 transition-all duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'justify-center px-3')}>
+        <div className={cn('flex h-16 items-center gap-3 px-4 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'justify-center px-3')}>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-transparent">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
               <path d="M3 20 L3 4 L12 13 L21 4 L21 20" />
@@ -749,15 +758,15 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
           <div className={cn(
             'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
             sidebarCollapsed
-              ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]'
-              : 'max-w-[172px] translate-x-0 opacity-100 delay-100 duration-300',
+              ? 'max-w-0 -translate-x-1 opacity-0 duration-[120ms]'
+              : 'max-w-[172px] translate-x-0 opacity-100 delay-75 duration-200',
           )}>
             <p className="truncate text-[14px] font-semibold leading-tight text-ink">DBRE Maestro</p>
             <p className="truncate text-[12px] leading-tight text-muted">{t('shell.operationsControlPlane')}</p>
           </div>
         </div>
 
-        <div className={cn('min-h-0 flex-1 overflow-y-auto py-4 transition-[padding] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed ? 'px-2' : 'px-3')}>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto py-4 transition-[padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed ? 'px-2' : 'px-3')}>
           {NAV_GROUPS.map((group) => {
             const items = navItems.filter((item) => (item.to ? group.items.includes(item.to) : false))
             if (items.length === 0) {
@@ -765,11 +774,11 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             }
 
             return (
-              <div key={group.key} className={cn('mb-6 transition-[margin] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'mb-3')}>
+              <div key={group.key} className={cn('mb-6 transition-[margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]', sidebarCollapsed && 'mb-3')}>
                 <p
                   className={cn(
                     'overflow-hidden whitespace-nowrap px-2 text-[11px] font-medium text-muted transition-[max-height,opacity,transform] ease-out',
-                    sidebarCollapsed ? 'max-h-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-h-5 translate-x-0 opacity-100 delay-100 duration-300',
+                    sidebarCollapsed ? 'max-h-0 -translate-x-1 opacity-0 duration-[120ms]' : 'max-h-5 translate-x-0 opacity-100 delay-75 duration-200',
                   )}
                 >
                   {t(`navigation.groups.${group.key}`)}
@@ -790,7 +799,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                             <>
                               <div
                                 className={cn(
-                                  'flex h-10 items-center rounded-xl text-[13px] font-medium transition-[padding,color,background-color,box-shadow] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
+                                  'flex h-10 items-center rounded-xl text-[13px] font-medium transition-[padding,color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
                                   sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3',
                                   linkActive
                                     ? 'bg-panel-soft text-ink'
@@ -800,13 +809,13 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                                 <Icon className="h-4 w-4 shrink-0" />
                                 <span className={cn(
                                   'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
-                                  sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[170px] translate-x-0 opacity-100 delay-100 duration-300',
+                                  sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[120ms]' : 'max-w-[170px] translate-x-0 opacity-100 delay-75 duration-200',
                                 )}>
                                   {t(item.labelKey)}
                                 </span>
                               </div>
                               <span className={cn(
-                                'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
+                                'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
                                 sidebarCollapsed ? 'group-hover/navitem:opacity-100 group-focus-visible/navitem:opacity-100' : 'hidden',
                               )}>
                                 {t(item.labelKey)}
@@ -829,7 +838,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                             toggleNavGroup(item.key)
                           }}
                           className={cn(
-                            'group/navitem relative flex h-10 w-full items-center rounded-xl text-left text-[13px] font-medium transition-[padding,color,background-color,box-shadow] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
+                            'group/navitem relative flex h-10 w-full items-center rounded-xl text-left text-[13px] font-medium transition-[padding,color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
                             sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3',
                             isActive
                               ? 'bg-panel-soft text-ink'
@@ -842,19 +851,19 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           <Icon className="h-4 w-4 shrink-0" />
                           <span className={cn(
                             'min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] ease-out',
-                            sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[180ms]' : 'max-w-[150px] translate-x-0 opacity-100 delay-100 duration-300',
+                            sidebarCollapsed ? 'max-w-0 -translate-x-1 opacity-0 duration-[120ms]' : 'max-w-[150px] translate-x-0 opacity-100 delay-75 duration-200',
                           )}>
                             {t(item.labelKey)}
                           </span>
                           <ChevronDown
                             className={cn(
                               'h-4 w-4 shrink-0 text-faint transition-[max-width,opacity,transform] ease-out',
-                              sidebarCollapsed ? 'max-w-0 opacity-0 duration-[180ms]' : 'max-w-4 opacity-100 delay-100 duration-300',
+                              sidebarCollapsed ? 'max-w-0 opacity-0 duration-[120ms]' : 'max-w-4 opacity-100 delay-75 duration-200',
                               isExpanded ? 'rotate-180' : 'rotate-0',
                             )}
                           />
                           <span className={cn(
-                            'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
+                            'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-40 -translate-y-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-[12px] font-medium text-white opacity-0 shadow-card transition-opacity',
                             sidebarCollapsed ? 'group-hover/navitem:opacity-100 group-focus-visible/navitem:opacity-100' : 'hidden',
                           )}>
                             {t(item.labelKey)}
@@ -916,21 +925,21 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setMenuOpen(false)
                 }}
                 className={cn(
-                  'relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
+                  'relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel text-muted transition-colors',
                   notificationOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
                 aria-label={`${t('shell.notifications')}${notificationActionCount > 0 ? `, ${t('shell.pendingActions', { count: notificationActionCount })}` : ''}`}
               >
                 <Bell className="h-4 w-4" />
                 {notificationActionCount > 0 ? (
-                  <span className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  <span className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
                     {notificationActionCount > 99 ? '99+' : notificationActionCount}
                   </span>
                 ) : null}
               </button>
 
               {notificationOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-panel shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-panel shadow-card">
                   <div className="flex items-center justify-between border-b border-border px-4 py-3">
                     <p className="text-[15px] font-semibold text-ink">{t('shell.notifications')}</p>
                     <button
@@ -986,7 +995,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setMenuOpen(false)
                 }}
                 className={cn(
-                  'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
+                  'inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel text-muted transition-colors',
                   languageOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
                 aria-label={`${t('language.selector')}: ${locale}`}
@@ -996,7 +1005,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {languageOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-48 rounded-lg border border-border bg-panel p-1 shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-48 rounded-lg border border-border bg-panel p-1 shadow-card">
                   {SUPPORTED_LOCALES.map((item) => {
                     const labelKey = item === 'en' ? 'language.english' : item === 'zh-TW' ? 'language.traditionalChinese' : 'language.simplifiedChinese'
                     return (
@@ -1007,7 +1016,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           setLocale(item as AppLocale)
                           setLanguageOpen(false)
                         }}
-                        className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                        className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                       >
                         <span className="flex-1 text-left">{t(labelKey)}</span>
                         {locale === item ? <Check className="h-4 w-4" /> : null}
@@ -1029,7 +1038,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setMenuOpen(false)
                 }}
                 className={cn(
-                  'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel text-muted transition-colors',
+                  'inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel text-muted transition-colors',
                   themeOpen ? 'bg-panel-soft text-ink' : 'hover:bg-panel-soft hover:text-ink',
                 )}
                 aria-label={`${t('shell.theme')}: ${t(`shell.${mode}`)}`}
@@ -1038,7 +1047,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {themeOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-40 rounded-lg border border-border bg-panel p-1 shadow-card">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-40 rounded-lg border border-border bg-panel p-1 shadow-card">
                   {([
                     { value: 'light', labelKey: 'shell.light', icon: Sun },
                     { value: 'dark', labelKey: 'shell.dark', icon: Moon },
@@ -1053,7 +1062,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                           setMode(item.value)
                           setThemeOpen(false)
                         }}
-                        className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                        className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                         aria-label={`${t(item.labelKey)} ${t('shell.theme')}`}
                       >
                         <Icon className="h-4 w-4 text-muted" />
@@ -1077,7 +1086,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setMenuOpen(false)
                 }}
                 className={cn(
-                  'inline-flex h-8 items-center gap-2 rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink transition-colors',
+                  'inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-panel px-2 text-[12px] font-medium text-ink transition-colors',
                   presetOpen ? 'bg-panel-soft' : 'hover:bg-panel-soft',
                 )}
                 aria-label={`${t('shell.colorTheme')}: ${t(`shell.${selectedPreset.value}`)}`}
@@ -1093,8 +1102,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {presetOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 w-60 rounded-lg border border-border bg-panel p-1 shadow-card">
-                  <p className="px-2 py-1.5 text-[11px] font-semibold text-muted">{t('shell.colorTheme')}</p>
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 w-60 rounded-lg border border-border bg-panel p-1 shadow-card">
+                  <p className="px-2 py-1.5 text-[11px] font-medium text-muted">{t('shell.colorTheme')}</p>
                   {THEME_PRESETS.map((item) => (
                     <button
                       key={item.value}
@@ -1103,7 +1112,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                         setPreset(item.value)
                         setPresetOpen(false)
                       }}
-                      className="flex h-10 w-full items-center gap-3 rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                      className="flex h-10 w-full items-center gap-3 rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                       aria-label={`${t(`shell.${item.value}`)} ${t('shell.colorTheme')}`}
                     >
                       <span className="flex items-center -space-x-0.5" aria-hidden="true">
@@ -1130,7 +1139,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   setLanguageOpen(false)
                 }}
                 className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-[12px] font-medium text-ink transition-colors',
+                  'inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-3 text-[12px] font-medium text-ink transition-colors',
                   menuOpen ? 'bg-panel-soft' : 'hover:bg-panel-soft',
                 )}
               >
@@ -1139,8 +1148,8 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
               </button>
 
               {menuOpen ? (
-                <div className="absolute right-0 top-[calc(100%+0.35rem)] z-30 min-w-[200px] rounded-lg border border-border bg-panel p-1 shadow-card">
-                  <div className="flex items-center justify-between rounded-md px-2 py-2">
+                <div className="motion-pop absolute right-0 top-[calc(100%+0.35rem)] z-30 min-w-[200px] rounded-lg border border-border bg-panel p-1 shadow-card">
+                  <div className="flex items-center justify-between rounded-lg px-2 py-2">
                     <span className="text-[11px] font-medium text-muted">{t('shell.account')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
                       {user.username}
@@ -1149,7 +1158,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
 
                   <div className="my-1 h-px bg-border" />
 
-                  <div className="flex items-center justify-between gap-2 rounded-md px-2 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-2">
                     <span className="shrink-0 text-[11px] font-medium text-muted">{t('shell.signedInVia')}</span>
                     <span className="inline-flex items-center rounded-pill border border-border bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-ink">
                       {authMethodLabel}
@@ -1157,7 +1166,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   </div>
 
                   {/* Label on its own line so several groups wrap as one left-aligned block instead of a ragged right edge. */}
-                  <div className="space-y-1.5 rounded-md px-2 py-2">
+                  <div className="space-y-1.5 rounded-lg px-2 py-2">
                     <span className="block text-[11px] font-medium text-muted">{t('shell.authGroups')}</span>
                     <div className="flex max-h-[4.5rem] max-w-[220px] flex-wrap gap-1 overflow-y-auto">
                       {user.authGroups.length > 0 ? (
@@ -1183,7 +1192,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                       setMenuOpen(false)
                       navigate('/account/access-scopes')
                     }}
-                    className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                    className="flex h-8 w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
                     <span>{t('shell.accessScopes')}</span>
                     <KeyRound className="h-3.5 w-3.5 text-muted" />
@@ -1195,7 +1204,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                       setMenuOpen(false)
                       navigate('/account/sessions')
                     }}
-                    className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                    className="flex h-8 w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
                     <span>{t('shell.sessions')}</span>
                     <ShieldCheck className="h-3.5 w-3.5 text-muted" />
@@ -1204,7 +1213,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="flex h-8 w-full items-center justify-between rounded-md px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
+                    className="flex h-8 w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium text-ink transition-colors hover:bg-panel-soft"
                   >
                     <span>{t('shell.signOut')}</span>
                     <LogOut className="h-3.5 w-3.5 text-muted" />
@@ -1220,9 +1229,15 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 {breadcrumbItems.map((item, index) => (
                   <div key={`${item}-${index}`} className="flex shrink-0 items-center gap-3">
                     {index > 0 ? <span className="text-muted">/</span> : null}
-                    <span className={cn(index === breadcrumbItems.length - 1 ? 'font-medium text-ink' : 'text-muted')}>
-                      {item}
-                    </span>
+                    {breadcrumbListPath && index === breadcrumbItems.length - 2 ? (
+                      <Link to={breadcrumbListPath} className="rounded text-muted underline-offset-4 transition hover:text-ink hover:underline focus:outline-none focus:ring-2 focus:ring-primary/20">
+                        {item}
+                      </Link>
+                    ) : (
+                      <span className={cn(index === breadcrumbItems.length - 1 ? 'font-medium text-ink' : 'text-muted')}>
+                        {item}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1248,10 +1263,10 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                     <CircleHelp className="h-4 w-4" />
                   </button>
                   {!pageHelp.href && pageHelpOpen ? (
-                    <div className="absolute left-0 top-[calc(100%+8px)] z-30 max-h-[min(640px,calc(100vh-9rem))] w-[780px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-panel p-4 text-left shadow-card">
+                    <div className="motion-pop absolute left-0 top-[calc(100%+8px)] z-30 max-h-[min(640px,calc(100vh-9rem))] w-[780px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-panel p-4 text-left shadow-card">
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="text-[13px] font-semibold text-ink">{t(pageHelp.titleKey)}</p>
+                          <p className="text-[13px] font-medium text-ink">{t(pageHelp.titleKey)}</p>
                           <p className="mt-1 text-[12px] leading-5 text-muted">{t('pageHelp.summary')}</p>
                         </div>
                       </div>
@@ -1271,7 +1286,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                 <button
                   type="button"
                   onClick={() => navigate('/masking-rules')}
-                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[12px] font-semibold text-ink transition hover:bg-panel-soft"
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink transition hover:bg-panel-soft"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   {t('shell.backToRules')}
@@ -1297,9 +1312,9 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
                   key={item.to}
                   to={item.to}
                   className={({ isActive }) => cn(
-                    'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                    'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors',
                     isActive
-                      ? 'border-brand bg-brand text-white'
+                      ? 'border-brand bg-brand text-brand-fg'
                       : 'border-border bg-panel text-muted hover:bg-panel-soft hover:text-ink',
                   )}
                 >
@@ -1311,7 +1326,7 @@ function AuthenticatedAppShell({ user, logout }: { user: CurrentUser; logout: ()
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-panel-soft hover:text-ink"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-muted transition-colors hover:bg-panel-soft hover:text-ink"
             >
               <LogOut className="h-3.5 w-3.5" />
               {t('shell.signOut')}
@@ -1384,6 +1399,22 @@ function formatNotificationType(notification: NotificationItem, t: TFunction) {
       return t('shell.notificationType.exportRejected')
     default:
       return notification.type.replace(/_/g, ' ')
+  }
+}
+
+// The lists whose detail pages are /<list>/<number>.
+const DETAIL_LIST_PATHS = ['/tickets', '/tickets/change-plans']
+
+/** The record number in a detail page's path, or '' when the path is the list itself or not a detail page. */
+function detailRecordNumber(pathname: string, listPath: string) {
+  if (!DETAIL_LIST_PATHS.includes(listPath) || !pathname.startsWith(`${listPath}/`)) {
+    return ''
+  }
+  const segment = pathname.slice(listPath.length + 1).split('/')[0]
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
   }
 }
 

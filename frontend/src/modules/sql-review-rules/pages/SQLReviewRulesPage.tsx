@@ -257,10 +257,10 @@ export function SQLReviewRulesPage() {
                     setSelectedCategory(category)
                     setOffset(0)
                   }}
-                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 text-[12px] font-semibold transition ${selected ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink'}`}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 text-[12px] font-medium transition ${selected ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink'}`}
                 >
                   {t(`sqlReviewRulesPage.categories.${category}`)}
-                  <span className="tabular-nums text-[11px] text-faint">{count}</span>
+                  <span className="tabular-nums text-[11px] text-muted">{count}</span>
                 </button>
               )
             })}
@@ -296,7 +296,7 @@ export function SQLReviewRulesPage() {
                         ) : null}
                       </DataTableCell>
                       <DataTableCell>
-                        <div className="inline-flex h-8 overflow-hidden rounded-md border border-border bg-panel">
+                        <div className="inline-flex h-8 overflow-hidden rounded-lg border border-border bg-panel">
                           {(['error', 'warning'] as const).map((severity) => {
                             const selected = (draft?.severity ?? 'error') === severity
                             return (
@@ -310,7 +310,7 @@ export function SQLReviewRulesPage() {
                                   ...current,
                                   [rule.rule_name]: { ...current[rule.rule_name], severity },
                                 }))}
-                                className={`min-w-[66px] px-2 text-[11px] font-semibold capitalize transition disabled:cursor-not-allowed disabled:opacity-60 ${selected ? severity === 'error' ? 'bg-red-50 text-danger dark:bg-red-950/40' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' : 'text-muted hover:bg-panel-soft'}`}
+                                className={`min-w-[66px] px-2 text-[11px] font-medium capitalize transition disabled:cursor-not-allowed disabled:opacity-60 ${selected ? severity === 'error' ? 'bg-red-50 text-danger dark:bg-red-950/40' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' : 'text-muted hover:bg-panel-soft'}`}
                               >
                                 {t(`sqlReviewRulesPage.severity.${severity}`)}
                               </button>
@@ -351,7 +351,7 @@ export function SQLReviewRulesPage() {
                                 },
                               }))
                             }
-                            className="h-9 w-[120px] rounded-md border border-border bg-panel px-3 text-[12px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
+                            className="h-9 w-[120px] rounded-lg border border-border bg-panel px-3 text-[12px] text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                             placeholder={t(`sqlReviewRulesPage.thresholdLabels.${rule.rule_name}`, { defaultValue: t('sqlReviewRulesPage.rowLimit') })}
                             aria-label={t('sqlReviewRulesPage.thresholdAria', { rule: rule.rule_name })}
                           />
@@ -361,7 +361,7 @@ export function SQLReviewRulesPage() {
                             disabled
                             readOnly
                             aria-label={t('sqlReviewRulesPage.thresholdNotApplicable', { rule: rule.rule_name })}
-                            className="h-9 w-[120px] cursor-not-allowed rounded-md border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted outline-none disabled:cursor-not-allowed disabled:opacity-100"
+                            className="h-9 w-[120px] cursor-not-allowed rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted outline-none disabled:cursor-not-allowed disabled:opacity-100"
                           />
                         )}
                       </DataTableCell>
@@ -371,7 +371,7 @@ export function SQLReviewRulesPage() {
                           type="button"
                           onClick={() => void handleSave(rule)}
                           disabled={!canWrite || savingRuleName === rule.rule_name}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-border bg-panel-soft px-3 text-[12px] font-semibold text-ink transition hover:bg-page disabled:opacity-50"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-ink transition hover:bg-page disabled:opacity-50"
                         >
                           {savingRuleName === rule.rule_name ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
                           {t('sqlReviewRulesPage.save')}

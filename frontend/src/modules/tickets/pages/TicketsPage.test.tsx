@@ -130,6 +130,41 @@ describe('TicketsPage', () => {
     expect(mockedListTickets).not.toHaveBeenCalled()
   })
 
+  // The dashboard's ticket lists are each several statuses at once ("failed, stopped or interrupted").
+  // "View all" opens this list on the same tickets: the statuses in the link become the status filter, and
+  // from there the filter is the person's to change, several statuses at a time.
+  it('opens already filtered by the statuses in the link, and lets more be ticked', async () => {
+    mockedUseAuth.mockReturnValue({
+      status: 'authenticated',
+      isAuthenticated: true,
+      user: { id: 1, username: 'dev', authGroups: ['developer'], authGroupDetails: [], permissions: ['tickets.apply'], dbConnectionIds: [], protected: false, isActive: true },
+      accessToken: 'token',
+      login: vi.fn(),
+      logout: vi.fn(),
+      clearAuth: vi.fn(),
+    })
+    mockedListTickets.mockResolvedValue({ tickets: [], total: 0, limit: 20, offset: 0 })
+
+    render(
+      <MemoryRouter initialEntries={['/tickets?status=interrupted,failed,not_a_status,stopped']}>
+        <TicketsPage />
+      </MemoryRouter>,
+    )
+
+    // In the list's own order, without the value that is not a status.
+    await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith(expect.objectContaining({ statuses: ['failed', 'stopped', 'interrupted'] })))
+    const status = screen.getByRole('button', { name: 'Status' })
+    expect(status).toHaveTextContent('3 statuses')
+
+    fireEvent.click(status)
+    fireEvent.click(screen.getByRole('option', { name: 'Rejected' }))
+    await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith(expect.objectContaining({ statuses: ['rejected', 'failed', 'stopped', 'interrupted'] })))
+    // The menu stays open for the next tick; the first entry clears the filter.
+    fireEvent.click(screen.getByRole('button', { name: 'All Status' }))
+    await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith(expect.objectContaining({ statuses: undefined })))
+    expect(status).toHaveTextContent('All Status')
+  })
+
   it('切換狀態篩選時會重新請求對應 status', async () => {
     mockedUseAuth.mockReturnValue({
       status: 'authenticated',
@@ -163,7 +198,7 @@ describe('TicketsPage', () => {
     expect(screen.getByRole('button', { name: 'Status' })).toHaveTextContent('All Status')
 
     await waitFor(() => expect(mockedListTickets).toHaveBeenCalledWith({
-      status: undefined,
+      statuses: undefined,
       type: undefined,
       ticketNo: undefined,
       title: undefined,
@@ -179,7 +214,7 @@ describe('TicketsPage', () => {
     selectOption('Status', 'Pending Review')
 
     await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith({
-      status: 'pending_review',
+      statuses: ['pending_review'],
       type: undefined,
       ticketNo: undefined,
       title: undefined,
@@ -292,7 +327,7 @@ describe('TicketsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
 
     await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith({
-      status: undefined,
+      statuses: undefined,
       type: undefined,
       ticketNo: undefined,
       title: undefined,
@@ -500,7 +535,7 @@ describe('TicketsPage', () => {
     selectOption('Status', 'Approved')
 
     await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith({
-      status: 'approved',
+      statuses: ['approved'],
       type: 'sql_export',
       ticketNo: 'TK-2026',
       title: 'Export',
@@ -541,7 +576,7 @@ describe('TicketsPage', () => {
       expect(screen.getByPlaceholderText('工單編號')).toBeInTheDocument()
 
       selectOption('狀態', '等待審批')
-      await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'pending_review' })))
+      await waitFor(() => expect(mockedListTickets).toHaveBeenLastCalledWith(expect.objectContaining({ statuses: ['pending_review'] })))
       expect(screen.getByText('TK-RAW')).toBeInTheDocument()
     } finally {
       await i18n.changeLanguage(DEFAULT_LOCALE)

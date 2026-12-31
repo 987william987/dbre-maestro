@@ -20,12 +20,17 @@ const (
 type sqlEditorQueryLimits struct {
 	MaxConcurrent int
 	PerMinute     int
+	// Agent: these are an agent account's limits. They are counted on the agent, so everyone asking through
+	// it shares them; the messages say so, because the person who hits the limit did not cause it alone.
+	Agent bool
 }
 
-func (h *QueryHandler) loadSQLEditorQueryLimits(ctx context.Context) sqlEditorQueryLimits {
+// loadSQLEditorQueryLimits returns the limits for an ordinary user, or for an agent account when forAgent.
+func (h *QueryHandler) loadSQLEditorQueryLimits(ctx context.Context, forAgent bool) sqlEditorQueryLimits {
 	limits := sqlEditorQueryLimits{
 		MaxConcurrent: defaultSQLEditorMaxConcurrentQueriesPerUser,
 		PerMinute:     defaultSQLEditorQueriesPerMinutePerUser,
+		Agent:         forAgent,
 	}
 	if h.settings == nil {
 		return limits
@@ -34,11 +39,15 @@ func (h *QueryHandler) loadSQLEditorQueryLimits(ctx context.Context) sqlEditorQu
 	if err != nil || platformSettings == nil {
 		return limits
 	}
-	if platformSettings.SQLEditorMaxConcurrentQueriesPerUser > 0 {
-		limits.MaxConcurrent = platformSettings.SQLEditorMaxConcurrentQueriesPerUser
+	maxConcurrent, perMinute := platformSettings.SQLEditorMaxConcurrentQueriesPerUser, platformSettings.SQLEditorQueriesPerMinutePerUser
+	if forAgent {
+		maxConcurrent, perMinute = platformSettings.SQLEditorMaxConcurrentQueriesPerAgent, platformSettings.SQLEditorQueriesPerMinutePerAgent
 	}
-	if platformSettings.SQLEditorQueriesPerMinutePerUser > 0 {
-		limits.PerMinute = platformSettings.SQLEditorQueriesPerMinutePerUser
+	if maxConcurrent > 0 {
+		limits.MaxConcurrent = maxConcurrent
+	}
+	if perMinute > 0 {
+		limits.PerMinute = perMinute
 	}
 	return limits
 }
@@ -64,6 +73,9 @@ func (l *userQueryLimiter) admit(userID uint64, limits sqlEditorQueryLimits, now
 	defer l.mu.Unlock()
 
 	if l.active[userID] >= limits.MaxConcurrent {
+		if limits.Agent {
+			return nil, "query_concurrency_limit", fmt.Sprintf("Too many running queries: this agent account can run at most %d queries at the same time, shared by everyone asking through it. Wait for a running query to finish and try again.", limits.MaxConcurrent)
+		}
 		return nil, "query_concurrency_limit", fmt.Sprintf("Too many running queries: at most %d queries per user can run at the same time. Please wait for a running query to finish.", limits.MaxConcurrent)
 	}
 
@@ -76,6 +88,9 @@ func (l *userQueryLimiter) admit(userID uint64, limits sqlEditorQueryLimits, now
 	}
 	if len(recent) >= limits.PerMinute {
 		l.history[userID] = recent
+		if limits.Agent {
+			return nil, "query_rate_limit", fmt.Sprintf("Query rate limit exceeded: this agent account can start at most %d queries per minute, shared by everyone asking through it. Try again in a minute.", limits.PerMinute)
+		}
 		return nil, "query_rate_limit", fmt.Sprintf("Query rate limit exceeded: at most %d queries per minute per user. Please try again later.", limits.PerMinute)
 	}
 	l.history[userID] = append(recent, now)

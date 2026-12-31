@@ -95,6 +95,9 @@ function makeSettings(overrides: Partial<PlatformSettings> = {}): PlatformSettin
     sql_editor_postgres_statement_timeout_ms: 25000,
     sql_editor_max_concurrent_queries_per_user: 2,
     sql_editor_queries_per_minute_per_user: 10,
+    sql_editor_max_concurrent_queries_per_agent: 2,
+    sql_editor_queries_per_minute_per_agent: 10,
+    agent_unmasked_retention_minutes: 5,
     sql_export_app_timeout_seconds: 120,
     sql_export_mysql_max_execution_time_ms: 90000,
     sql_export_postgres_statement_timeout_ms: 90000,
@@ -219,6 +222,9 @@ describe('SettingsPage', () => {
       sql_editor_postgres_statement_timeout_ms: 25000,
       sql_editor_max_concurrent_queries_per_user: 2,
       sql_editor_queries_per_minute_per_user: 10,
+      sql_editor_max_concurrent_queries_per_agent: 2,
+      sql_editor_queries_per_minute_per_agent: 10,
+      agent_unmasked_retention_minutes: 5,
       sql_export_app_timeout_seconds: 120,
       sql_export_mysql_max_execution_time_ms: 90000,
       sql_export_postgres_statement_timeout_ms: 90000,
@@ -255,6 +261,27 @@ describe('SettingsPage', () => {
 
   // The per-user query limits are what stop a bot from saturating a prod replica with
   // short heavy queries; if the form dropped them, the backend would reject every save.
+  // One agent account answers for many people, so its limits are set apart from a person's: raising them must
+  // not raise what each person gets, and the other way round.
+  it('query execution 可單獨調整 agent 帳號的查詢上限，不影響每人的上限', async () => {
+    await i18n.changeLanguage('zh-TW')
+    const settings = makeSettings()
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue(settings)
+    mockSettingsDependencies()
+    renderSettingsPageSection('query-execution')
+    fireEvent.change(await screen.findByLabelText('每個 agent 同時執行查詢上限'), { target: { value: '8' } })
+    fireEvent.change(screen.getByLabelText('每個 agent 每分鐘查詢上限'), { target: { value: '60' } })
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      sql_editor_max_concurrent_queries_per_user: 2,
+      sql_editor_queries_per_minute_per_user: 10,
+      sql_editor_max_concurrent_queries_per_agent: 8,
+      sql_editor_queries_per_minute_per_agent: 60,
+      agent_unmasked_retention_minutes: 5,
+    })))
+  })
+
   it('query execution 可調整 SQL Editor 每人併發與每分鐘查詢上限', async () => {
     await i18n.changeLanguage('zh-TW')
     const settings = makeSettings()
@@ -268,6 +295,9 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
       sql_editor_max_concurrent_queries_per_user: 1,
       sql_editor_queries_per_minute_per_user: 5,
+      sql_editor_max_concurrent_queries_per_agent: 2,
+      sql_editor_queries_per_minute_per_agent: 10,
+      agent_unmasked_retention_minutes: 5,
     })))
   })
 
@@ -464,6 +494,9 @@ describe('SettingsPage', () => {
       sql_editor_postgres_statement_timeout_ms: 25000,
       sql_editor_max_concurrent_queries_per_user: 2,
       sql_editor_queries_per_minute_per_user: 10,
+      sql_editor_max_concurrent_queries_per_agent: 2,
+      sql_editor_queries_per_minute_per_agent: 10,
+      agent_unmasked_retention_minutes: 5,
       sql_export_app_timeout_seconds: 120,
       sql_export_mysql_max_execution_time_ms: 90000,
       sql_export_postgres_statement_timeout_ms: 90000,
@@ -515,17 +548,17 @@ describe('SettingsPage', () => {
     expect(screen.getByDisplayValue('0 9 * * *')).toBeInTheDocument()
     expect(screen.getByDisplayValue('Asia/Taipei')).toBeInTheDocument()
     expect(screen.getByDisplayValue('Global DDL')).toBeInTheDocument()
-    expect(screen.getByText('SQL Export Timeout')).toBeInTheDocument()
+    expect(screen.getByText('Export timeout')).toBeInTheDocument()
     expect(screen.getByDisplayValue('120')).toBeInTheDocument()
     expect(screen.getAllByDisplayValue('90000')).toHaveLength(2)
     expect(screen.getAllByText('Data Owner').length).toBeGreaterThan(0)
     expect(screen.getAllByText('DBA').length).toBeGreaterThan(0)
     expect(screen.getAllByText('analytics-ro').length).toBeGreaterThan(0)
     expect(screen.getAllByText('warehouse-ro').length).toBeGreaterThan(0)
-    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(screen.getByText('2 selected of 2')).toBeInTheDocument()
     expect(screen.queryByText('Export Approval')).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'analytics-ro selected for object scan' })).toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'warehouse-ro selected for object scan' })).toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox', { name: 'analytics-ro' }).some((box) => (box as HTMLInputElement).checked)).toBe(true)
+    expect(screen.getAllByRole('checkbox', { name: 'warehouse-ro' }).length).toBeGreaterThan(0)
     expect(screen.queryByText('ID 12')).not.toBeInTheDocument()
     expect(screen.queryByText('db-a.internal:3306')).not.toBeInTheDocument()
     expect(mockedListUsers).not.toHaveBeenCalled()
@@ -574,7 +607,7 @@ describe('SettingsPage', () => {
     expect(screen.getByDisplayValue('ap-northeast-1')).toBeInTheDocument()
     expect(screen.getByDisplayValue('aurora-mysql, aurora-postgresql, redis')).toBeInTheDocument()
     expect(screen.getByDisplayValue('Asia/Taipei')).toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: '將 analytics-ro 納入帳號掃描' })).toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox', { name: 'analytics-ro' }).every((box) => (box as HTMLInputElement).checked)).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: '儲存設定' }))
     await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
@@ -751,5 +784,53 @@ describe('SettingsPage', () => {
     const startedAt = performance.now()
     await waitFor(() => expect(mockedPreviewWorkflowRules).toHaveBeenCalledTimes(1), { interval: 10 })
     expect(performance.now() - startedAt).toBeLessThan(200)
+  })
+
+  // The page had nine blocks in the order they were added, with the SQL Editor's four spread across it
+  // (timeout, limits, then DDL and archive blocks, then the editor's admin and export timeouts). Settings for
+  // one feature sit in one block: the editor's together, ticket execution together, data archive on its own.
+  it('groups query and execution settings by the feature they belong to', async () => {
+    mockedGetSettings.mockResolvedValue(makeSettings())
+    mockSettingsDependencies()
+    renderSettingsPageSection('query-execution')
+
+    const blockOf = (title: string) => screen.getByText(title).closest('section') as HTMLElement
+    const editor = blockOf(await screen.findByText('SQL Editor').then((node) => node.textContent as string))
+    for (const part of ['Query timeout', 'Query limits', 'Administrator console timeout', 'Export timeout']) {
+      expect(within(editor).getByText(part)).toBeInTheDocument()
+    }
+    const tickets = blockOf('Ticket Execution')
+    for (const part of ['Change Plan', 'Online DDL Tools', 'Native DDL Lock Wait Guard', 'MySQL Rollback']) {
+      expect(within(tickets).getByText(part)).toBeInTheDocument()
+    }
+    expect(within(tickets).queryByText('Export timeout')).not.toBeInTheDocument()
+    expect(blockOf('Data Archive (pt-archiver)')).not.toBe(tickets)
+  })
+
+  // Each scan chooses which connections it covers. They were one large card per connection, three to a row,
+  // in two places: fine for five connections, hundreds of rows for a thousand. A fixed-height list with a
+  // search and "select all shown" keeps the page the same length and makes picking many of them practical.
+  it('picks scan connections from a searchable list, in bulk, and saves the same id lists', async () => {
+    const settings = makeSettings({ db_metadata_account_enabled_connection_ids: [], db_metadata_object_enabled_connection_ids: [] })
+    mockedGetSettings.mockResolvedValue(settings)
+    mockedPatchSettings.mockResolvedValue(settings)
+    mockSettingsDependencies()
+    renderSettingsPageSection('scans')
+
+    const lists = await screen.findAllByRole('group', { name: 'Included DB Connections' })
+    expect(lists).toHaveLength(2)
+    const [accountList, objectList] = lists
+    // One connection, ticked on its own.
+    fireEvent.click(within(accountList).getByRole('checkbox', { name: 'analytics-ro' }))
+    // Many at once: narrow the object list with the search, then take everything shown.
+    const searches = screen.getAllByLabelText('Search Included DB Connections')
+    fireEvent.change(searches[1], { target: { value: 'warehouse' } })
+    fireEvent.click(within(objectList.parentElement as HTMLElement).getByRole('button', { name: 'Select all shown (1)' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(mockedPatchSettings).toHaveBeenCalledWith(expect.objectContaining({
+      db_metadata_account_enabled_connection_ids: [12],
+      db_metadata_object_enabled_connection_ids: [18],
+    })))
   })
 })

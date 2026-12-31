@@ -25,6 +25,7 @@ export function PickList({
   mono = false,
   searchPlaceholder,
   onToggle,
+  onToggleMany,
 }: {
   /** What is being picked, e.g. "DB connections": names the list and its search box for assistive technology. */
   label: string
@@ -37,6 +38,12 @@ export function PickList({
   mono?: boolean
   searchPlaceholder: string
   onToggle: (id: string, checked: boolean) => void
+  /**
+   * When given, the list offers "select all shown" and "clear shown", which act on what the search and the
+   * "selected only" switch currently leave in view. With a thousand entries nobody ticks them one by one:
+   * search for a prefix, then take the lot.
+   */
+  onToggleMany?: (ids: string[], checked: boolean) => void
 }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
@@ -62,6 +69,12 @@ export function PickList({
       .filter((group) => group.items.length > 0)
   }, [allFrom, direct, groups, inherited, openedWith, search, selectedOnly])
   const visibleCount = visible.reduce((sum, group) => sum + group.items.length, 0)
+  // What a bulk action may change: shown entries that are neither locked nor held by another source.
+  const changeable = useMemo(
+    () => (allFrom ? [] : visible.flatMap((group) => group.items).filter((item) => !locked[item.id] && !(inherited[item.id] && !direct.has(item.id))).map((item) => item.id)),
+    [allFrom, direct, inherited, locked, visible],
+  )
+  const changeableSelected = changeable.filter((id) => direct.has(id)).length
   const labelled = groups.some((group) => group.label !== '')
 
   return (
@@ -80,6 +93,26 @@ export function PickList({
               : t('usersPage.pick.summary', { direct: direct.size, total })}
         </p>
       </div>
+      {onToggleMany && changeable.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={disabled || changeableSelected === changeable.length}
+            onClick={() => onToggleMany(changeable.filter((id) => !direct.has(id)), true)}
+            className="inline-flex h-7 items-center rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {t('usersPage.pick.selectShown', { count: changeable.length })}
+          </button>
+          <button
+            type="button"
+            disabled={disabled || changeableSelected === 0}
+            onClick={() => onToggleMany(changeable.filter((id) => direct.has(id)), false)}
+            className="inline-flex h-7 items-center rounded-md border border-border bg-panel px-2 text-[12px] font-medium text-ink hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {t('usersPage.pick.clearShown', { count: changeableSelected })}
+          </button>
+        </div>
+      ) : null}
       {visibleCount === 0 ? (
         <p className="rounded-lg border border-dashed border-border bg-panel-soft px-3 py-4 text-center text-[12px] text-muted">
           {selectedOnly && !search.trim() ? t('usersPage.pick.noneSelected') : t('usersPage.pick.noMatch')}
@@ -88,7 +121,7 @@ export function PickList({
         <div role="group" aria-label={label} className="max-h-[300px] overflow-y-auto rounded-lg border border-border">
           {visible.map((group, index) => (
             <div key={group.label} className={`${labelled ? 'grid grid-cols-[120px_minmax(0,1fr)] items-start gap-3' : ''} px-3 py-2 ${index % 2 === 1 ? 'bg-panel-soft/60' : 'bg-panel'}`}>
-              {labelled ? <p className="sticky top-2 pt-0.5 text-[12px] font-semibold text-ink">{group.label} <span className="font-normal text-faint">{group.items.length}</span></p> : null}
+              {labelled ? <p className="sticky top-2 pt-0.5 text-[12px] font-medium text-ink">{group.label} <span className="font-normal text-faint">{group.items.length}</span></p> : null}
               <div className={`grid grid-cols-1 gap-x-4 gap-y-1.5 ${labelled ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
                 {group.items.map((item) => {
                   const sources = inherited[item.id]

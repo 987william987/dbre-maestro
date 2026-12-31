@@ -75,7 +75,7 @@ function Overview({ connection }: { connection: DBConnection }) {
     [t('dbConnections.detail.overview.credentialRoles'), credentialRoles],
     [t('dbConnections.detail.overview.lastTest'), connection.last_test_status || t('dbConnections.detail.notTested')], [t('dbConnections.detail.overview.lastTestedAt'), connection.last_tested_at ? formatDateTime(connection.last_tested_at) : t('dbConnections.detail.never')],
   ]
-  return <div className="grid gap-3 md:grid-cols-2">{rows.map(([label, value]) => <div key={label} className="rounded-lg border border-border bg-panel px-4 py-3"><p className="text-[11px] font-medium text-muted">{label}</p><p className="mt-1 break-all text-[13px] font-semibold text-ink">{value}</p></div>)}</div>
+  return <div className="grid gap-3 md:grid-cols-2">{rows.map(([label, value]) => <div key={label} className="rounded-lg border border-border bg-panel px-4 py-3"><p className="text-[11px] font-medium text-muted">{label}</p><p className="mt-1 break-all text-[13px] font-medium text-ink">{value}</p></div>)}</div>
 }
 
 function Databases({ items }: { items: DBDatabaseSummary[] }) {

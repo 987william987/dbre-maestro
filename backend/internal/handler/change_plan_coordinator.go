@@ -142,7 +142,7 @@ func (c *ChangePlanCoordinator) reconcile(ctx context.Context, plan *model.Chang
 			continue
 		}
 		connectionID := item.DBConnectionID
-		_, createErr := c.createTicket(ctx, createDDLOrDMLTicketCommand{Title: item.Title, Description: item.Description, SQLContent: item.SQLContent, TicketType: item.TicketType, DBConnectionID: &connectionID, DatabaseName: item.DatabaseName, SubmitterID: plan.SubmitterID, ActorName: user.Username, IPAddress: "system", SourceChangePlanItemID: &item.ID})
+		_, createErr := c.createTicket(ctx, createDDLOrDMLTicketCommand{Title: item.Title, Description: item.Description, SQLContent: item.SQLContent, TicketType: item.TicketType, DBConnectionID: &connectionID, DatabaseName: item.DatabaseName, SubmitterID: plan.SubmitterID, SubmittedViaAgentID: plan.SubmittedViaAgentID, ActorName: user.Username, IPAddress: "system", SourceChangePlanItemID: &item.ID})
 		if createErr != nil {
 			if ticket, _ := c.getTicket(ctx, item.ID); ticket != nil {
 				continue

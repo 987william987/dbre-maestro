@@ -28,7 +28,8 @@ func NewMetadataHandler(dbConns *repository.DBConnectionRepo, users *repository.
 }
 
 // checkMetadataAccess returns true if the user may access the given connection.
-// Access is derived from the caller's effective DB connection bindings.
+// Access is derived from the caller's effective DB connection bindings; for an agent account, also from those
+// of the person it is asking for.
 func (h *MetadataHandler) checkMetadataAccess(r *http.Request, connID uint64) (bool, error) {
 	userID := middleware.UserIDFromCtx(r.Context())
 	accessibleIDs, err := h.users.GetEffectiveDBConnectionIDs(r.Context(), userID)
@@ -40,7 +41,12 @@ func (h *MetadataHandler) checkMetadataAccess(r *http.Request, connID uint64) (b
 			return true, nil
 		}
 	}
-	return false, nil
+	// An agent may also browse the connections the asker can query themselves.
+	asker, err := requesterConnectionIDs(r, h.users)
+	if err != nil {
+		return false, err
+	}
+	return asker[connID], nil
 }
 
 type metadataItem struct {

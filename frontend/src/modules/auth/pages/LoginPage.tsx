@@ -296,7 +296,7 @@ export function LoginPage() {
           }}
         >
           <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-semibold text-ink">{t('login.username')}</span>
+            <span className="text-sm font-medium text-ink">{t('login.username')}</span>
             <input
               className="h-10 rounded-control border border-border bg-panel px-3 text-sm text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:cursor-not-allowed disabled:opacity-60"
               value={username}
@@ -308,7 +308,7 @@ export function LoginPage() {
           </label>
 
           <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-semibold text-ink">{t('login.password')}</span>
+            <span className="text-sm font-medium text-ink">{t('login.password')}</span>
             <div className="relative">
               <input
                 className="h-10 w-full rounded-control border border-border bg-panel px-3 pr-10 text-sm text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:cursor-not-allowed disabled:opacity-60"
@@ -334,7 +334,7 @@ export function LoginPage() {
           {mfaChallenge ? (
             <div className="grid gap-4 rounded-card border border-border bg-panel-soft px-4 py-4">
               <div>
-                <p className="text-sm font-semibold text-ink">
+                <p className="text-sm font-medium text-ink">
                   {mfaChallenge.setupRequired ? t('login.mfa.setupTitle') : t('login.mfa.enterTitle')}
                 </p>
                 <p className="mt-1 text-xs leading-5 text-muted">
@@ -350,12 +350,12 @@ export function LoginPage() {
               ) : null}
               {mfaChallenge.setupRequired && mfaChallenge.mfaSecret ? (
                 <div className="rounded-lg border border-border bg-panel px-3 py-2">
-                  <p className="text-[11px] font-semibold text-faint">{t('login.mfa.setupKey')}</p>
+                  <p className="text-[11px] font-medium text-muted">{t('login.mfa.setupKey')}</p>
                   <p className="mt-1 break-all font-mono text-[12px] text-ink">{mfaChallenge.mfaSecret}</p>
                 </div>
               ) : null}
               <label className="flex flex-col gap-1.5">
-                <span className="text-sm font-semibold text-ink">{t('login.mfa.code')}</span>
+                <span className="text-sm font-medium text-ink">{t('login.mfa.code')}</span>
                 <input
                   className="h-10 rounded-control border border-border bg-panel px-3 text-sm text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20"
                   value={mfaCode}
@@ -373,7 +373,7 @@ export function LoginPage() {
                   setMFACode('')
                   setError('')
                 }}
-                className="justify-self-start text-xs font-semibold text-muted underline decoration-border underline-offset-4 transition hover:text-ink"
+                className="justify-self-start text-xs font-medium text-muted underline decoration-border underline-offset-4 transition hover:text-ink"
                 disabled={loading}
               >
                 {t('login.mfa.useAnotherAccount')}
@@ -387,8 +387,8 @@ export function LoginPage() {
             type="submit"
             disabled={loginDisabled}
             className={cn(
-              'mt-1 inline-flex h-10 items-center justify-center gap-2 rounded-control px-4 text-sm font-bold transition-colors',
-              'bg-brand text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50',
+              'mt-1 inline-flex h-10 items-center justify-center gap-2 rounded-control px-4 text-sm font-semibold transition-colors',
+              'bg-brand text-brand-fg hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50',
             )}
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -405,7 +405,7 @@ export function LoginPage() {
                 disabled={ssoDisabled}
                 onClick={() => handleSSOLogin(provider.start_url)}
                 className={cn(
-                  'mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-control border border-border px-4 text-sm font-bold transition-colors',
+                  'mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-control border border-border px-4 text-sm font-semibold transition-colors',
                   'bg-panel text-ink hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50',
                 )}
               >
@@ -420,7 +420,7 @@ export function LoginPage() {
                 void handleLarkLogin()
               }}
               className={cn(
-                'mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-control border border-border px-4 text-sm font-bold transition-colors',
+                'mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-control border border-border px-4 text-sm font-semibold transition-colors',
                 'bg-panel text-ink hover:bg-panel-soft disabled:cursor-not-allowed disabled:opacity-50',
               )}
             >
@@ -432,7 +432,7 @@ export function LoginPage() {
 
         {setupCompleted === false ? (
           <div className="mt-6 rounded-card border border-border bg-panel-soft px-4 py-4">
-            <p className="text-xs font-semibold text-faint">{t('login.setup.firstTime')}</p>
+            <p className="text-xs font-medium text-faint">{t('login.setup.firstTime')}</p>
             <p className="mt-2 text-sm leading-6 text-muted">
               {t('login.setup.prefix')}{' '}
               <button

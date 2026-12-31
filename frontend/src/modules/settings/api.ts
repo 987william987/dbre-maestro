@@ -70,6 +70,12 @@ function normalizeSettings(settings: PlatformSettings): PlatformSettings {
       typeof settings.sql_editor_max_concurrent_queries_per_user === 'number' ? settings.sql_editor_max_concurrent_queries_per_user : 2,
     sql_editor_queries_per_minute_per_user:
       typeof settings.sql_editor_queries_per_minute_per_user === 'number' ? settings.sql_editor_queries_per_minute_per_user : 10,
+    sql_editor_max_concurrent_queries_per_agent:
+      typeof settings.sql_editor_max_concurrent_queries_per_agent === 'number' ? settings.sql_editor_max_concurrent_queries_per_agent : 2,
+    sql_editor_queries_per_minute_per_agent:
+      typeof settings.sql_editor_queries_per_minute_per_agent === 'number' ? settings.sql_editor_queries_per_minute_per_agent : 10,
+    agent_unmasked_retention_minutes:
+      typeof settings.agent_unmasked_retention_minutes === 'number' ? settings.agent_unmasked_retention_minutes : 5,
     sql_export_app_timeout_seconds:
       typeof settings.sql_export_app_timeout_seconds === 'number' ? settings.sql_export_app_timeout_seconds : 30,
     sql_export_mysql_max_execution_time_ms:

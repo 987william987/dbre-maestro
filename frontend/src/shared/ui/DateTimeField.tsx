@@ -119,28 +119,28 @@ export function DateTimeField({
         <CalendarDays className="h-4 w-4 text-muted" />
       </button>
       {open ? (
-        <div className="absolute left-0 top-[calc(100%+8px)] z-30 w-[320px] rounded-xl border border-border bg-panel p-3 shadow-card">
+        <div className="motion-pop absolute left-0 top-[calc(100%+8px)] z-30 w-[320px] rounded-xl border border-border bg-panel p-3 shadow-card">
           <div className="mb-3 flex items-center justify-between">
             <button
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, -1))}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
               aria-label={t('common.date.previousMonth')}
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <p className="text-[13px] font-semibold text-ink">{monthLabel}</p>
+            <p className="text-[13px] font-medium text-ink">{monthLabel}</p>
             <button
               type="button"
               onClick={() => setViewDate((current) => addMonths(current, 1))}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-panel-soft text-muted transition hover:bg-page hover:text-ink"
               aria-label={t('common.date.nextMonth')}
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-faint">
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-muted">
             {weekdayNames.map((name, index) => (
               <span key={index} className="py-1">{name}</span>
             ))}
@@ -157,7 +157,7 @@ export function DateTimeField({
                   onClick={() => applyDate(cell.date)}
                   className={`h-9 rounded-md text-[12px] transition ${
                     isSelected
-                      ? 'bg-brand font-semibold text-white'
+                      ? 'bg-brand font-semibold text-brand-fg'
                       : isCurrentMonth
                         ? 'text-ink hover:bg-page'
                         : 'text-faint hover:bg-page'
@@ -180,7 +180,7 @@ export function DateTimeField({
               <button
                 type="button"
                 onClick={clearValue}
-                className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-semibold text-muted transition hover:bg-page hover:text-ink"
+                className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-panel-soft px-3 text-[12px] font-medium text-muted transition hover:bg-page hover:text-ink"
               >
                 {t('common.date.clear')}
               </button>
@@ -196,7 +196,7 @@ export function DateTimeField({
                   onChange(preset.getValue())
                   setOpen(false)
                 }}
-                className="inline-flex h-8 items-center justify-center rounded-full border border-border bg-panel-soft px-3 text-[11px] font-semibold text-muted transition hover:bg-page hover:text-ink"
+                className="inline-flex h-8 items-center justify-center rounded-full border border-border bg-panel-soft px-3 text-[11px] font-medium text-muted transition hover:bg-page hover:text-ink"
               >
                 {t(`common.date.${preset.labelKey}`)}
               </button>

@@ -98,6 +98,8 @@ type QueryHandler struct {
 	activeQueries *activeSQLQueryRegistry
 
 	queryLimiter *userQueryLimiter
+	// disclosures records unmasked sensitive data handed to an agent account, with its recall deadline.
+	disclosures *agentDisclosures
 }
 
 type sqlEditorConstraintsResponse struct {
@@ -113,6 +115,10 @@ type queryExecutionContext struct {
 	SchemaName   string
 	RedisDBIndex *int
 	Limit        int
+	// Agent is set when the caller is an agent account: who it is asking for, and through which account
+	// the connection can be reached.
+	Agent      *agentRequest
+	AgentScope agentConnectionScope
 }
 
 type sqlCancelDBOpener func(ctx context.Context) (*sql.DB, string, func(), error)
@@ -363,6 +369,11 @@ func (h *QueryHandler) ListConnections(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "list query connections failed")
 		return
 	}
+	// For an agent, also the connections the asker can query themselves.
+	if connections, err = withRequesterConnections(r, h.dbConns, h.users, connections); err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list query connections failed")
+		return
+	}
 	jsonOK(w, map[string]any{"connections": connections})
 }
 
@@ -393,9 +404,23 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := middleware.UserIDFromCtx(r.Context())
-	release, blockReason, blockMessage := h.queryLimiter.admit(userID, h.loadSQLEditorQueryLimits(r.Context()), time.Now())
+	agentReq, err := h.agentRequestFrom(r)
+	if err != nil {
+		slog.Error("resolve agent requester failed", "user_id", userID, "err", err)
+		jsonErr(w, http.StatusInternalServerError, "could not identify who the agent is asking for; try again shortly")
+		return
+	}
+	// Agent accounts have limits of their own: one agent serves many people, so it usually needs more room
+	// than a person, and an admin can tune it without changing what people get.
+	release, blockReason, blockMessage := h.queryLimiter.admit(userID, h.loadSQLEditorQueryLimits(r.Context(), agentReq != nil), time.Now())
 	if blockReason != "" {
-		h.auditBlockedQuery(r, userID, req.DBConnectionID, req.SQL, blockReason, nil)
+		var blockedFor map[string]any
+		if agentReq != nil {
+			asker := agentReq.auditDetails(agentAccess{})
+			delete(asker, "requester_access") // no query ran, so nothing was decided about the asker
+			blockedFor = map[string]any{"agent": asker}
+		}
+		h.auditBlockedQuery(r, userID, req.DBConnectionID, req.SQL, blockReason, blockedFor)
 		jsonErr(w, http.StatusTooManyRequests, blockMessage)
 		return
 	}
@@ -414,14 +439,31 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hasAccess, err := h.userCanAccessConnection(r.Context(), userID, req.DBConnectionID)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "db scope check failed")
-		return
-	}
-	if !hasAccess {
-		jsonErr(w, http.StatusForbidden, "access to this connection is not allowed")
-		return
+	// An agent reaches a connection through its own DB scope (its public scope) or through the asker's.
+	var agentScope agentConnectionScope
+	if agentReq != nil {
+		agentScope, err = agentScopeFor(r.Context(), h.users, agentReq, conn.ID)
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "db scope check failed")
+			return
+		}
+		if !agentScope.any() {
+			asker := agentReq.auditDetails(agentAccess{})
+			delete(asker, "requester_access") // no table was checked, so nothing was decided about the asker
+			h.auditBlockedQuery(r, userID, conn.ID, req.SQL, "connection_scope", map[string]any{"agent": asker})
+			h.writeAgentConnectionRefusal(w, agentReq, conn)
+			return
+		}
+	} else {
+		hasAccess, scopeErr := h.userCanAccessConnection(r.Context(), userID, req.DBConnectionID)
+		if scopeErr != nil {
+			jsonErr(w, http.StatusInternalServerError, "db scope check failed")
+			return
+		}
+		if !hasAccess {
+			jsonErr(w, http.StatusForbidden, "access to this connection is not allowed")
+			return
+		}
 	}
 
 	// Redis takes a completely different path
@@ -430,6 +472,8 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 			DatabaseName: strings.TrimSpace(req.Database),
 			RedisDBIndex: req.RedisDBIndex,
 			Limit:        limit,
+			Agent:        agentReq,
+			AgentScope:   agentScope,
 		})
 		return
 	}
@@ -438,10 +482,25 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		DatabaseName: strings.TrimSpace(req.Database),
 		SchemaName:   queryContextSchemaName(conn, req.Schema),
 	}
-	if err := h.queryAccess.CheckSQL(r.Context(), userID, conn, req.SQL, queryaccess.CheckContext{
-		DatabaseName: queryCtx.DatabaseName,
-		SchemaName:   queryCtx.SchemaName,
-	}); err != nil {
+	checkCtx := queryaccess.CheckContext{DatabaseName: queryCtx.DatabaseName, SchemaName: queryCtx.SchemaName}
+	// An agent's query is decided from two accounts: its own rules (its public scope) or the asker's.
+	var agentAccessResult agentAccess
+	if agentReq != nil {
+		agentAccessResult, err = h.agentSQLAccess(r.Context(), agentReq, agentScope, conn, req.SQL, checkCtx)
+		if err == nil && len(agentAccessResult.Missing) > 0 {
+			h.auditBlockedQuery(r, userID, conn.ID, req.SQL, "query_access_policy", map[string]any{
+				"database": strings.TrimSpace(req.Database),
+				"schema":   queryCtx.SchemaName,
+				"missing":  agentAccessResult.Missing,
+				"agent":    agentReq.auditDetails(agentAccessResult),
+			})
+			h.writeAgentRefusal(w, agentReq, conn, agentAccessResult)
+			return
+		}
+	} else {
+		err = h.queryAccess.CheckSQL(r.Context(), userID, conn, req.SQL, checkCtx)
+	}
+	if err != nil {
 		if missingErr, ok := err.(*queryaccess.MissingAccessError); ok {
 			h.auditBlockedQuery(r, userID, conn.ID, req.SQL, "query_access_policy", map[string]any{
 				"database": strings.TrimSpace(req.Database),
@@ -509,12 +568,42 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "masking failed")
 		return
 	}
-	sensitiveOverrideActive, sensitiveColumnIndexes, err := h.masking.applyAnalyzedResult(r.Context(), resolvedConn, userID, result, decisions, sensitiveColumnIndexes)
+	// A person is unmasked by their own permission or approval. An agent never is on its own account: it
+	// shows what the asker may see (their permission or approval), and only when the answer goes to a
+	// private chat, because anything posted in a group is read by everyone in it.
+	maskAs := maskingSubject{UserID: userID, StandingPermission: true, Approvals: true}
+	if agentReq != nil {
+		asAsker := agentReq.unmaskAsRequester(agentScope, agentAccessResult)
+		maskAs = maskingSubject{UserID: agentReq.requesterID(), StandingPermission: asAsker, Approvals: asAsker}
+	}
+	sensitiveOverrideActive, sensitiveColumnIndexes, maskedColumns, err := h.masking.applyAnalyzedResultAs(r.Context(), resolvedConn, maskAs, result, decisions, sensitiveColumnIndexes)
 	if err != nil {
 		jsonErr(w, http.StatusUnprocessableEntity, "masking failed")
 		return
 	}
-	queryContextToken, err := newQueryContextToken(h.jwtSecret, userID, conn.ID, req.SQL, queryCtx.DatabaseName, queryCtx.SchemaName, buildSQLScopeAnalysisFromDecisions(conn.ID, decisions))
+	// Unmasked sensitive data is about to go to an agent, which will post it in a private chat. Record the
+	// hand-over and its recall deadline first: without a record, the data is not sent unmasked.
+	var disclosure *repository.AgentDisclosure
+	if agentReq != nil && agentReq.Requester != nil && len(decisions) > maskedColumns {
+		if h.disclosures != nil {
+			disclosure, err = h.disclosures.record(r.Context(), repository.AgentDisclosure{
+				AgentID: agentReq.Agent.ID, RequesterID: agentReq.Requester.ID, Kind: repository.AgentDisclosureQuery, DBConnectionID: &conn.ID,
+				SensitiveColumns: len(decisions) - maskedColumns, ChatID: agentReq.ChatID, MessageID: agentReq.MessageID,
+			})
+		}
+		if disclosure == nil {
+			slog.Error("record agent disclosure failed", "agent_id", agentReq.Agent.ID, "err", err)
+			jsonErr(w, http.StatusInternalServerError, "could not record the hand-over of sensitive data, so it was not sent; try again shortly")
+			return
+		}
+	}
+	// The token lets whoever ran this query request an export or sensitive access for it. When an agent ran
+	// it for someone, that request is made in the asker's name, so the token is theirs.
+	tokenUserID := userID
+	if agentReq != nil && agentReq.Requester != nil {
+		tokenUserID = agentReq.Requester.ID
+	}
+	queryContextToken, err := newQueryContextToken(h.jwtSecret, tokenUserID, conn.ID, req.SQL, queryCtx.DatabaseName, queryCtx.SchemaName, buildSQLScopeAnalysisFromDecisions(conn.ID, decisions))
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "create query context failed")
 		return
@@ -527,6 +616,26 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 	}
 	addAuditConnectionDetails(auditDetails, conn)
 	addAuditQueryContextDetails(auditDetails, queryCtx)
+	var agentPayload map[string]any
+	if agentReq != nil {
+		notices := h.accessNotices(agentReq, conn, agentAccessResult)
+		if notice, ok := h.maskingNotice(agentReq, agentScope, agentAccessResult, maskedColumns); ok {
+			notices = append(notices, notice)
+		}
+		if disclosure != nil {
+			notices = append(notices, agentDisclosureNotice(disclosure))
+		}
+		agentPayload = agentReq.payload(agentAccessResult, notices)
+		agentDetails := agentReq.auditDetails(agentAccessResult)
+		agentDetails["masked_sensitive_columns"] = maskedColumns
+		if disclosure != nil {
+			agentPayload["disclosure"] = agentDisclosurePayload(disclosure)
+			agentDetails["unmasked_sensitive_columns"] = disclosure.SensitiveColumns
+			agentDetails["disclosure_id"] = disclosure.ID
+			agentDetails["recall_due_at"] = disclosure.RecallDueAt.UTC().Format(time.RFC3339)
+		}
+		auditDetails["agent"] = agentDetails
+	}
 	h.audit.Log(r.Context(), repository.AuditEntry{
 		ActorID:      &userID,
 		ActorName:    middleware.UsernameFromCtx(r.Context()),
@@ -540,7 +649,7 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 	if h.artifacts != nil {
 		rowCount := len(result.Rows)
 		_, _ = h.artifacts.AddHistory(r.Context(), &model.QueryHistoryEntry{
-			UserID:           userID,
+			UserID:           tokenUserID, // the asker's history when an agent ran it for them
 			DBConnectionID:   req.DBConnectionID,
 			DBConnectionName: conn.Name,
 			DatabaseName:     optionalTrimmedString(req.Database),
@@ -552,7 +661,7 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	jsonOK(w, map[string]any{
+	response := map[string]any{
 		"columns":                   result.Columns,
 		"raw_columns":               result.RawColumns,
 		"rows":                      result.Rows,
@@ -561,7 +670,11 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		"sensitive_column_indexes":  sensitiveColumnIndexes,
 		"sensitive_override_active": sensitiveOverrideActive,
 		"query_context_token":       queryContextToken,
-	})
+	}
+	if agentPayload != nil {
+		response["agent_request"] = agentPayload
+	}
+	jsonOK(w, response)
 }
 
 func (h *QueryHandler) readonlyCancelDBOpener(conn *model.DBConnection) sqlCancelDBOpener {
@@ -1963,7 +2076,24 @@ func (h *QueryHandler) executeRedis(w http.ResponseWriter, r *http.Request, conn
 		dbIndex = *queryCtx.RedisDBIndex
 	}
 	userID := middleware.UserIDFromCtx(r.Context())
-	if err := h.queryAccess.CheckRedis(r.Context(), userID, conn, dbIndex, cmd, args); err != nil {
+	agentReq := queryCtx.Agent
+	var agentAccessResult agentAccess
+	if agentReq != nil {
+		agentAccessResult, err = h.agentRedisAccess(r.Context(), agentReq, queryCtx.AgentScope, conn, dbIndex, cmd, args)
+		if err == nil && len(agentAccessResult.Missing) > 0 {
+			h.auditBlockedQuery(r, userID, conn.ID, cmdLine, "query_access_policy", map[string]any{
+				"database":       strconv.Itoa(dbIndex),
+				"redis_db_index": dbIndex,
+				"missing":        agentAccessResult.Missing,
+				"agent":          agentReq.auditDetails(agentAccessResult),
+			})
+			h.writeAgentRefusal(w, agentReq, conn, agentAccessResult)
+			return
+		}
+	} else {
+		err = h.queryAccess.CheckRedis(r.Context(), userID, conn, dbIndex, cmd, args)
+	}
+	if err != nil {
 		if missingErr, ok := err.(*queryaccess.MissingAccessError); ok {
 			h.auditBlockedQuery(r, userID, conn.ID, cmdLine, "query_access_policy", map[string]any{
 				"database":       strconv.Itoa(dbIndex),
@@ -2055,6 +2185,11 @@ func (h *QueryHandler) executeRedis(w http.ResponseWriter, r *http.Request, conn
 	}
 	addAuditConnectionDetails(auditDetails, conn)
 	auditDetails["redis_db_index"] = dbIndex
+	var agentPayload map[string]any
+	if agentReq != nil {
+		agentPayload = agentReq.payload(agentAccessResult, h.accessNotices(agentReq, conn, agentAccessResult))
+		auditDetails["agent"] = agentReq.auditDetails(agentAccessResult)
+	}
 	h.audit.Log(r.Context(), repository.AuditEntry{
 		ActorID:      &userID,
 		ActorName:    middleware.UsernameFromCtx(r.Context()),
@@ -2067,8 +2202,12 @@ func (h *QueryHandler) executeRedis(w http.ResponseWriter, r *http.Request, conn
 
 	if h.artifacts != nil {
 		rowCount := len(result.Rows)
+		historyUserID := userID
+		if agentReq != nil && agentReq.Requester != nil {
+			historyUserID = agentReq.Requester.ID // the asker's history when an agent ran it for them
+		}
 		_, _ = h.artifacts.AddHistory(r.Context(), &model.QueryHistoryEntry{
-			UserID:           userID,
+			UserID:           historyUserID,
 			DBConnectionID:   conn.ID,
 			DBConnectionName: conn.Name,
 			RedisDBIndex:     &dbIndex,
@@ -2078,12 +2217,16 @@ func (h *QueryHandler) executeRedis(w http.ResponseWriter, r *http.Request, conn
 		})
 	}
 
-	jsonOK(w, map[string]any{
+	response := map[string]any{
 		"columns":     result.Columns,
 		"rows":        result.Rows,
 		"row_count":   len(result.Rows),
 		"duration_ms": durationMs,
-	})
+	}
+	if agentPayload != nil {
+		response["agent_request"] = agentPayload
+	}
+	jsonOK(w, response)
 }
 
 func redisCommandArgsChanged(original, command string, args []string) bool {

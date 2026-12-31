@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,6 +98,9 @@ func (r *DBConnectionRepo) Create(ctx context.Context, c *model.DBConnection, pl
 	id, _ := res.LastInsertId()
 
 	if err := r.replaceCredentialsTx(ctx, tx, uint64(id), credentials); err != nil {
+		return nil, err
+	}
+	if err := includeNewDBConnectionInScans(ctx, tx, uint64(id), c.DBType); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -207,7 +211,7 @@ func (r *DBConnectionRepo) Delete(ctx context.Context, id uint64, deletedBy uint
 }
 
 func cleanupDBConnectionReferences(ctx context.Context, tx *sqlx.Tx, connectionID uint64) error {
-	if err := removeDBConnectionFromObjectScanSettings(ctx, tx, connectionID); err != nil {
+	if err := removeDBConnectionFromScanSettings(ctx, tx, connectionID); err != nil {
 		return err
 	}
 
@@ -241,37 +245,65 @@ func cleanupDBConnectionReferences(ctx context.Context, tx *sqlx.Tx, connectionI
 	return nil
 }
 
-func removeDBConnectionFromObjectScanSettings(ctx context.Context, tx *sqlx.Tx, connectionID uint64) error {
-	var raw string
-	err := tx.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ?`, settingDBMetadataObjectConnectionIDs)
-	if errors.Is(err, sql.ErrNoRows) {
+// includeNewDBConnectionInScans adds a new connection to the object and account scans. The scans only cover
+// the connections listed in Settings, so a connection nobody remembered to tick there was never scanned.
+// It can still be unticked afterwards: only creation adds it. Both scans read MySQL and PostgreSQL only.
+func includeNewDBConnectionInScans(ctx context.Context, tx *sqlx.Tx, connectionID uint64, dbType string) error {
+	switch strings.ToLower(strings.TrimSpace(dbType)) {
+	case "mysql", "postgres", "postgresql":
+	default:
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("load object scan connection setting: %w", err)
-	}
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-
-	var items []uint64
-	if err := json.Unmarshal([]byte(raw), &items); err != nil {
-		return fmt.Errorf("decode object scan connection setting: %w", err)
-	}
-	next := make([]uint64, 0, len(items))
-	removed := false
-	for _, item := range items {
-		if item == connectionID {
-			removed = true
+	for _, key := range []string{settingDBMetadataObjectConnectionIDs, settingDBMetadataAccountConnectionIDs} {
+		var raw string
+		// Locked, so two connections created at the same time do not each write a list without the other.
+		err := tx.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ? FOR UPDATE`, key)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("load scan connection setting %s: %w", key, err)
+		}
+		items := []uint64{}
+		if strings.TrimSpace(raw) != "" {
+			if err := json.Unmarshal([]byte(raw), &items); err != nil {
+				return fmt.Errorf("decode scan connection setting %s: %w", key, err)
+			}
+		}
+		if slices.Contains(items, connectionID) {
 			continue
 		}
-		next = append(next, item)
+		if err := upsertUint64List(ctx, tx, key, append(items, connectionID)); err != nil {
+			return fmt.Errorf("update scan connection setting %s: %w", key, err)
+		}
 	}
-	if !removed {
-		return nil
-	}
-	if err := upsertUint64List(ctx, tx, settingDBMetadataObjectConnectionIDs, next); err != nil {
-		return fmt.Errorf("update object scan connection setting: %w", err)
+	return nil
+}
+
+// removeDBConnectionFromScanSettings takes a deleted connection out of both scan lists. Settings refuses to
+// save a list that names a connection which no longer exists, so one left behind would block every later save.
+func removeDBConnectionFromScanSettings(ctx context.Context, tx *sqlx.Tx, connectionID uint64) error {
+	for _, key := range []string{settingDBMetadataObjectConnectionIDs, settingDBMetadataAccountConnectionIDs} {
+		var raw string
+		err := tx.GetContext(ctx, &raw, `SELECT value FROM platform_settings WHERE key_name = ?`, key)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("load scan connection setting %s: %w", key, err)
+		}
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+
+		var items []uint64
+		if err := json.Unmarshal([]byte(raw), &items); err != nil {
+			return fmt.Errorf("decode scan connection setting %s: %w", key, err)
+		}
+		if !slices.Contains(items, connectionID) {
+			continue
+		}
+		next := slices.DeleteFunc(items, func(item uint64) bool { return item == connectionID })
+		if err := upsertUint64List(ctx, tx, key, next); err != nil {
+			return fmt.Errorf("update scan connection setting %s: %w", key, err)
+		}
 	}
 	return nil
 }

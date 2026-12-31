@@ -129,6 +129,128 @@ func (s *Service) CheckRedis(ctx context.Context, userID uint64, conn *model.DBC
 	return nil
 }
 
+// Decision is what one account's rules say about one object.
+type Decision int
+
+const (
+	// DecisionNone: no rule matches. On its own this means no access.
+	DecisionNone Decision = iota
+	DecisionAllow
+	// DecisionDeny: a deny rule matches. It wins over every allow rule.
+	DecisionDeny
+)
+
+// Subject is an account whose rules are consulted. The two switches exist for queries an agent makes on
+// someone's behalf, where nothing may be granted by a blanket privilege:
+//   - IgnoreAllPermissions: "all permissions" normally skips the rules altogether; here the rules still decide.
+//   - DirectRulesOnly: only rules granted to the account itself count, not those of its auth groups.
+type Subject struct {
+	UserID               uint64
+	IgnoreAllPermissions bool
+	DirectRulesOnly      bool
+}
+
+func (s *Service) rulesFor(ctx context.Context, subject Subject, conn *model.DBConnection) (rules []model.QueryAccessRule, allowAll bool, err error) {
+	if s.users != nil && !subject.IgnoreAllPermissions {
+		hasAllPermissions, err := s.users.HasAllPermissions(ctx, subject.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+		if hasAllPermissions {
+			return nil, true, nil
+		}
+	}
+	authGroupIDs := []uint64{}
+	if s.users != nil && !subject.DirectRulesOnly {
+		authGroupIDs, err = s.users.GetEffectiveAuthGroupIDs(ctx, subject.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	rules, err = s.repo.ListActiveRules(ctx, subject.UserID, authGroupIDs, conn.ID)
+	return rules, false, err
+}
+
+// AllRules returns every active rule that applies to subject, on any connection. allowAll means the subject
+// has all permissions and that privilege is not being ignored: it needs no rules.
+func (s *Service) AllRules(ctx context.Context, subject Subject) (rules []model.QueryAccessRule, allowAll bool, err error) {
+	if s.users != nil && !subject.IgnoreAllPermissions {
+		hasAllPermissions, err := s.users.HasAllPermissions(ctx, subject.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+		if hasAllPermissions {
+			return nil, true, nil
+		}
+	}
+	authGroupIDs := []uint64{}
+	if s.users != nil && !subject.DirectRulesOnly {
+		authGroupIDs, err = s.users.GetEffectiveAuthGroupIDs(ctx, subject.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	rules, err = s.repo.ListAllActiveRulesForSubjects(ctx, subject.UserID, authGroupIDs)
+	return rules, false, err
+}
+
+// DecideSQL returns the tables a statement reads and, for each, what the subject's rules say.
+func (s *Service) DecideSQL(ctx context.Context, subject Subject, conn *model.DBConnection, sqlText string, checkCtx CheckContext) ([]ObjectRef, []Decision, error) {
+	if s == nil || s.repo == nil || conn == nil {
+		return nil, nil, nil
+	}
+	refs, err := ExtractObjectRefs(conn, sqlText, checkCtx)
+	if err != nil || len(refs) == 0 {
+		return nil, nil, err
+	}
+	decisions, err := s.decide(ctx, subject, conn, refs)
+	return refs, decisions, err
+}
+
+// DecideRedis is DecideSQL for one Redis command: the database index and the key it reads.
+func (s *Service) DecideRedis(ctx context.Context, subject Subject, conn *model.DBConnection, dbIndex int, command string, args []string) ([]ObjectRef, []Decision, error) {
+	if s == nil || s.repo == nil || conn == nil {
+		return nil, nil, nil
+	}
+	refs := []ObjectRef{{ConnectionID: conn.ID, DatabaseName: strconv.Itoa(dbIndex), TableName: redisQueryAccessKey(command, args)}}
+	decisions, err := s.decide(ctx, subject, conn, refs)
+	return refs, decisions, err
+}
+
+func (s *Service) decide(ctx context.Context, subject Subject, conn *model.DBConnection, refs []ObjectRef) ([]Decision, error) {
+	decisions := make([]Decision, len(refs))
+	if subject.UserID == 0 {
+		return decisions, nil
+	}
+	rules, allowAll, err := s.rulesFor(ctx, subject, conn)
+	if err != nil {
+		return nil, err
+	}
+	for i, ref := range refs {
+		switch {
+		case allowAll:
+			decisions[i] = DecisionAllow
+		default:
+			decisions[i] = decideByRules(ref, rules)
+		}
+	}
+	return decisions, nil
+}
+
+func decideByRules(ref ObjectRef, rules []model.QueryAccessRule) Decision {
+	decision := DecisionNone
+	for _, rule := range rules {
+		if !matchesRule(ref, rule) {
+			continue
+		}
+		if rule.Effect == model.QueryAccessEffectDeny {
+			return DecisionDeny
+		}
+		decision = DecisionAllow
+	}
+	return decision
+}
+
 func isAllowedByRules(ref ObjectRef, rules []model.QueryAccessRule) bool {
 	allowed := false
 	for _, rule := range rules {

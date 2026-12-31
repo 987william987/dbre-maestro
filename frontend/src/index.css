@@ -15,15 +15,16 @@
   --editor-code-text:24 24 27;
   --text:          24 24 27;
   --text-secondary:82 82 91;
-  --text-muted:    113 113 122;
-  --faint:         161 161 170;
+  --text-muted:    104 104 113;
+  --faint:         140 140 149;
   --brand:         24 24 27;
+  --brand-fg:      255 255 255;
   --accent:        24 24 27;
   --accent-soft:   244 244 245;
-  --success:       22 163 74;
+  --success:       19 116 56;
   --success-soft:  240 253 244;
-  --warning:       217 119 6;
-  --danger:        220 38 38;
+  --warning:       166 75 8;
+  --danger:        185 28 28;
   --border:        228 228 231;
   --border-strong: 212 212 216;
   --chart-ddl:     24 24 27;
@@ -108,8 +109,9 @@
   --text:          244 244 245;
   --text-secondary:212 212 216;
   --text-muted:    161 161 170;
-  --faint:         113 113 122;
-  --brand:         63 63 70;
+  --faint:         130 130 139;
+  --brand:         244 244 245;
+  --brand-fg:      24 24 27;
   --accent:        228 228 231;
   --accent-soft:   39 39 42;
   --success:       74 222 128;
@@ -130,6 +132,7 @@
 }
 
 .dark[data-theme='ocean'] {
+  --brand-fg:      255 255 255;
   --panel-soft:    12 40 55;
   --sidebar:       10 22 30;
   --brand:         3 105 161;
@@ -143,6 +146,7 @@
 }
 
 .dark[data-theme='forest'] {
+  --brand-fg:      255 255 255;
   --panel-soft:    18 48 31;
   --sidebar:       11 25 17;
   --brand:         21 128 61;
@@ -156,6 +160,7 @@
 }
 
 .dark[data-theme='amber'] {
+  --brand-fg:      255 255 255;
   --panel-soft:    55 35 20;
   --sidebar:       27 19 13;
   --brand:         154 52 18;
@@ -169,6 +174,7 @@
 }
 
 .dark[data-theme='amethyst'] {
+  --brand-fg:      255 255 255;
   --panel-soft:    43 31 65;
   --sidebar:       22 16 31;
   --brand:         109 40 217;
@@ -350,7 +356,97 @@ a {
   }
 }
 
+/* ---- Motion ----------------------------------------------------------------------------------------
+   Things that appear do so with a short entrance instead of popping in. Entrance only: these elements are
+   unmounted when closed, so there is no exit animation. `translate` and `scale` are used rather than
+   `transform` so the animation never fights a Tailwind transform used for positioning. */
+.motion-pop {
+  animation: motion-pop 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: top;
+}
+
+.motion-overlay {
+  animation: motion-fade 160ms ease-out;
+}
+
+/* A panel docked to the right slides in; a centred dialog scales up. */
+.motion-overlay.justify-end > * {
+  animation: motion-drawer 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.motion-overlay.justify-center > * {
+  animation: motion-dialog 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.motion-toast {
+  animation: motion-toast 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes motion-fade {
+  from { opacity: 0; }
+}
+
+@keyframes motion-pop {
+  from { opacity: 0; translate: 0 -4px; scale: 0.98; }
+}
+
+@keyframes motion-drawer {
+  from { opacity: 0; translate: 24px 0; }
+}
+
+@keyframes motion-dialog {
+  from { opacity: 0; translate: 0 8px; scale: 0.97; }
+}
+
+@keyframes motion-toast {
+  from { opacity: 0; translate: 0 -8px; }
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: rgb(var(--border));
+  }
+
+  /* Fields and rows change colour over 150ms instead of snapping. In the base layer, so any transition
+     utility on an element still wins. */
+  input,
+  textarea,
+  select,
+  button,
+  a,
+  tbody tr {
+    transition-property: color, background-color, border-color, box-shadow;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* Thin, quiet scrollbars in place of the platform's wide ones. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--border-strong)) transparent;
+  }
+}
+
+
 @media (prefers-reduced-motion: reduce) {
+  .motion-pop,
+  .motion-overlay,
+  .motion-overlay > *,
+  .motion-toast {
+    animation: none;
+  }
+
+  input,
+  textarea,
+  select,
+  button,
+  a,
+  tbody tr {
+    transition: none;
+  }
+
   .attention-pulse {
     animation: none;
     box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);

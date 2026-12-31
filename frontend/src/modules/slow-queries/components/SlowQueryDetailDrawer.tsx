@@ -85,7 +85,7 @@ export function SlowQueryDetailDrawer({ hash, timeWindow, canWrite, onClose, onS
   }, [onClose])
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="motion-overlay fixed inset-0 z-[110] flex justify-end bg-slate-950/28 px-3 py-3 sm:px-4 sm:py-4" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <div role="dialog" aria-modal="true" aria-labelledby="slow-query-drawer-title" className="flex h-full w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[0_22px_60px_rgba(15,23,42,0.18)]">
         <div className="flex items-start justify-between gap-3 border-b border-border/80 px-5 py-4">
           <div className="min-w-0">
@@ -127,7 +127,7 @@ function SQLBlock({ label, value }: { label: string; value: string }) {
     <section className="grid gap-2">
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-[12px] font-semibold text-ink">{label}</h4>
-        <button type="button" onClick={() => void copy()} aria-label={t('slowQueriesPage.detail.copy', { label })} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 text-[11px] font-semibold text-ink transition hover:bg-page">
+        <button type="button" onClick={() => void copy()} aria-label={t('slowQueriesPage.detail.copy', { label })} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 text-[11px] font-medium text-ink transition hover:bg-page">
           <Copy className="h-3.5 w-3.5" />{t('slowQueriesPage.detail.copyShort')}
         </button>
       </div>
@@ -239,7 +239,7 @@ function GovernanceForm({ detail, canWrite, onSaved }: { detail: SlowQueryPatter
       </label>
       {canWrite ? (
         <div className="flex justify-end">
-          <button type="submit" disabled={saving} className="h-10 rounded-lg bg-brand px-4 text-[12px] font-semibold text-white transition hover:bg-brand/90 disabled:opacity-50">
+          <button type="submit" disabled={saving} className="h-10 rounded-lg bg-brand px-4 text-[12px] font-medium text-brand-fg transition hover:bg-brand/90 disabled:opacity-50">
             {saving ? t('slowQueriesPage.form.saving') : t('slowQueriesPage.form.save')}
           </button>
         </div>

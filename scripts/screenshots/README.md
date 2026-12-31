@@ -26,6 +26,7 @@ cd scripts/screenshots
 docker compose -f compose.yml up -d --build && python3 seed.py
 node capture.mjs slow-queries          # 兩個語系
 node capture.mjs slow-queries zh-TW    # 只拍一個語系
+node capture.mjs 03-,04-,10-           # 一次重拍幾張（用逗號分隔）
 docker compose -f compose.yml down -v
 ```
 

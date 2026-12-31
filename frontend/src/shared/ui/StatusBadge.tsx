@@ -17,6 +17,25 @@ const STATUS_STYLES: Record<TicketStatus, string> = {
   needs_admin_attention: 'border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300',
 }
 
+// A change plan's own status (and its stages') is shown beside ticket statuses, in the same lists. The two
+// used different greens and reds, each page with its own copy of the colours, so "Completed" on a ticket and
+// on a change plan looked like different states. One palette: a plan status takes the colours of the ticket
+// status that means the same thing.
+const CHANGE_PLAN_STATUS_AS_TICKET: Record<string, TicketStatus> = {
+  completed: 'completed',
+  failed: 'failed',
+  rejected: 'rejected',
+  stopped: 'stopped',
+  interrupted: 'interrupted',
+  needs_admin_attention: 'needs_admin_attention',
+  active: 'pending_execution',
+}
+
+/** Colours for a change plan (or stage) status label: the ticket palette, neutral for anything unknown. */
+export function changePlanStatusClass(status: string) {
+  return STATUS_STYLES[CHANGE_PLAN_STATUS_AS_TICKET[status] ?? 'withdrawn']
+}
+
 const STATUS_LABEL_KEYS = {
   pending_review: 'common.ticketStatus.pendingReview',
   approved: 'common.ticketStatus.approved',

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { reviewIssueLine, type ReviewIssue } from '@/shared/review/reviewIssues'
 
@@ -74,9 +75,11 @@ export function ReviewMessages({ value, issues, empty = '—' }: ReviewMessagesP
   }
 
   const canToggle = expanded || hasHiddenLines || lineTruncated
+  const hiddenLines = lines.length - COLLAPSED_LINE_LIMIT
   return (
-    <div className="w-[400px] max-w-full min-w-0">
-      <div ref={listRef} className={`text-[13px] leading-6 ${expanded ? 'max-h-80 overflow-auto' : ''}`}>
+    // The control sits beside the first line instead of on a line of its own, which made every row taller.
+    <div className="flex w-[400px] max-w-full min-w-0 items-start gap-1">
+      <div ref={listRef} className={`min-w-0 flex-1 text-[13px] leading-6 ${expanded ? 'max-h-80 overflow-auto' : ''}`}>
         {visibleLines.map((line, index) => (
           <span
             key={`${line}-${index}`}
@@ -91,11 +94,13 @@ export function ReviewMessages({ value, issues, empty = '—' }: ReviewMessagesP
         <button
           type="button"
           onClick={() => setExpanded((current) => !current)}
-          className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-primary"
+          className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-0.5 text-[11px] font-medium text-muted transition hover:text-ink focus:outline-none focus:ring-2 focus:ring-primary/20"
           aria-expanded={expanded}
           aria-label={t(expanded ? 'reviewMessages.collapseAria' : 'reviewMessages.expandAria')}
         >
-          {expanded ? t('reviewMessages.collapse') : hasHiddenLines ? t('reviewMessages.expandMore', { hidden: lines.length - COLLAPSED_LINE_LIMIT }) : t('reviewMessages.expand')}
+          {/* How many lines are not shown, when whole lines are hidden and not just a cut-off one. */}
+          {!expanded && hasHiddenLines ? <span>+{hiddenLines}</span> : null}
+          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
         </button>
       ) : null}
     </div>

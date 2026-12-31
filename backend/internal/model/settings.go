@@ -96,13 +96,19 @@ type PlatformSettings struct {
 	// EnvLockedFields lists the settings an environment variable sets (by their JSON name). Those take
 	// precedence over the page, are shown with the environment's value and cannot be changed here. Response
 	// only, never stored.
-	EnvLockedFields                       []string `json:"env_locked_fields,omitempty"`
-	SQLEditorAppTimeoutSeconds            int      `json:"sql_editor_app_timeout_seconds"`
-	SQLEditorAdminAppTimeoutSeconds       int      `json:"sql_editor_admin_app_timeout_seconds"`
-	SQLEditorMySQLMaxExecutionTimeMs      int      `json:"sql_editor_mysql_max_execution_time_ms"`
-	SQLEditorPostgresStatementTimeoutMs   int      `json:"sql_editor_postgres_statement_timeout_ms"`
-	SQLEditorMaxConcurrentQueriesPerUser  int      `json:"sql_editor_max_concurrent_queries_per_user"`
-	SQLEditorQueriesPerMinutePerUser      int      `json:"sql_editor_queries_per_minute_per_user"`
+	EnvLockedFields                      []string `json:"env_locked_fields,omitempty"`
+	SQLEditorAppTimeoutSeconds           int      `json:"sql_editor_app_timeout_seconds"`
+	SQLEditorAdminAppTimeoutSeconds      int      `json:"sql_editor_admin_app_timeout_seconds"`
+	SQLEditorMySQLMaxExecutionTimeMs     int      `json:"sql_editor_mysql_max_execution_time_ms"`
+	SQLEditorPostgresStatementTimeoutMs  int      `json:"sql_editor_postgres_statement_timeout_ms"`
+	SQLEditorMaxConcurrentQueriesPerUser int      `json:"sql_editor_max_concurrent_queries_per_user"`
+	SQLEditorQueriesPerMinutePerUser     int      `json:"sql_editor_queries_per_minute_per_user"`
+	// The same two limits for agent accounts. An agent's limit is shared by everyone asking through it.
+	SQLEditorMaxConcurrentQueriesPerAgent int `json:"sql_editor_max_concurrent_queries_per_agent"`
+	// How long unmasked sensitive data an agent passed on in a private chat may stay there before the agent
+	// has to recall its message.
+	AgentUnmaskedRetentionMinutes         int      `json:"agent_unmasked_retention_minutes"`
+	SQLEditorQueriesPerMinutePerAgent     int      `json:"sql_editor_queries_per_minute_per_agent"`
 	SQLExportAppTimeoutSeconds            int      `json:"sql_export_app_timeout_seconds"`
 	SQLExportMySQLMaxExecutionTimeMs      int      `json:"sql_export_mysql_max_execution_time_ms"`
 	SQLExportPostgresStatementTimeoutMs   int      `json:"sql_export_postgres_statement_timeout_ms"`
