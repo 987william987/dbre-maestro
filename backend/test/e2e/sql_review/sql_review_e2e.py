@@ -1060,6 +1060,9 @@ def group_f():
             call("POST", f"/users/query-access-rules/{rule['id']}/revoke")
     grant = lambda subject, table: call("POST", "/users/query-access-rules", {"subject_type": "user", "subject_id": subject, "effect": "allow", "connection_id": connection_id,
                                                                               "database_pattern": DB, "table_pattern": table, "duration_minutes": 60})
+    # 這一段會用 agent 帳號連續查很多次；先把 agent 的每分鐘上限調高，最後還原，避免案例之間互相限流。
+    agent_limits_before = call("GET", "/settings")[1] or {}
+    call("PATCH", "/settings", dict(agent_limits_before, sql_editor_queries_per_minute_per_agent=500, sql_editor_max_concurrent_queries_per_agent=20))
     gs, gb = grant(asker_id, "t_small")
     ls_, lb_ = call_as(None, "POST", "/auth/login", {"username": agent_name, "password": reviewer_password})
     agent_token = (lb_ or {}).get("access_token") if ls_ == 200 else None
@@ -1098,9 +1101,8 @@ def group_f():
     s6, b6 = call("POST", "/query", {"db_connection_id": connection_id, "database": DB, "sql": "SELECT id FROM t_order LIMIT 1"}, headers=as_asker)
     check("G7 一般使用者帶提問者標頭：不採用，照自己的權限查", [] if s6 == 200 and isinstance(b6, dict) and "agent_request" not in b6 else [f"HTTP {s6} {str(b6)[:200]}"])
 
-    # G9：透過 agent 查到的敏感欄位一律遮罩，除非提問者本人有生效中的臨時查看核准，而且是私聊。提問者的常設
-    # 權限（global.sensitive）自己登入平台時有效，透過 agent 時不生效：否則只要讓 agent 說「我是某位管理員」
-    # 就拿得到未遮罩的資料。規則用一個只出現在查詢別名的欄位名稱，不影響其他資料。
+    # G9：透過 agent 看到的敏感欄位，就是提問者自己看得到的，而且只在私聊。群聊一律遮罩（群裡所有人都看得到）；
+    # 經由公共範圍查到的也一律遮罩（那是給任何人問的）。規則用一個只出現在查詢別名的欄位名稱，不影響其他資料。
     secret = "zz_e2e_agent_secret"
     for rule in (call("GET", "/masking-rules")[1] or {}).get("rules", []):
         if rule.get("column_name") == secret:
@@ -1110,30 +1112,39 @@ def group_f():
     as_ls, as_lb = call_as(None, "POST", "/auth/login", {"username": asker_name, "password": reviewer_password})
     asker_token = (as_lb or {}).get("access_token") if as_ls == 200 else None
     masked_sql = f"SELECT id, v AS {secret} FROM t_small ORDER BY id LIMIT 1"
-    ds_, db_ = call_as(asker_token, "POST", "/query", {"db_connection_id": connection_id, "database": DB, "sql": masked_sql})
     private = dict(as_asker, **{"X-Maestro-Chat-Type": "p2p"})
-    p_s, p_b = ask(masked_sql, private)
-    g_s, g_b = ask(masked_sql, as_asker)
+    ds_, db_ = call_as(asker_token, "POST", "/query", {"db_connection_id": connection_id, "database": DB, "sql": masked_sql})
+    p_s, p_b = ask(masked_sql, private)                     # 私聊、提問者自己的權限、他看得到原值
+    g_s, g_b = ask(masked_sql, as_asker)                    # 群聊
+    pub_s, pub_b = ask(f"SELECT id AS {secret} FROM t_part LIMIT 1", private)   # t_part 只在公共範圍
     call("PATCH", f"/users/{asker_id}", {"direct_permissions": []})
+    n_s, n_b = ask(masked_sql, private)                     # 私聊，但提問者自己看不到原值
     if isinstance(mb, dict) and mb.get("id"):
         call("DELETE", f"/masking-rules/{mb['id']}")
     value = lambda body: (body.get("rows") or [[None, None]])[0][1] if isinstance(body, dict) else None
-    ok = (ms in (200, 201) and ds_ == 200 and value(db_) == "1" and db_.get("sensitive_override_active") is True
-          and p_s == 200 and value(p_b) == "****" and "sensitive_masked_requester_no_access" in codes(p_b)
-          and g_s == 200 and value(g_b) == "****" and "sensitive_masked_not_private" in codes(g_b))
-    check("G9 透過 agent 敏感欄位維持遮罩：提問者的常設權限不生效，群聊另外提示不可在群裡發送",
-          [] if ok else [f"rule HTTP {ms}; asker direct HTTP {ds_} value={value(db_)}; private HTTP {p_s} value={value(p_b)} codes={codes(p_b)}; group HTTP {g_s} value={value(g_b)} codes={codes(g_b)}"])
+    sensitive = lambda body: [c for c in codes(body) if c.startswith("sensitive_")]
+    ok = (ms in (200, 201) and ds_ == 200 and value(db_) == "1"
+          and p_s == 200 and value(p_b) == "1" and sensitive(p_b) == []
+          and g_s == 200 and value(g_b) == "****" and sensitive(g_b) == ["sensitive_masked_not_private"]
+          and pub_s == 200 and sensitive(pub_b) == ["sensitive_masked_public_scope"]
+          and n_s == 200 and value(n_b) == "****" and sensitive(n_b) == ["sensitive_masked_requester_no_access"])
+    check("G9 敏感欄位：私聊且提問者自己看得到才給原值；群聊、公共範圍、提問者自己看不到時都遮罩並說明原因",
+          [] if ok else [f"rule HTTP {ms}; direct HTTP {ds_} {value(db_)}; private HTTP {p_s} {value(p_b)} {sensitive(p_b)}; group HTTP {g_s} {value(g_b)} {sensitive(g_b)}; "
+                         f"public HTTP {pub_s} {sensitive(pub_b)} {str(pub_b)[:120]}; no-access HTTP {n_s} {value(n_b)} {sensitive(n_b)}"])
 
     # 稽核要能回答「哪個 agent、替誰、在哪個對話、提問者自己有沒有權限」。
     # 用提問者的名字搜尋操作人，要找得到 agent 替他做的查詢：紀錄是記在 agent 名下的。
-    logs = (call("GET", f"/audit-logs?action_type=query_execute&actor_name={asker_name}&limit=20")[1] or {})
+    logs = (call("GET", f"/audit-logs?action_type=query_execute&actor_name={asker_name}&limit=50")[1] or {})
     entries = logs.get("logs") or []
-    found = next((e for e in entries if e.get("actor_name") == agent_name and "t_small" in json.dumps(e.get("details", ""))), None)
-    details = found.get("details") if found else None
-    if isinstance(details, str):
-        try: details = json.loads(details)
-        except ValueError: details = {}
-    agent_audit = (details or {}).get("agent") or {}
+    def audit_agent(entry):
+        details = entry.get("details")
+        if isinstance(details, str):
+            try: details = json.loads(details)
+            except ValueError: details = {}
+        return (details or {}).get("agent") or {}
+    # 這個提問者在群聊問過 t_small（G2），之後還有幾筆私聊的查詢；取群聊那一筆來核對。
+    found = next((e for e in entries if e.get("actor_name") == agent_name and "t_small" in json.dumps(e.get("details", "")) and audit_agent(e).get("chat_type") == "group"), None)
+    agent_audit = audit_agent(found) if found else {}
     check("G8 稽核記下替誰查、對話類型、訊息編號與提問者是否有權限，並可用提問者的名字找到",
           [] if agent_audit.get("requester_name") == asker_name and agent_audit.get("chat_type") == "group" and agent_audit.get("message_id") == "om_e2e" and agent_audit.get("requester_access") is True
           else [f"entries={len(entries)} found={bool(found)} agent={agent_audit}"])
@@ -1189,6 +1200,74 @@ def group_f():
           and us == 200 and rs2 == 200 and all(restored.get(k) == original.get(k) for k in agent_keys))
     check("G12 agent 的查詢上限可單獨設定：調低後 agent 被限流並說明是共用的上限，一般使用者不受影響，舊版存檔保留原值",
           [] if ok else [f"fields={has_fields} patch HTTP {ps1} {str(pb1)[:120]}; without HTTP {ps2} {str(pb2)[:120]} kept={kept}; agent HTTP {rs} {str(rb)[:160]}; user HTTP {us} {str(ub)[:100]}; restore HTTP {rs2} {str(rb2)[:120]}"])
+
+    # G13：連線可以經由 agent 的公共範圍，也可以經由提問者自己的範圍。agent 帳號不需要掛著所有人會用到的連線：
+    # 把 agent 的連線範圍拿掉後，提問者自己有的表照樣查得到；公共範圍的表（t_part）則因為 agent 碰不到這條連線而失效。
+    call("PATCH", f"/users/{agent_id}", {"direct_db_connection_ids": []})
+    own_s, own_b = ask("SELECT id FROM t_small LIMIT 1", as_asker)
+    lost_s, lost_b = ask("SELECT id FROM t_part LIMIT 1", as_asker)
+    none_s, none_b = ask("SELECT id FROM t_small LIMIT 1")
+    listed_for = lambda headers: [c.get("id") for c in ((call_as(agent_token, "GET", "/query/connections", headers=headers)[1] or {}).get("connections") or [])]
+    with_asker, without_asker = listed_for(as_asker), listed_for(None)
+    meta_s, _ = call_as(agent_token, "GET", f"/db-connections/{connection_id}/metadata?database={DB}", headers=as_asker)
+    meta_none_s, _ = call_as(agent_token, "GET", f"/db-connections/{connection_id}/metadata?database={DB}")
+    call("PATCH", f"/users/{agent_id}", {"direct_db_connection_ids": [connection_id]})
+    ok = (own_s == 200 and agent_part(own_b).get("requester_has_access") is True
+          and lost_s == 403 and isinstance(lost_b, dict) and lost_b.get("code") == "agent_query_access_missing"
+          and none_s == 403 and isinstance(none_b, dict) and none_b.get("code") == "agent_connection_not_in_scope" and "does not say who is asking" in none_b.get("error", "")
+          and connection_id in with_asker and connection_id not in without_asker
+          and meta_s == 200 and meta_none_s == 403)
+    check("G13 agent 帳號沒有連線範圍時：提問者自己有的連線照樣能查、能列出、能看表；沒有提問者或只靠公共範圍則不行",
+          [] if ok else [f"own HTTP {own_s} {str(own_b)[:140]}; public HTTP {lost_s} {str(lost_b)[:120]}; none HTTP {none_s} {str(none_b)[:160]}; "
+                         f"listed with={connection_id in with_asker} without={connection_id in without_asker}; metadata HTTP {meta_s}/{meta_none_s}"])
+
+    # G14：agent 帳號只能做白名單裡的事（查詢、列出連線與資料表、提交並追蹤工單），其餘一律拒絕並說明。
+    # 白名單放在所有需要登入的 API 都會經過的檢查點，之後新增的 API 預設也是拒絕；一般使用者不受影響。
+    refused = {
+        "使用者管理": call_as(agent_token, "GET", "/users"),
+        "設定": call_as(agent_token, "GET", "/settings"),
+        "稽核日誌": call_as(agent_token, "GET", "/audit-logs"),
+        "審批工單": call_as(agent_token, "POST", "/tickets/999999/approve", {}),
+        "執行工單": call_as(agent_token, "POST", "/tickets/999999/execute", {}),
+        "Redis 指令工單": call_as(agent_token, "POST", "/tickets", {"ticket_type": "redis_command", "title": "e2e", "sql_content": "PING", "db_connection_id": connection_id}),
+    }
+    wrong = [f"{name}: HTTP {st} {str(body)[:100]}" for name, (st, body) in refused.items()
+             if not (st == 403 and isinstance(body, dict) and body.get("code") == "agent_not_allowed")]
+    # 白名單內的呼叫不會被白名單擋下（各功能自己的權限檢查照舊，所以這裡只確認不是 agent_not_allowed）。
+    for name, (st, body) in {
+        "查詢歷史": call_as(agent_token, "GET", "/query/history?limit=1"),
+        "常用查詢": call_as(agent_token, "GET", "/query/saved-queries"),
+        "連線管理清單": call_as(agent_token, "GET", "/db-connections"),
+        "變更計畫清單": call_as(agent_token, "GET", "/change-plans"),
+        "撤回工單": call_as(agent_token, "POST", "/tickets/999999/withdraw", {}),
+        "撤回變更計畫": call_as(agent_token, "POST", "/change-plans/999999/withdraw", {}),
+    }.items():
+        if isinstance(body, dict) and body.get("code") == "agent_not_allowed":
+            wrong.append(f"{name} 應該在白名單內: HTTP {st} {str(body)[:100]}")
+    for name, (st, body) in {
+        "重試變更計畫": call_as(agent_token, "POST", "/change-plans/999999/retry", {}),
+        "取消變更計畫": call_as(agent_token, "POST", "/change-plans/999999/cancel", {}),
+    }.items():
+        if not (st == 403 and isinstance(body, dict) and body.get("code") == "agent_not_allowed"):
+            wrong.append(f"{name}: HTTP {st} {str(body)[:100]}")
+    tl_s, _ = call_as(agent_token, "GET", "/tickets?limit=1")
+    person_s, _ = call("GET", "/users")
+    if tl_s != 200:
+        wrong.append(f"agent 查看工單清單應該可以: HTTP {tl_s}")
+    if person_s != 200:
+        wrong.append(f"一般使用者不該受白名單影響: HTTP {person_s}")
+    check("G14 agent 帳號只能做白名單內的事，其餘回 403 agent_not_allowed；一般使用者不受影響", wrong)
+
+    # G15：提問者的權限和他自己登入平台時相同。管理員靠「全部權限」查資料，沒有逐張表的規則；透過 agent 問時
+    # 也一樣查得到，稽核記為提問者自己有權限。用信箱對應提問者（union_id 對不到時的備援）。
+    admin = next((u for u in ((call("GET", "/users")[1] or {}).get("users") or []) if u.get("username") == os.environ.get("MAESTRO_E2E_USER")), {})
+    adm_s, adm_b = ask("SELECT id FROM t_order LIMIT 1", {"X-Maestro-Requester-Email": admin.get("email", ""), "X-Maestro-Chat-Type": "p2p"})
+    check("G15 提問者是管理員：沒有公開的表也查得到，紀錄為提問者自己有權限",
+          [] if adm_s == 200 and agent_part(adm_b).get("requester_has_access") is True and agent_part(adm_b).get("requester", {}).get("username") == admin.get("username")
+          else [f"admin email={bool(admin.get('email'))}; HTTP {adm_s} {str(adm_b)[:260]}"])
+
+    restore_s, _ = call("PATCH", "/settings", agent_limits_before)
+    check("G16 測試調高的 agent 查詢上限已還原", [] if restore_s == 200 else [f"restore HTTP {restore_s}"])
 
     # F2／F3：SQL Editor 管理模式。請求比語句先結束時，資料庫端的語句必須被終止；
     # 否則語句會在沒有人看著的情況下繼續執行（Testnet 曾在回報失敗後仍把 ALTER 跑完）。

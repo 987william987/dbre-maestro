@@ -881,6 +881,11 @@ func (h *TicketHandler) Create(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "invalid ticket_type")
 		return
 	}
+	// Agent accounts submit three kinds of ticket; the list is explicit so a new type is not open by default.
+	if middleware.ActiveUserFromCtx(r.Context()).IsAgent() && !agentMaySubmitTicketType(req.TicketType) {
+		jsonErrCode(w, http.StatusForbidden, "agent_not_allowed", fmt.Sprintf("Agent accounts can submit query_access, ddl and dml tickets only, not %s. A person has to submit this on the platform.", req.TicketType))
+		return
+	}
 	if req.TicketType == model.TicketTypeDDL || req.TicketType == model.TicketTypeDML {
 		result, err := h.createDDLOrDMLTicket(r.Context(), createDDLOrDMLTicketCommand{
 			Title: req.Title, Description: req.Description, SQLContent: req.SQLContent, TicketType: req.TicketType,

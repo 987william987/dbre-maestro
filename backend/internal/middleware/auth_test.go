@@ -311,35 +311,3 @@ func TestBearerAuthenticatorsMoveOnOnlyForForeignIssuer(t *testing.T) {
 		t.Fatalf("empty list: err=%v", err)
 	}
 }
-
-// An agent's queries are checked against whoever asked. Features that cannot make that check (export, admin
-// mode, scheduled reports) refuse agent accounts outright, with a reason the agent can pass on, and leave
-// everyone else alone.
-func TestRejectAgentAccountsOnlyStopsAgents(t *testing.T) {
-	guard := RejectAgentAccounts("Agent accounts cannot export data.")
-	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-
-	cases := []struct {
-		name string
-		user *model.User
-		want int
-	}{
-		{"agent", &model.User{ID: 5, AccountType: model.AccountTypeAgent, IsActive: true}, http.StatusForbidden},
-		{"ordinary user", &model.User{ID: 6, AccountType: model.AccountTypeUser, IsActive: true}, http.StatusNoContent},
-		{"account from before the column existed", &model.User{ID: 7, IsActive: true}, http.StatusNoContent},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, "/exports", nil)
-			request = request.WithContext(WithActiveUser(request.Context(), tc.user))
-			recorder := httptest.NewRecorder()
-			guard(next).ServeHTTP(recorder, request)
-			if recorder.Code != tc.want {
-				t.Fatalf("status = %d, want %d", recorder.Code, tc.want)
-			}
-			if tc.want == http.StatusForbidden && (!strings.Contains(recorder.Body.String(), `"code":"agent_not_allowed"`) || !strings.Contains(recorder.Body.String(), "cannot export data")) {
-				t.Fatalf("body = %s", recorder.Body.String())
-			}
-		})
-	}
-}

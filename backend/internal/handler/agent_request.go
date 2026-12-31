@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/dbre-maestro/maestro/internal/middleware"
 	"github.com/dbre-maestro/maestro/internal/model"
 	"github.com/dbre-maestro/maestro/internal/queryaccess"
+	"github.com/dbre-maestro/maestro/internal/repository"
 )
 
 // An agent account answers questions for other people, so every query it makes says who asked. The platform
@@ -63,6 +65,11 @@ func agentHeader(r *http.Request, name string, max int) string {
 
 // agentRequestFrom returns nil unless the caller is an agent account.
 func (h *QueryHandler) agentRequestFrom(r *http.Request) (*agentRequest, error) {
+	return agentRequestFor(r, h.users)
+}
+
+// agentRequestFor reads who an agent account is asking for. It returns nil unless the caller is an agent.
+func agentRequestFor(r *http.Request, users *repository.UserRepo) (*agentRequest, error) {
 	agent := middleware.ActiveUserFromCtx(r.Context())
 	if !agent.IsAgent() {
 		return nil, nil
@@ -82,20 +89,20 @@ func (h *QueryHandler) agentRequestFrom(r *http.Request) (*agentRequest, error) 
 		request.ChatType = agentChatPrivate
 	}
 	request.Given = request.UnionID != "" || request.Email != ""
-	if !request.Given || h.users == nil {
+	if !request.Given || users == nil {
 		return request, nil
 	}
 
 	var requester *model.User
 	var err error
 	if request.UnionID != "" {
-		requester, err = h.users.GetByLarkOperator(r.Context(), "", request.UnionID)
+		requester, err = users.GetByLarkOperator(r.Context(), "", request.UnionID)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if requester == nil && request.Email != "" {
-		requester, err = h.users.FindByExactEmail(r.Context(), request.Email)
+		requester, err = users.FindByExactEmail(r.Context(), request.Email)
 		if err != nil {
 			return nil, err
 		}
@@ -155,15 +162,17 @@ func (a agentAccess) requesterHasAccess(request *agentRequest) *bool {
 //
 // Observe mode keeps the agent's access exactly as it is today (auth groups and all permissions included),
 // so marking an account as an agent breaks nothing. Enforce mode counts only the rules granted to the agent
-// account itself: that explicit, expiring list is its public scope. The asker never gets a blanket pass:
-// someone with all permissions is still checked rule by rule when asking through an agent.
+// account itself: that explicit, expiring list is its public scope.
+//
+// The asker is read as they would be if they ran the query themselves, "all permissions" included: who is
+// asking comes from the chat platform's own sender identity, so a DBA asking through an agent is the DBA.
 func (a *agentRequest) agentSubjects() (agent, requester queryaccess.Subject) {
 	agent = queryaccess.Subject{UserID: a.Agent.ID}
 	if a.enforce() {
 		agent.IgnoreAllPermissions = true
 		agent.DirectRulesOnly = true
 	}
-	return agent, queryaccess.Subject{UserID: a.requesterID(), IgnoreAllPermissions: true}
+	return agent, queryaccess.Subject{UserID: a.requesterID()}
 }
 
 func (a *agentRequest) combine(refs []queryaccess.ObjectRef, agentDecisions, requesterDecisions []queryaccess.Decision) agentAccess {
@@ -191,55 +200,160 @@ func (a *agentRequest) combine(refs []queryaccess.ObjectRef, agentDecisions, req
 	return access
 }
 
-func (h *QueryHandler) agentSQLAccess(ctx context.Context, request *agentRequest, conn *model.DBConnection, sqlText string, checkCtx queryaccess.CheckContext) (agentAccess, error) {
+// agentConnectionScope says through which account a connection can be reached: the agent's own DB scope
+// (its public scope) or the asker's. Either is enough, and each account only brings its own tables.
+type agentConnectionScope struct {
+	Agent     bool
+	Requester bool
+}
+
+func (s agentConnectionScope) any() bool { return s.Agent || s.Requester }
+
+// agentScopeFor works out the scope for one connection. The asker counts only if they could run a query on
+// it themselves: the connection is in their DB scope and they hold the SQL Editor query permission.
+func agentScopeFor(ctx context.Context, users *repository.UserRepo, request *agentRequest, connectionID uint64) (agentConnectionScope, error) {
+	var scope agentConnectionScope
+	if users == nil {
+		return scope, nil
+	}
+	var err error
+	if scope.Agent, err = userCanAccessConnection(ctx, users, request.Agent.ID, connectionID); err != nil {
+		return scope, err
+	}
+	if request.Requester == nil {
+		return scope, nil
+	}
+	if scope.Requester, err = userCanAccessConnection(ctx, users, request.Requester.ID, connectionID); err != nil || !scope.Requester {
+		return scope, err
+	}
+	if scope.Requester, err = userMayQuery(ctx, users, request.Requester.ID); err != nil {
+		return scope, err
+	}
+	return scope, nil
+}
+
+func userMayQuery(ctx context.Context, users *repository.UserRepo, userID uint64) (bool, error) {
+	keys, err := users.GetEffectivePermissionKeys(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	for _, key := range keys {
+		if key == "sql_editor.query" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// withinScope drops the decisions of an account that cannot use the connection. A rule left behind after a
+// DB scope was taken away must not start working again through an agent. A deny rule on the agent account is
+// kept either way: it is the DBA saying nobody reads this through an agent.
+func withinScope(decisions []queryaccess.Decision, inScope, keepDeny bool) []queryaccess.Decision {
+	if inScope {
+		return decisions
+	}
+	out := make([]queryaccess.Decision, len(decisions))
+	for i, decision := range decisions {
+		if keepDeny && decision == queryaccess.DecisionDeny {
+			out[i] = decision
+		}
+	}
+	return out
+}
+
+func (h *QueryHandler) agentSQLAccess(ctx context.Context, request *agentRequest, scope agentConnectionScope, conn *model.DBConnection, sqlText string, checkCtx queryaccess.CheckContext) (agentAccess, error) {
 	agentSubject, requesterSubject := request.agentSubjects()
 	refs, agentDecisions, err := h.queryAccess.DecideSQL(ctx, agentSubject, conn, sqlText, checkCtx)
 	if err != nil || len(refs) == 0 {
 		return agentAccess{}, err
 	}
-	requesterSubject, err = h.requesterWithinScope(ctx, requesterSubject, conn)
-	if err != nil {
-		return agentAccess{}, err
+	requesterDecisions := make([]queryaccess.Decision, len(refs))
+	if scope.Requester {
+		if _, requesterDecisions, err = h.queryAccess.DecideSQL(ctx, requesterSubject, conn, sqlText, checkCtx); err != nil {
+			return agentAccess{}, err
+		}
 	}
-	_, requesterDecisions, err := h.queryAccess.DecideSQL(ctx, requesterSubject, conn, sqlText, checkCtx)
-	if err != nil {
-		return agentAccess{}, err
-	}
-	return request.combine(refs, agentDecisions, requesterDecisions), nil
+	return request.combine(refs, withinScope(agentDecisions, scope.Agent, true), requesterDecisions), nil
 }
 
-// requesterWithinScope drops an asker who cannot use the connection at all. A query access rule is only
-// granted to someone with the connection in their DB scope; if the scope is taken away later, the rule that
-// is left behind must not start working again through an agent.
-func (h *QueryHandler) requesterWithinScope(ctx context.Context, requester queryaccess.Subject, conn *model.DBConnection) (queryaccess.Subject, error) {
-	if requester.UserID == 0 || h.users == nil {
-		return requester, nil
-	}
-	inScope, err := h.userCanAccessConnection(ctx, requester.UserID, conn.ID)
-	if err != nil {
-		return requester, err
-	}
-	if !inScope {
-		requester.UserID = 0
-	}
-	return requester, nil
-}
-
-func (h *QueryHandler) agentRedisAccess(ctx context.Context, request *agentRequest, conn *model.DBConnection, dbIndex int, command string, args []string) (agentAccess, error) {
+func (h *QueryHandler) agentRedisAccess(ctx context.Context, request *agentRequest, scope agentConnectionScope, conn *model.DBConnection, dbIndex int, command string, args []string) (agentAccess, error) {
 	agentSubject, requesterSubject := request.agentSubjects()
 	refs, agentDecisions, err := h.queryAccess.DecideRedis(ctx, agentSubject, conn, dbIndex, command, args)
 	if err != nil || len(refs) == 0 {
 		return agentAccess{}, err
 	}
-	requesterSubject, err = h.requesterWithinScope(ctx, requesterSubject, conn)
-	if err != nil {
-		return agentAccess{}, err
+	requesterDecisions := make([]queryaccess.Decision, len(refs))
+	if scope.Requester {
+		if _, requesterDecisions, err = h.queryAccess.DecideRedis(ctx, requesterSubject, conn, dbIndex, command, args); err != nil {
+			return agentAccess{}, err
+		}
 	}
-	_, requesterDecisions, err := h.queryAccess.DecideRedis(ctx, requesterSubject, conn, dbIndex, command, args)
-	if err != nil {
-		return agentAccess{}, err
+	return request.combine(refs, withinScope(agentDecisions, scope.Agent, true), requesterDecisions), nil
+}
+
+// requesterConnectionIDs are the connections the asker of an agent request could query themselves. Empty when
+// the caller is not an agent, nobody was identified, or the asker lacks the SQL Editor query permission.
+func requesterConnectionIDs(r *http.Request, users *repository.UserRepo) (map[uint64]bool, error) {
+	request, err := agentRequestFor(r, users)
+	if err != nil || request == nil || request.Requester == nil {
+		return nil, err
 	}
-	return request.combine(refs, agentDecisions, requesterDecisions), nil
+	if mayQuery, err := userMayQuery(r.Context(), users, request.Requester.ID); err != nil || !mayQuery {
+		return nil, err
+	}
+	ids, err := users.GetEffectiveDBConnectionIDs(r.Context(), request.Requester.ID)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[uint64]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set, nil
+}
+
+// withRequesterConnections adds, for an agent request, the asker's connections to the agent's own list.
+func withRequesterConnections(r *http.Request, dbConns *repository.DBConnectionRepo, users *repository.UserRepo, own []model.DBConnection) ([]model.DBConnection, error) {
+	asker, err := requesterConnectionIDs(r, users)
+	if err != nil || len(asker) == 0 {
+		return own, err
+	}
+	listed := make(map[uint64]bool, len(own))
+	for _, conn := range own {
+		listed[conn.ID] = true
+	}
+	all, err := dbConns.List(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	merged := append([]model.DBConnection{}, own...)
+	for _, conn := range all {
+		if asker[conn.ID] && !listed[conn.ID] {
+			merged = append(merged, conn)
+		}
+	}
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].ID < merged[j].ID })
+	return merged, nil
+}
+
+// connectionRefusalMessage is what an agent hears when neither its public scope nor the asker reaches the
+// connection: who lacks it and what to do next.
+func connectionRefusalMessage(request *agentRequest, conn *model.DBConnection) string {
+	switch {
+	case !request.Given:
+		return fmt.Sprintf("The connection %q is not in this agent's public scope and the request does not say who is asking. Send the asker's Lark union_id in %s so their own access can be used.", conn.Name, headerRequesterUnionID)
+	case request.Requester == nil:
+		return fmt.Sprintf("%s could not be matched to an active platform user and the connection %q is not in this agent's public scope. They need to sign in to the platform with Lark once; a DBA can then give them access to the connection.", request.requesterName(), conn.Name)
+	default:
+		return fmt.Sprintf("%s cannot query the connection %q: it is not in their DB scope (or they lack the SQL Editor query permission), and it is not in this agent's public scope. A DBA can add the connection to their DB scope; after that they can request query access to the tables they need.", request.requesterName(), conn.Name)
+	}
+}
+
+// unmaskAsRequester says whether sensitive columns may be shown as the asker would see them. Only when the
+// answer goes to a private chat and every table in the query was reached through the asker's own access:
+// what the public scope adds is for anyone who asks, so it always stays masked.
+func (a *agentRequest) unmaskAsRequester(scope agentConnectionScope, access agentAccess) bool {
+	return a.privateChat() && a.Requester != nil && scope.Requester && len(access.RequesterMissing) == 0
 }
 
 // agentNotice is something the agent must act on or pass along. Codes are stable; messages are for people.
@@ -321,17 +435,20 @@ func (h *QueryHandler) agentRefusalMessage(request *agentRequest, conn *model.DB
 }
 
 // maskingNotice says why sensitive columns came back masked, and what to do instead of posting them.
-func (h *QueryHandler) maskingNotice(request *agentRequest, maskedColumns int) (agentNotice, bool) {
+func (h *QueryHandler) maskingNotice(request *agentRequest, scope agentConnectionScope, access agentAccess, maskedColumns int) (agentNotice, bool) {
 	if maskedColumns == 0 {
 		return agentNotice{}, false
 	}
 	if !request.privateChat() {
-		return agentNotice{"sensitive_masked_not_private", "This result has sensitive columns. They are masked because the conversation is not a private chat: sensitive data must not be posted in a group. If the asker has an active sensitive-access approval, continue in a private chat with them."}, true
+		return agentNotice{"sensitive_masked_not_private", "This result has sensitive columns. They are masked because the conversation is not a private chat: sensitive data must not be posted in a group. If the asker may see them unmasked, continue in a private chat with them."}, true
 	}
 	if request.Requester == nil {
-		return agentNotice{"sensitive_masked_no_requester", "This result has sensitive columns. They are masked because there is no identified asker whose sensitive-access approval could apply."}, true
+		return agentNotice{"sensitive_masked_no_requester", "This result has sensitive columns. They are masked because there is no identified asker whose own access to sensitive data could apply."}, true
 	}
-	return agentNotice{"sensitive_masked_requester_no_access", fmt.Sprintf("This result has sensitive columns. They are masked because %s has no active sensitive-access approval for this query. They can request temporary access from the SQL Editor (Sensitive Access) on the platform.", request.requesterName())}, true
+	if !scope.Requester || len(access.RequesterMissing) > 0 {
+		return agentNotice{"sensitive_masked_public_scope", fmt.Sprintf("This result has sensitive columns. They are masked because it was read through this agent's public scope, which is always masked, not through %s's own access. With query access of their own to these tables, what they may see unmasked applies.", request.requesterName())}, true
+	}
+	return agentNotice{"sensitive_masked_requester_no_access", fmt.Sprintf("This result has sensitive columns. They are masked because %s may not see them unmasked: they have neither the sensitive-data permission nor an active sensitive-access approval for this query. They can request temporary access from the SQL Editor (Sensitive Access) on the platform.", request.requesterName())}, true
 }
 
 // payload is the "agent_request" object of a response.
@@ -381,5 +498,16 @@ func (h *QueryHandler) writeAgentRefusal(w http.ResponseWriter, request *agentRe
 		"error":         h.agentRefusalMessage(request, conn, access),
 		"missing":       agentObjectPayload(access.Missing),
 		"agent_request": request.payload(access, h.accessNotices(request, conn, access)),
+	})
+}
+
+// writeAgentConnectionRefusal answers a query on a connection neither the agent nor the asker can use.
+func (h *QueryHandler) writeAgentConnectionRefusal(w http.ResponseWriter, request *agentRequest, conn *model.DBConnection) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"code":          "agent_connection_not_in_scope",
+		"error":         connectionRefusalMessage(request, conn),
+		"agent_request": request.payload(agentAccess{}, h.accessNotices(request, conn, agentAccess{})),
 	})
 }

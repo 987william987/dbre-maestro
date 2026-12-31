@@ -26,18 +26,22 @@ type agentConnectionAccess struct {
 	ID     uint64 `json:"id"`
 	Name   string `json:"name"`
 	DBType string `json:"db_type"`
+	// AgentInScope: the connection is in the agent's own DB scope. Its public rules only count where it is.
+	AgentInScope bool `json:"agent_in_scope"`
 	// PublicAll: the agent account itself may read everything here (observe mode, all permissions).
 	PublicAll bool `json:"public_all"`
 	// Public: the agent's own rules, open to anyone who asks.
 	Public []agentAccessRule `json:"public"`
 	// RequesterInScope: the asker has this connection in their DB scope. Without it their rules do not count.
-	RequesterInScope bool              `json:"requester_in_scope"`
-	Requester        []agentAccessRule `json:"requester"`
+	RequesterInScope bool `json:"requester_in_scope"`
+	// RequesterAll: the asker may read everything on this connection (they hold all permissions).
+	RequesterAll bool              `json:"requester_all"`
+	Requester    []agentAccessRule `json:"requester"`
 }
 
-// agentConnectionAccessFrom lays the two accounts' rules out per connection. Only connections in the agent's
-// own DB scope are listed: that scope is the ceiling on what can be reached through the agent.
-func agentConnectionAccessFrom(connections []model.DBConnection, agentRules []model.QueryAccessRule, publicAll bool, requesterScope map[uint64]bool, requesterRules []model.QueryAccessRule) []agentConnectionAccess {
+// agentConnectionAccessFrom lays the two accounts' rules out per connection: the agent's public scope where the
+// connection is in the agent's DB scope, and the asker's rules where it is in theirs.
+func agentConnectionAccessFrom(connections []model.DBConnection, agentScope map[uint64]bool, agentRules []model.QueryAccessRule, publicAll bool, requesterScope map[uint64]bool, requesterRules []model.QueryAccessRule, requesterAll bool) []agentConnectionAccess {
 	byConnection := func(rules []model.QueryAccessRule) map[uint64][]agentAccessRule {
 		grouped := map[uint64][]agentAccessRule{}
 		for _, rule := range rules {
@@ -60,10 +64,15 @@ func agentConnectionAccessFrom(connections []model.DBConnection, agentRules []mo
 	for _, conn := range connections {
 		entry := agentConnectionAccess{
 			ID: conn.ID, Name: conn.Name, DBType: conn.DBType,
-			PublicAll: publicAll, Public: public[conn.ID], RequesterInScope: requesterScope[conn.ID],
+			AgentInScope: agentScope[conn.ID], RequesterInScope: requesterScope[conn.ID],
+		}
+		if entry.AgentInScope {
+			entry.PublicAll = publicAll
+			entry.Public = public[conn.ID]
 		}
 		if entry.RequesterInScope {
 			entry.Requester = requester[conn.ID]
+			entry.RequesterAll = requesterAll
 		}
 		if entry.Public == nil {
 			entry.Public = []agentAccessRule{}
@@ -97,6 +106,15 @@ func (h *QueryHandler) AgentAccess(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "list the agent's connections failed")
 		return
 	}
+	agentScope := make(map[uint64]bool, len(connections))
+	for _, conn := range connections {
+		agentScope[conn.ID] = true
+	}
+	// Plus the connections the asker can query themselves.
+	if connections, err = withRequesterConnections(r, h.dbConns, h.users, connections); err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list the asker's connections failed")
+		return
+	}
 	if raw := strings.TrimSpace(r.URL.Query().Get("db_connection_id")); raw != "" {
 		wanted, parseErr := strconv.ParseUint(raw, 10, 64)
 		if parseErr != nil {
@@ -110,7 +128,7 @@ func (h *QueryHandler) AgentAccess(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(filtered) == 0 {
-			jsonErrCode(w, http.StatusNotFound, "connection_not_in_agent_scope", "That connection does not exist or is not in this agent's DB scope, so nothing on it can be queried through the agent. A DBA can add it to the agent account's DB scope.")
+			jsonErrCode(w, http.StatusNotFound, "connection_not_in_agent_scope", "That connection does not exist, or neither this agent's public scope nor the asker has it in DB scope, so nothing on it can be queried through the agent. A DBA can add it to the asker's DB scope.")
 			return
 		}
 		connections = filtered
@@ -122,18 +140,15 @@ func (h *QueryHandler) AgentAccess(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "load the agent's query access failed")
 		return
 	}
-	requesterScope := map[uint64]bool{}
+	requesterScope, err := requesterConnectionIDs(r, h.users)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "load the asker's DB scope failed")
+		return
+	}
 	var requesterRules []model.QueryAccessRule
-	if request.Requester != nil {
-		scopeIDs, scopeErr := h.users.GetEffectiveDBConnectionIDs(ctx, request.Requester.ID)
-		if scopeErr != nil {
-			jsonErr(w, http.StatusInternalServerError, "load the asker's DB scope failed")
-			return
-		}
-		for _, id := range scopeIDs {
-			requesterScope[id] = true
-		}
-		if requesterRules, _, err = h.queryAccess.AllRules(ctx, requesterSubject); err != nil {
+	requesterAll := false
+	if len(requesterScope) > 0 {
+		if requesterRules, requesterAll, err = h.queryAccess.AllRules(ctx, requesterSubject); err != nil {
 			jsonErr(w, http.StatusInternalServerError, "load the asker's query access failed")
 			return
 		}
@@ -145,6 +160,6 @@ func (h *QueryHandler) AgentAccess(w http.ResponseWriter, r *http.Request) {
 	delete(about, "requester_missing")
 	jsonOK(w, map[string]any{
 		"agent_request": about,
-		"connections":   agentConnectionAccessFrom(connections, agentRules, publicAll, requesterScope, requesterRules),
+		"connections":   agentConnectionAccessFrom(connections, agentScope, agentRules, publicAll, requesterScope, requesterRules, requesterAll),
 	})
 }

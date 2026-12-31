@@ -93,25 +93,19 @@ func RequireActiveUser(users *repository.UserRepo) func(http.Handler) http.Handl
 				return
 			}
 
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxActiveUser, user)))
-		})
-	}
-}
-
-// RejectAgentAccounts refuses agent accounts on a route, whatever permissions they hold. An agent answers for
-// other people and its queries are checked against whoever asked; a feature that cannot make that check must
-// not be reachable through it. message says why and what to do instead. It must come after RequireActiveUser.
-func RejectAgentAccounts(message string) func(http.Handler) http.Handler {
-	body, _ := json.Marshal(map[string]string{"code": "agent_not_allowed", "error": message})
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if ActiveUserFromCtx(r.Context()).IsAgent() {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write(body)
-				return
+			// An agent account acts for other people, so it gets a short, explicit list of things it may do.
+			// Everything else is refused here, on every authenticated route, including ones added later.
+			if user.IsAgent() {
+				if allowed, reason := AgentRouteAllowed(r.Method, r.URL.Path); !allowed {
+					body, _ := json.Marshal(map[string]string{"code": "agent_not_allowed", "error": reason})
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write(body)
+					return
+				}
 			}
-			next.ServeHTTP(w, r)
+
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxActiveUser, user)))
 		})
 	}
 }

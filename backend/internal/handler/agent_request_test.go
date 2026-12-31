@@ -64,23 +64,24 @@ func TestAgentCombineDecidesFromAgentAndRequester(t *testing.T) {
 	}
 }
 
-// Enforce mode counts only rules granted to the agent account itself, and an asker with all permissions is
-// still checked rule by rule: a blanket privilege must not be reachable by naming its holder.
-func TestAgentSubjectsDropBlanketPrivileges(t *testing.T) {
+// Enforce mode counts only rules granted to the agent account itself: its own blanket privilege must not
+// become the public scope. The asker is read exactly as if they ran the query themselves, so an admin asking
+// through the agent is not treated as someone with no access.
+func TestAgentSubjectsKeepTheAskerWholeAndTheAgentNarrow(t *testing.T) {
 	asker := &model.User{ID: 7, Username: "root-admin", IsActive: true}
 	agent, requester := agentFixture(model.AgentRequesterModeEnforce, asker).agentSubjects()
 	if !agent.IgnoreAllPermissions || !agent.DirectRulesOnly {
 		t.Fatalf("enforce agent subject = %+v, want direct rules only without all-permissions", agent)
 	}
-	if !requester.IgnoreAllPermissions || requester.UserID != 7 {
-		t.Fatalf("requester subject = %+v, want all-permissions ignored", requester)
+	if requester.UserID != 7 || requester.IgnoreAllPermissions || requester.DirectRulesOnly {
+		t.Fatalf("requester subject = %+v, want the asker's access unchanged", requester)
 	}
 	agent, requester = agentFixture(model.AgentRequesterModeObserve, asker).agentSubjects()
 	if agent.IgnoreAllPermissions || agent.DirectRulesOnly {
 		t.Fatalf("observe agent subject = %+v, want the agent's access unchanged", agent)
 	}
-	if !requester.IgnoreAllPermissions {
-		t.Fatalf("observe requester subject = %+v, want all-permissions ignored", requester)
+	if requester.IgnoreAllPermissions || requester.DirectRulesOnly {
+		t.Fatalf("observe requester subject = %+v, want the asker's access unchanged", requester)
 	}
 }
 
@@ -117,24 +118,30 @@ func TestAgentRequestFromIgnoresHeadersOfOrdinaryUsers(t *testing.T) {
 func TestAgentMaskingNoticeByChatAndRequester(t *testing.T) {
 	h := &QueryHandler{}
 	asker := &model.User{ID: 7, Username: "ben", IsActive: true}
+	own := agentConnectionScope{Agent: true, Requester: true}
+	viaPublic := agentAccess{RequesterMissing: []queryaccess.ObjectRef{{DatabaseName: "report", TableName: "daily"}}}
 	cases := []struct {
 		name      string
 		chat      string
 		requester *model.User
+		scope     agentConnectionScope
+		access    agentAccess
 		masked    int
 		code      string
 	}{
-		{"nothing was masked", agentChatPrivate, asker, 0, ""},
-		{"group chat", agentChatGroup, asker, 2, "sensitive_masked_not_private"},
-		{"chat type not stated", "", asker, 2, "sensitive_masked_not_private"},
-		{"private chat, asker has no approval", agentChatPrivate, asker, 1, "sensitive_masked_requester_no_access"},
-		{"private chat, nobody identified", agentChatPrivate, nil, 1, "sensitive_masked_no_requester"},
+		{"nothing was masked", agentChatPrivate, asker, own, agentAccess{}, 0, ""},
+		{"group chat", agentChatGroup, asker, own, agentAccess{}, 2, "sensitive_masked_not_private"},
+		{"chat type not stated", "", asker, own, agentAccess{}, 2, "sensitive_masked_not_private"},
+		{"private chat, asker may not see them", agentChatPrivate, asker, own, agentAccess{}, 1, "sensitive_masked_requester_no_access"},
+		{"private chat, read through the public scope", agentChatPrivate, asker, own, viaPublic, 1, "sensitive_masked_public_scope"},
+		{"private chat, asker cannot use the connection", agentChatPrivate, asker, agentConnectionScope{Agent: true}, agentAccess{}, 1, "sensitive_masked_public_scope"},
+		{"private chat, nobody identified", agentChatPrivate, nil, agentConnectionScope{Agent: true}, agentAccess{}, 1, "sensitive_masked_no_requester"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			request := agentFixture(model.AgentRequesterModeObserve, tc.requester)
 			request.ChatType = tc.chat
-			notice, ok := h.maskingNotice(request, tc.masked)
+			notice, ok := h.maskingNotice(request, tc.scope, tc.access, tc.masked)
 			if (tc.code == "") == ok || notice.Code != tc.code {
 				t.Fatalf("notice = %+v, %v; want code %q", notice, ok, tc.code)
 			}
@@ -178,7 +185,7 @@ func TestAgentConnectionAccessLaysOutBothAccounts(t *testing.T) {
 		{ConnectionID: 2, DatabasePattern: "crm", TablePattern: "*", Effect: model.QueryAccessEffectAllow},
 	}
 
-	got := agentConnectionAccessFrom(connections, agentRules, false, map[uint64]bool{1: true}, requesterRules)
+	got := agentConnectionAccessFrom(connections, map[uint64]bool{1: true, 2: true}, agentRules, false, map[uint64]bool{1: true}, requesterRules, false)
 	if len(got) != 2 {
 		t.Fatalf("connections = %d, want the 2 in the agent's scope (a rule on connection 9 must not add one)", len(got))
 	}
@@ -191,5 +198,102 @@ func TestAgentConnectionAccessLaysOutBothAccounts(t *testing.T) {
 	}
 	if crm.RequesterInScope || len(crm.Requester) != 0 || crm.Public == nil || len(crm.Public) != 0 {
 		t.Fatalf("crm = %+v, want the asker's rule left out: the connection is not in their DB scope", crm)
+	}
+
+	// An asker with all permissions reads everything, but still only where they have the connection in scope.
+	all := agentConnectionAccessFrom(connections, map[uint64]bool{1: true, 2: true}, nil, false, map[uint64]bool{1: true}, nil, true)
+	if !all[0].RequesterAll || all[1].RequesterAll {
+		t.Fatalf("requester_all = %v/%v, want true only for the connection in the asker's scope", all[0].RequesterAll, all[1].RequesterAll)
+	}
+}
+
+// A connection is reached through the agent's public scope or through the asker, and each account brings only
+// its own tables. An agent account with no DB scope at all still serves an asker who has the connection.
+func TestWithinScopeKeepsOnlyWhatTheAccountCanReach(t *testing.T) {
+	const none, allow, deny = queryaccess.DecisionNone, queryaccess.DecisionAllow, queryaccess.DecisionDeny
+	decisions := []queryaccess.Decision{allow, deny, none}
+
+	if got := withinScope(decisions, true, true); got[0] != allow || got[1] != deny {
+		t.Fatalf("in scope = %v, want the decisions unchanged", got)
+	}
+	// The agent lost the connection: its allow rules stop counting, but its deny rule still stops everyone.
+	if got := withinScope(decisions, false, true); got[0] != none || got[1] != deny || got[2] != none {
+		t.Fatalf("agent out of scope = %v, want [none deny none]", got)
+	}
+
+	asker := &model.User{ID: 7, Username: "ben", IsActive: true}
+	request := agentFixture(model.AgentRequesterModeEnforce, asker)
+	ref := []queryaccess.ObjectRef{{ConnectionID: 1, DatabaseName: "shop", TableName: "orders"}}
+	// Agent has a rule but no longer the connection; the asker has both: the asker's access carries the query.
+	access := request.combine(ref, withinScope([]queryaccess.Decision{allow}, false, true), []queryaccess.Decision{allow})
+	if len(access.Missing) != 0 || len(access.RequesterMissing) != 0 {
+		t.Fatalf("asker in scope: %+v, want the query to run on the asker's own access", access)
+	}
+	// Neither reaches it.
+	access = request.combine(ref, withinScope([]queryaccess.Decision{allow}, false, true), []queryaccess.Decision{none})
+	if len(access.Missing) != 1 {
+		t.Fatalf("nobody in scope: %+v, want the table refused", access)
+	}
+}
+
+// Unmasked data goes out only as the asker would see it themselves: in a private chat, and only when every
+// table was reached through the asker's own access. What the public scope adds is for anyone, so it is masked
+// even for someone who may otherwise see sensitive data.
+func TestUnmaskAsRequesterNeedsPrivateChatAndTheAskersOwnAccess(t *testing.T) {
+	asker := &model.User{ID: 7, Username: "ben", IsActive: true}
+	missing := agentAccess{RequesterMissing: []queryaccess.ObjectRef{{DatabaseName: "report", TableName: "daily"}}}
+	both := agentConnectionScope{Agent: true, Requester: true}
+	cases := []struct {
+		name      string
+		chat      string
+		requester *model.User
+		scope     agentConnectionScope
+		access    agentAccess
+		want      bool
+	}{
+		{"private chat, own access to every table", agentChatPrivate, asker, both, agentAccess{}, true},
+		{"group chat", agentChatGroup, asker, both, agentAccess{}, false},
+		{"chat type not stated", "", asker, both, agentAccess{}, false},
+		{"a table came from the public scope", agentChatPrivate, asker, both, missing, false},
+		{"asker cannot use the connection", agentChatPrivate, asker, agentConnectionScope{Agent: true}, agentAccess{}, false},
+		{"nobody identified", agentChatPrivate, nil, agentConnectionScope{Agent: true}, agentAccess{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			request := agentFixture(model.AgentRequesterModeEnforce, tc.requester)
+			request.ChatType = tc.chat
+			if got := request.unmaskAsRequester(tc.scope, tc.access); got != tc.want {
+				t.Fatalf("unmask = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// What an agent hears when a connection cannot be reached must name who lacks it and the next step.
+func TestConnectionRefusalMessageNamesTheNextStep(t *testing.T) {
+	conn := &model.DBConnection{ID: 4, Name: "shop"}
+	named := agentFixture(model.AgentRequesterModeEnforce, &model.User{ID: 7, Username: "ben", IsActive: true})
+	if message := connectionRefusalMessage(named, conn); !strings.Contains(message, `ben cannot query the connection "shop"`) || !strings.Contains(message, "A DBA can add the connection to their DB scope") {
+		t.Fatalf("named asker: %s", message)
+	}
+	unnamed := agentFixture(model.AgentRequesterModeEnforce, nil)
+	if message := connectionRefusalMessage(unnamed, conn); !strings.Contains(message, "does not say who is asking") || !strings.Contains(message, headerRequesterUnionID) {
+		t.Fatalf("no asker: %s", message)
+	}
+	unknown := agentFixture(model.AgentRequesterModeEnforce, nil)
+	unknown.Given, unknown.UnionID = true, "on_unknown"
+	if message := connectionRefusalMessage(unknown, conn); !strings.Contains(message, "on_unknown could not be matched") || !strings.Contains(message, "sign in to the platform with Lark once") {
+		t.Fatalf("unknown asker: %s", message)
+	}
+}
+
+func TestAgentMaySubmitOnlyTheListedTicketTypes(t *testing.T) {
+	for ticketType, want := range map[model.TicketType]bool{
+		model.TicketTypeQueryAccess: true, model.TicketTypeDDL: true, model.TicketTypeDML: true,
+		model.TicketTypeRedisCommand: false, model.TicketTypeSQLExport: false, model.TicketTypeSensitiveQueryAccess: false, "something_new": false,
+	} {
+		if got := agentMaySubmitTicketType(ticketType); got != want {
+			t.Errorf("%s: allowed = %v, want %v", ticketType, got, want)
+		}
 	}
 }

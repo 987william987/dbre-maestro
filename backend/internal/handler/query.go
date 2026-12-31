@@ -113,8 +113,10 @@ type queryExecutionContext struct {
 	SchemaName   string
 	RedisDBIndex *int
 	Limit        int
-	// Agent is set when the caller is an agent account: who it is asking for.
-	Agent *agentRequest
+	// Agent is set when the caller is an agent account: who it is asking for, and through which account
+	// the connection can be reached.
+	Agent      *agentRequest
+	AgentScope agentConnectionScope
 }
 
 type sqlCancelDBOpener func(ctx context.Context) (*sql.DB, string, func(), error)
@@ -365,6 +367,11 @@ func (h *QueryHandler) ListConnections(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "list query connections failed")
 		return
 	}
+	// For an agent, also the connections the asker can query themselves.
+	if connections, err = withRequesterConnections(r, h.dbConns, h.users, connections); err != nil {
+		jsonErr(w, http.StatusInternalServerError, "list query connections failed")
+		return
+	}
 	jsonOK(w, map[string]any{"connections": connections})
 }
 
@@ -430,14 +437,31 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hasAccess, err := h.userCanAccessConnection(r.Context(), userID, req.DBConnectionID)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "db scope check failed")
-		return
-	}
-	if !hasAccess {
-		jsonErr(w, http.StatusForbidden, "access to this connection is not allowed")
-		return
+	// An agent reaches a connection through its own DB scope (its public scope) or through the asker's.
+	var agentScope agentConnectionScope
+	if agentReq != nil {
+		agentScope, err = agentScopeFor(r.Context(), h.users, agentReq, conn.ID)
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "db scope check failed")
+			return
+		}
+		if !agentScope.any() {
+			asker := agentReq.auditDetails(agentAccess{})
+			delete(asker, "requester_access") // no table was checked, so nothing was decided about the asker
+			h.auditBlockedQuery(r, userID, conn.ID, req.SQL, "connection_scope", map[string]any{"agent": asker})
+			h.writeAgentConnectionRefusal(w, agentReq, conn)
+			return
+		}
+	} else {
+		hasAccess, scopeErr := h.userCanAccessConnection(r.Context(), userID, req.DBConnectionID)
+		if scopeErr != nil {
+			jsonErr(w, http.StatusInternalServerError, "db scope check failed")
+			return
+		}
+		if !hasAccess {
+			jsonErr(w, http.StatusForbidden, "access to this connection is not allowed")
+			return
+		}
 	}
 
 	// Redis takes a completely different path
@@ -447,6 +471,7 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 			RedisDBIndex: req.RedisDBIndex,
 			Limit:        limit,
 			Agent:        agentReq,
+			AgentScope:   agentScope,
 		})
 		return
 	}
@@ -459,7 +484,7 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 	// An agent's query is decided from two accounts: its own rules (its public scope) or the asker's.
 	var agentAccessResult agentAccess
 	if agentReq != nil {
-		agentAccessResult, err = h.agentSQLAccess(r.Context(), agentReq, conn, req.SQL, checkCtx)
+		agentAccessResult, err = h.agentSQLAccess(r.Context(), agentReq, agentScope, conn, req.SQL, checkCtx)
 		if err == nil && len(agentAccessResult.Missing) > 0 {
 			h.auditBlockedQuery(r, userID, conn.ID, req.SQL, "query_access_policy", map[string]any{
 				"database": strings.TrimSpace(req.Database),
@@ -541,11 +566,13 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusUnprocessableEntity, "masking failed")
 		return
 	}
-	// A person is unmasked by their own permission or approval. An agent never is: only the asker's own
-	// approval counts, and only when the answer goes to a private chat.
+	// A person is unmasked by their own permission or approval. An agent never is on its own account: it
+	// shows what the asker may see (their permission or approval), and only when the answer goes to a
+	// private chat, because anything posted in a group is read by everyone in it.
 	maskAs := maskingSubject{UserID: userID, StandingPermission: true, Approvals: true}
 	if agentReq != nil {
-		maskAs = maskingSubject{UserID: agentReq.requesterID(), Approvals: agentReq.privateChat() && agentReq.Requester != nil}
+		asAsker := agentReq.unmaskAsRequester(agentScope, agentAccessResult)
+		maskAs = maskingSubject{UserID: agentReq.requesterID(), StandingPermission: asAsker, Approvals: asAsker}
 	}
 	sensitiveOverrideActive, sensitiveColumnIndexes, maskedColumns, err := h.masking.applyAnalyzedResultAs(r.Context(), resolvedConn, maskAs, result, decisions, sensitiveColumnIndexes)
 	if err != nil {
@@ -568,7 +595,7 @@ func (h *QueryHandler) Execute(w http.ResponseWriter, r *http.Request) {
 	var agentPayload map[string]any
 	if agentReq != nil {
 		notices := h.accessNotices(agentReq, conn, agentAccessResult)
-		if notice, ok := h.maskingNotice(agentReq, maskedColumns); ok {
+		if notice, ok := h.maskingNotice(agentReq, agentScope, agentAccessResult, maskedColumns); ok {
 			notices = append(notices, notice)
 		}
 		agentPayload = agentReq.payload(agentAccessResult, notices)
@@ -2019,7 +2046,7 @@ func (h *QueryHandler) executeRedis(w http.ResponseWriter, r *http.Request, conn
 	agentReq := queryCtx.Agent
 	var agentAccessResult agentAccess
 	if agentReq != nil {
-		agentAccessResult, err = h.agentRedisAccess(r.Context(), agentReq, conn, dbIndex, cmd, args)
+		agentAccessResult, err = h.agentRedisAccess(r.Context(), agentReq, queryCtx.AgentScope, conn, dbIndex, cmd, args)
 		if err == nil && len(agentAccessResult.Missing) > 0 {
 			h.auditBlockedQuery(r, userID, conn.ID, cmdLine, "query_access_policy", map[string]any{
 				"database":       strconv.Itoa(dbIndex),

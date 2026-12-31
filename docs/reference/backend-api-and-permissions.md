@@ -184,7 +184,7 @@ Change Plan 來源的 DDL／DML child ticket 在所有 execution 入口共用 St
 
 ### SQL Editor / Query
 
-Agent 帳號（`account_type = agent`）呼叫 `POST /api/query` 時依 `X-Maestro-Requester-*` 標頭指定的提問者判斷權限與遮罩；管理員模式、敏感資料存取申請、匯出、建立或修改排程報表對 agent 帳號一律回 `403 agent_not_allowed`。規則見 [agent-access](agent-access.md)。
+Agent 帳號（`account_type = agent`）只能呼叫白名單內的 API（查詢、列出連線與資料表、提交／追蹤／撤回工單與變更計畫），其餘一律回 `403 agent_not_allowed`；白名單在 `middleware.RequireActiveUser`，涵蓋所有需要登入的 API。查詢時以 `X-Maestro-Requester-*` 標頭指定的提問者的權限加上 agent 的公共範圍判斷。規則見 [agent-access](agent-access.md)。
 
 | API | Gate | 備註 |
 |---|---|---|

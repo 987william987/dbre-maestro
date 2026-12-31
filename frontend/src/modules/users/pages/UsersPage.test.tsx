@@ -508,7 +508,7 @@ describe('UsersPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Account type' }))
     fireEvent.click(screen.getByRole('option', { name: 'Agent' }))
     fireEvent.click(screen.getByRole('button', { name: 'Check mode' }))
-    fireEvent.click(screen.getByRole('option', { name: 'Enforce: the agent keeps only its public scope' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Enforce: only direct grants are public scope' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
     fireEvent.click((await screen.findAllByRole('button', { name: 'Save Changes' }))[1])
